@@ -2191,7 +2191,8 @@ impl App {
             let preparing = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
                 .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
             preparing || working_session_command(s, root, tab.selected_execution)
-                .is_some_and(|id| !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
+                .is_some_and(|id| !s.commands.iter().any(|c| c.id == id && runner_offline_for_command(s, c))
+                    && !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
                     && tab.archives.get(&id)
                     .is_none_or(|entries| !conversation::current_turn_ended(entries)))
         });
@@ -2777,6 +2778,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
         crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Zustand ungeklärt"),
+        crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),

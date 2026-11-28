@@ -241,6 +241,11 @@ impl Store {
             &body,
             |tx| {
                 let (previous, owner, mut ticket) = context(tx, root)?;
+                if held(tx, owner.id)? && ticket.routing_note == DISCUSSION_OPEN_NOTE
+                    && previous.state == CommandState::Succeeded && !idle(tx, &previous)?
+                {
+                    return Err(StoreError::Invalid(DISCUSSION_ARCHIVE_PENDING));
+                }
                 if !held(tx, owner.id)? || !idle(tx, &previous)? {
                     return Err(StoreError::WorkConflict);
                 }

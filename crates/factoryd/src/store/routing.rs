@@ -163,6 +163,11 @@ pub(super) fn route(
             AND n.kind='scheduler.started' AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
     if restart { return Ok(Route::New); }
+    let fresh_retry: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
+        WHERE e.aggregate_id=?1 AND e.kind='task.retried' AND json_extract(e.payload,'$.fresh_session')=1
+        AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
+            AND n.kind='scheduler.started' AND n.sequence>e.sequence))",
+        [t.id.to_string()], |row| row.get(0))?;
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("discussion.restart") {
         note(tx, t, DISCUSSION_OPEN_NOTE)?;
@@ -176,10 +181,10 @@ pub(super) fn route(
         return Ok(Route::Session(root));
     }
     // Legacy technical tickets retain their explicit scheduler workflow.
-    if t.prompt.is_none() {
+    if t.prompt.is_none() && !fresh_retry {
         return Ok(Route::New);
     }
-    let available = candidates(tx, t.project_id)?;
+    let available = if fresh_retry { Vec::new() } else { candidates(tx, t.project_id)? };
     let project_data: String = tx.query_row(
         "SELECT data FROM active_projects WHERE id=?1",
         [t.project_id.to_string()],

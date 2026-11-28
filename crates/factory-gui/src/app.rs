@@ -1380,6 +1380,15 @@ impl App {
                     // after its receipt. It must not resurrect the intent.
                     s.tickets.retain(|ticket| !self.confirmed_intent_deletions.contains(&ticket.id));
                     if let Some(previous) = &self.snapshot {
+                        let offline: Vec<_> = s.runners.iter().filter(|runner|
+                            runner.connection == ConnectionState::Unreachable && previous.runners.iter().any(|old|
+                                old.id == runner.id && old.connection != ConnectionState::Unreachable))
+                            .map(|runner| runner.name.clone()).collect();
+                        for name in offline {
+                            self.project_notice(ToastKind::Warning, None, crate::tr!("Runner offline: {name}", name = name));
+                        }
+                    }
+                    if let Some(previous) = &self.snapshot {
                         for runner in &s.runners {
                             if previous.runners.iter().any(|old| old.id == runner.id && old.connection != runner.connection) {
                                 if self.runner_log.len() >= 200 {
@@ -1854,6 +1863,8 @@ impl App {
                             self.project_notice(ToastKind::Error, toast_project, if is_prompt {
                                 if error.uncertain {
                                     crate::tr!("Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.")
+                                } else if error.message.contains(DISCUSSION_ARCHIVE_PENDING) {
+                                    crate::tr!("Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.")
                                 } else {
                                     crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.")
                                 }

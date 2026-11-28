@@ -915,6 +915,22 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     let mcps = super::mcp::for_ticket(tx, id, ticket.project_id)?;
     let mut git = failed.workspace_spec.as_ref().and_then(|s| s.target_git.clone());
     let continue_session = session_stopped_without_result(&failed.result) && git.is_none();
+    if !automatic && continue_session && is_implementer(&failed)
+        && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only)
+        && !super::manual_sessions::held(tx, owner.id)?
+    {
+        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [id.to_string()])?;
+        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [id.to_string()])?;
+        tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+        ticket.execution_command = None;
+        ticket.requested_session = None;
+        ticket.session_prompt_request = None;
+        ticket.status = TicketState::Backlog;
+        ticket.routing_note = "Wartet auf Orchestrator".into();
+        super::scheduler::save_ticket(tx, &mut ticket)?;
+        event(tx, "task.retried", id.to_string(), &serde_json::json!({"previous_command":failed.id, "fresh_session":true}))?;
+        return Ok(ticket);
+    }
     if automatic && (!continue_session || failed.agent_spec.as_ref().is_none_or(|spec|
         spec.read_only || spec.role == MERGER_ROLE || spec.role == factory_protocol::directs::ROLE))
     {

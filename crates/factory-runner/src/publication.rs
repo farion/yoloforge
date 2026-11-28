@@ -859,24 +859,35 @@ fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str,
             )?;
             // Recheck after fetch. Git itself refuses overlapping dirty/untracked files at checkout.
             target_at(target, &plan.branch, &plan.parent)?;
+            let mut autostash = false;
             if explicit_git {
                 unchanged_target(target, &plan.branch, &plan.parent)?;
             } else {
                 if let Err(overlap) = protect_local_edits(target, &plan.parent, &plan.commit) {
                     if reviewed && overlap.to_string().contains(LOCAL_PUBLICATION_OVERLAP) {
                         match preview_local_layers(target, &plan.parent, &plan.commit) {
-                            Ok(_) => anyhow::bail!("{overlap} Git kann die getrackten Änderungen getrennt zusammenführen; der Checkout wurde nicht verändert."),
+                            Ok((staged, _)) => {
+                                let reviewed_tree = git(target, &["rev-parse", &format!("{}^{{tree}}", plan.commit)])?;
+                                let staged_diff = git(target, &["diff", "--cached", "--name-only", "-z", "--"])?;
+                                // Git's autostash reapplies unstaged edits, but
+                                // does not reliably preserve staging. Do not
+                                // use it when the real index contains edits.
+                                ensure!(staged == reviewed_tree && staged_diff.is_empty(),
+                                    "{overlap} Gestagte Änderungen bleiben unverändert; Git-Autostash würde ihren Staging-Zustand verlieren.");
+                                autostash = true;
+                            }
                             Err(error) => anyhow::bail!("{overlap} {error}"),
                         }
+                    } else {
+                        return Err(overlap);
                     }
-                    return Err(overlap);
                 }
             }
             git(
                 target,
                 &[
                     "-c",
-                    "merge.autoStash=false",
+                    if autostash { "merge.autoStash=true" } else { "merge.autoStash=false" },
                     "-c",
                     "submodule.recurse=false",
                     "merge",
@@ -1267,6 +1278,26 @@ mod tests {
         git(&f.target, &["add", "layers.txt"]).unwrap();
         let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
         assert!(error.contains("Konflikt in gestagten Änderungen") && error.contains("layers.txt"), "{error}");
+
+        // For a clean index the actual publication can now use Git's
+        // autostash, without including the user's edit in the published tree.
+        git(&f.target, &["restore", "--staged", "--", "layers.txt"]).unwrap();
+        let working = content.replace("line 25", "private unstaged edit");
+        fs::write(&path, &working).unwrap();
+        let reference = "refs/yoloforge/test-reviewed";
+        git(&f.target, &["update-ref", reference, &reviewed]).unwrap();
+        let plan = Plan {
+            snapshot: Some(reviewed.clone()), merger_target: None, recovery_failed_at: None,
+            recovery_reported: false, stream: f.record.command.stream_id,
+            epoch: f.record.command.ownership_epoch, target: f.target.clone(),
+            repository: f.target.clone(), branch: "main".into(), parent: base,
+            commit: reviewed.clone(), published: false,
+        };
+        promote_local(&f.target, &f.target, &plan, reference, false, true).unwrap();
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), reviewed);
+        assert_eq!(git(&f.target, &["show", "HEAD:layers.txt"]).unwrap(), intent.trim_end());
+        assert_eq!(fs::read_to_string(&path).unwrap(), working.replace("line 02", "intent result"));
+        assert!(git(&f.target, &["diff", "--cached", "--name-only"]).unwrap().is_empty());
     }
 
     #[tokio::test(flavor = "multi_thread")]

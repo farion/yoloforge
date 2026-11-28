@@ -1,4 +1,8 @@
 {
+  "Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.": ["Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.", "The runner is still saving the last reply. You can continue after that."],
+  "Runner offline": ["Runner offline", "Runner offline"],
+  "Orchestrator · Runner offline": ["Orchestrator · Runner offline", "Orchestrator · Runner offline"],
+  "Runner offline: {name}": ["Runner offline: {name}", "Runner offline: {name}"],
   "Worktree integriert": ["Worktree integriert", "Worktree integrated"],
   "Worktree nicht integriert": ["Worktree nicht integriert", "Worktree not integrated"],
   "Merge blockiert: lokale Änderungen": ["Merge blockiert: lokale Änderungen", "Merge blocked: local changes"],

@@ -175,12 +175,22 @@ pub fn task_tokens(s: &Snapshot, t: &Ticket) -> Option<u64> {
 }
 
 pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
-    let command = task_command(s, t)?;
+    let command = intent_routing_command(s, t).or_else(|| task_command(s, t))?;
     let command = publication_session_source(s, command).unwrap_or(command);
     Some(command).filter(|c| {
         !t.draft && c.kind == CommandKind::RunAgent
             && (c.agent_progress.is_some() || matches!(&c.result, Some(CommandOutput::Agent { .. })))
     })
+}
+
+fn intent_routing_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
+    let id = s.intent_routing_commands.get(&t.id)?;
+    s.commands.iter().find(|c| c.id == *id && command_project(s, c) == Some(t.project_id))
+}
+
+pub fn runner_offline_for_command(s: &Snapshot, c: &RunnerCommand) -> bool {
+    matches!(c.state, CommandState::Accepted | CommandState::Pending)
+        && s.runners.iter().any(|r| r.id == c.runner_id && r.connection == ConnectionState::Unreachable)
 }
 
 /// Delivery can repoint a ticket at a separate Git or Merger run. Follow its
@@ -312,6 +322,14 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
 
 /// Canonical user-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
+    if !t.draft && !matches!(t.status, TicketState::Done | TicketState::Cancelled) {
+        if intent_routing_command(s, t).is_some_and(|c| runner_offline_for_command(s, c)) {
+            return crate::tr!("Orchestrator · Runner offline");
+        }
+        if task_command(s, t).is_some_and(|c| runner_offline_for_command(s, c)) {
+            return crate::tr!("Runner offline");
+        }
+    }
     if t.status == TicketState::Blocked && t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
         return task_status(s, t);
     }

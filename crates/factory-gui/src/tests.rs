@@ -4903,6 +4903,29 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
 }
 
 #[test]
+fn offline_runner_still_opens_the_exact_orchestrator_session() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.runners[0].connection = ConnectionState::Unreachable;
+    let command = &mut snapshot.commands[0];
+    command.runner_id = snapshot.runners[0].id;
+    command.state = CommandState::Accepted;
+    let root = command.id;
+    let spec = command.agent_spec.as_mut().unwrap();
+    spec.role = "orchestrator".into();
+    spec.read_only = true;
+    let ticket = &mut snapshot.tickets[0];
+    ticket.status = TicketState::Backlog;
+    ticket.execution_command = None;
+    let id = ticket.id;
+    snapshot.intent_routing_commands.insert(id, root);
+    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Orchestrator · Runner offline"));
+    app.view_intent(id);
+    assert!(matches!(app.dialog, Some(Dialog::IntentView(session)) if session == root));
+    assert!(!app.tabs[0].awaiting_session);
+}
+
+#[test]
 fn a_snapshot_in_flight_cannot_resurrect_a_deleted_intent() {
     let mut app = fixture();
     let before = app.snapshot.as_ref().unwrap().as_ref().clone();
@@ -7095,7 +7118,7 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
     };
     let indicator = egui::Id::new("test-opencode-working");
     let text = frame(&mut app);
-    assert!(text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
+    assert!(!text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
     assert!(text.iter().any(|s| s == answer), "{text:?}");
     assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
     app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
@@ -7328,7 +7351,7 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
 }
 
 #[test]
-fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status() {
+fn opencode_shows_the_last_answer_without_a_completion_status() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
@@ -7351,16 +7374,18 @@ fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status()
     let output = frame(&mut app);
     let panel = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
     let (status_bottom, line_height, clip_bottom) = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Abgeschlossen")
+        egui::Shape::Text(text) if text.galley.job.text == "Antwort 30"
             && text.pos.x >= panel.left() => {
             let height = text.galley.size().y;
             Some((text.pos.y + height, height, shape.clip_rect.bottom()))
         }
         _ => None,
-    }).expect("Completion status should be visible at the bottom of the transcript");
+    }).expect("Last answer should be visible at the bottom of the transcript");
     assert!((clip_bottom - panel.top()).abs() <= 1.0, "Transcript clip: {clip_bottom}, prompt panel: {panel:?}");
     let gap = panel.top() - status_bottom;
-    assert!((gap - line_height - 8.0).abs() <= 2.0, "Expected one line and padding, got {gap} pt");
+    assert!(gap >= line_height + 6.0, "Expected room above the prompt, got {gap} pt");
+    assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Abgeschlossen"))));
 }
 
 #[test]

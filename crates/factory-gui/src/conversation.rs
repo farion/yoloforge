@@ -629,8 +629,9 @@ pub(crate) fn execution_outcome(
             ).into(),
             _ => summary.into_owned(),
         });
-    if published && fallback.is_none() { return None; }
-    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label: published })
+    let hide_label = label == crate::tr!("Abgeschlossen");
+    if hide_label && fallback.is_none() { return None; }
+    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label })
 }
 
 pub fn empty_assistant(message: &Value) -> bool {

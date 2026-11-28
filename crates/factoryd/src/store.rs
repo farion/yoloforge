@@ -36,6 +36,7 @@ impl From<serde_json::Error> for StoreError {
 pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
+    pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     pub manual_sessions: Vec<CommandId>,
     pub draft_resets: Vec<DraftReset>,
     pub intent_problems: Vec<IntentProblem>,
@@ -713,9 +714,23 @@ impl Store {
             Default::default()
         };
         let directs = directs::list(&tx, None)?;
+        let intent_routing_commands = {
+            let mut stmt = tx.prepare("SELECT r.ticket_id,json_extract(r.data,'$.command')
+                FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
+                WHERE json_extract(r.data,'$.resolved')=0
+                AND json_extract(t.data,'$.status') IN ('backlog','ready')
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.map(|row| {
+                let (ticket, command) = row?;
+                Ok((ticket.parse().map_err(|_| StoreError::Internal)?,
+                    command.parse().map_err(|_| StoreError::Internal)?))
+            }).collect::<Result<_>>()?
+        };
         let manual_sessions = manual_sessions::list(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            intent_routing_commands,
             manual_sessions,
             draft_resets,
             intent_problems,
