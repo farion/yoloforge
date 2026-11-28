@@ -1663,7 +1663,7 @@ mod tests {
                         session_choice(
                             ui,
                             title,
-                            Some(("Ergebnis vorhanden", crate::app::GREEN)),
+                            Some((crate::tr!("Fertig"), crate::app::GREEN)),
                             false,
                         );
                         session_choice(
