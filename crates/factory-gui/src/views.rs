@@ -774,7 +774,7 @@ impl App {
             hash_of(
                 tasks
                     .iter()
-                    .map(|t| (t.id, &t.key, t.revision.0, task_session_command(&s, t).map(|c| c.id), retryable_task(&s, t)))
+                    .map(|t| (t.id, &t.key, t.revision.0, task_display_status(&s, t), task_tokens(&s, t), retryable_task(&s, t)))
                     .collect::<Vec<_>>(),
             ),
         );
@@ -788,7 +788,26 @@ impl App {
                         design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 4.0;
-                                 let editable = t.draft || s.editable_tasks.contains_key(&t.id);
+                            ui.horizontal_top(|ui| {
+                                let status = task_display_status(&s, t);
+                                let tokens = task_tokens(&s, t);
+                                let pills_width = design::badge_width(ui, status)
+                                    + design::badge_width(ui, &design::token_label(tokens));
+                                let width = (ui.available_width() - pills_width.max(185.0)).max(1.0);
+                                let summary = task_intent_text(t);
+                                let _title = design::ticket_title(ui, design::ListEntryKind::Intent, &t.key,
+                                    &summary, egui::FontId::proportional(18.0), width)
+                                    .on_hover_text(task_intent_source(t));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
+                                let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                    badge(ui, status, status_color(status));
+                                    design::token_pill(ui, tokens);
+                                });
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
+                            });
+                                  let editable = t.draft || s.editable_tasks.contains_key(&t.id);
                                   let mut labels = if editable {
                                     vec![crate::tr!("Anzeigen"), crate::tr!("Bearbeiten")]
                                 } else {
@@ -829,13 +848,14 @@ impl App {
                                     + labels.len() as f32 * ui.spacing().item_spacing.x
                                      + (usize::from(show_delete) + usize::from(cancellable)) as f32
                                          * (design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x);
-                                let title = |ui: &mut egui::Ui, width| {
-                                    let summary = task_intent_text(t);
-                                    let _title = design::ticket_title(ui, design::ListEntryKind::Intent, &t.key, &summary,
-                                        egui::FontId::proportional(18.0), width)
-                                        .on_hover_text(task_intent_source(t));
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
+                                 let metadata = |ui: &mut egui::Ui| {
+                                     ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
+                                     let attachments = t.images.len() + t.files.len();
+                                     let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
+                                     let _attachments = ui.colored_label(MUTED, format!("{attachments} {unit}"));
+                                     let _created = ui.colored_label(MUTED, timestamp(t.created_unix_ms));
+                                     #[cfg(test)]
+                                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-metadata-lines", t.id)), (_attachments.rect, _created.rect)));
                                 };
                                 let actions = |ui: &mut egui::Ui| {
                                          if retryable {
@@ -918,16 +938,16 @@ impl App {
                                 };
                                 let available = ui.available_width();
                                 let width = available - reserved - ui.spacing().item_spacing.x;
-                                if width >= 160.0 {
-                                    ui.horizontal(|ui| {
-                                        ui.allocate_ui_with_layout(egui::vec2(width, design::ICON_BUTTON_SIZE),
-                                            egui::Layout::left_to_right(egui::Align::Center),
-                                            |ui| title(ui, width));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
-                                    });
-                                } else {
-                                    title(ui, available);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+                                 if width >= 140.0 {
+                                     ui.horizontal_top(|ui| {
+                                         let metadata = ui.allocate_ui_with_layout(egui::vec2(width, 0.0),
+                                             egui::Layout::top_down(egui::Align::LEFT), metadata);
+                                         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), metadata.response.rect.height()),
+                                             egui::Layout::right_to_left(egui::Align::Max), actions);
+                                     });
+                                 } else {
+                                     metadata(ui);
+                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
                                 }
                         });
                     });

@@ -1856,7 +1856,7 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
 }
 
 #[test]
-fn session_lists_show_neutral_observed_token_badges_but_intents_do_not() {
+fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let worker = snapshot.commands[0].clone();
@@ -1885,10 +1885,10 @@ fn session_lists_show_neutral_observed_token_badges_but_intents_do_not() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
-        assert_eq!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::epaint::Shape::Text(text) if text.galley.job.text == label
                 && text.galley.job.sections[0].format.color == crate::app::MUTED)),
-            page != Page::Tasks, "Unexpected visibility of {label} on {page:?}");
+            "Missing neutral {label} on {page:?}");
     }
     assert_eq!(crate::design::token_label(None), "— Tks");
 }
@@ -3391,7 +3391,13 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
 }
 
 #[test]
-fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
+fn task_list_restores_three_lines_and_top_right_pills_without_an_opencode_button() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        check_task_list_layout(size);
+    }
+}
+
+fn check_task_list_layout(size: egui::Vec2) {
     let mut app = fixture();
     app.online = true;
     let ctx = app.backend.context().clone();
@@ -3400,7 +3406,7 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1360.0, 900.0),
+                    size,
                 )),
                 ..Default::default()
             },
@@ -3416,12 +3422,11 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
+    assert!(text.iter().any(|s| s == "0 Anhänge"));
+    assert!(text.iter().any(|s| s == "— Tks"));
     assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     for removed in [
-        "0 Anhänge",
-        "Tks",
-        &timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms),
         "Details",
         "Zur Frage",
         "aktualisiert",
@@ -3435,14 +3440,24 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
+    assert!(text.contains(&timestamp(s.tickets[0].created_unix_ms)));
+    assert!(text.iter().any(|s| s == "Braucht Antwort"));
     let action = ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
         .unwrap();
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
-    assert!(action.left() >= title.right() && action.right() > 1300.0);
-    assert!(title.y_range().intersects(action.y_range()), "{title:?} {action:?}");
+    let pills: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-pills", id)))).unwrap();
+    let metadata = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
+        egui::Id::new(("test-task-row-metadata-lines", id)),
+    )).unwrap();
+    let (attachments, created) = metadata();
+    assert!(title.bottom() < attachments.top() && attachments.bottom() < created.top());
+    assert!((created.top() - attachments.bottom() - crate::design::TASK_METADATA_LINE_GAP).abs() < 1.0);
+    assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
+    assert!((pills.right() - action.right()).abs() < 1.0);
+    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
     assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
     let frame = crate::design::task_row_frame();
     assert_eq!(frame.stroke, egui::Stroke::NONE);
@@ -3465,15 +3480,15 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(!text.iter().any(|s| s == crate::tr!("Entwurf")));
+    assert!(text.iter().any(|s| s == crate::tr!("Entwurf")));
     assert!(text.iter().any(|s| s == "Bearbeiten"));
     let (action, _) = ctx
         .data_mut(|d| {
             d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
         })
         .unwrap();
-    let title: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-title", id)))).unwrap();
-    assert!(action.left() >= title.right() && title.y_range().intersects(action.y_range()));
+    let (_, created) = metadata();
+    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),
