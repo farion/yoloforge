@@ -71,6 +71,8 @@ pub enum Dialog {
     RestartLocalRunner { id: RunnerId, name: String },
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
+    IntentView(CommandId),
+    IntentHistory { task: Box<TaskDialog>, parent: Option<CommandId> },
     TaskEditing {
         id: TicketId,
         request: u64,
@@ -278,7 +280,7 @@ impl Dialog {
         }
         let mut close = false;
         let mut content_size = design::dialog_content_size(ctx.content_rect().size());
-        if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings) {
+        if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings | Self::IntentView(_)) {
             content_size.x = (ctx.content_rect().width()
                 - 2.0 * (design::DIALOG_OUTER_GAP + design::DIALOG_PADDING as f32))
                 .clamp(80.0, 1100.0);
@@ -319,6 +321,8 @@ impl Dialog {
             }
             .into(),
             Self::TaskEditing { .. } => crate::tr!("Aufgabe zum Bearbeiten sichern").into(),
+            Self::IntentView(_) => "OpenCode".into(),
+            Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Questions(group) => if group.questions.iter().any(|entry| needs_answer(&entry.question)) {
                 crate::tr!("Fragen beantworten")
             } else {
@@ -344,6 +348,8 @@ impl Dialog {
         let modal_id = match self {
             Self::Form(f) => egui::Id::new(("factory-form", f.id)),
             Self::Task(t) => egui::Id::new(("factory-task", t.id)),
+            Self::IntentView(root) => egui::Id::new(("intent-preview", *root)),
+            Self::IntentHistory { task, .. } => egui::Id::new(("intent-history", task.id)),
             Self::Image { key, .. } => egui::Id::new(("factory-image", *key)),
             Self::Read { request, .. } => egui::Id::new(("factory-read", *request)),
             Self::ProjectSettings(settings) => {
@@ -356,7 +362,11 @@ impl Dialog {
             _ => egui::Id::new("factory-dialog"),
         };
         let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
-        let response = egui::Modal::new(modal_id).frame(frame).show(ctx, |ui| {
+        let mut modal = egui::Modal::new(modal_id).frame(frame);
+        if matches!(self, Self::IntentView(_)) {
+            modal = modal.area(egui::Modal::default_area(modal_id).default_size(content_size + frame.total_margin().sum()));
+        }
+        let response = modal.show(ctx, |ui| {
                 ui.set_width(width);
                 // Give the auto-sized Area the full available limit, not a fixed
                 // height or its previous small content height.
@@ -368,9 +378,34 @@ impl Dialog {
                      ui.disable();
                  }
                 let header_top = ui.cursor().top();
-                header_close = design::dialog_header(ui, &title).clicked();
-                 ui.separator();
-                 let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                 let action = matches!(self, Self::IntentView(_)).then(|| (
+                     egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen"),
+                 ));
+                 let (close_button, action_button) = design::dialog_header_with_action(ui, &title, action);
+                 header_close = close_button.clicked();
+                  ui.separator();
+                  let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                  if let Self::IntentView(root) = self {
+                      let Some(index) = app.tabs.iter().position(|tab| tab.root == *root) else { close = true; return; };
+                      if let Some(button) = action_button {
+                          #[cfg(test)]
+                          ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-promote"), button.rect));
+                          if button.clicked() {
+                              app.tabs[index].preview = false;
+                              app.active_tab = index + 1;
+                              close = true;
+                              return;
+                          }
+                      }
+                      app.intent_preview(ui, index, body_height);
+                      return;
+                  }
+                  if let Self::IntentHistory { task, .. } = self {
+                      close = egui::ScrollArea::vertical().max_height(body_height).show(ui, |ui| {
+                          task.show_history_body(ui, app, true)
+                      }).inner;
+                      return;
+                  }
                   if let Self::Questions(group) = self {
                       close = group.show(ui, app, body_height);
                       return;
@@ -582,7 +617,8 @@ impl Dialog {
                         if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }
                     });
                 }
-                Self::Task(_) => {},
+                 Self::Task(_) => {},
+                 Self::IntentView(_) | Self::IntentHistory { .. } => unreachable!(),
                 Self::ProjectSettings(_)=>{},
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
@@ -650,6 +686,14 @@ impl Dialog {
         #[cfg(test)]
         if matches!(self, Self::ModelSetupRequired) {
             ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-rect"), response.response.rect));
+        }
+        #[cfg(test)]
+        if matches!(self, Self::IntentView(_)) {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-preview-bounds"), response.response.rect));
+        }
+        #[cfg(test)]
+        if matches!(self, Self::IntentHistory { .. }) {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-bounds"), response.response.rect));
         }
         if let Self::ProjectSettings(settings) = self {
             if !close && !settings.confirmation_open() && !settings.is_saving()
@@ -976,6 +1020,13 @@ impl TaskDialog {
     }
 
     fn show_history(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
+        ui.add_space(8.0);
+        ui.separator();
+        design::section_heading(ui, crate::tr!("Verlauf"));
+        self.show_history_body(ui, app, false)
+    }
+
+    fn show_history_body(&mut self, ui: &mut egui::Ui, app: &mut App, standalone: bool) -> bool {
         let Some(ticket) = self.draft.ticket else { return false };
         if self.draft.server != app.server {
             return false;
@@ -988,18 +1039,15 @@ impl TaskDialog {
             self.history.cursor = Some(cursor);
             app.backend.task_history(self.id, ticket, None);
         }
-        ui.add_space(8.0);
-        ui.separator();
-        design::section_heading(ui, crate::tr!("Verlauf"));
         ui.scope(|ui| {
             let mut font = egui::TextStyle::Body.resolve(ui.style());
             font.size += 1.0;
             ui.style_mut().text_styles.insert(egui::TextStyle::Body, font);
-            self.show_history_entries(ui, app, ticket)
+            self.show_history_entries(ui, app, ticket, standalone)
         }).inner
     }
 
-    fn show_history_entries(&mut self, ui: &mut egui::Ui, app: &mut App, ticket: TicketId) -> bool {
+    fn show_history_entries(&mut self, ui: &mut egui::Ui, app: &mut App, ticket: TicketId, standalone: bool) -> bool {
         let snapshot = app.snapshot.clone();
         let intent = snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket));
         let mut linked = std::collections::BTreeSet::new();
@@ -1024,7 +1072,7 @@ impl TaskDialog {
                         continue;
                     }
                     linked.insert(c.id);
-                    if self.show_intent_run(ui, app, c, None) {
+                    if self.show_intent_run(ui, app, c, None, standalone) {
                         return true;
                     }
                 }
@@ -1036,7 +1084,7 @@ impl TaskDialog {
                     if let Some(c) = entry.command_id.filter(|id| linked.insert(*id))
                         .and_then(|id| snapshot.as_ref()?.commands.iter().find(|c| c.id == id))
                     {
-                        return self.show_intent_run(ui, app, c, Some(entry));
+                        return self.show_intent_run(ui, app, c, Some(entry), standalone);
                     }
                 }
                 let level = if entry.level == TaskHistoryLevel::Info {
@@ -1081,7 +1129,7 @@ impl TaskDialog {
         false
     }
 
-    fn show_intent_run(&self, ui: &mut egui::Ui, app: &mut App, c: &RunnerCommand, entry: Option<&TaskHistoryEntry>) -> bool {
+    fn show_intent_run(&self, ui: &mut egui::Ui, app: &mut App, c: &RunnerCommand, entry: Option<&TaskHistoryEntry>, standalone: bool) -> bool {
         ui.push_id(c.id, |ui| {
             ui.horizontal_top(|ui| {
                 ui.colored_label(MUTED, timestamp(entry.map_or(c.created_unix_ms, |entry| entry.created_unix_ms)));
@@ -1091,7 +1139,7 @@ impl TaskDialog {
                 let color = level.map_or_else(|| crate::views::status_color(status),
                     |level| design::history_color(level, ui.visuals().text_color()));
                 let link = (app.online && c.kind == CommandKind::RunAgent)
-                    .then(|| crate::tr!("OpenCode anzeigen"));
+                    .then(|| if standalone { crate::tr!("Anzeigen") } else { crate::tr!("OpenCode anzeigen") });
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let link_space = link.map_or(0.0, |text| {
                     ui.fonts_mut(|fonts| fonts.layout_no_wrap(text.into(), font.clone(), color).size().x)
@@ -1108,7 +1156,11 @@ impl TaskDialog {
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-run-open", c.id)), open.rect));
                     if open.clicked() {
-                        app.open_intent_execution(self.draft.project, c.session_root(), c.id);
+                        if let Some(ticket) = self.draft.ticket.filter(|_| standalone) {
+                            app.view_intent_run(ticket, Some(c.id));
+                        } else {
+                            app.open_intent_execution(self.draft.project, c.session_root(), c.id);
+                        }
                         return true;
                     }
                 }

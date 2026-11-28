@@ -529,7 +529,7 @@ impl App {
             ui.add_enabled_ui(self.online, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-            let content_width = (self.tabs.len() as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
+             let content_width = (self.tabs.iter().filter(|tab| !tab.preview).count() as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
             let overflow = content_width > remaining;
             let viewport_width = (remaining - if overflow {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
@@ -562,7 +562,7 @@ impl App {
                     .show(ui, |ui| {
                         if delta != 0.0 { ui.scroll_with_delta(egui::vec2(delta, 0.0)); }
                         ui.horizontal(|ui| {
-                            for (index, tab) in self.tabs.iter().enumerate() {
+                            for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
                                 ui.push_id(tab.root, |ui| {
                                     let (response, closed) = design::tab_with_icon(
                                         ui, Some(TERMINAL_WINDOW), &tab.title, self.active_tab == index + 1, TAB_WIDTH, true,
@@ -785,11 +785,8 @@ impl App {
                         design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 4.0;
-                                let session = task_session_command(&s, t);
-                                let editable = t.draft || s.editable_tasks.contains_key(&t.id);
-                                 let mut labels = if session.is_some() {
-                                    vec![crate::tr!("Anzeigen"), crate::tr!("OpenCode anzeigen")]
-                                } else if editable {
+                                 let editable = t.draft || s.editable_tasks.contains_key(&t.id);
+                                  let mut labels = if editable {
                                     vec![crate::tr!("Anzeigen"), crate::tr!("Bearbeiten")]
                                 } else {
                                     vec![crate::tr!("Anzeigen")]
@@ -847,19 +844,7 @@ impl App {
                                                  self.requeue_task(t);
                                              }
                                          }
-                                         if let Some(command) = session {
-                                            let action = ui.button(crate::tr!("OpenCode anzeigen"));
-                                            #[cfg(test)]
-                                            ui.ctx().data_mut(|d| {
-                                                d.insert_temp(
-                                                    egui::Id::new(("test-task-row-action", t.id)),
-                                                    (action.rect, crate::tr!("OpenCode anzeigen")),
-                                                )
-                                            });
-                                            if action.clicked() {
-                                                self.open_intent_execution(project, command.session_root(), command.id);
-                                            }
-                                        } else if editable {
+                                          if editable {
                                             let action = ui.add_enabled(
                                                 self.online,
                                                 egui::Button::new(crate::tr!("Bearbeiten")),
@@ -875,9 +860,7 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                         }
-                                        let view = ui
-                                            .button(crate::tr!("Anzeigen"))
-                                            .on_hover_text(crate::tr!("Aufgabe schreibgeschützt anzeigen"));
+                                         let view = ui.button(crate::tr!("Anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand);
                                         #[cfg(test)]
                                         ui.ctx().data_mut(|d| {
                                             d.insert_temp(
@@ -886,7 +869,7 @@ impl App {
                                             )
                                         });
                                           if view.clicked() {
-                                              self.view_task(t.id);
+                                               self.view_intent(t.id);
                                           }
                                           if cancellable && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
                                               crate::tr!("Intent abbrechen"), self.online
@@ -1037,11 +1020,6 @@ impl App {
                 ui.colored_label(design::history_color(task_routing_level(&t.routing_note), ui.visuals().text_color()), &t.routing_note);
                 if let Some(c) = task_command(&s, t) {
                     ui.horizontal_wrapped(|ui| {
-                        if c.kind == CommandKind::RunAgent
-                            && ui.button(crate::tr!("OpenCode anzeigen")).clicked()
-                        {
-                            self.open_intent_execution(t.project_id, c.session_root(), c.id);
-                        }
                         if ui.button(crate::tr!("Diagnose")).clicked() {
                             self.navigate(Target::Diagnose(Some(t.project_id)));
                         }
@@ -1254,7 +1232,7 @@ impl App {
                                 && (r.path == delete_path || r.path == retry_path || r.path == accept_path
                                     || r.path == reset_path || r.path == state_path));
                             if ui.button(crate::tr!("Anzeigen")).clicked() {
-                                self.view_task(ticket.id);
+                                self.view_intent(ticket.id);
                             }
                             if self.show_answered {
                                 return;
@@ -1947,10 +1925,9 @@ impl App {
         });
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(self.active_tab - 1) else { return };
+        let index = self.active_tab - 1;
+        let Some(tab) = self.tabs.get(index) else { return };
         let root = tab.root;
-        let Some(snapshot) = self.snapshot.clone() else { return };
-        let activities = session_activity(&snapshot, root);
         let max_width = (ctx.content_rect().width() * 0.8).max(1.0);
         let _panel = egui::SidePanel::left("session-activity-sidebar")
             .default_width(500.0_f32.min(max_width))
@@ -1960,6 +1937,12 @@ impl App {
                 .fill(egui::Color32::from_rgb(19, 22, 28))
                 .inner_margin(18))
             .show(ctx, |ui| {
+                if self.tabs[index].intent.is_some() {
+                    self.intent_list(ui, index);
+                    return;
+                }
+                let Some(snapshot) = self.snapshot.clone() else { return };
+                let activities = session_activity(&snapshot, root);
                 ui.strong(crate::tr!("Aufgaben und Fragen"));
                 ui.add_space(10.0);
                 egui::ScrollArea::vertical().id_salt(("session-activities", root))
@@ -2064,8 +2047,71 @@ impl App {
             self.active_tab = 0;
             return;
         }
+        self.session_content(ui, index);
+    }
+
+    pub(crate) fn intent_preview(&mut self, ui: &mut egui::Ui, index: usize, height: f32) {
+        let width = ui.available_width();
+        let (_, bounds) = ui.allocate_space(egui::vec2(width, height));
+        let sidebar_width = (width * 0.34).min(360.0);
+        let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
+        let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
+            .max_rect(left.with_max_x(left.right() - 12.0)));
+        sidebar.shrink_clip_rect(left);
+        self.intent_list(&mut sidebar, index);
+        let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(right));
+        session.shrink_clip_rect(right);
+        self.session_content(&mut session, index);
+    }
+
+    fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
+        let tab = &self.tabs[index];
+        let selected = tab.intent;
+        let root = tab.root;
+        let Some(snapshot) = self.snapshot.clone() else { return };
+        let mut ids: Vec<_> = session_activity(&snapshot, root).into_iter().filter_map(|activity| match activity {
+            SessionActivity::Task(ticket) => Some(ticket.id),
+            _ => None,
+        }).collect();
+        if let Some(selected) = selected.filter(|selected| !ids.contains(selected)) { ids.push(selected); }
+        ui.strong(crate::tr!("Intents"));
+        ui.add_space(8.0);
+        egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
+            for id in ids {
+                let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id) else { continue };
+                let title = task_intent_text(ticket);
+                let label = if ticket.key.is_empty() { title } else { format!("{} · {title}", ticket.key) };
+                if ui.push_id(id, |ui| design::navigation_row(ui, &label, selected == Some(id), None))
+                    .inner.on_hover_text(task_intent_source(ticket)).clicked()
+                {
+                    let execution = task_session_command(&snapshot, ticket)
+                        .filter(|command| command.session_root() == root).map(|command| command.id);
+                    self.tabs[index].select_intent(id, execution);
+                }
+            }
+        });
+    }
+
+    fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let title = self.tabs[index].title.clone();
         let root = self.tabs[index].root;
+        if let Some(intent) = self.tabs[index].intent {
+            let parent = self.tabs[index].preview.then_some(root);
+            egui::TopBottomPanel::bottom(egui::Id::new(("intent-view-footer", root)))
+                .show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { top: 8, ..egui::Margin::ZERO }))
+                .show_inside(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let button = ui.button(crate::tr!("Verlauf")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        #[cfg(test)]
+                        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-button"), button.rect));
+                        if button.clicked() { self.view_intent_history(intent, parent); }
+                    });
+                });
+        }
+        if self.tabs[index].awaiting_session {
+            ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
+            return;
+        }
         if self.tabs[index].selected_execution.is_some()
             && ui.button(crate::tr!("Gesamte Session anzeigen")).clicked()
         {
