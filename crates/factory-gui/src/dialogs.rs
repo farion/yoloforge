@@ -1546,7 +1546,7 @@ impl TaskDialog {
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;
-                task_session_command(s, ticket).map(|c| (c.session_root(), c.id))
+                task_session_command(s, ticket).map(|c| (c.session_root(), c.id, ticket.status))
             });
             return ui
                 .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1561,12 +1561,12 @@ impl TaskDialog {
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-retry", ticket.id)), retry.rect));
                         if retry.clicked() { app.requeue_task(&ticket); }
                     }
-                    if let Some((root, id)) = execution {
+                    if let Some((root, id, status)) = execution {
                         let open = ui.button(crate::tr!("OpenCode anzeigen"));
                         #[cfg(test)]
                         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-task-dialog-opencode", self.id)), open.rect));
                         if open.clicked() {
-                            app.open_intent_execution(self.draft.project, root, id);
+                            app.open_intent_session(self.draft.project, root, id, status);
                             close = true;
                         }
                     }

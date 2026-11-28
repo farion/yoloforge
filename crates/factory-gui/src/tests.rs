@@ -6798,6 +6798,114 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 }
 
 #[test]
+fn published_intent_opens_the_complete_implementer_session_and_can_prompt_it() {
+    use crate::backend::{ArchiveRead, Event};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.clear();
+    let root = s.commands[0].id;
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    for n in 1..10 {
+        let mut command = s.commands[0].clone();
+        command.id = CommandId::new();
+        command.created_unix_ms = n;
+        command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: root, previous_command_id: s.commands.last().unwrap().id,
+        });
+        s.commands.push(command);
+    }
+    let mut delivery = s.commands[0].clone();
+    delivery.id = CommandId::new();
+    let last = s.commands.last_mut().unwrap();
+    let source = last.id;
+    let mut source_result = last.agent_progress.clone().unwrap();
+    source_result.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot für den Review gesichert.\n\nAgentenergebnis:\nAntwort aus Ausführung 10.");
+    last.result = Some(CommandOutput::Agent { agent: source_result });
+    let spec = delivery.agent_spec.as_mut().unwrap();
+    spec.role = MERGER_ROLE.into();
+    spec.prompt = format!("{DIRECT_MERGE_PREFIX}{source}");
+    let mut agent = delivery.agent_progress.clone().unwrap();
+    agent.summary = format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt.");
+    delivery.result = Some(CommandOutput::Agent { agent });
+    s.tickets[0].execution_command = Some(delivery.id);
+    s.tickets[0].status = TicketState::Done;
+    let ticket = s.tickets[0].id;
+    let executions = s.commands.iter().map(|c| c.id).collect::<Vec<_>>();
+    s.commands.push(delivery.clone());
+
+    let ctx = app.backend.context().clone();
+    let input = |events| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 1080.0))),
+        events, ..Default::default()
+    };
+    app.view_task(ticket);
+    let mut dialog = app.dialog.take().unwrap();
+    let Dialog::Task(task) = &dialog else { panic!("expected intent dialog"); };
+    let button_id = egui::Id::new(("test-task-dialog-opencode", task.id));
+    for _ in 0..2 { let _ = ctx.run(input(vec![]), |ctx| { dialog.show(ctx, &mut app); }); }
+    let pos = ctx.data(|d| d.get_temp::<egui::Rect>(button_id)).unwrap().center();
+    let _ = ctx.run(input(click_events(pos)), |ctx| { assert!(dialog.show(ctx, &mut app)); });
+    assert_eq!(app.tabs[0].root, root);
+    assert_eq!(app.tabs[0].selected_execution, None);
+
+    let render = |app: &mut App, events| {
+        let mut text = vec![];
+        for shape in ctx.run(input(events), |ctx| app.draw_shell(ctx)).shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        text
+    };
+    let before_archive = render(&mut app, vec![]);
+    assert!(before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
+    assert!(!before_archive.iter().any(|s| s.contains(PUBLICATION_PREPARED_PREFIX)), "{before_archive:?}");
+
+    for _ in 0..3 {
+        app.tabs[0].next_poll = std::time::Instant::now();
+        app.poll_tabs();
+        for (&id, &request) in &app.tabs[0].loading {
+            let sequence = 1 + executions.iter().position(|c| *c == id).unwrap() as u64;
+            app.backend.emit_for_test(Event::Archive(id, request, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+                status: Some(ArchiveStatus { session_id: agent_session_id(root), revision: 1,
+                    captured_unix_ms: sequence, final_scan_complete: true }),
+                entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence,
+                    message: json!({"id":format!("msg_{sequence}"),"type":"assistant","finish":"stop",
+                        "text":format!("Antwort aus Ausführung {sequence}.")}) }],
+                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false,
+            }))));
+        }
+        app.receive();
+    }
+    assert_eq!(app.tabs[0].archives.len(), executions.len());
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let text = render(&mut app, vec![]);
+    for sequence in 1..=executions.len() {
+        assert!(text.contains(&format!("Antwort aus Ausführung {sequence}.")), "{text:?}");
+    }
+    assert!(text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
+    let prompt = "Bitte in derselben Session weitermachen.";
+    app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
+    let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+    ctx.memory_mut(|m| m.request_focus(editor));
+    let text = render(&mut app, enter_events(egui::Modifiers::NONE));
+    assert_eq!(app.settings.pending[0].path, format!("/v1/commands/{root}/prompt"));
+    assert!(text.iter().any(|s| s == prompt), "{text:?}");
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut merger = delivery.clone();
+    merger.id = CommandId::new();
+    merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}\nResolve conflict", delivery.id);
+    s.tickets[0].execution_command = Some(merger.id);
+    s.commands.push(merger);
+    assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
+    assert!(!can_prompt_session(s, project, root));
+    let text = render(&mut app, vec![]);
+    assert!(text.iter().any(|s| s == crate::tr!("Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch.")), "{text:?}");
+}
+
+#[test]
 fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

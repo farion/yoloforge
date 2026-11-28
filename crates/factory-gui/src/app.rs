@@ -55,6 +55,7 @@ pub struct SessionTab {
     pub follow: bool,
     pub show_versions: bool,
     pub next_poll: Instant,
+    archive_poll_offset: usize,
 }
 
 pub struct App {
@@ -546,6 +547,14 @@ impl App {
         self.open_session_view(project, root, Some(execution));
     }
 
+    pub(crate) fn open_intent_session(&mut self, project: ProjectId, root: CommandId, execution: CommandId, status: TicketState) {
+        if status == TicketState::Done {
+            self.open_session(project, root);
+        } else {
+            self.open_intent_execution(project, root, execution);
+        }
+    }
+
     pub(crate) fn submitted_session_prompts(&mut self, index: usize) -> BTreeMap<u64, (crate::conversation::SubmittedPrompt, &'static str, Color32)> {
         let tab = &self.tabs[index];
         let mut prompts = BTreeMap::new();
@@ -653,6 +662,7 @@ impl App {
             follow: true,
             show_versions: false,
             next_poll: Instant::now(),
+            archive_poll_offset: 0,
         });
         self.active_tab = self.tabs.len();
     }
@@ -1865,8 +1875,11 @@ impl App {
                                 if matches!(mode, ArchiveRead::Older(_)) {
                                     tab.scroll_to_start = true;
                                 }
-                                if let Some(status) = &p.status {
-                                    tab.statuses.insert(id, status.clone());
+                                 if let Some(status) = &p.status {
+                                     let mut status = status.clone();
+                                     status.final_scan_complete &= tab.cursors.get(&id)
+                                         .is_some_and(|cursor| *cursor >= p.latest_sequence);
+                                     tab.statuses.insert(id, status);
                                 }
                                 let values = tab.archives.entry(id).or_default();
                                 for entry in &p.entries {
@@ -1889,11 +1902,8 @@ impl App {
                                         values.push(std::sync::Arc::new(entry.clone()));
                                     }
                                 }
-                                if p.more_newer {
-                                    if p.latest_sequence.saturating_sub(p.next_after) > 128 {
-                                        tab.initialized.remove(&id);
-                                    }
-                                    tab.next_poll = Instant::now();
+                                 if p.more_newer {
+                                     tab.next_poll = Instant::now();
                                 }
                             }
                             Err(e) => tab.error = Some(e.clone()),
@@ -2055,7 +2065,7 @@ impl App {
             }
         }
     }
-    fn poll_tabs(&mut self) {
+    pub(crate) fn poll_tabs(&mut self) {
         if !self.online {
             return;
         }
@@ -2072,32 +2082,30 @@ impl App {
                 return;
             }
             tab.next_poll = Instant::now() + Duration::from_secs(2);
-            let c = viewed_execution(snapshot, tab.root, tab.selected_execution);
-            if let Some(c) = c {
-                if tab.archives.len() >= 8 && !tab.archives.contains_key(&c.id) {
-                    if let Some(old) = tab.archives.keys().find(|id| **id != c.id).copied() {
-                        tab.archives.remove(&old);
-                        tab.cursors.remove(&old);
-                        tab.older.remove(&old);
-                        tab.statuses.remove(&old);
-                        tab.loading.remove(&old);
-                        tab.initialized.remove(&old);
-                    }
-                }
-                if let std::collections::btree_map::Entry::Vacant(entry) = tab.loading.entry(c.id) {
+            // Each command has its own archive, even when several commands
+            // belong to one OpenCode session. Never evict its earlier turns.
+            let mut commands = snapshot.commands.iter().rev().filter(|c|
+                c.kind == CommandKind::RunAgent && c.session_root() == tab.root
+                    && c.state != CommandState::Pending
+                    && tab.selected_execution.is_none_or(|id| c.id == id)
+                    && !tab.loading.contains_key(&c.id)
+                    && !tab.statuses.get(&c.id).is_some_and(|s| s.final_scan_complete)
+            ).map(|c| c.id).collect::<Vec<_>>();
+            if !commands.is_empty() {
+                let count = commands.len();
+                commands.rotate_left(tab.archive_poll_offset % count);
+                let slots = 4usize.saturating_sub(tab.loading.len());
+                tab.archive_poll_offset = (tab.archive_poll_offset % count + slots.min(count)) % count;
+                for id in commands.into_iter().take(slots) {
                     let request = self.next_request;
                     self.next_request += 1;
-                    entry.insert(request);
-                    self.backend.archive(
-                        c.id,
-                        if tab.initialized.contains(&c.id) {
-                            ArchiveRead::Newer(tab.cursors.get(&c.id).copied().unwrap_or(0))
-                        } else {
-                            ArchiveRead::Recent
-                        },
-                        request,
-                        tab.show_versions,
-                    );
+                    tab.loading.insert(id, request);
+                    let mode = if tab.initialized.contains(&id) {
+                        ArchiveRead::Newer(tab.cursors.get(&id).copied().unwrap_or(0))
+                    } else {
+                        ArchiveRead::Recent
+                    };
+                    self.backend.archive(id, mode, request, tab.show_versions);
                 }
             }
         }
