@@ -24,6 +24,7 @@ pub enum Event {
         ArchiveRead,
         Result<Box<ArchiveWindow>, String>,
     ),
+    OverviewArchive(CommandId, u64, Result<Vec<(CommandId, ArchiveWindow)>, String>),
     Attachment(RequestId, Result<InputAttachment, String>),
     Preview(String, Result<egui::ColorImage, String>),
     Saved(Result<String, String>),
@@ -418,6 +419,21 @@ impl Backend {
                 .map_err(|e| e.to_string()),
             ));
         });
+    }
+    pub fn overview_archive(&self, root: CommandId, request: u64, commands: Vec<CommandId>) -> bool {
+        let Some(client) = self.client.clone() else { return false; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let result = async {
+                let mut windows = Vec::new();
+                for command in commands {
+                    windows.push((command, client.conversation_window(command, None, None).await?));
+                }
+                Ok(windows)
+            }.await;
+            sender.send(Event::OverviewArchive(root, request, result.map_err(|e: ClientError| e.to_string())));
+        });
+        true
     }
     pub fn pick_attachments(&self, target: RequestId) {
         let s = self.sender();

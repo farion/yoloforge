@@ -365,6 +365,7 @@ impl App {
         self.server_peer = None;
         self.restore_local_runners = true;
         self.snapshot = None;
+        self.factory_flow.cancel_activity_requests();
         self.confirmed_session_prompts.clear();
         self.updated = None;
         self.online = false;
@@ -443,6 +444,7 @@ impl App {
     pub fn disconnect(&mut self) {
         egui::Popup::close_all(self.backend.context());
         self.backend.disconnect();
+        self.factory_flow.cancel_activity_requests();
         self.pending_credential = None;
         self.server_peer = None;
         self.online = false;
@@ -2098,6 +2100,9 @@ impl App {
                     }
                     self.responses.insert(id, result);
                 }
+                Event::OverviewArchive(root, request, result) => {
+                    crate::overview::receive_activity(self, root, request, result);
+                }
                 Event::Archive(id, request, mode, result) => {
                     for tab in &mut self.tabs {
                         if tab.loading.get(&id) != Some(&request) {
@@ -2513,7 +2518,7 @@ impl App {
     }
 }
 
-fn configure_style(ctx: &egui::Context) {
+pub(crate) fn configure_style(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert(
         "factory-bold".into(),

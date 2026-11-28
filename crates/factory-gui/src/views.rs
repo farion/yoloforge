@@ -2197,53 +2197,8 @@ impl App {
         });
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.remove::<egui::Rect>(egui::Id::new("test-opencode-working")));
-        let mut entries = tab
-            .archives
-            .iter()
-            .flat_map(|(id, values)| values.iter().map(move |v| (*id, v)))
-            .collect::<Vec<_>>();
-        entries.sort_by_key(|(_, e)| e.sequence);
-        if !tab.show_versions {
-            let mut latest = BTreeMap::new();
-            let mut first_seen = BTreeMap::new();
-            for (id, e) in entries {
-                let key = e.message["id"].as_str().unwrap_or("").to_string();
-                first_seen.entry(key.clone()).or_insert(
-                    tab.message_positions
-                        .get(&key)
-                        .copied()
-                        .unwrap_or(e.sequence),
-                );
-                latest.insert(key, (id, e));
-            }
-            let mut ordered = latest
-                .into_iter()
-                .map(|(key, value)| (first_seen[&key], value))
-                .collect::<Vec<_>>();
-            ordered.sort_by_key(|(sequence, _)| *sequence);
-            entries = ordered.into_iter().map(|(_, value)| value).collect();
-            let assistant_errors: std::collections::BTreeSet<_> = entries.iter()
-                .filter(|(_, e)| e.message["type"] == "assistant" && !e.message["error"].is_null())
-                .map(|(id, _)| *id).collect();
-            entries.retain(|(id, e)| {
-                !conversation::empty_assistant(&e.message)
-                    && (e.message["type"] != "idle"
-                        || (!assistant_errors.contains(id) && matches!(e.message["outcome"].as_str(), Some("error" | "failed"))))
-            });
-            entries.sort_by_key(|(_, e)| {
-                (
-                    e.message["time"]["created"]
-                        .as_u64()
-                        .unwrap_or(e.captured_unix_ms),
-                    e.sequence,
-                )
-            });
-        }
-        // Clone references' backing values only for this view's interaction, not the snapshot.
-        let mut entries = entries
-            .iter()
-            .map(|(id, e)| (*id, (*e).clone()))
-            .collect::<Vec<_>>();
+        let mut entries = conversation::ordered_messages(tab.archives.iter()
+            .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))), tab.show_versions);
         if !tab.show_versions {
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
         }
@@ -2309,30 +2264,7 @@ impl App {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
             conversation::transcript_style(ui);
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
-                use conversation::{DisplayRow, TranscriptRow};
-                match &display_rows[index] {
-                    DisplayRow::Original(TranscriptRow::Message(command, entry)) => {
-                        let row_id = if show_versions {
-                            format!("revision/{}", entry.sequence)
-                        } else {
-                            format!("message/{}", entry.message["id"].as_str().unwrap_or(""))
-                        };
-                        ui.push_id(row_id, |ui| {
-                            conversation::message(ui, self, *command, entry, show_versions);
-                        });
-                    }
-                    DisplayRow::Original(TranscriptRow::Question(question)) => {
-                        ui.push_id(("question", question.id), |ui| {
-                            conversation::question(ui, question, Some(self));
-                        });
-                    }
-                    DisplayRow::MessageSlice(command, entry, range, tail) => {
-                        conversation::message_slice(ui, self, *command, entry, range.clone(), *tail);
-                    }
-                    DisplayRow::Activity(items) => {
-                        toggled_activity |= conversation::activity_group(ui, items).clicked();
-                    }
-                }
+                toggled_activity |= conversation::show_display_row(ui, self, &display_rows[index], show_versions, false);
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 1
