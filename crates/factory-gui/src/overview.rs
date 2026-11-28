@@ -139,6 +139,10 @@ impl FlowState {
         }
     }
 
+    pub fn clear_activity(&mut self) {
+        self.activity.clear();
+    }
+
     fn activity_text(&self, root: Option<CommandId>) -> Option<&str> {
         self.activity.get(&root?).map(|preview| preview.text.as_str()).filter(|text| !text.is_empty())
     }
@@ -215,7 +219,7 @@ pub(crate) fn receive_activity(
     if preview.revisions == revisions { return; }
     preview.revisions = revisions;
     let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
-        window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false);
+        window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, None);
     let text = crate::conversation::preview_text(app, root, entries, ACTIVITY_ROWS);
     app.factory_flow.activity.get_mut(&root).unwrap().text = text;
 }
@@ -2331,6 +2335,28 @@ mod tests {
             archive(&mut app, 4, vec![]);
             assert!(read(&frame(&mut app, size, vec![])).is_none());
         }
+    }
+
+    #[test]
+    fn server_rollback_clears_the_preview_and_ignores_an_in_flight_archive() {
+        use crate::backend::Event;
+        let mut app = crate::tests::fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.event_cursor = 10;
+        let root = snapshot.commands[0].id;
+        let mut rolled_back = snapshot.clone();
+        rolled_back.event_cursor = 5;
+
+        app.factory_flow.activity.insert(root, ActivityPreview {
+            request: Some(42),
+            text: "Before rollback".into(),
+            ..Default::default()
+        });
+        app.backend.emit_for_test(Event::Snapshot(Ok(rolled_back)));
+        app.backend.emit_for_test(Event::OverviewArchive(root, 42, Ok(vec![])));
+        app.receive();
+
+        assert!(!app.factory_flow.activity.contains_key(&root));
     }
 
     #[test]

@@ -925,13 +925,18 @@ impl TaskDialog {
             }
         }
         let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
-        let submit_from_prompt = egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
-            .max_height(editor_height)
-            // Measure against the editor budget, not the bottom panel's cached
-            // height. Auto-shrink still fits short prompts to their content.
-            .min_scrolled_height(editor_height)
-            .auto_shrink([false, true])
-            .show(ui, |ui| self.show_body(ui, app)).inner;
+        let submit_from_prompt = egui::Frame::new()
+            .fill(egui::Color32::BLACK)
+            .inner_margin(crate::conversation::SURFACE_INSET)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
+                    .max_height(editor_height)
+                    // Measure against the editor budget, not the bottom panel's cached
+                    // height. Auto-shrink still fits short prompts to their content.
+                    .min_scrolled_height(editor_height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| self.show_body(ui, app)).inner
+            }).inner;
         let mut submitted = None;
         ui.horizontal(|ui| {
             app.session_history_button(ui, history);

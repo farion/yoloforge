@@ -898,6 +898,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
     };
     let registry = app.registry.read().await;
     Json(Snapshot {
+        intent_routing_commands: durable.intent_routing_commands,
         manual_sessions: durable.manual_sessions,
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,

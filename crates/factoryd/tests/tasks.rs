@@ -1033,6 +1033,22 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.merger_tick().unwrap();
             let merger = s.pending(runner).unwrap().into_iter()
                 .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
+            agent_reply(&s, &merger, &format!(
+                "{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: Git output exceeds inspection limit"));
+            s.merger_tick().unwrap();
+            let retry = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.id != merger.id && direct_merge_source(c) == Some(turn.id)).unwrap();
+            agent_reply(&s, &retry, &format!(
+                "{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: Git output exceeds inspection limit"));
+            s.merger_tick().unwrap();
+            assert!(s.pending(runner).unwrap().is_empty(), "The same approval must not loop");
+            let blocked = s.task_payload(intent.id).unwrap();
+            s.accept_intent_solution(intent.id, AcceptIntentSolution {
+                request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: retry.id,
+            }).unwrap();
+            s.merger_tick().unwrap();
+            let merger = s.pending(runner).unwrap().into_iter()
+                .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
             let reopened = s.set_discussion(intent.id, SetDiscussion {
                 request_id: RequestId::new(), action: DiscussionAction::Resume,
@@ -1355,6 +1371,46 @@ fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_but_not_act
     assert_eq!(delete(&blocked).unwrap().status, TicketState::Cancelled);
     assert!(s.task_payload(intent.id).is_err());
     assert!(command_publication_blocked(&s.command_payload(run.id).unwrap()));
+}
+
+#[test]
+fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
+    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Retry routing".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let intent = s.save_task(SaveTask {
+        request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+        project_id: project.id, requested_session: None, prompt: "Implement this request".into(), images: vec![],
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    route_new(&s, intent.id);
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let first = s.pending(runner).unwrap().pop().unwrap();
+    complete(&s, &first, CommandOutput::Agent { agent: AgentProgress {
+        session_id: first.session_id(), message_id: agent_message_id(first.id),
+        phase: AgentPhase::Failed, summary: format!("{SESSION_STOPPED_PREFIX}\nNo final response"),
+    }});
+    let blocked = s.task_payload(intent.id).unwrap();
+    let queued = s.retry_task(intent.id, RetryTask {
+        request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: first.id,
+    }).unwrap();
+    assert_eq!(queued.status, TicketState::Backlog);
+    assert_eq!(queued.id, intent.id);
+    assert_eq!(queued.prompt, intent.prompt);
+    assert!(queued.execution_command.is_none() && queued.requested_session.is_none());
+    s.scheduler_tick().unwrap();
+    let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|a| a.role == "orchestrator")).unwrap();
+    assert!(routing.agent_spec.as_ref().unwrap().prompt.contains("Candidates: []"));
+    decide(&s, &routing, r#"{"action":"new","reason":"Start fresh"}"#);
+    s.scheduler_tick().unwrap();
+    assert!(s.pending(runner).unwrap().iter().any(|c| c.kind == CommandKind::PrepareWorkspace
+        && c.stream_id != first.stream_id));
 }
 
 #[test]

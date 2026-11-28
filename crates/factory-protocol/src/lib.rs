@@ -274,6 +274,8 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_sessions: Vec<CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -15,6 +15,7 @@ use std::ops::Range;
 pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
 pub const EMPHASIS: Color32 = Color32::from_rgb(245, 173, 70);
 pub const CLI_FONT_SIZE: f32 = 14.0;
+pub(crate) const SURFACE_INSET: egui::Margin = egui::Margin::symmetric(10, 8);
 const TOOL_BACKGROUND: Color32 = Color32::from_rgb(33, 36, 42);
 const FACTORY_FAILURE_BACKGROUND: Color32 = Color32::from_rgb(29, 24, 29);
 const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
@@ -93,15 +94,23 @@ pub struct Activity<'a> {
 pub fn ordered_messages(
     entries: impl Iterator<Item = (CommandId, Arc<ArchivedMessage>)>,
     versions: bool,
+    message_positions: Option<&BTreeMap<String, u64>>,
 ) -> Vec<(CommandId, Arc<ArchivedMessage>)> {
     let mut entries: Vec<_> = entries.collect();
     entries.sort_by_key(|(_, entry)| entry.sequence);
     if versions { return entries; }
     let mut latest = BTreeMap::new();
+    let mut first_seen = BTreeMap::new();
     for (command, entry) in entries {
-        latest.insert(entry.message["id"].as_str().unwrap_or("").to_owned(), (command, entry));
+        let key = entry.message["id"].as_str().unwrap_or("").to_owned();
+        first_seen.entry(key.clone()).or_insert_with(|| {
+            message_positions.and_then(|positions| positions.get(&key)).copied().unwrap_or(entry.sequence)
+        });
+        latest.insert(key, (command, entry));
     }
-    let mut entries: Vec<_> = latest.into_values().collect();
+    let mut ordered: Vec<_> = latest.into_iter().map(|(key, entry)| (first_seen[&key], entry)).collect();
+    ordered.sort_by_key(|(sequence, _)| *sequence);
+    let mut entries: Vec<_> = ordered.into_iter().map(|(_, entry)| entry).collect();
     let assistant_errors: BTreeSet<_> = entries.iter()
         .filter(|(_, e)| e.message["type"] == "assistant" && !e.message["error"].is_null())
         .map(|(id, _)| *id).collect();
@@ -652,8 +661,9 @@ pub(crate) fn execution_outcome(
             ).into(),
             _ => summary.into_owned(),
         });
-    if published && fallback.is_none() { return None; }
-    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label: published })
+    let hide_label = label == crate::tr!("Abgeschlossen");
+    if hide_label && fallback.is_none() { return None; }
+    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label })
 }
 
 pub fn empty_assistant(message: &Value) -> bool {

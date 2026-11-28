@@ -2173,7 +2173,7 @@ impl App {
         if can_prompt {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
                 .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
+                .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
                     let mut composer = self.session_prompts.remove(&root)
                         .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
@@ -2191,14 +2191,16 @@ impl App {
             let preparing = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
                 .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
             preparing || working_session_command(s, root, tab.selected_execution)
-                .is_some_and(|id| !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
+                .is_some_and(|id| !s.commands.iter().any(|c| c.id == id && runner_offline_for_command(s, c))
+                    && !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
                     && tab.archives.get(&id)
                     .is_none_or(|entries| !conversation::current_turn_ended(entries)))
         });
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.remove::<egui::Rect>(egui::Id::new("test-opencode-working")));
         let mut entries = conversation::ordered_messages(tab.archives.iter()
-            .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))), tab.show_versions);
+            .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
+            tab.show_versions, Some(&tab.message_positions));
         if !tab.show_versions {
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
         }
@@ -2261,7 +2263,7 @@ impl App {
             // extra clip margin leaking scrolling text into the header.
             let visible = viewport.translate(ui.max_rect().min.to_vec2());
             ui.set_clip_rect(ui.clip_rect().intersect(visible));
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+            egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
             conversation::transcript_style(ui);
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 toggled_activity |= conversation::show_display_row(ui, self, &display_rows[index], show_versions, false);
@@ -2709,6 +2711,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
         crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Zustand ungeklärt"),
+        crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
