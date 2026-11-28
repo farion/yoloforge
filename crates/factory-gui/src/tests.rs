@@ -1610,10 +1610,11 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
     waiting.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session".into();
     s.tickets.push(waiting.clone());
     s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Validating, ..waiting.clone() });
     for (draft, status, project_id) in [
         (true, TicketState::Backlog, project),
         (false, TicketState::Cancelled, project),
-        (false, TicketState::Backlog, ProjectId::new()),
+        (false, TicketState::Validating, ProjectId::new()),
     ] {
         s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
     }
@@ -1631,7 +1632,7 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(2, GREEN), (1, AMBER)][..]),
+        (Page::Tasks, &[(2, GREEN), (1, BLUE), (1, AMBER)][..]),
         (Page::Questions, &[(1, AMBER)][..]),
         (Page::Sessions, &[(1, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),

@@ -2608,7 +2608,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
     else if [
         crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
-        crate::tr!("Wird fortgesetzt"),
+        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

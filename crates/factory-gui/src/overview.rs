@@ -1853,6 +1853,10 @@ mod tests {
         s.tickets[0].draft = true;
         assert_eq!(card(&s, &s.tickets[0]).color(&s), MUTED);
         s.tickets[0].draft = false;
+        s.tickets[0].status = TicketState::Validating;
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.status(&s), crate::tr!("In Validierung"));
+        assert_eq!(tile.color(&s), BLUE);
         s.tickets[0].status = TicketState::Ready;
         assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
         s.tickets[0].routing_note = "Orchestrator kann noch nicht starten".into();
