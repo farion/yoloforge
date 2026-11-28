@@ -3721,6 +3721,80 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
 }
 
 #[test]
+fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        snapshot.commands[0].state = CommandState::Succeeded;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let first = &mut snapshot.tickets[0];
+        first.key = "YOLO-25".into();
+        first.status = TicketState::Done;
+        let first_id = first.id;
+        let mut next = first.clone();
+        next.id = TicketId::new();
+        let next_id = next.id;
+        next.key = "YOLO-26".into();
+        next.title = "Ein sehr langer Intent-Titel für die linke Liste ".repeat(8);
+        next.status = TicketState::Ready;
+        next.execution_command = None;
+        next.requested_session = Some(root);
+        snapshot.tickets.push(next);
+
+        let ctx = app.backend.context().clone();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let row = |id| ctx.data(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-preview-row", id)),
+        )).unwrap();
+        let has_selection = |output: &egui::FullOutput, row: egui::Rect| {
+            output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::epaint::Shape::Rect(rect) if rect.rect == row && rect.fill == crate::design::SELECTED_FILL))
+        };
+
+        app.view_intent(first_id);
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let (first, next) = (row(first_id), row(next_id));
+        assert_eq!(first.x_range(), next.x_range());
+        assert!((first.height() - next.height()).abs() < 1.0);
+        assert!(first.bottom() < next.top());
+        assert!(has_selection(&output, first), "{first:?}: {:?}", output.shapes.iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.rect.intersects(first) => Some((rect.rect, rect.fill)),
+                _ => None,
+            }).collect::<Vec<_>>());
+        let text: Vec<_> = output.shapes.iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if next.union(first).contains(text.pos) => Some(text),
+                _ => None,
+            })
+            .flat_map(|text| text.galley.rows.iter().map(|row| row.text()))
+            .collect();
+        for label in ["YOLO-25", "YOLO-26", "Fertig", "Eingereiht", egui_phosphor::regular::TARGET] {
+            assert!(text.iter().any(|entry| entry == label), "Missing {label}: {text:?}");
+        }
+        assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
+        assert!(!text.iter().any(|entry| entry == "Farbe wählen"));
+
+        // Clicking inside the padding also selects a row, without closing the dialog.
+        let hit = |rect: egui::Rect| rect.left_top() + egui::vec2(7.0, 7.0);
+        let _ = draw(&mut app, click_events(hit(first)));
+        assert_eq!(app.tabs[0].selected_execution, None, "Keep the full session on reselect");
+        let _ = draw(&mut app, click_events(hit(next)));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        assert_eq!(app.tabs[0].intent, Some(next_id));
+        let output = draw(&mut app, vec![]);
+        assert!(has_selection(&output, row(next_id)));
+    }
+}
+
+#[test]
 fn read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());

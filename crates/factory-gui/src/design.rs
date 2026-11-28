@@ -64,11 +64,21 @@ pub fn clickable_list_row<R>(
     ui: &mut egui::Ui,
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    selectable_list_row(ui, false, content)
+}
+
+pub fn selectable_list_row<R>(
+    ui: &mut egui::Ui,
+    selected: bool,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
     let mut frame = task_row_frame().begin(ui);
     let inner = content(&mut frame.content_ui);
     let response = frame.allocate_space(ui).interact(egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() || response.has_focus() {
+    if selected {
+        frame.frame.fill = SELECTED_FILL;
+    } else if response.hovered() || response.has_focus() {
         frame.frame.fill = HOVER_FILL;
     }
     frame.paint(ui);

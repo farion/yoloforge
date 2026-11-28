@@ -2072,21 +2072,51 @@ impl App {
         let selected = tab.intent;
         let root = tab.root;
         let Some(snapshot) = self.snapshot.clone() else { return };
-        let mut ids: Vec<_> = session_activity(&snapshot, root).into_iter().filter_map(|activity| match activity {
-            SessionActivity::Task(ticket) => Some(ticket.id),
-            _ => None,
-        }).collect();
-        if let Some(selected) = selected.filter(|selected| !ids.contains(selected)) { ids.push(selected); }
+        let mut tickets: Vec<_> = session_activity(&snapshot, root).into_iter()
+            .filter_map(|activity| match activity {
+                SessionActivity::Task(ticket) => Some(ticket),
+                SessionActivity::Question(_) => None,
+            }).collect();
+        if let Some(id) = selected.filter(|id| !tickets.iter().any(|ticket| ticket.id == *id)) {
+            tickets.extend(snapshot.tickets.iter().find(|ticket| ticket.id == id));
+        }
         ui.strong(crate::tr!("Intents"));
-        ui.add_space(8.0);
+        ui.add_space(10.0);
         egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
-            for id in ids {
-                let Some(ticket) = snapshot.tickets.iter().find(|ticket| ticket.id == id) else { continue };
-                let title = task_intent_text(ticket);
-                let label = if ticket.key.is_empty() { title } else { format!("{} · {title}", ticket.key) };
-                if ui.push_id(id, |ui| design::navigation_row(ui, &label, selected == Some(id), None))
-                    .inner.on_hover_text(task_intent_source(ticket)).clicked()
-                {
+            ui.set_width(ui.available_width());
+            for ticket in tickets {
+                let id = ticket.id;
+                let is_selected = selected == Some(id);
+                let result = snapshot.task_result_summary(ticket).and_then(|summary| {
+                    // Publication receipts are not conversation previews.
+                    let preview = if summary.starts_with("[yoloforge:") {
+                        summary.split_once("\nAgentenergebnis:\n")?.1.trim()
+                    } else {
+                        summary
+                    };
+                    (!preview.is_empty() && !preview.starts_with("[yoloforge:")).then_some(preview)
+                });
+                let title = result.map_or_else(|| task_intent_text(ticket), |text| design::elide_first_line(text, 80));
+                let status = task_display_status(&snapshot, ticket);
+                let row = ui.push_id(id, |ui| {
+                    design::selectable_list_row(ui, is_selected, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            ui.small(crate::tr!("Intent"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                design::compact_status_pill(ui, status, status_color(status), ui.available_width());
+                            });
+                        });
+                        design::ticket_title(ui, design::ListEntryKind::Intent, &ticket.key, &title,
+                            egui::FontId::proportional(16.0), ui.available_width())
+                            .on_hover_text(result.unwrap_or_else(|| task_intent_source(ticket)));
+                    }).response
+                }).inner;
+                row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(), is_selected, format!("{} {title} – {status}", ticket.key)));
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-intent-preview-row", id)), row.rect));
+                if row.clicked() && !is_selected {
                     let execution = task_session_command(&snapshot, ticket)
                         .filter(|command| command.session_root() == root).map(|command| command.id);
                     self.tabs[index].select_intent(id, execution);
