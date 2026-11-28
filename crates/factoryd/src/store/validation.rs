@@ -175,7 +175,17 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
             json_extract(source.data,'$.result.agent.summary')
          FROM validations v JOIN tickets t ON t.id=v.ticket_id JOIN commands source ON source.id=v.source_id
          JOIN commands c ON c.id=v.reviewer_id WHERE t.project_id=?1 AND v.retired=0
-           AND json_extract(t.data,'$.status')='validating'
+           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+           AND (json_extract(t.data,'$.status')='validating'
+             OR (json_extract(t.data,'$.status')='done' AND c.state='succeeded'
+               AND json_extract(CASE WHEN json_valid(json_extract(c.data,'$.result.agent.summary'))
+                   THEN json_extract(c.data,'$.result.agent.summary') ELSE '{}' END,'$.action')='approve_decision'
+               AND EXISTS(SELECT 1 FROM events approval
+                   WHERE approval.aggregate_id=t.id AND approval.kind='validation.approved'
+                     AND json_extract(approval.payload,'$.command_id')=c.id
+                     AND json_extract(approval.payload,'$.source_command_id')=source.id
+                     AND EXISTS(SELECT 1 FROM events request WHERE request.aggregate_id=t.id
+                         AND request.kind='discussion.implement' AND request.sequence<approval.sequence))))
            AND json_extract(t.data,'$.execution_command')=v.source_id
            AND c.state IN ('succeeded','failed') ORDER BY v.rowid",
     )?;
@@ -185,6 +195,15 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     for (ticket, reviewer, source, unresolved, report) in rows {
         let mut ticket: Ticket = serde_json::from_str(&ticket)?;
         let reviewer: RunnerCommand = serde_json::from_str(&reviewer)?;
+        if ticket.status == TicketState::Done {
+            // Repair a legacy decision-only closure without recreating or
+            // discarding the saved Implementer snapshot.
+            tx.execute("UPDATE validations SET retired=1 WHERE source_id=?1 AND reviewer_id=?2",
+                params![source, reviewer.id.to_string()])?;
+            super::delivery::clear(tx, ticket.id, "review")?;
+            transition(tx, &mut ticket, TicketState::Validating, "validation.retry_queued", Some(reviewer.id))?;
+            continue;
+        }
         let decision = response(&reviewer).and_then(|text| serde_json::from_str::<Decision>(text.trim()).ok())
             .map(|decision| match decision {
                 // Older in-flight reviewers can still answer in the old
