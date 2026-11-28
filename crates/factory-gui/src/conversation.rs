@@ -1406,6 +1406,15 @@ fn background_shell_result(value: &Value) -> Option<(&str, &str)> {
         let attr = attr.trim_start();
         let quote = attr.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         let (content, remainder) = attr[1..].split_once(quote)?;
+        // The harness writes command last and may leave shell quotes
+        // unescaped. Its multiline envelope ends on a line with `">`;
+        // do not mistake an interior shell quote for the attribute end.
+        if name == "command" && kind == Some("shell") && !remainder.trim_start().starts_with('>') {
+            let end = format!("{quote}>\n");
+            let (command, body) = attr[1..].split_once(&end)?;
+            let output = body.strip_suffix("</background-result>")?;
+            return Some((command, output.trim_matches(['\r', '\n'])));
+        }
         match name {
             "kind" => kind = Some(content),
             "command" => command = Some(content),
@@ -2064,7 +2073,7 @@ mod tests {
             ]})),
             row(2, json!({"id":"instructions","type":"synthetic","text":"Instructions from: /repo/AGENTS.md\nRepository rules"})),
             row(3, json!({"id":"background","type":"synthetic","content":[{"type":"text","text":
-                "<background-result kind=\"shell\" state=\"completed\" command=\"check > report\">\n  Compiling example\n</background-result>"}]})),
+                "<background-result kind=\"shell\" state=\"completed\" command=\"check > report\ncd \"$PWD\"\">\n  Compiling example\n</background-result>"}]})),
         ];
         let display = display_rows(&rows, false);
         let DisplayRow::Activity(items) = &display[0] else { panic!("Expected activity group"); };
@@ -2118,7 +2127,7 @@ mod tests {
         assert!(texts.iter().any(|text| text == "$ check-first"));
         assert!(texts.iter().any(|text| text == "$ check-second"));
         assert!(texts.iter().any(|text| text.contains("Repository rules")));
-        assert!(texts.iter().any(|text| text == "$ check > report"));
+        assert!(texts.iter().any(|text| text == "$ check > report\ncd \"$PWD\""));
         assert!(texts.iter().any(|text| text == "  Compiling example"));
         assert!(!texts.iter().any(|text| text.contains("<background-result")));
         assert_eq!(blocks, 4);

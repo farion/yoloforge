@@ -195,6 +195,14 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                     "Resolve the review finding: {reason}\nInvestigate this next step: {next_step}") },
                 other => other,
             });
+        let implementation_requested = super::manual_sessions::queued_discussion_context(
+            tx, ticket.id, "discussion.implement",
+        )?.is_some();
+        let decision = match decision {
+            Some(Decision::ApproveDecision { .. }) if implementation_requested =>
+                Some(Decision::Rework { followup: "The user explicitly started implementation from the discussion. Verify the complete requested implementation against the recorded discussion and fill any gaps; a decision summary alone is not the deliverable.".into() }),
+            other => other,
+        };
         let rework_limit_reached = !unresolved && !report.trim().is_empty()
             && matches!(&decision, Some(Decision::Rework { followup }) if valid_followup(followup))
             && tx.query_row(
@@ -315,6 +323,7 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
         "latest_implementer_report": response(&source),
         "user_clarification": super::questions::clarification_answer(tx, &ticket, "Review")?,
         "runner_reports_unchanged_git_tree": response(&source).is_some_and(unchanged_git_tree),
+        "implementation_explicitly_started": super::manual_sessions::queued_discussion_context(tx, ticket.id, "discussion.implement")?.is_some(),
         "manual_handoff": super::manual_sessions::review_context(tx, &source, ticket.id)?.or(
             super::manual_sessions::queued_discussion_context(tx, ticket.id, "discussion.implement")?
                 .and_then(|context| serde_json::from_str::<serde_json::Value>(&context).ok())),
@@ -327,6 +336,7 @@ Return exactly one JSON object without markdown:
 {{"action":"approve_decision","no_change_reason":"specific evidence that the requested non-code result is complete and no files are to be published"}}
 {{"action":"approve","no_change_reason":"specific evidence that the request was fulfilled without new implementation (max 4000 UTF-8 bytes); required for an unchanged tree"}}
 {{"action":"rework","followup":"specific remaining work (max 4000 UTF-8 bytes)"}}
+If implementation_explicitly_started is true, the user explicitly requested implementation after the discussion. Do not use approve_decision in that case; review the implementation or return targeted rework.
 Evidence:
 {evidence}"#);
     let pins = super::models::ticket(tx, ticket.id)?;
