@@ -53,6 +53,16 @@ pub async fn prepare(
     record: &mut crate::journal::Record,
     args: &Args,
 ) -> CommandOutput {
+    if let Some(spec) = record.command.workspace_spec.as_ref()
+        .filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE) {
+        return match tokio::task::block_in_place(|| crate::releases::agent_workspace(spec)) {
+            Ok(mut workspace) => {
+                workspace.branch = spec.branch.clone(); // receipt identifies the preparation mode
+                CommandOutput::Workspace { workspace }
+            }
+            Err(_) => CommandOutput::WorkspaceError { workspace_error: "Release Agent requires an existing target-branch checkout".into() },
+        };
+    }
     if let Some(spec) = record.command.workspace_spec.as_ref().filter(|spec| spec.setup.as_ref()
         .is_some_and(|setup| setup.repository_source == CHECKPOINT_RETURN))
     {

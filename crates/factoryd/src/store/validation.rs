@@ -119,7 +119,7 @@ pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
 pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     if super::manual_sessions::held(tx, command.stream_id)? || command.kind != CommandKind::RunAgent
         || command.agent_spec.as_ref().is_none_or(|spec| spec.read_only
-            || spec.role == MERGER_ROLE || spec.role == APPROVED_PUBLICATION_ROLE || spec.role == factory_protocol::directs::ROLE)
+            || spec.role == MERGER_ROLE || spec.role == APPROVED_PUBLICATION_ROLE || factory_protocol::directs::is_manual_role(&spec.role))
         || response(command).is_none_or(publication_was_blocked)
     {
         return Ok(());

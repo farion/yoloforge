@@ -1407,7 +1407,7 @@ impl Store {
         drop(stmt);
         for raw in rows {
             let mut p: SchedulerPolicy = serde_json::from_str(&raw)?;
-            if !p.enabled {
+            if !p.enabled || super::releases::locked(&tx, p.project_id)? {
                 continue;
             }
             let (paused, mapped, automatic): (bool, bool, bool) = tx.query_row(

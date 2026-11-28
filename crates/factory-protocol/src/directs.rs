@@ -6,6 +6,10 @@ pub const ROLE: &str = "direct";
 pub const CAPABILITY: &str = "direct-sessions-v1";
 pub const INTENT_APPROVAL: &str = "factory_direct_intent";
 
+pub fn is_manual_role(role: &str) -> bool {
+    matches!(role, ROLE | crate::releases::AGENT_ROLE)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DirectIntent {
@@ -33,6 +37,8 @@ pub enum DirectState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Direct {
+    #[serde(default)]
+    pub release_agent: bool,
     pub id: CommandId,
     pub project_id: ProjectId,
     pub state: DirectState,

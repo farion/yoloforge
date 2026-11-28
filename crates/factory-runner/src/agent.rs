@@ -413,6 +413,10 @@ async fn advance(
     let message_id = agent_message_id(command.id);
     let session = client.session(&session_id).await?;
     let Some(session) = session else {
+        if spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_some()
+            && !execution.prompt_attempted {
+            return Ok(progress(&command, AgentPhase::Failed, factory_protocol::releases::AGENT_SESSION_MISSING));
+        }
         ensure!(
             spec.continuation.is_none(),
             "Continuation session missing; never recreate it"

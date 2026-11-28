@@ -149,4 +149,20 @@ mod tests {
         assert_eq!(crate::tr!("Speichern"), "Save");
         assert_eq!(crate::tr!("Aufgabe {id}", id = 42), "Intent 42");
     }
+
+    #[test]
+    fn release_catalog_supports_labels_and_formatting_in_both_languages() {
+        set_language(Language::German);
+        assert_eq!(label("New release"), "Neues Release");
+        assert_eq!(
+            crate::tr!("Checkout beim Start: {}", "abc"),
+            "Checkout beim Start: abc"
+        );
+        set_language(Language::English);
+        assert_eq!(label("Neues Release"), "New release");
+        assert_eq!(
+            crate::tr!("Checkout beim Start: {}", "abc"),
+            "Checkout at start: abc"
+        );
+    }
 }

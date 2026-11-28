@@ -28,7 +28,8 @@ impl Store {
                 WHERE json_extract(s.data,'$.runner_id')=?1 AND json_extract(c.data,'$.state')<>'released')
              OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN commands c ON c.id=r.command_id
                 WHERE c.runner_id=?1 AND json_extract(r.data,'$.state')<>'stopped')
-              OR EXISTS(SELECT 1 FROM publication_recovery_holds WHERE runner_id=?1 AND expires_ms>?2)",
+              OR EXISTS(SELECT 1 FROM publication_recovery_holds WHERE runner_id=?1 AND expires_ms>?2)
+              OR EXISTS(SELECT 1 FROM project_releases WHERE active=1 AND json_extract(data,'$.runner')=?1)",
             params![runner.to_string(), now], |r| r.get(0),
         )?;
         if blocked {

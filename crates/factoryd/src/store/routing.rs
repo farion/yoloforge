@@ -148,7 +148,7 @@ fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerComm
 
 fn cannot_continue(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec|
-        matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE | factory_protocol::directs::ROLE))
+        matches!(spec.role.as_str(), MERGER_ROLE | APPROVED_PUBLICATION_ROLE) || factory_protocol::directs::is_manual_role(&spec.role))
         || command_publication_blocked(command)
         || (command.state == CommandState::Failed
             && !matches!(&command.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Interrupted))

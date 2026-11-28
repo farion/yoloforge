@@ -81,6 +81,7 @@ impl SessionTab {
 }
 
 pub struct App {
+    pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (TicketId, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
@@ -273,6 +274,7 @@ impl App {
             factory_skills: Default::default(),
             mcp_settings: Default::default(),
             responses: BTreeMap::new(),
+            releases: Default::default(),
             in_flight: BTreeSet::new(),
             notices: vec![],
             next_request,
@@ -394,6 +396,7 @@ impl App {
         self.active_tab = 0;
         self.detail = None;
         self.responses.clear();
+        self.releases = Default::default();
         self.models = Default::default();
         self.skill_settings.clear();
         self.factory_skills = Default::default();
@@ -1373,6 +1376,12 @@ impl App {
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    if let Some(old) = &self.snapshot {
+                        let previous = old.event_cursor;
+                        for failure in s.release_failures.iter().filter(|f| f.sequence > previous) {
+                            self.project_notice(ToastKind::Error, Some(failure.project), crate::tr!("Release fehlgeschlagen. Details stehen im Release-Log."));
+                        }
+                    }
                     // A poll started before a successful DELETE can arrive
                     // after its receipt. It must not resurrect the intent.
                     s.tickets.retain(|ticket| !self.confirmed_intent_deletions.contains(&ticket.id));
@@ -1594,6 +1603,7 @@ impl App {
                     }
                 }
                 Event::Request(id, result) => {
+                    if crate::releases::response(self, id, &result) { continue; }
                     let toast_project = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server)
                         .and_then(|r| self.request_project(r));
                     let toast_logo = self.toast_logo(toast_project);
@@ -2485,6 +2495,7 @@ impl App {
             }
         }
         self.poll_tabs();
+        crate::releases::poll(self);
         if self.page() == Page::Notifications
             && self.active_tab == 0
             && self.online
@@ -2513,6 +2524,7 @@ impl App {
         self.draw_shell(ctx);
         self.handle_file_drop(ctx);
         self.draw_dialog(ctx);
+        if self.dialog.is_none() { crate::releases::show_dialog(ctx, self); }
         crate::design::file_drop_overlay(
             ctx,
             self.clipboard_image_target().is_some(),

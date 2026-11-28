@@ -160,11 +160,12 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     let command: RunnerCommand = serde_json::from_str(&command)?;
     let owner: Workstream = serde_json::from_str(&owner)?;
     let project: Project = serde_json::from_str(&project)?;
+    if super::releases::locked(tx, project.id)? { return Ok(None); }
     if command.kind != CommandKind::RunAgent || command.requires_target_git()
         || owner.runner_id != runner || owner.ownership_epoch != command.ownership_epoch
         || !matches!(owner.status, StreamState::Blocked | StreamState::Review)
         || command.agent_spec.as_ref().is_none_or(|s| s.read_only || (!review_snapshot && s.defer_publication)
-            || s.role == factory_protocol::directs::ROLE
+            || factory_protocol::directs::is_manual_role(&s.role)
              || (review_snapshot && !is_implementer(&command)))
         || command.workspace_spec.as_ref().is_none_or(|w| w.project_id != project.id
             || w.base_branch != project.base_branch
@@ -566,7 +567,7 @@ impl Store {
             if body.confirm_name!=project.name {return Err(StoreError::Invalid("Zum Löschen den vollständigen Projektnamen bestätigen"));}
             let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND c.state IN ('pending','accepted'))",[id.to_string()],|row|row.get(0))?;
             let resetting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=?1 AND d.completed=0)",[id.to_string()],|row|row.get(0))?;
-            if busy || resetting {return Err(StoreError::Invalid("Projekt hat noch laufende oder eingereihte Aufträge und kann nicht gelöscht werden"));}
+            if busy || resetting || super::releases::locked(tx, id)? {return Err(StoreError::Invalid("Projekt hat noch laufende oder eingereihte Aufträge und kann nicht gelöscht werden"));}
             project.deleted=true;
             project.paused=true;
             project.revision.0=project.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
@@ -708,7 +709,7 @@ impl Store {
                  let c:RunnerCommand=serde_json::from_str(&data.ok_or(StoreError::Invalid("Session gehoert nicht zu diesem Projekt"))?)?;
                  if super::manual_sessions::held(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
                  if super::draft_resets::retired(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
-                 if c.kind!=CommandKind::RunAgent || c.session_root()!=root || c.agent_spec.as_ref().is_none_or(|a|a.read_only || a.role == factory_protocol::directs::ROLE){return Err(StoreError::Invalid("Keine auswaehlbare Arbeitssession"));}
+                 if c.kind!=CommandKind::RunAgent || c.session_root()!=root || c.agent_spec.as_ref().is_none_or(|a|a.read_only || factory_protocol::directs::is_manual_role(&a.role)){return Err(StoreError::Invalid("Keine auswaehlbare Arbeitssession"));}
                  if direct && tx.query_row(
                      "SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=?1)",
                      [c.stream_id.to_string()], |r| r.get::<_, bool>(0))? {
@@ -932,7 +933,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Ok(ticket);
     }
     if automatic && (!continue_session || failed.agent_spec.as_ref().is_none_or(|spec|
-        spec.read_only || spec.role == MERGER_ROLE || spec.role == factory_protocol::directs::ROLE))
+        spec.read_only || spec.role == MERGER_ROLE || factory_protocol::directs::is_manual_role(&spec.role)))
     {
         return Err(StoreError::WorkConflict);
     }

@@ -129,6 +129,7 @@ async fn main() -> Result<()> {
                 .as_millis() as u64;
             if !matches!(
                 tokio::task::spawn_blocking(move || {
+                    store.expire_releases()?;
                     store.merger_tick()?;
                     if periodic {
                         store.supervisor_tick(now)?;

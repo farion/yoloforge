@@ -3,11 +3,13 @@ use std::{collections::BTreeMap, env, fs, path::PathBuf};
 
 fn main() {
     embed_factory_runtime();
-    println!("cargo:rerun-if-changed=locales/messages.json");
-    let messages: BTreeMap<String, [String; 2]> =
-        serde_json::from_str(&fs::read_to_string("locales/messages.json").unwrap()).unwrap();
+    let mut messages = read_catalog("locales/messages.json");
+    // The shared catalog takes precedence if it already defines a release message.
+    for (key, translation) in read_catalog("locales/releases.json") {
+        messages.entry(key).or_insert(translation);
+    }
     let mut source = String::from(
-        "// Generated from locales/messages.json; do not edit.\n\
+        "// Generated from locale catalogs; do not edit.\n\
          macro_rules! tr {\n",
     );
     for (key, [de, en]) in &messages {
@@ -36,6 +38,12 @@ fn main() {
         source,
     )
     .unwrap();
+}
+
+fn read_catalog(path: &str) -> BTreeMap<String, [String; 2]> {
+    println!("cargo:rerun-if-changed={path}");
+    let contents = fs::read_to_string(path).unwrap_or_else(|error| panic!("{path}: {error}"));
+    serde_json::from_str(&contents).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
 fn embed_factory_runtime() {

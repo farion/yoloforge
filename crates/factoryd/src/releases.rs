@@ -1,0 +1,242 @@
+use super::*;
+use factory_protocol::releases::*;
+use std::time::Duration;
+use tokio::sync::oneshot;
+
+pub(super) type Runners = BTreeMap<RunnerId, Listening>;
+
+pub(super) struct Listening {
+    registration: RegistrationId,
+    observations: Vec<Observation>,
+    sender: oneshot::Sender<Job>,
+}
+
+fn available(registry: &Registry, runners: &Runners, project: ProjectId) -> Vec<AvailableRunner> {
+    runners
+        .iter()
+        .filter_map(|(id, listening)| {
+            let entry = registry.entries.get(id)?;
+            if listening.sender.is_closed()
+                || entry.registration != listening.registration
+                || entry.seen.elapsed() >= UNREACHABLE_AFTER
+            {
+                return None;
+            }
+            let observation = listening
+                .observations
+                .iter()
+                .find(|o| o.checkout.project == project)?;
+            Some(AvailableRunner {
+                id: *id,
+                name: entry.input.name.clone(),
+                configuration: observation.configuration.clone(),
+                checkout: observation.checkout.clone(),
+                agent_ready: matches!(entry.input.opencode, OpenCodeStatus::Ready { .. }),
+            })
+        })
+        .collect()
+}
+
+fn invalid() -> Response {
+    error(
+        StatusCode::BAD_REQUEST,
+        ErrorCode::InvalidRequest,
+        "Invalid release request",
+    )
+}
+
+pub(super) async fn overview(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+    let runners = app.releases.lock().await;
+    let registry = app.registry.read().await;
+    let choices = available(&registry, &runners, project);
+    drop(registry);
+    drop(runners);
+    db_call(RequestId::new(), move || {
+        app.store.expire_releases()?;
+        app.store.release_overview(project, choices)
+    })
+    .await
+}
+
+pub(super) async fn start(
+    State(app): State<App>,
+    Path(project): Path<ProjectId>,
+    body: Result<Json<Start>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return invalid();
+    };
+    let request = body.request_id;
+    let mut listeners = app.releases.lock().await;
+    let registry = app.registry.read().await;
+    let candidates = available(&registry, &listeners, project)
+        .into_iter()
+        .filter_map(|r| Some((listeners.get(&r.id)?.registration, r)))
+        .collect();
+    let store = app.store.clone();
+    match tokio::task::spawn_blocking(move || {
+        store.expire_releases()?;
+        store.start_release(project, &body, candidates)
+    })
+    .await
+    {
+        Ok(Ok((release, dispatch))) => {
+            if let Some((registration, job)) = dispatch {
+                if listeners
+                    .remove(&release.runner)
+                    .is_none_or(|slot| slot.sender.send(job).is_err())
+                {
+                    let store = app.store.clone();
+                    let runner = release.runner;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        store.update_release(
+                            runner,
+                            registration,
+                            request,
+                            Update {
+                                log: "Runner disconnected before accepting the release.\n".into(),
+                                finish: Some(Status::Failed),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                    .await;
+                    return db_error(StoreError::WorkConflict, request);
+                }
+            }
+            Json(release).into_response()
+        }
+        Ok(Err(e)) => db_error(e, request),
+        Err(_) => db_error(StoreError::Internal, request),
+    }
+}
+
+pub(super) async fn detail(
+    State(app): State<App>,
+    Path((project, id)): Path<(ProjectId, RequestId)>,
+) -> Response {
+    db_call(RequestId::new(), move || {
+        app.store.expire_releases()?;
+        app.store.release_detail(project, id)
+    })
+    .await
+}
+
+pub(super) async fn cancel(
+    State(app): State<App>,
+    Path((project, id)): Path<(ProjectId, RequestId)>,
+) -> Response {
+    db_call(RequestId::new(), move || {
+        app.store.cancel_release(project, id)
+    })
+    .await
+}
+
+pub(super) async fn agent(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+    let runners = app.releases.lock().await;
+    let registry = app.registry.read().await;
+    let candidates = available(&registry, &runners, project)
+        .into_iter()
+        .filter(|r| r.agent_ready)
+        .collect();
+    drop(registry);
+    drop(runners);
+    db_call(RequestId::new(), move || {
+        app.store.release_agent(project, candidates)
+    })
+    .await
+}
+
+pub(super) async fn checkouts(
+    State(app): State<App>,
+    Path(runner): Path<RunnerId>,
+    headers: HeaderMap,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.release_checkouts(runner)).await
+}
+
+pub(super) async fn listen(
+    State(app): State<App>,
+    Path(runner): Path<RunnerId>,
+    headers: HeaderMap,
+    body: Result<Json<Vec<Observation>>, JsonRejection>,
+) -> Response {
+    let Ok(Json(observations)) = body else {
+        return invalid();
+    };
+    let mut listeners = app.releases.lock().await;
+    let registry = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let Some(entry) = registry
+        .entries
+        .get(&runner)
+        .filter(|r| r.input.capabilities.iter().any(|c| c == CAPABILITY))
+    else {
+        return invalid();
+    };
+    if observations.len() > 512
+        || observations.iter().any(|o| match &o.configuration {
+            Configuration::Ready(d) => {
+                !store::releases::valid_object(&d.script)
+                    || d.manifest_blob
+                        .as_ref()
+                        .is_some_and(|h| !store::releases::valid_object(h))
+                    || d.manifest.validate().is_err()
+            }
+            _ => false,
+        })
+    {
+        return invalid();
+    }
+    let registration = entry.registration;
+    let (sender, mut receiver) = oneshot::channel();
+    listeners.retain(|_, slot| !slot.sender.is_closed());
+    listeners.insert(
+        runner,
+        Listening {
+            registration,
+            observations,
+            sender,
+        },
+    );
+    drop(registry);
+    drop(listeners);
+    // A release is handed only to a runner already waiting for it. Close
+    // the receiver under the same lock as dispatch to exclude timeout races.
+    tokio::select! {
+        result = &mut receiver => Json(result.ok()).into_response(),
+        _ = tokio::time::sleep(Duration::from_secs(3)) => {
+            let _guard = app.releases.lock().await;
+            receiver.close();
+            Json(receiver.try_recv().ok()).into_response()
+        }
+    }
+}
+
+pub(super) async fn update(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, RequestId)>,
+    headers: HeaderMap,
+    body: Result<Json<Update>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return invalid();
+    };
+    let registry = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let registration = registry.entries[&runner].registration;
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || {
+        store.update_release(runner, registration, id, body)
+    })
+    .await
+}

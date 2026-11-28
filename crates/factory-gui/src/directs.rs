@@ -26,6 +26,7 @@ pub(crate) fn create(app: &mut App, project: ProjectId) {
 }
 
 pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
+    if direct.release_agent { return crate::tr!("Release-Agent").into(); }
     direct.root_command_id.and_then(|root| {
         s.session_titles.get(&agent_session_id(root))
             .map(|title| title.trim())
@@ -67,7 +68,7 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         && current.is_none_or(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted));
     let archive_path = format!("/v1/directs/{}/archive", direct.id);
     let archive_pending = pending(app, &archive_path);
-    ui.horizontal(|ui| {
+    if !direct.release_agent { ui.horizontal(|ui| {
         let label = match direct.state {
             DirectState::Open => crate::tr!("Session archivieren"),
             DirectState::Archiving => crate::tr!("Archiviert nach der Antwort"),
@@ -83,7 +84,7 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
                 request_id: RequestId::new(), archived: direct.state == DirectState::Open,
             }));
         }
-    });
+    }); }
     if prompt_blocked || direct.state != DirectState::Open {
         return;
     }
@@ -93,6 +94,8 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         let Some(project) = s.projects.iter().find(|p| p.id == direct.project_id) else { return; };
         let runners = s.runners.iter().filter(|r| project.runner_bindings.contains_key(&r.id)
             && r.connection == ConnectionState::Online && matches!(r.opencode, OpenCodeStatus::Ready { .. })
+            && (!direct.release_agent || app.releases.overviews.get(&project.id)
+                .is_some_and(|o| o.runners.iter().any(|candidate| candidate.id == r.id && candidate.agent_ready)))
             && r.capabilities.iter().any(|cap| cap == CAPABILITY)).collect::<Vec<_>>();
         let default = project.setup.as_ref().map(|setup| setup.runner_id).filter(|id| runners.iter().any(|r| r.id == *id))
             .or_else(|| runners.first().map(|r| r.id));
@@ -169,6 +172,7 @@ mod tests {
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let manual = Direct {
+            release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
             root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
@@ -193,6 +197,7 @@ mod tests {
             .find(|c| !session_closed(snapshot, c)).unwrap();
         snapshot.server_capabilities.push(CAPABILITY.into());
         let manual = Direct {
+            release_agent: false,
             id: CommandId::new(), project_id: project, state: DirectState::Open,
             created_unix_ms: 1, stream_id: None, selection: None,
             root_command_id: None, current_command_id: None, preparation_failed: false,
@@ -265,6 +270,7 @@ mod tests {
         command.agent_spec.as_mut().unwrap().role = ROLE.into();
         command.state = CommandState::Accepted;
         let direct = Direct {
+            release_agent: false,
             id: CommandId::new(), project_id: snapshot.projects[0].id, state: DirectState::Open,
             created_unix_ms: 1, stream_id: Some(command.stream_id),
             selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
