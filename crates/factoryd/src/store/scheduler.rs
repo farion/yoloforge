@@ -1806,6 +1806,12 @@ impl Store {
                         super::routing::note(&tx, &mut t, "Orchestrator: Git-Schritte laufen im Ziel-Checkout")?;
                     }
                 }
+                let resumed_prompt: Option<String> = tx.query_row("SELECT json_extract(e.payload,'$.prompt')
+                    FROM events e WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
+                    AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
+                    AND n.kind='scheduler.started' AND n.sequence>e.sequence)
+                    ORDER BY sequence DESC LIMIT 1", [t.id.to_string()], |row| row.get(0)).optional()?;
+                if let Some(resumed_prompt) = resumed_prompt { prompt = resumed_prompt; }
                 let context_kind = match t.routing_note.as_str() {
                     DISCUSSION_OPEN_NOTE => Some("discussion.restart"),
                     super::manual_sessions::IMPLEMENT_DISCUSSION => Some("discussion.implement"),

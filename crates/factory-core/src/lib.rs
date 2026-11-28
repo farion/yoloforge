@@ -477,6 +477,13 @@ pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
                         && matches!(setup.repository_source.as_bytes().get(1..3), Some(b":\\" | b":/")))))))
 }
 pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
+pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
+
+pub fn retired_worktree_after_publication(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded
+        && command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent }) if publication_was_confirmed(&agent.summary))
+}
 
 pub fn is_merger_recovery(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE

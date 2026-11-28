@@ -908,6 +908,15 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
         .collect();
     commands.sort_by_key(|c| c.created_unix_ms);
     let project = commands.first().and_then(|c| command_project(s, c));
+    // Publication moves an Intent's execution pointer to the Merger. Use
+    // its explicit source chain to put the Intent back in the original session.
+    let executions: BTreeMap<_, _> = s.tickets.iter().filter_map(|ticket| {
+        let id = ticket.execution_command?;
+        let source = s.commands.iter().find(|c| c.id == id)
+            .and_then(|c| publication_session_source(s, c))
+            .map_or(id, |c| c.id);
+        Some((ticket.id, source))
+    }).collect();
     let mut result = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for c in commands {
@@ -915,7 +924,7 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
         let mut tasks: Vec<_> = s.tickets.iter().filter(|t| {
             !t.draft
                 && stream.is_some_and(|w| w.project_id == t.project_id)
-                && (t.execution_command == Some(c.id)
+                && (t.execution_command == Some(c.id) || executions.get(&t.id) == Some(&c.id)
                     || (t.execution_command.is_none() && c.id == root
                         && stream.is_some_and(|w| w.ticket_ids.contains(&t.id))))
         }).collect();
@@ -1060,12 +1069,12 @@ pub fn can_prompt_session(s: &Snapshot, project: ProjectId, root: CommandId) -> 
             c.id == termination.command_id && c.session_root() == root))
 }
 
-/// A Git-only publication leaves the original session reusable. A Merger
-/// that worked on a conflict requires a new worktree, as enforced by factoryd.
+/// Publication can remove the old worktree, even when the Merger ran only Git.
 pub fn session_requires_new_worktree(s: &Snapshot, root: CommandId) -> bool {
     s.commands.iter().find(|c| c.id == root).is_some_and(|source| {
         s.commands.iter().any(|c| c.stream_id == source.stream_id && is_merger(c)
-            && c.agent_spec.as_ref().is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX)))
+            && (retired_worktree_after_publication(c)
+                || c.agent_spec.as_ref().is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX))))
     })
 }
 

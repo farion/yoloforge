@@ -463,16 +463,19 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
         assert_eq!(s.snapshot().unwrap().commands.len(), 6);
         if output.contains("calculator implementation") {
             let old = notes[0].clone();
-            s.save_task(SaveTask {
+            let follow_ticket = s.save_task(SaveTask {
                 request_id: RequestId::new(),
                 id: None,
                 expected_revision: Revision(0),
                 project_id: p.id,
                 prompt: "Correct the calculator tests".into(),
                 images: vec![],
-                requested_session: Some(work.id),
+                requested_session: None,
             })
             .unwrap();
+            route_new(&s, follow_ticket.id);
+            let prep = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            prepare(&s, &prep);
             s.scheduler_tick().unwrap();
             let follow = s
                 .pending(runner)
@@ -526,7 +529,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                         .is_some_and(|a| a.role == "memorizer")
                 })
                 .unwrap();
-            assert!(evaluation
+            assert!(!evaluation
                 .agent_spec
                 .as_ref()
                 .unwrap()
@@ -549,16 +552,8 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             let previous = s.knowledge_note(old.id).unwrap();
-            assert!(previous.retired);
-            if racing {
-                assert!(previous.superseded_by.is_none());
-            } else {
-                let replacement = s.knowledge_note(previous.superseded_by.unwrap()).unwrap();
-                assert_eq!(replacement.supersedes, Some(old.id));
-                assert_eq!(replacement.source_command, Some(follow.id));
-                assert_eq!(replacement.branch, old.branch);
-                assert!(replacement.content.contains("Correction"));
-            }
+            assert_eq!(previous.retired, racing);
+            assert!(previous.superseded_by.is_none(), "A new worktree cannot replace branch-local knowledge from the published one");
         }
     }
 }
@@ -842,6 +837,49 @@ fn final_archive(s: &Store, c: &RunnerCommand) {
         batch: ArchiveBatch { session_id: c.session_id(), revision: 1,
             captured_unix_ms: 1, final_scan_complete: true, messages: vec![] },
     }).unwrap();
+}
+
+#[test]
+fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Workspace guard".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let original = store.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "A task".into(),
+        description: "Original request".into(), acceptance_criteria: String::new(), priority: 0,
+    }).unwrap();
+    let runner = RunnerId::new();
+    store.autostart_runner(runner).unwrap();
+    let next = || {
+        store.scheduler_tick().unwrap();
+        prepare(&store, &store.pending(runner).unwrap().into_iter()
+            .find(|command| command.kind == CommandKind::PrepareWorkspace).unwrap());
+        store.scheduler_tick().unwrap();
+        store.pending(runner).unwrap().into_iter()
+            .find(|command| is_implementer(command)).unwrap()
+    };
+    let fail = |command: &RunnerCommand| complete(&store, command, CommandOutput::Agent { agent: AgentProgress {
+        session_id: command.session_id(), message_id: agent_message_id(command.id),
+        phase: AgentPhase::Failed, summary: WORKSPACE_IDENTITY_FAILURE.into(),
+    }});
+    let first = next();
+    fail(&first);
+    let requeued = store.snapshot().unwrap();
+    assert_eq!(requeued.tickets[0].id, original.id);
+    assert_eq!(requeued.tickets[0].status, TicketState::Backlog);
+    let second = next();
+    assert_ne!(second.stream_id, first.stream_id);
+    assert!(second.agent_spec.as_ref().unwrap().prompt.contains("Original request"));
+    fail(&second);
+    store.scheduler_tick().unwrap();
+    let blocked = store.snapshot().unwrap();
+    assert_eq!(blocked.tickets.len(), 1);
+    assert_eq!(blocked.tickets[0].status, TicketState::Blocked);
+    assert!(blocked.intent_problems.iter().any(|problem| problem.ticket_id == original.id
+        && problem.reason.contains("Runner-Zuordnung")));
 }
 
 #[test]
@@ -1826,7 +1864,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
 }
 
 #[test]
-fn archived_session_with_new_skill_grants_queues_and_sends_to_same_root() {
+fn published_session_cannot_be_reused_even_after_reopening_it() {
     let store = Store::open(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
@@ -1877,18 +1915,15 @@ fn archived_session_with_new_skill_grants_queues_and_sends_to_same_root() {
     assert!(store.session_closure(original.id).unwrap().is_none());
     store.scheduler_tick().unwrap();
     store.scheduler_tick().unwrap();
-    let continued = store.pending(runner).unwrap().into_iter()
-        .find(|c| c.id != original.id && c.session_root() == original.id).unwrap();
-    assert_eq!(continued.session_id(), original.session_id());
-    assert_eq!(continued.runner_id, original.runner_id);
-    let spec = continued.agent_spec.unwrap();
-    assert!(spec.prompt.starts_with("Follow up in this session"));
-    assert_eq!(spec.repo_skills, Some(Vec::new()), "Newly approved skills are not inherited");
-    assert!(spec.factory_skills.is_empty());
+    let snapshot = store.desktop_snapshot().unwrap();
+    assert!(snapshot.commands.iter().all(|c| c.id == original.id || c.session_root() != original.id));
+    assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == queued.id
+        && problem.solution == Some(IntentSolution::ReassignSession)));
+
 }
 
 #[tokio::test]
-async fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
+async fn fixed_session_waits_then_offers_reassignment_after_merge_and_limit_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open(&path).unwrap();
@@ -2023,120 +2058,23 @@ async fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart
     approve_review(&s, runner);
     finish_publication(&s, runner);
     s.scheduler_tick().unwrap();
-    let continued = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|a| a.kind == CommandKind::RunAgent)
-        .unwrap();
-    assert_eq!(continued.session_root(), c.id);
-    assert_eq!(continued.stream_id, c.stream_id);
-    assert_eq!(continued.runner_id, c.runner_id);
-    assert_eq!(continued.agent_spec.as_ref().unwrap().files, direct.files);
-    assert_eq!(continued.agent_spec.as_ref().unwrap().local_mcps, c.agent_spec.as_ref().unwrap().local_mcps);
-    assert_eq!(s.snapshot().unwrap().commands.iter()
-        .filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count(), routing_count);
-    assert!(continued
-        .agent_spec
-        .as_ref()
-        .unwrap()
-        .prompt
-        .starts_with(&direct.prompt));
-    assert_eq!(
-        s.snapshot()
-            .unwrap()
-            .tickets
-            .iter()
-            .find(|t| t.id == first.id)
-            .unwrap()
-            .execution_command,
-        s.snapshot().unwrap().commands.iter()
-            .find(|cmd| cmd.agent_spec.as_ref().is_some_and(|a|
-                a.role == MERGER_ROLE && a.prompt == format!("{DIRECT_MERGE_PREFIX}{}", c.id)))
-            .map(|cmd| cmd.id)
-    );
-    complete(
-        &s,
-        &continued,
-        CommandOutput::Agent {
-            agent: AgentProgress {
-                session_id: continued.session_id(),
-                message_id: agent_message_id(continued.id),
-                phase: AgentPhase::Succeeded,
-                summary: format!("{PUBLICATION_PREPARED_PREFIX}\nMultiplication done"),
-            },
-        },
-    );
-    s.report_archive(
-        runner,
-        continued.id,
-        ReportArchive {
-            ownership_epoch: 1,
-            batch: ArchiveBatch {
-                session_id: continued.session_id(),
-                revision: 1,
-                captured_unix_ms: 1,
-                final_scan_complete: true,
-                messages: vec![],
-            },
-        },
-    )
-    .unwrap();
-    approve_review(&s, runner);
-    finish_publication(&s, runner);
+    let snapshot = s.desktop_snapshot().unwrap();
+    let fixed = snapshot.tickets.iter().find(|ticket| ticket.id == follow.id).unwrap();
+    assert!(fixed.execution_command.is_none());
+    assert_eq!(fixed.requested_session, Some(c.id));
+    assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == fixed.id
+        && problem.solution == Some(IntentSolution::ReassignSession)));
+    assert_eq!(snapshot.commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count(), routing_count);
     let automatic = s.save_task(task("Add division", None)).unwrap();
     s.scheduler_tick().unwrap();
-    let routing = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| {
-            c.agent_spec
-                .as_ref()
-                .is_some_and(|a| a.role == "orchestrator")
-        })
-        .unwrap();
-    assert!(routing
-        .agent_spec
-        .as_ref()
-        .unwrap()
-        .prompt
-        .contains(&c.id.to_string()));
-    decide(
-        &s,
-        &routing,
-        &serde_json::json!({"action":"session","session_id":c.id,"reason":"Continue calculator"})
-            .to_string(),
-    );
+    let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|a| a.role == "orchestrator")).unwrap();
+    assert!(!routing.agent_spec.as_ref().unwrap().prompt.contains(&c.id.to_string()));
+    decide(&s, &routing, r#"{"action":"new","reason":"Use a fresh worktree"}"#);
     s.scheduler_tick().unwrap();
-    let reuse = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| c.agent_spec.as_ref().is_some_and(|a| !a.read_only))
-        .unwrap();
-    assert_eq!(reuse.session_root(), c.id);
-    assert_eq!(
-        reuse
-            .agent_spec
-            .as_ref()
-            .unwrap()
-            .continuation
-            .as_ref()
-            .unwrap()
-            .previous_command_id,
-        continued.id
-    );
-    assert_eq!(
-        s.snapshot()
-            .unwrap()
-            .tickets
-            .iter()
-            .find(|t| t.id == automatic.id)
-            .unwrap()
-            .execution_command,
-        Some(reuse.id)
-    );
+    let preparation = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+    assert_ne!(preparation.stream_id, c.stream_id);
+    assert_eq!(s.task_payload(automatic.id).unwrap().execution_command, Some(preparation.id));
     let p = s.snapshot().unwrap().projects[0].clone();
     let limit = SetSessionLimit {
         request_id: RequestId::new(),

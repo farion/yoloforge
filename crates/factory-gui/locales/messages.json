@@ -1,4 +1,5 @@
 {
+  "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.": ["Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.", "The runner could not verify this session's worktree. The prompt was not sent to OpenCode."],
   "Alle Komponenten": ["Alle Komponenten", "All components"],
   "Runner-Verbindungsstatus: {}": ["Runner-Verbindungsstatus: {}", "Runner connection status: {}"],
   "Keine Logeinträge für diese Auswahl.": ["Keine Logeinträge für diese Auswahl.", "No log entries for this selection."],

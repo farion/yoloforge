@@ -6790,6 +6790,31 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
 }
 
 #[test]
+fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let command = &mut snapshot.commands[0];
+    let root = command.session_root();
+    let mut agent = command.agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Failed;
+    agent.summary = "Prepared workspace identity could not be verified".into();
+    command.state = CommandState::Failed;
+    command.result = Some(CommandOutput::Agent { agent });
+    snapshot.tickets[0].execution_command = Some(root);
+    snapshot.tickets[0].prompt = Some("Ursprünglicher Prompt trotz Startfehler".into());
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let output = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line.contains("Worktree dieser Session")), "{text:?}");
+    assert!(text.iter().any(|line| line == "Factory · Fehlgeschlagen"), "{text:?}");
+    assert!(text.iter().any(|line| line.contains("Ursprünglicher Prompt trotz Startfehler")), "{text:?}");
+}
+
+#[test]
 fn opencode_points_only_show_while_working_and_archived_errors_are_readable() {
     let mut app = fixture();
     app.online = true;
@@ -6932,6 +6957,9 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     let ticket = s.tickets[0].id;
     let executions = s.commands.iter().map(|c| c.id).collect::<Vec<_>>();
     s.commands.push(delivery.clone());
+    assert!(session_activity(s, root).iter().any(|entry|
+        matches!(entry, SessionActivity::Task(t) if t.id == ticket)),
+        "The published Intent belongs in the original session, not just in the Merger run");
 
     app.task_filter = TaskBucket::Archive.index();
     let ctx = app.backend.context().clone();
@@ -7001,7 +7029,7 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
     assert!(!can_prompt_session(s, project, root));
     let text = render(&mut app, vec![]);
-    assert!(text.iter().any(|s| s == crate::tr!("Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch.")), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains("braucht weitere Arbeit einen neuen Intent")), "{text:?}");
 
     app.view_intent_run(ticket, Some(source));
     assert_eq!(app.tabs[0].selected_execution, Some(source));

@@ -15,6 +15,7 @@ pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
 pub const EMPHASIS: Color32 = Color32::from_rgb(245, 173, 70);
 pub const CLI_FONT_SIZE: f32 = 14.0;
 const TOOL_BACKGROUND: Color32 = Color32::from_rgb(33, 36, 42);
+const FACTORY_FAILURE_BACKGROUND: Color32 = Color32::from_rgb(29, 24, 29);
 const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
 const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
@@ -526,10 +527,35 @@ pub(crate) struct ExecutionOutcome {
     label: &'static str,
     color: Color32,
     fallback: Option<String>,
+    factory_failure: bool,
 }
 
 impl ExecutionOutcome {
-    pub(crate) fn show(self, ui: &mut egui::Ui, app: &mut App) {
+    pub(crate) fn show(self, ui: &mut egui::Ui, app: &mut App, retry: Option<&Ticket>) {
+        if self.factory_failure {
+            transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(self.color));
+                        ui.label(RichText::new(format!("Factory · {}", self.label)).monospace().color(self.color));
+                    });
+                    if let Some(reason) = self.fallback {
+                        ui.add(egui::Label::new(RichText::new(reason).monospace()).wrap().selectable(true));
+                    }
+                    if let Some(ticket) = retry {
+                        let path = format!("/v1/tasks/{}/retry", ticket.id);
+                        let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
+                        let height = line_height(ui);
+                        ui.add_space(height);
+                        if ui.add_enabled(app.online && !pending,
+                            egui::Button::new(RichText::new(crate::tr!("Erneut einreihen")).monospace()))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                        {
+                            app.requeue_task(ticket);
+                        }
+                    }
+            });
+            return;
+        }
         egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
             if let Some(summary) = self.fallback {
                 markdown(ui, app, &summary);
@@ -562,7 +588,9 @@ pub(crate) fn execution_outcome(
     };
     // The result and the transcript arrive separately. Use the confirmed answer
     // until the same completed assistant text is available in the archive.
-    let fallback = progress.filter(|p| command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded)
+    let failure = command.state == CommandState::Failed || progress.is_some_and(|p|
+        matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted));
+    let fallback = progress.filter(|p| failure || (command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded))
         .map(|p| {
             let summary = p.summary.trim();
             if published && summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
@@ -573,6 +601,10 @@ pub(crate) fn execution_outcome(
         })
         .filter(|summary| !summary.is_empty() && !entries.iter().any(|entry| {
             let message = &entry.message;
+            if failure {
+                return !message["error"].is_null() && (error_message(&message["error"]) == *summary
+                    || message["error"]["message"].as_str() == Some(*summary));
+            }
             if message["type"].as_str().or(message["role"].as_str()) != Some("assistant")
                 || message["finish"] != "stop" || !message["error"].is_null()
             {
@@ -585,8 +617,13 @@ pub(crate) fn execution_outcome(
             let text = text.trim();
             !text.is_empty() && (summary.contains(text) || text.starts_with(summary))
         }))
-        .map(str::to_owned);
-    Some(ExecutionOutcome { label, color, fallback })
+        .map(|summary| match summary {
+            WORKSPACE_IDENTITY_FAILURE => crate::tr!(
+                "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet."
+            ).into(),
+            _ => summary.to_owned(),
+        });
+    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback })
 }
 
 pub fn empty_assistant(message: &Value) -> bool {
@@ -1121,17 +1158,23 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
 }
 
 fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
+    transcript_block(ui, TOOL_BACKGROUND, |ui| {
+        ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);
+        ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap());
+        contents(ui);
+    });
+}
+
+fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut egui::Ui)) {
     let width = ui.available_width();
     egui::Frame::new()
-        .fill(TOOL_BACKGROUND)
+        .fill(fill)
         .corner_radius(0)
         .inner_margin(egui::Margin::symmetric(16, 0))
         .show(ui, |ui| {
             ui.set_min_width((width - 32.0).max(1.0));
-            ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);
             let height = line_height(ui);
             ui.add_space(height);
-            ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap());
             contents(ui);
             ui.add_space(height);
         });
@@ -1262,7 +1305,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn tool_background_and_input_background_share_left_edge_and_width() {
+    fn tool_input_and_factory_failure_share_left_edge_and_width() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
         let command = app.snapshot.as_ref().unwrap().commands[0].id;
@@ -1271,6 +1314,8 @@ mod tests {
             for (sequence,value) in [(1,json!({"id":"u","type":"user","text":"Eingabe"})),(2,json!({"id":"a","type":"assistant","content":[{"type":"tool","name":"shell","state":{"status":"completed","input":{"command":"cargo test"},"content":[{"type":"text","text":"OK"}]}}]}))] {
                 ui.push_id(sequence,|ui| {message(ui,&mut app,command,&ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:1,message:value},false);});
             }
+            ExecutionOutcome { label: "Fehlgeschlagen", color: RED, fallback: Some("Fehlergrund".into()),
+                factory_failure: true }.show(ui, &mut app, None);
         });});
         fn collect(shape: &egui::epaint::Shape, rects: &mut Vec<(egui::Rect, Color32)>) {
             match shape {
@@ -1291,6 +1336,16 @@ mod tests {
         let tool = rects.iter().find(|(_, c)| *c == TOOL_BACKGROUND).unwrap().0;
         assert_eq!(input.left(), tool.left());
         assert_eq!(input.right(), tool.right());
+        let failure = rects.iter().find(|(_, c)| *c == FACTORY_FAILURE_BACKGROUND).unwrap().0;
+        assert_eq!(failure.left(), tool.left());
+        assert_eq!(failure.right(), tool.right());
+        let reason = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == "Fehlergrund" => Some(text),
+            _ => None,
+        }).unwrap();
+        assert_eq!(reason.galley.job.sections[0].format.font_id.family, FontFamily::Monospace);
+        assert_eq!(reason.pos.x, failure.left() + 16.0);
+        assert!(reason.pos.y > failure.top());
     }
     #[test]
     fn message_boundaries_are_one_blank_line_not_padded_cards() {

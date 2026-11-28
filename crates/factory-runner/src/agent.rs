@@ -101,7 +101,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
                 return Ok(progress(
                     &command,
                     AgentPhase::Failed,
-                    "Prepared workspace identity could not be verified",
+                    WORKSPACE_IDENTITY_FAILURE,
                 ))
             }
         };

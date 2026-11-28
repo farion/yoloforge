@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) fn published_worktree(tx: &Connection, stream: StreamId) -> Result<bool> {
+    let mut stmt = tx.prepare("SELECT data FROM commands WHERE stream_id=?1 AND state='succeeded'
+        AND json_extract(data,'$.agent_spec.role')=?2")?;
+    let rows = stmt.query_map(params![stream.to_string(), MERGER_ROLE], |r| r.get::<_, String>(0))?;
+    for row in rows {
+        if retired_worktree_after_publication(&serde_json::from_str(&row?)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn stream(tx: &Transaction<'_>, id: StreamId) -> Result<Workstream> {
     let data: Option<String> = tx
         .query_row(
@@ -468,6 +480,9 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if body.kind == CommandKind::RunAgent {
+            if previous.is_some() && published_worktree(tx, id)? {
+                return Err(StoreError::Invalid("Start a new session from the target branch after publication"));
+            }
             if !supervised && !publication && role != MERGER_ROLE && super::validation::awaiting(tx, id)? {
                 return Err(StoreError::WorkConflict);
             }
@@ -1038,6 +1053,11 @@ impl Store {
                 }
                 let mut owner = stream(tx, value.stream_id)?;
                 let manually_held = super::manual_sessions::held(tx, value.stream_id)?;
+                if !ok && !manually_held && is_implementer(&value) && !value.requires_target_git()
+                    && matches!(&value.result, Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE)
+                {
+                    super::tasks::recover_missing_worktree(tx, &owner, &value)?;
+                }
                 let merger = value.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
                 let approved_publication = value.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE);
                  let snapshot_retry = ok && implementer_needs_review_snapshot(&value)

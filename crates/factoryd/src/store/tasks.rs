@@ -1,4 +1,39 @@
 use super::*;
+
+pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream, command: &RunnerCommand) -> Result<()> {
+    const REASON: &str = "Der Runner konnte den Worktree nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.";
+    for id in &owner.ticket_ids {
+        let raw: Option<(String, String)> = tx.query_row("SELECT t.data,r.prompt FROM tickets t JOIN scheduler_runs r ON r.ticket_id=t.id
+            WHERE t.id=?1 AND r.agent_id=?2 AND json_extract(t.data,'$.execution_command')=?2
+            AND json_extract(t.data,'$.status')='in_progress'",
+            params![id.to_string(), command.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        let Some((raw, prompt)) = raw else { continue; };
+        let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        let retried: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events
+            WHERE kind='task.workspace_requeued' AND aggregate_id=?1)", [id.to_string()], |row| row.get(0))?;
+        if !retried && ticket.requested_session.is_none() && ticket.session_prompt_request.is_none() {
+            queue_fresh_worktree(tx, &mut ticket, command.id, &prompt)?;
+        } else {
+            ticket.status = TicketState::Blocked;
+            ticket.routing_note = format!("{REASON} Prüfe die Runner-Zuordnung und das Projekt-Repository, bevor du erneut startest.");
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            super::desktop::report_intent_problem(tx, &ticket, &ticket.routing_note, Some(IntentSolution::RetryWorkspace))?;
+        }
+    }
+    Ok(())
+}
+
+fn queue_fresh_worktree(tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str) -> Result<()> {
+    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [ticket.id.to_string()])?;
+    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [ticket.id.to_string()])?;
+    ticket.execution_command = None;
+    ticket.requested_session = None;
+    ticket.session_prompt_request = None;
+    ticket.status = TicketState::Backlog;
+    ticket.routing_note = "Der Prompt wurde nicht an OpenCode gesendet. Factory startet den Intent in einer neuen Session.".into();
+    super::scheduler::save_ticket(tx, ticket)?;
+    event(tx, "task.workspace_requeued", ticket.id.to_string(), &serde_json::json!({"previous_command":failed, "prompt":prompt}))
+}
 use factory_protocol::models::{ModelSelection, SubmitTaskWithModel};
 
 fn delete_intent_in(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
@@ -865,6 +900,15 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         [failed.id.to_string()], |r| r.get::<_,bool>(0))?
     {
         return Err(StoreError::Invalid("Offene oder ungeklärte Fragen zuerst klären"));
+    }
+    if !automatic && is_implementer(&failed) && !failed.requires_target_git()
+        && !super::manual_sessions::held(tx, owner.id)?
+        && matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE)
+    {
+        let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2",
+            params![id.to_string(), failed.id.to_string()], |row| row.get(0))?;
+        queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
+        return Ok(ticket);
     }
     let pins = super::models::ticket(tx, id)?;
     let skills = super::skills::for_ticket(tx, id, ticket.project_id)?;

@@ -136,7 +136,14 @@ fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerComm
             OR COALESCE(instr(json_extract(c2.data,'$.agent_spec.prompt'),?4),0)=1) AND c2.state='succeeded'
                  AND COALESCE(instr(json_extract(c2.data,'$.result.agent.summary'),?3),0)=1)) ORDER BY c.rowid DESC")?;
     let rows = stmt.query_map(params![project.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX], |r| r.get::<_, String>(0))?;
-    rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
+    let mut result = Vec::new();
+    for row in rows {
+        let command: RunnerCommand = serde_json::from_str(&row?)?;
+        if !super::work::published_worktree(tx, command.stream_id)? {
+            result.push(command);
+        }
+    }
+    Ok(result)
 }
 
 fn cannot_continue(command: &RunnerCommand) -> bool {
@@ -150,6 +157,12 @@ fn cannot_continue(command: &RunnerCommand) -> bool {
 pub(super) fn route(
     tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
 ) -> Result<Route> {
+    let restart: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
+        WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
+        AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
+            AND n.kind='scheduler.started' AND n.sequence>e.sequence))",
+        [t.id.to_string()], |row| row.get(0))?;
+    if restart { return Ok(Route::New); }
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("discussion.restart") {
         note(tx, t, DISCUSSION_OPEN_NOTE)?;
@@ -653,6 +666,7 @@ pub(super) fn continue_task(
 
 fn retired_session(tx: &Transaction<'_>, root: CommandId, stream: StreamId) -> Result<bool> {
     Ok(super::sessions::closed(tx, root)? || super::draft_resets::retired(tx, stream)?
+        || super::work::published_worktree(tx, stream)?
         || tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=?1 AND json_extract(data,'$.state')='stopped')",
             [stream.to_string()], |row| row.get(0))?)
 }

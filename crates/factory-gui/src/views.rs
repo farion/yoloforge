@@ -2147,6 +2147,11 @@ impl App {
         let blocked = !published && execution.is_some_and(command_publication_blocked);
         let outcome = execution.and_then(|command| conversation::execution_outcome(command,
             self.tabs[index].archives.get(&command.id).map_or(&[], Vec::as_slice), published));
+        let retry = execution.and_then(|command| {
+            let snapshot = self.snapshot.as_ref()?;
+            snapshot.tickets.iter().find(|ticket| ticket.execution_command == Some(command.id)
+                && retryable_task(snapshot, ticket)).cloned()
+        });
         if blocked {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(RED));
@@ -2169,17 +2174,6 @@ impl App {
                 });
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
-        } else if !prompt_blocked && self.snapshot.as_ref().is_some_and(|s| session_requires_new_worktree(s, root)
-            && s.commands.iter().any(|c| c.id == root && is_implementer(c)))
-        {
-            egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root))).show_inside(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(crate::tr!("Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch."));
-                    if ui.button(crate::tr!("Neue Aufgabe")).clicked() {
-                        self.new_task_in(project);
-                    }
-                });
-            });
         }
         let jump_to_start = self.tabs[index].scroll_to_start;
         self.tabs[index].scroll_to_start = false;
@@ -2242,10 +2236,25 @@ impl App {
             });
         }
         // Clone references' backing values only for this view's interaction, not the snapshot.
-        let entries = entries
+        let mut entries = entries
             .iter()
             .map(|(id, e)| (*id, (*e).clone()))
             .collect::<Vec<_>>();
+        if let Some((command, ticket)) = self.snapshot.as_ref().and_then(|s| {
+            let command = viewed_execution(s, root, tab.selected_execution)?;
+            let ticket = s.tickets.iter().find(|t| t.execution_command == Some(command.id)
+                || tab.intent == Some(t.id))?;
+            Some((command, ticket))
+        }).filter(|(c, _)| c.state == CommandState::Failed) {
+            let id = agent_message_id(command.id);
+            if !entries.iter().any(|(cmd, entry)| *cmd == command.id
+                && (entry.message["id"] == id || entry.message["type"] == "user" || entry.message["role"] == "user"))
+            {
+                entries.push(queued_prompt_row(command.id, id, command.created_unix_ms,
+                    task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
+                        .chain(ticket.files.iter().map(|f| f.name.as_str()))));
+            }
+        }
         let follow = tab.follow;
         let show_versions = tab.show_versions;
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, tab.selected_execution);
@@ -2327,7 +2336,7 @@ impl App {
             if working && !prompt_blocked {
                 conversation::working_indicator(ui);
             } else if let Some(outcome) = outcome.filter(|_| !prompt_blocked) {
-                outcome.show(ui, self);
+                outcome.show(ui, self, retry.as_ref());
             }
             for (id, (prompt, status, color)) in submitted {
                 let height = conversation::line_height(ui);
