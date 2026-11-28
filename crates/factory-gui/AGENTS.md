@@ -133,10 +133,12 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Akzentlinie, kompakte benannte Toolzeilen. Keine schmalen Archivkarten und
   keine Rohdaten-/Exportknöpfe pro Nachricht im normalen Lesefluss. Technische
    Details und Archivoptionen bleiben in Verwaltungsmenüs erreichbar. Native Lesedarstellung,
-   kein Terminal und keine direkte Ausführungssteuerung. Offene und normal geschlossene Arbeitssessions
-   haben unter dem Verlauf den gemeinsamen Prompt-Editor mit Anhängen und
-   „Prompten“: Er erzeugt eine fest zugeordnete Factory-Folgeaufgabe ohne
-   Orchestrator, keine direkte OpenCode-Ausführung. Runner/MCP/Modell werden geerbt.
+   kein Terminal und keine direkte Ausführungssteuerung. Solange ein Intent in
+   OpenCode läuft und sein Worktree verfügbar ist, sendet „Prompten“ unter dem
+   Verlauf einen Nachtrag mit Anhängen an diese Session. Er gehört zum
+   laufenden Intent und erzeugt keinen neuen Intent, Worktree oder Orchestrator-Lauf.
+   Ist die Session nicht mehr ausführbar, bleibt der Entwurf erhalten. Neue
+   Arbeit muss ausdrücklich als neuer Intent eingereicht werden.
   Gesendete Prompts sofort als Nutzernachricht im Verlauf anzeigen; ihren
   Zustellstatus kenntlich machen und sie durch die echte Archivnachricht ersetzen.
   CLI-Zeilen ohne zusätzlichen vertikalen Widgetabstand rendern. Keine vertikalen
