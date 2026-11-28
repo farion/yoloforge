@@ -6935,6 +6935,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     for _ in 0..3 { let _ = frame(&mut app, vec![]); }
     assert!(app.dialog.is_none());
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_none());
+    assert!(rect(submit_id).height() >= 30.0);
     assert!(app.clipboard_image_target().is_none());
     assert!(app.settings.question_drafts.is_empty(), "Reading must not create an empty draft");
     let _ = frame(&mut app, click_events(rect(submit_id).center()));

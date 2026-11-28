@@ -773,6 +773,30 @@ impl OpenCodeClient {
     }
 }
 
+pub fn discussion_permissions() -> serde_json::Value {
+    // Native search tools check external_directory separately from their
+    // search expression. Keep that check denied, and never allow shell.
+    serde_json::json!([
+        {"action":"*","resource":"*","effect":"deny"},
+        {"action":"read","resource":"*","effect":"allow"},
+        {"action":"glob","resource":"*","effect":"allow"},
+        {"action":"grep","resource":"*","effect":"allow"},
+        {"action":"question","resource":"*","effect":"allow"}
+    ])
+}
+
+#[test]
+fn discussion_only_allows_native_reads_search_and_questions() {
+    let rules = discussion_permissions();
+    let rules = rules.as_array().unwrap();
+    assert_eq!(rules[0], serde_json::json!({"action":"*","resource":"*","effect":"deny"}));
+    let allowed: Vec<_> = rules[1..].iter().map(|rule| {
+        assert_eq!(rule["effect"], "allow");
+        rule["action"].as_str().unwrap()
+    }).collect();
+    assert_eq!(allowed, ["read", "glob", "grep", "question"]);
+}
+
 pub fn session_permissions(read_only: bool, repo_skills: Option<&[String]>, factory_skills: &[String], local_mcps: &[String], managed: bool) -> Option<serde_json::Value> {
     if read_only {
         return Some(serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]));

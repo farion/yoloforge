@@ -909,6 +909,8 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
     let first = store.pending(runner).unwrap().pop().unwrap();
     let spec = first.agent_spec.as_ref().unwrap();
     assert!(spec.discussion && spec.read_only && !spec.defer_publication);
+    assert!(spec.prompt.starts_with(DISCUSSION_INSTRUCTIONS));
+    assert!(spec.user_prompt.is_some());
     let action = |action| store.set_discussion(ticket.id, SetDiscussion { request_id: RequestId::new(), action });
     assert!(action(DiscussionAction::Close).is_err());
     agent_reply(&store, &first, "Would CSV or JSON fit?");
@@ -927,6 +929,7 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
     }).unwrap();
     assert_eq!(followup.session_root(), first.id);
     assert!(followup.agent_spec.as_ref().unwrap().discussion);
+    assert_eq!(followup.agent_spec.as_ref().unwrap().prompt, "We decided on JSON only");
     agent_reply(&store, &followup, "The outcome is JSON import.");
     let next = store.prompt_manual_session(first.id, PromptSession {
         request_id: RequestId::new(), prompt: "Use UTF-8.".into(), files: vec![], images: vec![],
@@ -950,7 +953,7 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
 
 #[test]
 fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
-    for changed in [true, false] {
+    for (changed, decision_only) in [(true, false), (false, false), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
         let s = Store::open(&path).unwrap();
@@ -1020,42 +1023,38 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert_eq!(spec.role, "reviewer");
         assert!(spec.prompt.contains("Revised goal: only decide the format"));
         assert!(spec.prompt.contains(&report.lines().last().unwrap()));
-        agent_reply(&s, &review, r#"{"action":"approve","no_change_reason":"Format selected as requested."}"#);
+        let decision = if decision_only {
+            r#"{"action":"approve_decision","no_change_reason":"The requested format decision is complete; do not publish the earlier snapshot."}"#
+        } else {
+            r#"{"action":"approve","no_change_reason":"Format selected as requested."}"#
+        };
+        agent_reply(&s, &review, decision);
         s.scheduler_tick().unwrap();
+        if decision_only {
+            assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Done);
+            s.merger_tick().unwrap();
+            assert!(s.pending(runner).unwrap().iter().all(|command|
+                command.agent_spec.as_ref().is_none_or(|spec| spec.role != MERGER_ROLE)));
+            continue;
+        }
         if changed {
             let merger = s.pending(runner).unwrap().pop().unwrap();
             assert_eq!(merger.agent_spec.as_ref().unwrap().prompt, format!("{DIRECT_MERGE_PREFIX}{}", turn.id));
             assert!(s.set_session_manual(first.id, change_mode(true)).is_err());
             agent_reply(&s, &merger, &format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}"));
-            for _ in 0..2 { s.merger_tick().unwrap(); }
-            let blocked = s.task_payload(intent.id).unwrap();
-            assert_eq!(blocked.status, TicketState::Blocked);
-            assert_eq!(blocked.routing_note, INTEGRATION_CHECKOUT_BLOCKED_NOTE);
-            assert!(s.pending(runner).unwrap().is_empty());
-            assert!(s.snapshot().unwrap().intent_problems.iter()
-                .any(|p| p.ticket_id == intent.id && p.solution == Some(IntentSolution::RetryIntegration)));
-            s.accept_intent_solution(intent.id, AcceptIntentSolution {
-                request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: merger.id,
-            }).unwrap();
             s.merger_tick().unwrap();
-            let merger = s.pending(runner).unwrap().into_iter()
-                .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
-            agent_reply(&s, &merger, &format!(
-                "{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: Git output exceeds inspection limit"));
+            let retry = s.pending(runner).unwrap().into_iter().find(is_merger_recovery).unwrap();
+            assert!(retry.agent_spec.as_ref().unwrap().prompt.contains("Previous publication diagnostic"));
+            agent_reply(&s, &retry, &format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}"));
             s.merger_tick().unwrap();
-            let retry = s.pending(runner).unwrap().into_iter()
-                .find(|c| c.id != merger.id && direct_merge_source(c) == Some(turn.id)).unwrap();
-            agent_reply(&s, &retry, &format!(
-                "{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: Git output exceeds inspection limit"));
+            let pending = s.pending(runner).unwrap();
+            assert!(!pending.iter().any(is_merger_recovery), "Retry must respect backoff: {pending:?}");
+            assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+            rusqlite::Connection::open(&path).unwrap()
+                .execute("UPDATE delivery_retries SET next_ms=0 WHERE step='integration'", []).unwrap();
             s.merger_tick().unwrap();
-            assert!(s.pending(runner).unwrap().is_empty(), "The same approval must not loop");
-            let blocked = s.task_payload(intent.id).unwrap();
-            s.accept_intent_solution(intent.id, AcceptIntentSolution {
-                request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: retry.id,
-            }).unwrap();
-            s.merger_tick().unwrap();
-            let merger = s.pending(runner).unwrap().into_iter()
-                .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
+            let merger = s.pending(runner).unwrap().into_iter().find(is_merger_recovery).unwrap();
+            assert_ne!(merger.id, retry.id);
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
             let reopened = s.set_discussion(intent.id, SetDiscussion {
                 request_id: RequestId::new(), action: DiscussionAction::Resume,

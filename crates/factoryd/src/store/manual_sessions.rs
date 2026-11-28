@@ -13,7 +13,12 @@ fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
     spec.repo_skills = None;
     spec.local_mcps.clear();
     spec.remote_mcps.clear();
-    spec.prompt = format!("Discuss the user's intent collaboratively. Do not implement or change files. For an interview, ask the user one concrete question at a time and wait for their answer. Do not answer on the user's behalf.\n\n{}", spec.prompt);
+    if spec.continuation.is_none() {
+        if spec.user_prompt.is_none() {
+            spec.user_prompt = Some(spec.prompt.clone());
+        }
+        spec.prompt = format!("{DISCUSSION_INSTRUCTIONS}\n{DISCUSSION_REPOSITORY_INSTRUCTIONS}\n\n{}", spec.prompt);
+    }
     Ok(())
 }
 

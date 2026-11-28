@@ -662,6 +662,9 @@ pub struct ContextTokenCount {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentSpec {
+    /// Original user input when Factory adds instructions to `prompt`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub discussion: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -693,6 +696,9 @@ pub struct AgentSpec {
     pub prompt: String,
     pub profile: ExecutionProfile,
 }
+
+pub const DISCUSSION_INSTRUCTIONS: &str = "Discuss the user's intent collaboratively. Do not implement or change files. For an interview, ask the user one concrete question at a time and wait for their answer. Do not answer on the user's behalf.";
+pub const DISCUSSION_REPOSITORY_INSTRUCTIONS: &str = "For questions about the project, inspect the assigned repository with the read, glob, and grep tools. Do not use the shell.";
 
 pub const FACTORY_SKILL_PREFIX: &str = "yf-catalog-";
 

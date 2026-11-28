@@ -1985,6 +1985,8 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let enabled = app.online && pending.is_none();
         let label = if visible.len() > 1 { crate::tr!("Alle Antworten abschicken") } else { crate::tr!("Antwort abgeben") };
+        // The transcript uses zero vertical button padding for compact rows.
+        ui.spacing_mut().button_padding.y = 8.0;
         let submit = design::accent_button(
             ui, egui::Button::new(label),
             enabled, BLUE.gamma_multiply(0.7),

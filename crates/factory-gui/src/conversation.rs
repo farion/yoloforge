@@ -997,6 +997,43 @@ fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// Returns the full-width row geometry for layout regression tests.
+fn prompt_layers<'a>(text: &'a str, spec: &factory_core::AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
+    if text != spec.prompt {
+        return (vec![], Some(text));
+    }
+    let (intro, user) = if spec.discussion {
+        text.strip_prefix(factory_core::DISCUSSION_INSTRUCTIONS)
+            .and_then(|rest| {
+                let rest = rest.strip_prefix('\n')?;
+                let rest = rest.strip_prefix(factory_core::DISCUSSION_REPOSITORY_INSTRUCTIONS)
+                    .and_then(|rest| rest.strip_prefix('\n')).unwrap_or(rest);
+                rest.strip_prefix('\n')
+            })
+            .map_or((None, text), |rest| (Some(text[..text.len() - rest.len()].trim_end()), rest))
+    } else { (None, text) };
+    if let Some(original) = &spec.user_prompt {
+        if let Some(after) = user.strip_prefix(original.as_str()) {
+            return (intro.into_iter().chain(Some(after.trim())).filter(|part| !part.is_empty()).collect(),
+                Some(&user[..original.len()]));
+        }
+    }
+    if spec.role.is_empty() {
+        let (user, suffix) = if spec.manual_turn && !spec.discussion {
+            (user, None)
+        } else {
+            user.find("\n\nProject execution profile:\nToolchain: ")
+                .map_or((user, None), |start| (&user[..start], Some(user[start..].trim())))
+        };
+        return (intro.into_iter().chain(suffix).collect(), Some(user));
+    }
+    if matches!(spec.role.as_str(), "orchestrator" | "orchestrator-question" | "orchestrator-memory"
+        | "supervisor" | "memorizer" | "reviewer" | "merger" | "approved-publication")
+    {
+        return (vec![text], None);
+    }
+    (vec![], Some(text))
+}
+
 pub fn message(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -1114,6 +1151,9 @@ fn message_content(
         .or(value["role"].as_str())
         .unwrap_or("unknown");
     let user = role == "user";
+    let snapshot = if user { app.snapshot.clone() } else { None };
+    let prompt_spec = snapshot.as_ref().and_then(|s| s.commands.iter()
+        .find(|c| c.id == command)).and_then(|c| c.agent_spec.as_ref());
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
         return publication_notice(ui, app, command, value);
@@ -1152,7 +1192,22 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    read_text(ui, text, true);
+                    let (factory, user_text) = prompt_spec.map_or_else(|| (vec![], Some(text)),
+                        |spec| prompt_layers(text, spec));
+                    if !factory.is_empty() {
+                        egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).color(MUTED))
+                            .default_open(false)
+                            .icon(|ui, openness, response| {
+                                let glyph = if openness > 0.5 { egui_phosphor::regular::MINUS }
+                                    else { egui_phosphor::regular::PLUS };
+                                ui.painter().text(response.rect.center(), egui::Align2::CENTER_CENTER,
+                                    glyph, egui::FontId::proportional(14.0), MUTED);
+                            })
+                            .show(ui, |ui| {
+                                for text in factory { read_text(ui, text, true); }
+                            });
+                    }
+                    if let Some(text) = user_text { read_text(ui, text, true); }
                 }
             }
             let content = parts(value);
@@ -1861,6 +1916,30 @@ mod tests {
             .any(|s| s.format.color == EMPHASIS));
         assert!(app.settings.pending.is_empty());
     }
+    #[test]
+    fn factory_prompt_starts_collapsed_without_hiding_the_user_prompt() {
+        let mut app = crate::tests::fixture();
+        let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.discussion = true;
+        spec.user_prompt = Some("Discuss".into());
+        spec.prompt = format!("{DISCUSSION_INSTRUCTIONS}\n\nDiscuss");
+        let id = command.id;
+        let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":agent_message_id(id),"type":"user","text":spec.prompt}) };
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, id, &entry, false); });
+        });
+        let text: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+            _ => None,
+        }).collect();
+        assert!(text.contains(&"Factory Prompt"), "{text:?}");
+        assert!(text.contains(&"Discuss"), "{text:?}");
+        assert!(!text.iter().any(|line| line.contains("collaboratively")), "{text:?}");
+    }
+
     #[test]
     fn user_and_assistant_transcript_rows_use_the_full_available_width() {
         let mut app = crate::tests::fixture();

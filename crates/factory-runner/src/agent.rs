@@ -357,10 +357,7 @@ async fn advance(
     let skill_names = spec.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>();
     let mut permissions = factory_opencode::session_permissions(spec.read_only, spec.repo_skills.as_deref(), &skill_names, &mcp_names, args.managed_opencode.is_some());
     if spec.discussion {
-        permissions = Some(serde_json::json!([
-            {"action":"*","resource":"*","effect":"deny"},
-            {"action":"question","resource":"*","effect":"allow"}
-        ]));
+        permissions = Some(factory_opencode::discussion_permissions());
     }
     if spec.role == factory_protocol::directs::ROLE || reviewed_merger(&command) {
         if permissions.is_none() {
@@ -864,6 +861,7 @@ mod tests {
     #[test]
     fn archived_continuation_can_narrow_known_legacy_skill_permissions_only() {
         let mut spec = AgentSpec {
+            user_prompt: None,
             discussion: false,
             defer_publication: false,
             manual_turn: false,
@@ -963,6 +961,7 @@ mod tests {
                 base_branch: "main".into(),
             }),
             agent_spec: Some(AgentSpec {
+                user_prompt: None,
                 discussion: false,
                 defer_publication: false,
                 manual_turn: false,

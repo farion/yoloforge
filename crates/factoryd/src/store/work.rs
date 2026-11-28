@@ -733,6 +733,7 @@ impl Store {
             } else {
                 None
             };
+            let original_prompt = prompt;
             let prompt = if verbatim || direct || role == MERGER_ROLE || publication {
                 prompt.clone()
             } else if supervised {
@@ -780,6 +781,7 @@ impl Store {
             validate_images(&images).map_err(StoreError::Invalid)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
             Some(AgentSpec {
+                user_prompt: (role.is_empty() && &prompt != original_prompt).then(|| original_prompt.clone()),
                 discussion: false,
                 manual_turn,
                 defer_publication: manual_turn,
@@ -1089,10 +1091,7 @@ impl Store {
                         if publication_was_confirmed(&agent.summary))));
                 if merger || approved_publication {
                     let (state, note) = if publication_blocked {
-                        if matches!(&value.result, Some(CommandOutput::Agent { agent })
-                            if agent.summary.contains(LOCAL_PUBLICATION_OVERLAP)) {
-                            (TicketState::Blocked, INTEGRATION_CHECKOUT_BLOCKED_NOTE)
-                        } else if approved_publication || reviewed_merge {
+                        if approved_publication || reviewed_merge {
                             (TicketState::InProgress, INTEGRATION_RETRY_NOTE)
                         } else {
                             (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
