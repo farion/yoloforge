@@ -2173,7 +2173,7 @@ impl App {
         if can_prompt {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
                 .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
+                .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
                     let mut composer = self.session_prompts.remove(&root)
                         .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
@@ -2307,7 +2307,7 @@ impl App {
             // extra clip margin leaking scrolling text into the header.
             let visible = viewport.translate(ui.max_rect().min.to_vec2());
             ui.set_clip_rect(ui.clip_rect().intersect(visible));
-            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+            egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
             conversation::transcript_style(ui);
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 use conversation::{DisplayRow, TranscriptRow};

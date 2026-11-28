@@ -14,6 +14,7 @@ use std::ops::Range;
 pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
 pub const EMPHASIS: Color32 = Color32::from_rgb(245, 173, 70);
 pub const CLI_FONT_SIZE: f32 = 14.0;
+pub(crate) const SURFACE_INSET: egui::Margin = egui::Margin::symmetric(10, 8);
 const TOOL_BACKGROUND: Color32 = Color32::from_rgb(33, 36, 42);
 const FACTORY_FAILURE_BACKGROUND: Color32 = Color32::from_rgb(29, 24, 29);
 const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);

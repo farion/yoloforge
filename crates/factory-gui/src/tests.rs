@@ -3562,6 +3562,35 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
                 && rect.fill.a() > 0 && (rect.rect.min - transcript.min).length() <= 1.0
                 && (rect.rect.bottom() - transcript.bottom()).abs() <= 1.0
                 && (rect.rect.right() - submit.right()).abs() <= 1.0)));
+        let prompt_surface = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
+                && rect.fill.a() > 0
+                && (rect.rect.top() - transcript.bottom()).abs() <= 1.0
+                && (rect.rect.left() - transcript.left()).abs() <= 1.0
+                && (rect.rect.right() - submit.right()).abs() <= 1.0
+                && rect.rect.bottom() <= submit.top() => Some(rect.rect),
+            _ => None,
+        }).unwrap_or_else(|| panic!("Black prompt surface should continue {transcript:?} and stop before {submit:?}"));
+        let editor_surface = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Vec(shapes) => match shapes.as_slice() {
+                [egui::Shape::Rect(surface), egui::Shape::Rect(accent)]
+                    if prompt_surface.contains_rect(surface.rect) && accent.rect.width() == 6.0
+                    && accent.rect.left_top() == surface.rect.left_top()
+                    && accent.rect.bottom() == surface.rect.bottom() => Some(surface.rect),
+                _ => None,
+            },
+            _ => None,
+        }).expect("Prompt editor should be inside the black surface");
+        let inset = crate::conversation::SURFACE_INSET;
+        for (actual, expected) in [
+            (editor_surface.left() - prompt_surface.left(), inset.left),
+            (prompt_surface.right() - editor_surface.right(), inset.right),
+            (editor_surface.top() - prompt_surface.top(), inset.top),
+            (prompt_surface.bottom() - editor_surface.bottom(), inset.bottom),
+        ] {
+            assert!((actual - f32::from(expected)).abs() <= 1.0,
+                "{size:?}: expected a {expected} pt black inset, got {actual} pt");
+        }
         let _ = draw(&mut app, click_events(history.center()));
         let Some(Dialog::IntentHistory { task, parent: Some(parent) }) = &app.dialog else {
             panic!("Expected a separate history dialog");
