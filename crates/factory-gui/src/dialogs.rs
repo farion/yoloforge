@@ -244,6 +244,13 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
+        if let Self::TaskEditing { id, request } = self {
+            if !app.in_flight.contains(request) {
+                return true;
+            }
+            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-edit-loading", *id)));
+            return false;
+        }
         if let Self::Task(task) = self {
             task.restore_submission(app);
             if !task.read_only
@@ -299,7 +306,7 @@ impl Dialog {
                 crate::tr!("Neue Aufgabe")
             }
             .into(),
-            Self::TaskEditing { .. } => crate::tr!("Aufgabe zum Bearbeiten sichern").into(),
+            Self::TaskEditing { .. } => unreachable!("Task edit admission uses a window overlay"),
             Self::IntentView(_) => "OpenCode".into(),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
@@ -598,13 +605,7 @@ impl Dialog {
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
                  Self::ModelDefaultsConfigured { .. }=>{},
-                Self::TaskEditing {id,request} => {
-                    ui.label(crate::tr!("Die Aufgabe wird serverseitig gegen Einplanung gesichert. Erst nach Bestätigung öffnet sich der Editor mit allen Anhängen."));
-                    ui.label(crate::tr!("Beim Schließen bleibt die Aufgabe als Draft gesichert. Erst „Einreihen“ gibt sie wieder frei."));
-                    request_status(ui,app,*request);
-                    ui.small(crate::tr!("Aufgabe {id}", id = id));
-                    close = ui.button(crate::tr!("Schließen")).clicked();
-                }
+                 Self::TaskEditing { .. } => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::Read { request, path, .. } if is_project_usage(path) => {
                     match app.responses.get(request) {
