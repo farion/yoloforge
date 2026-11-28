@@ -331,6 +331,12 @@ impl App {
                                                       egui_phosphor::regular::WARNING, AMBER,
                                                       crate::tr!("Wartende Intents"),
                                                   ),
+                                              Some(crate::overview::FactoryAttention::Questions) =>
+                                                  design::navigation_row_with_status_icon(
+                                                      ui, page.icon(), page.title(), selected,
+                                                      egui_phosphor::regular::QUESTION, AMBER,
+                                                      crate::tr!("Antwort erforderlich"),
+                                                  ),
                                               None => design::navigation_row_with_icon(
                                                   ui, Some(page.icon()), page.title(), selected, None,
                                               ),

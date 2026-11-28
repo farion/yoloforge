@@ -1501,10 +1501,13 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
 }
 
 #[test]
-fn overview_navigation_warns_for_waiting_and_blocked_intents() {
+fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
+    use crate::app::{AMBER, RED};
+    use egui_phosphor::regular::{QUESTION, WARNING};
+
     let mut app = fixture();
     let ctx = app.backend.context().clone();
-    let warning_color = |app: &mut App| {
+    let status_icons = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1515,20 +1518,36 @@ fn overview_navigation_warns_for_waiting_and_blocked_intents() {
         let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
             egui::Id::new(("test-factory-navigation", Page::Overview)),
         )).unwrap();
-        output.shapes.iter().find_map(|shape| match &shape.shape {
+        output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
-                if text.galley.job.text == egui_phosphor::regular::WARNING
+                if matches!(text.galley.job.text.as_str(), QUESTION | WARNING)
                     && row.contains(text.pos) =>
             {
-                Some(text.galley.job.sections[0].format.color)
+                Some((text.galley.job.text.clone(), text.galley.job.sections[0].format.color))
             }
             _ => None,
-        })
+        }).collect::<Vec<_>>()
     };
 
-    assert_eq!(warning_color(&mut app), Some(crate::app::AMBER));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Blocked;
-    assert_eq!(warning_color(&mut app), Some(crate::app::RED));
+    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other = s.tickets[0].clone();
+    other.id = TicketId::new();
+    other.execution_command = None;
+    other.status = TicketState::Backlog;
+    s.tickets.push(other);
+    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), AMBER)]);
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), RED)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets.pop();
+    for question in &mut s.questions {
+        question.state = QuestionState::Answered;
+    }
+    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), AMBER)]);
 }
 
 #[test]

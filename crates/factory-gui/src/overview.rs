@@ -39,23 +39,38 @@ pub(crate) fn factory_is_working(s: &Snapshot) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FactoryAttention {
+    Questions,
     Waiting,
     Blocked,
 }
 
 pub(crate) fn factory_attention(s: &Snapshot) -> Option<FactoryAttention> {
+    let mut questions = s.questions.iter().any(crate::model::inbox_question);
     let mut waiting = false;
     for ticket in s.tickets.iter().filter(|ticket| {
         ticket.status != TicketState::Cancelled
             && !ticket.draft
             && task_bucket(s, ticket) != TaskBucket::Archive
     }) {
-        if card(s, ticket).failed {
+        let card = card(s, ticket);
+        if card.failed {
             return Some(FactoryAttention::Blocked);
         }
-        waiting = true;
+        questions |= card.waiting;
+        waiting |= !card.waiting;
     }
-    waiting.then_some(FactoryAttention::Waiting)
+    if waiting {
+        Some(FactoryAttention::Waiting)
+    } else if questions {
+        // A question doesn't hide a separate blocker already recorded in the Inbox.
+        if s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some()) {
+            Some(FactoryAttention::Blocked)
+        } else {
+            Some(FactoryAttention::Questions)
+        }
+    } else {
+        None
+    }
 }
 
 pub struct FlowState {
