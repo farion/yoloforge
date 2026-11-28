@@ -1551,8 +1551,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 }
 
 #[test]
-fn sidebar_renders_all_current_status_colors_for_every_project_page() {
-    use crate::app::{AMBER, BLUE, GREEN, MUTED};
+fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
+    use crate::app::{AMBER, BLUE, GREEN};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1632,7 +1632,7 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     for (page, expected) in [
         (Page::Tasks, &[(1, GREEN), (1, AMBER)][..]),
         (Page::Questions, &[(1, AMBER)][..]),
-        (Page::Sessions, &[(1, BLUE), (3, MUTED)][..]),
+        (Page::Sessions, &[(1, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();

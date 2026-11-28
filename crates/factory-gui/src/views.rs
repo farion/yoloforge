@@ -274,8 +274,10 @@ impl App {
                                  let (badges, hint) = if page == Page::Tasks && !self.online {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
                                          t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
-                                     (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
-                                 } else {
+                                      (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
+                                  } else if page == Page::Sessions && !self.online {
+                                      (Vec::new(), String::new())
+                                  } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
                                          |(s, project)| project_navigation_badges_with_archive(
@@ -2513,29 +2515,28 @@ fn project_navigation_badges_with_archive(
                 count((crate::tr!("Probleme"), AMBER));
             }
         }
-        Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
+        Page::Sessions => {
+            let working = |c: &RunnerCommand| {
+                working_session_command(s, c.session_root(), Some(c.id)).is_some()
+            };
+            for _ in sessions_for_page(s, project, page).iter()
+                .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived) && working(c))
+            {
+                count((crate::tr!("Arbeitende Sessions"), GREEN));
+            }
+            for _ in s.directs.iter()
+                .filter(|d| d.project_id == project && d.state != factory_protocol::directs::DirectState::Archived)
+                .filter(|d| d.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
+                    .is_some_and(working))
+            {
+                count((crate::tr!("Arbeitende Sessions"), GREEN));
+            }
+        }
+        Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
             sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))
-                .map(|c| {
-                    let (status, color) = session_list_pill(s, page, c);
-                    let color = if page != Page::Sessions { color }
-                        else if crate::model::working_session_command(s, c.session_root(), None).is_some() { BLUE }
-                        else { MUTED };
-                    (status, color)
-                })
+                .map(|c| session_list_pill(s, page, c))
                 .for_each(&mut count);
-            if page == Page::Sessions {
-                s.directs.iter()
-                    .filter(|d| d.project_id == project && d.state != factory_protocol::directs::DirectState::Archived)
-                    .map(|d| {
-                        let (status, _) = crate::directs::status(s, d);
-                        let working = d.current_command_id
-                            .and_then(|id| s.commands.iter().find(|c| c.id == id))
-                            .is_some_and(|c| crate::model::working_session_command(s, c.session_root(), Some(c.id)).is_some());
-                        (status, if working { BLUE } else { MUTED })
-                    })
-                    .for_each(&mut count);
-            }
         }
         _ => {}
     }
