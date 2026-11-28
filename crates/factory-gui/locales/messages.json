@@ -148,6 +148,8 @@
   "Validierung": ["Validierung", "Validation"],
   "In Validierung": ["In Validierung", "In validation"],
   "Validierung blockiert": ["Validierung blockiert", "Validation blocked"],
+  "Merger: {}": ["Merger: {}", "Merger: {}"],
+  "Übernahme: {}": ["Übernahme: {}", "Publication: {}"],
   "Nacharbeit hat Vorrang": ["Nacharbeit hat Vorrang", "Priority rework"],
   "Reviewer-Validierung": ["Reviewer-Validierung", "Reviewer validation"],
   "Textprüfung vor dem Ergebnis": ["Textprüfung vor dem Ergebnis", "Text review before results"],
