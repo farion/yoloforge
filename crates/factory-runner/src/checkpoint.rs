@@ -172,6 +172,7 @@ fn capture(
         .context("Workspace root missing")?;
     let work = workspace::existing(journal, &record.command, args.repositories.as_deref(), root)?;
     let path = Path::new(&work.path);
+    let common = workspace::common_dir(path)?;
     let mut plan = if let Some(plan) = &record.checkpoint {
         ensure!(
             plan.spec == *spec && plan.workspace == work,
@@ -179,11 +180,22 @@ fn capture(
         );
         plan.clone()
     } else {
-        let parent = git(path, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+        let published = if spec.committed_only && spec.project_result.is_some()
+            && record.command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref())
+                .is_some_and(|s| s.repository_source == "factory:managed")
+        {
+            crate::publication::managed_export_commit(journal, &record.command, &common)?
+        } else {
+            None
+        };
+        let parent = match &published {
+            Some(commit) => commit.clone(),
+            None => git(path, &["rev-parse", "--verify", "HEAD^{commit}"])?,
+        };
         let tree = if spec.committed_only {
             if spec.project_result.is_some() {
                 ensure!(
-                    git(path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
+                    published.is_some() || git(path, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
                     "Commit the intended changes in this worktree before exporting the project result"
                 );
                 git(path, &["merge-base", "--is-ancestor", &work.base_commit, &parent])
@@ -301,8 +313,8 @@ fn capture(
         let temp = tempfile::tempdir_in(&plan.directory)?;
         let temp_bundle = temp.path().join("bundle");
         let git_bundle = git_path(&temp_bundle)?;
-        git(path, &["bundle", "create", &git_bundle, &reference])?;
-        git(path, &["bundle", "verify", &git_bundle])?;
+        git(&common, &["bundle", "create", &git_bundle, &reference])?;
+        git(&common, &["bundle", "verify", &git_bundle])?;
         let (sha, size) = digest(&temp_bundle)?;
         ensure!(
             size <= CHECKPOINT_BUNDLE_LIMIT as u64,
@@ -502,8 +514,8 @@ mod tests {
             bundle_sha256: committed.bundle_sha256.clone(), bundle_bytes: committed.bundle_bytes,
         };
         let target = RunnerId::new();
-        // Exercise worktree metadata beyond the legacy Windows path limit,
-        // without relying on the length of the CI runner's temp directory.
+        // Exercise a deeply nested workspace root. Managed checkpoint
+        // repositories must keep Git metadata in their separate flat layout.
         let target_root = fs::canonicalize(dir.path()).unwrap()
             .join("target")
             .join("checkpoint-handoff".repeat(5));
@@ -567,7 +579,10 @@ mod tests {
         assert_eq!(receipt.base_commit, result_checkpoint.commit);
         assert_eq!(fs::read_to_string(repo.join("tracked")).unwrap(), "remote result");
         assert_eq!(crate::publication::return_checkpoint(&root, &return_spec).unwrap(), receipt);
-        let mirror = dir.path().join("mirrors").join("project");
+        let mirror = fs::canonicalize(dir.path())
+            .unwrap()
+            .join("mirrors")
+            .join("project");
         fs::create_dir(mirror.parent().unwrap()).unwrap();
         return_spec.setup.as_mut().unwrap().repository_path = mirror.display().to_string();
         let mirror_receipt = crate::publication::return_checkpoint(&root, &return_spec).unwrap();

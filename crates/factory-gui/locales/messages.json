@@ -1,4 +1,181 @@
 {
+  "Worktree integriert": ["Worktree integriert", "Worktree integrated"],
+  "Worktree nicht integriert": ["Worktree nicht integriert", "Worktree not integrated"],
+  "Merge blockiert: lokale Änderungen": ["Merge blockiert: lokale Änderungen", "Merge blocked: local changes"],
+  "Merge erneut starten": ["Merge erneut starten", "Retry merge"],
+  "In den Zielbranch gemergt": ["In den Zielbranch gemergt", "Merged into the target branch"],
+  "In `{branch}` gemergt": ["In `{branch}` gemergt", "Merged into `{branch}`"],
+  "Keine Codeänderungen zu mergen": ["Keine Codeänderungen zu mergen", "No code changes to merge"],
+  "Merger arbeitet": ["Merger arbeitet", "Merge in progress"],
+  "Merger steht in der Warteschlange": ["Merger steht in der Warteschlange", "Merge queued"],
+  "Wartet auf Review": ["Wartet auf Review", "Waiting for review"],
+  "Merge fehlgeschlagen: {reason}": ["Merge fehlgeschlagen: {reason}", "Merge failed: {reason}"],
+  "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.": ["Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.", "The runner could not verify this session's worktree. The prompt was not sent to OpenCode."],
+  "Alle Komponenten": ["Alle Komponenten", "All components"],
+  "Runner-Verbindungsstatus: {}": ["Runner-Verbindungsstatus: {}", "Runner connection status: {}"],
+  "Keine Logeinträge für diese Auswahl.": ["Keine Logeinträge für diese Auswahl.", "No log entries for this selection."],
+  "Ältere Einträge laden": ["Ältere Einträge laden", "Load older entries"],
+  "Zum Log": ["Zum Log", "Open log"],
+  "Auftrag eingeplant": ["Auftrag eingeplant", "Command scheduled"],
+  "Auftrag angenommen": ["Auftrag angenommen", "Command accepted"],
+  "Auftrag abgeschlossen": ["Auftrag abgeschlossen", "Command completed"],
+  "Auftrag fehlgeschlagen": ["Auftrag fehlgeschlagen", "Command failed"],
+  "Arbeitende Sessions": ["Arbeitende Sessions", "Working sessions"],
+  "Als Tab öffnen": ["Als Tab öffnen", "Open as tab"],
+  "Sidebar ausblenden": ["Sidebar ausblenden", "Hide sidebar"],
+  "Sidebar einblenden": ["Sidebar einblenden", "Show sidebar"],
+  "Für diesen Intent gibt es noch keine OpenCode-Session.": ["Für diesen Intent gibt es noch keine OpenCode-Session.", "There is no OpenCode session for this intent yet."],
+  "Review-Snapshot wird erneut gesichert": ["Review-Snapshot wird erneut gesichert", "Retrying review snapshot"],
+  "Integration wird erneut versucht": ["Integration wird erneut versucht", "Retrying integration"],
+  "Android-Push": ["Android-Push", "Android push"],
+  "Android-Push aktivieren": ["Android-Push aktivieren", "Enable Android push"],
+  "Android-Push gespeichert.": ["Android-Push gespeichert.", "Android push settings saved."],
+  "Android-Push konnte nicht gespeichert werden. Details stehen im Log.": ["Android-Push konnte nicht gespeichert werden. Details stehen im Log.", "Could not save Android push settings. See diagnostics for details."],
+  "Prüfe die google-services.json für com.trigonmedia.yoloforge.": ["Prüfe die google-services.json für com.trigonmedia.yoloforge.", "Check the google-services.json for com.trigonmedia.yoloforge."],
+  "Prüfe den privaten Firebase-Dienstkontoschlüssel.": ["Prüfe den privaten Firebase-Dienstkontoschlüssel.", "Check the private Firebase service account key."],
+  "Beide Firebase-Dateien müssen aus demselben Projekt stammen.": ["Beide Firebase-Dateien müssen aus demselben Projekt stammen.", "Both Firebase files must come from the same project."],
+  "Nur Factory-Admins können Android-Push einrichten.": ["Nur Factory-Admins können Android-Push einrichten.", "Only Factory admins can configure Android push."],
+  "Für die Ersteinrichtung brauchst du zwei Dateien aus demselben Firebase-Projekt. Lade google-services.json in den Projekteinstellungen unter „Meine Apps“ für com.trigonmedia.yoloforge herunter. Den privaten JSON-Schlüssel findest du unter „Dienstkonten“ oder erstellst ihn dort neu.": ["Für die Ersteinrichtung brauchst du zwei Dateien aus demselben Firebase-Projekt. Lade google-services.json in den Projekteinstellungen unter „Meine Apps“ für com.trigonmedia.yoloforge herunter. Den privaten JSON-Schlüssel findest du unter „Dienstkonten“ oder erstellst ihn dort neu.", "Initial setup requires two files from the same Firebase project. Download google-services.json for com.trigonmedia.yoloforge from Project settings → Your apps. Use an existing private JSON key or generate one under Service accounts."],
+  "Android-Push konnte nicht geladen werden.": ["Android-Push konnte nicht geladen werden.", "Could not load Android push settings."],
+  "Konfiguration laden": ["Konfiguration laden", "Load configuration"],
+  "Factory-Name in der Benachrichtigung": ["Factory-Name in der Benachrichtigung", "Factory name shown in notifications"],
+  "z. B. Büro-Factory": ["z. B. Büro-Factory", "e.g. Office Factory"],
+  "Leer lassen, um die Datei zu behalten": ["Leer lassen, um die Datei zu behalten", "Leave empty to keep the current file"],
+  "JSON-Inhalt einfügen": ["JSON-Inhalt einfügen", "Paste JSON contents"],
+  "Privater Firebase-Dienstkontoschlüssel (JSON)": ["Privater Firebase-Dienstkontoschlüssel (JSON)", "Private Firebase service account key (JSON)"],
+  "Leer lassen, um den Schlüssel zu behalten": ["Leer lassen, um den Schlüssel zu behalten", "Leave empty to keep the current key"],
+  "Firebase-Datei konnte nicht gelesen werden.": ["Firebase-Datei konnte nicht gelesen werden.", "Could not read the Firebase file."],
+  "Firebase-App-Datei auswählen …": ["Firebase-App-Datei auswählen …", "Choose Firebase app file …"],
+  "Dienstkonto-Datei auswählen …": ["Dienstkonto-Datei auswählen …", "Choose service account file …"],
+  "Inbox filtern": ["Inbox filtern", "Filter inbox"],
+  "Nach Rolle filtern": ["Nach Rolle filtern", "Filter by role"],
+  "Der lokale Ordner kann nicht gelesen werden.": ["Der lokale Ordner kann nicht gelesen werden.", "The local folder could not be read."],
+  "Bitte den leeren Ordner direkt statt über einen Link angeben.": ["Bitte den leeren Ordner direkt statt über einen Link angeben.", "Specify the empty folder directly, not through a link."],
+  "Der Ordner ist nicht leer und enthält kein Git-Repository. Bitte einen leeren Ordner wählen.": ["Der Ordner ist nicht leer und enthält kein Git-Repository. Bitte einen leeren Ordner wählen.", "The folder is not empty and does not contain a Git repository. Choose an empty folder."],
+  "Git wurde nicht gefunden. Bitte Git installieren und die App neu starten.": ["Git wurde nicht gefunden. Bitte Git installieren und die App neu starten.", "Git was not found. Install Git and restart the app."],
+  "Git konnte nicht gestartet werden.": ["Git konnte nicht gestartet werden.", "Git could not be started."],
+  "Der ausgecheckte Branch hat keinen gültigen Commit.": ["Der ausgecheckte Branch hat keinen gültigen Commit.", "The checked-out branch does not have a valid commit."],
+  "Git konnte keinen ausgecheckten Branch lesen. Bitte den Branch und den Zugriff auf das Repository prüfen.": ["Git konnte keinen ausgecheckten Branch lesen. Bitte den Branch und den Zugriff auf das Repository prüfen.", "Git could not read a checked-out branch. Check the branch and repository access."],
+  "Inbox": ["Inbox", "Inbox"],
+  "Alle": ["Alle", "All"],
+  "Inbox durchsuchen …": ["Inbox durchsuchen …", "Search inbox …"],
+  "Intent braucht Aufmerksamkeit": ["Intent braucht Aufmerksamkeit", "Intent needs attention"],
+  "Probleme": ["Probleme", "Problems"],
+  "Probleme durchsuchen …": ["Probleme durchsuchen …", "Search problems …"],
+  "Keine offenen Probleme": ["Keine offenen Probleme", "No open problems"],
+  "Keine archivierten Probleme": ["Keine archivierten Probleme", "No archived problems"],
+  "Keine passenden Probleme": ["Keine passenden Probleme", "No matching problems"],
+  "Zur Inbox": ["Zur Inbox", "Open inbox"],
+  "Lösung annehmen": ["Lösung annehmen", "Accept solution"],
+  "Intent abbrechen": ["Intent abbrechen", "Cancel intent"],
+  "Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert.": ["Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert.", "The intent will be cancelled and kept in the archive. Any active run will be asked to stop."],
+  "Als umgesetzt bestätigen": ["Als umgesetzt bestätigen", "Confirm already implemented"],
+  "Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf.": ["Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf.", "Confirm only if the intent is already implemented. The failed Merger remains in the history."],
+  "Vorschlag: Andere Session wählen lassen": ["Vorschlag: Andere Session wählen lassen", "Suggestion: Let the Orchestrator choose another session"],
+  "Zurück zum Entwurf": ["Zurück zum Entwurf", "Return to draft"],
+  "Session und Worktree verwerfen": ["Session und Worktree verwerfen", "Discard session and worktree"],
+  "Session und Worktree werden endgültig verworfen. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.": ["Session und Worktree werden endgültig verworfen. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.", "The session and worktree will be permanently discarded. The prompt, attachments and integrated results are kept. Follow-up intents that have not started will be reassigned."],
+  "Der Runner sichert die Worktrees und verwirft die alten Sessions. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.": ["Der Runner sichert die Worktrees und verwirft die alten Sessions. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.", "The Runner backs up the worktrees and discards the old sessions. The prompt, attachments and integrated results are kept. Follow-up intents that have not started will be reassigned."],
+  "Wartet auf das Verwerfen von Session und Worktree": ["Wartet auf das Verwerfen von Session und Worktree", "Waiting for the session and worktree to be discarded"],
+  "Zurück zum Entwurf konnte nicht angefordert werden. Details stehen im Log.": ["Zurück zum Entwurf konnte nicht angefordert werden. Details stehen im Log.", "Could not request return to draft. See Diagnostics for details."],
+  "Vorschlag: In derselben Session fortsetzen": ["Vorschlag: In derselben Session fortsetzen", "Suggestion: Continue in the same session"],
+  "Vorschlag: Worktree erneut vorbereiten": ["Vorschlag: Worktree erneut vorbereiten", "Suggestion: Retry worktree preparation"],
+  "Lösung angenommen.": ["Lösung angenommen.", "Solution accepted."],
+  "Lösung konnte nicht angenommen werden. Details stehen im Log.": ["Lösung konnte nicht angenommen werden. Details stehen im Log.", "Could not accept the solution. See Diagnostics for details."],
+  "Manuell": ["Manuell", "Manual"],
+  "Manuelle Session": ["Manuelle Session", "Manual session"],
+  "Neue manuelle Session": ["Neue manuelle Session", "New manual session"],
+  "OpenCode · Manuelle Session": ["OpenCode · Manuelle Session", "OpenCode · Manual session"],
+  "Session archivieren": ["Session archivieren", "Archive session"],
+  "Session reaktivieren": ["Session reaktivieren", "Restore session"],
+  "Aktion für die manuelle Session nicht bestätigt. Details stehen im Log.": ["Aktion für die manuelle Session nicht bestätigt. Details stehen im Log.", "Manual session action not confirmed. See Diagnostics for details."],
+  "Manuelle Session konnte nicht gestartet werden. Details stehen im Log.": ["Manuelle Session konnte nicht gestartet werden. Details stehen im Log.", "Could not start the manual session. See Diagnostics for details."],
+  "Intents": ["Intents", "Intents"],
+  "Sessions": ["Sessions", "Sessions"],
+  "Projektaktivität": ["Projektaktivität", "Project activity"],
+  "Alle Rollen": ["Alle Rollen", "All roles"],
+  "Keine passende Projektaktivität": ["Keine passende Projektaktivität", "No matching project activity"],
+  "Laufdetails …": ["Laufdetails …", "Run details …"],
+  "Orchestrator eingereiht": ["Orchestrator eingereiht", "Orchestrator queued"],
+  "Orchestrator-Lauf abgeschlossen": ["Orchestrator-Lauf abgeschlossen", "Orchestrator run completed"],
+  "Orchestrator-Lauf fehlgeschlagen": ["Orchestrator-Lauf fehlgeschlagen", "Orchestrator run failed"],
+  "Reviewer eingereiht": ["Reviewer eingereiht", "Reviewer queued"],
+  "Reviewer prüft": ["Reviewer prüft", "Reviewer is reviewing"],
+  "Reviewer-Lauf abgeschlossen": ["Reviewer-Lauf abgeschlossen", "Reviewer run completed"],
+  "Reviewer-Lauf fehlgeschlagen": ["Reviewer-Lauf fehlgeschlagen", "Reviewer run failed"],
+  "Reviewer hat die Erfüllung anhand des Textes bestätigt": ["Reviewer hat die Erfüllung anhand des Textes bestätigt", "Reviewer confirmed completion based on the written report"],
+  "Merger übernimmt das Ergebnis": ["Merger übernimmt das Ergebnis", "Merger is integrating the result"],
+  "Merger-Lauf abgeschlossen": ["Merger-Lauf abgeschlossen", "Merger run completed"],
+  "Merger-Lauf fehlgeschlagen": ["Merger-Lauf fehlgeschlagen", "Merger run failed"],
+  "Supervisor-Auswertung abgeschlossen": ["Supervisor-Auswertung abgeschlossen", "Supervisor evaluation completed"],
+  "Supervisor prüft die Session": ["Supervisor prüft die Session", "Supervisor is evaluating the session"],
+  "Memorizer hat Wissen für den Branch gespeichert": ["Memorizer hat Wissen für den Branch gespeichert", "Memorizer saved knowledge for the branch"],
+  "Branch-Wissen gespeichert.": ["Branch-Wissen gespeichert.", "Saved a branch note."],
+  "Auswertung abgeschlossen.": ["Auswertung abgeschlossen.", "Finished the review."],
+  "Prüft den Lauf.": ["Prüft den Lauf.", "Reviewing the run."],
+  "Merge erfolgreich durchgeführt.": ["Merge erfolgreich durchgeführt.", "Merge completed successfully."],
+  "Review-Snapshot nachträglich gesichert": ["Review-Snapshot nachträglich gesichert", "Review snapshot recovered"],
+  "Ergebnis per Textprüfung bestätigt.": ["Ergebnis per Textprüfung bestätigt.", "Accepted after reviewing the report."],
+  "Nacharbeit eingereiht.": ["Nacharbeit eingereiht.", "Queued rework."],
+  "Ergebnis nicht beurteilbar.": ["Ergebnis nicht beurteilbar.", "Could not assess the result."],
+  "Kein gültiges Urteil.": ["Kein gültiges Urteil.", "No valid verdict."],
+  "Limit für automatische Nacharbeit erreicht": ["Limit für automatische Nacharbeit erreicht", "Automatic rework limit reached"],
+  "Memorizer prüft den abgeschlossenen Lauf": ["Memorizer prüft den abgeschlossenen Lauf", "Memorizer is analyzing the completed run"],
+  "Memorizer-Auswertung abgeschlossen": ["Memorizer-Auswertung abgeschlossen", "Memorizer evaluation completed"],
+  "Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.": ["Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", "Delete intent “{}”? Factory will request a stop if the intent is running. Shared work, OpenCode history and files will be kept."],
+  "Blockierte Intents": ["Blockierte Intents", "Blocked intents"],
+  "Wartende Intents": ["Wartende Intents", "Waiting intents"],
+  "Gesichertes Ergebnis auf dem Zielbranch bestätigt": ["Gesichertes Ergebnis auf dem Zielbranch bestätigt", "Saved result confirmed on the target branch"],
+  "Factory reiht den Merger mit demselben Snapshot erneut ein": ["Factory reiht den Merger mit demselben Snapshot erneut ein", "Factory queues the Merger again with the same snapshot"],
+  "Merger-Wiederaufnahme braucht einen neueren Runner": ["Merger-Wiederaufnahme braucht einen neueren Runner", "Merger recovery requires a newer Runner"],
+  "Runner starten": ["Runner starten", "Start Runner"],
+  "Runner-Start noch nicht bestätigt.": ["Runner-Start noch nicht bestätigt.", "Runner startup has not been confirmed yet."],
+  "Runner läuft lokal noch oder sein Journal ist nicht verfügbar. Kein Prozess wurde beendet.": ["Runner läuft lokal noch oder sein Journal ist nicht verfügbar. Kein Prozess wurde beendet.", "The Runner is still running locally or its journal is unavailable. No process was stopped."],
+  "Der Runner wird nur gestartet, wenn er lokal bereits beendet ist. Offene Aufträge bleiben zur Wiederaufnahme erhalten.": ["Der Runner wird nur gestartet, wenn er lokal bereits beendet ist. Offene Aufträge bleiben zur Wiederaufnahme erhalten.", "The Runner will start only if it is already stopped locally. Outstanding work is retained for recovery."],
+  "Git-Konflikte auflösen": ["Git-Konflikte auflösen", "Resolve Git conflicts"],
+  "Merger eingereiht": ["Merger eingereiht", "Merger queued"],
+  "Runner unterstützt Merger nicht": ["Runner unterstützt Merger nicht", "Runner does not support Merger"],
+  "Merger wartet auf Runner": ["Merger wartet auf Runner", "Merger is waiting for a runner"],
+  "Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.": ["Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", "Delete intent “{}”? OpenCode history and files will be kept."],
+  "Factory setzt die gestoppte Session fort": ["Factory setzt die gestoppte Session fort", "Factory is continuing the stopped session"],
+  "Projektquelle für diesen Runner fehlt": ["Projektquelle für diesen Runner fehlt", "Project source missing for this runner"],
+  "Runner hat keinen Zugriff auf den Projektpfad": ["Runner hat keinen Zugriff auf den Projektpfad", "Runner cannot access the project path"],
+  "Gespeicherte Factory-Verbindung konnte nicht geladen werden.": ["Gespeicherte Factory-Verbindung konnte nicht geladen werden.", "Could not load the saved Factory connection."],
+  "Änderungen liegen im Worktree, nicht im Zielbranch.": ["Änderungen liegen im Worktree, nicht im Zielbranch.", "Changes are in the worktree, not on the target branch."],
+  "{key} abgeschlossen": ["{key} abgeschlossen", "{key} completed"],
+  "Intent abgeschlossen": ["Intent abgeschlossen", "Intent completed"],
+  "Übernahme blockiert": ["Übernahme blockiert", "Publication blocked"],
+  "Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen": ["Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen", "Work preserved · Git step incomplete"],
+  "Review-Snapshot gesichert": ["Review-Snapshot gesichert", "Review snapshot saved"],
+  "Übernahme nicht bestätigt": ["Übernahme nicht bestätigt", "Publication not confirmed"],
+  "In den Projektordner übernommen": ["In den Projektordner übernommen", "Published to the project checkout"],
+  "Auf dem Factory-Basisbranch veröffentlicht": ["Auf dem Factory-Basisbranch veröffentlicht", "Published to the Factory base branch"],
+  "Übernahme blockiert · Details im Log": ["Übernahme blockiert · Details im Log", "Publication blocked · see Diagnostics"],
+  "Keine direkte Übernahme am ausführenden Runner": ["Keine direkte Übernahme am ausführenden Runner", "No direct publication on the executing runner"],
+  "Intent löschen": ["Intent löschen", "Delete intent"],
+  "Funktion deaktiviert: Serverversion inkompatibel": ["Funktion deaktiviert: Serverversion inkompatibel", "Feature disabled: incompatible server version"],
+  "Fehlgeschlagenen Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.": ["Fehlgeschlagenen Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", "Delete failed intent “{}”? OpenCode history and files will be kept."],
+  "Intent gelöscht.": ["Intent gelöscht.", "Intent deleted."],
+  "Löschen nicht bestätigt. Details stehen im Log.": ["Löschen nicht bestätigt. Details stehen im Log.", "Deletion not confirmed. See Diagnostics for details."],
+  "Direct-Aktion nicht bestätigt. Details stehen im Log.": ["Direct-Aktion nicht bestätigt. Details stehen im Log.", "Direct action not confirmed. See Diagnostics for details."],
+  "Direct konnte nicht gestartet werden. Details stehen im Log.": ["Direct konnte nicht gestartet werden. Details stehen im Log.", "Direct could not be started. See Diagnostics for details."],
+  "Directs durchsuchen …": ["Directs durchsuchen …", "Search Directs …"],
+  "Neues Direct": ["Neues Direct", "New Direct"],
+  "Diese Factory unterstützt keine Directs.": ["Diese Factory unterstützt keine Directs.", "This Factory does not support Directs."],
+  "Keine passenden Directs": ["Keine passenden Directs", "No matching Directs"],
+  "Direct archivieren": ["Direct archivieren", "Archive Direct"],
+  "Archiviert nach der Antwort": ["Archiviert nach der Antwort", "Archives after the response"],
+  "Direct reaktivieren": ["Direct reaktivieren", "Reactivate Direct"],
+  "Kein verfügbarer Runner": ["Kein verfügbarer Runner", "No available runner"],
+  "Factory arbeitet": ["Factory arbeitet", "Factory is working"],
+  "Validierung": ["Validierung", "Validation"],
+  "In Validierung": ["In Validierung", "In validation"],
+  "Validierung blockiert": ["Validierung blockiert", "Validation blocked"],
+  "Merger: {}": ["Merger: {}", "Merger: {}"],
+  "Übernahme: {}": ["Übernahme: {}", "Publication: {}"],
+  "Nacharbeit hat Vorrang": ["Nacharbeit hat Vorrang", "Priority rework"],
+  "Reviewer-Validierung": ["Reviewer-Validierung", "Reviewer validation"],
+  "Textprüfung vor dem Ergebnis": ["Textprüfung vor dem Ergebnis", "Text review before results"],
   "1 Lesezugriff": ["1 Lesezugriff", "1 read"],
   "{} Lesezugriffe": ["{} Lesezugriffe", "{} reads"],
   "1 Befehl": ["1 Befehl", "1 command"],
@@ -22,8 +199,20 @@
   "Weiter": ["Weiter", "Next"],
   "Eigene Antwort": ["Eigene Antwort", "Own answer"],
   "Option": ["Option", "Option"],
+  "Alle Antworten abschicken": ["Alle Antworten abschicken", "Submit all answers"],
+  "Session übernehmen": ["Session übernehmen", "Take over session"],
+  "An Factory übergeben": ["An Factory übergeben", "Hand over to Factory"],
+  "Diskussion offen": ["Diskussion offen", "Discussion open"],
+  "Aktuelle Diskussion öffnen": ["Aktuelle Diskussion öffnen", "Open current discussion"],
+  "Diskussionsaktion nicht bestätigt. Details stehen im Log.": ["Diskussionsaktion nicht bestätigt. Details stehen im Log.", "Discussion action was not confirmed. See the log for details."],
+  "Diskussion abschließen": ["Diskussion abschließen", "Close discussion"],
+  "Diskussion fortsetzen": ["Diskussion fortsetzen", "Resume discussion"],
+  "Umsetzung starten": ["Umsetzung starten", "Start implementation"],
+  "Der laufende Factory-Prompt wird noch abgeschlossen.": ["Der laufende Factory-Prompt wird noch abgeschlossen.", "Waiting for the current Factory prompt to finish."],
+  "Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.": ["Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.", "An OpenCode prompt must finish successfully before handoff."],
+  "Session-Wechsel nicht bestätigt. Details stehen im Log.": ["Session-Wechsel nicht bestätigt. Details stehen im Log.", "Session handoff was not confirmed. See the log for details."],
   "Antwort abgeben": ["Antwort abgeben", "Submit answer"],
-  "Antwort nicht bestätigt. Bitte die Zustellung in der Diagnose prüfen.": ["Antwort nicht bestätigt. Bitte die Zustellung in der Diagnose prüfen.", "Answer not confirmed. Check delivery in Diagnostics."],
+  "Antwort nicht bestätigt. Bitte die Zustellung im Log prüfen.": ["Antwort nicht bestätigt. Bitte die Zustellung im Log prüfen.", "Answer not confirmed. Check delivery in the log."],
   "Antwort konnte nicht abgegeben werden. Der Entwurf bleibt erhalten.": ["Antwort konnte nicht abgegeben werden. Der Entwurf bleibt erhalten.", "Could not submit the answer. Your draft is preserved."],
   "OpenCode inkompatibel": ["OpenCode inkompatibel", "OpenCode incompatible"],
   "Der Runner meldet die OpenCode-Version {version} als nicht unterstützt.": ["Der Runner meldet die OpenCode-Version {version} als nicht unterstützt.", "The runner reports OpenCode version {version} as unsupported."],
@@ -67,14 +256,16 @@
   "Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.": ["Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.", "Running or uncertain work must be resolved first."],
   "Für den Runner-Neustart ist ein Admin-Zugang erforderlich.": ["Für den Runner-Neustart ist ein Admin-Zugang erforderlich.", "An admin account is required to restart the runner."],
   "Runner neu starten": ["Runner neu starten", "Restart runner"],
-  "Lokale Runner-Aktion fehlgeschlagen. Details stehen in der Diagnose.": ["Lokale Runner-Aktion fehlgeschlagen. Details stehen in der Diagnose.", "The local runner action failed. See diagnostics for details."],
+  "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log.": ["Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log.", "The local runner action failed. See diagnostics for details."],
+  "Die Factory hat den Runner-Start noch nicht bestätigt.": ["Die Factory hat den Runner-Start noch nicht bestätigt.", "Factory has not confirmed runner startup yet."],
   "Lokaler Runner wird neu gestartet …": ["Lokaler Runner wird neu gestartet …", "Restarting local runner …"],
+  "Neustart läuft …": ["Neustart läuft …", "Restarting …"],
   "Erneut einreihen": ["Erneut einreihen", "Requeue"],
   "Intent erneut eingereiht": ["Intent erneut eingereiht", "Intent requeued"],
   "Intent erneut einreihen": ["Intent erneut einreihen", "Requeue intent"],
   "Intent erneut eingereiht.": ["Intent erneut eingereiht.", "Intent requeued."],
   "Erneutes Einreihen nicht eindeutig bestätigt.": ["Erneutes Einreihen nicht eindeutig bestätigt.", "Requeue was not clearly confirmed."],
-  "Intent konnte nicht erneut eingereiht werden. Details stehen in der Diagnose.": ["Intent konnte nicht erneut eingereiht werden. Details stehen in der Diagnose.", "The intent could not be requeued. See diagnostics for details."],
+  "Intent konnte nicht erneut eingereiht werden. Details stehen im Log.": ["Intent konnte nicht erneut eingereiht werden. Details stehen im Log.", "The intent could not be requeued. See diagnostics for details."],
   "Projekt gelöscht.": ["Projekt gelöscht.", "Project deleted."],
   "Löschen des Projekts nicht eindeutig bestätigt.": ["Löschen des Projekts nicht eindeutig bestätigt.", "Project deletion was not clearly confirmed."],
   "Löschen nicht bestätigt. Bitte die Zustellung prüfen.": ["Löschen nicht bestätigt. Bitte die Zustellung prüfen.", "Deletion not confirmed. Please check delivery."],
@@ -84,6 +275,8 @@
   "Zurück zur Factory": ["Zurück zur Factory", "Back to Factory"],
   "License GPL v3.0": ["License GPL v3.0", "License GPL v3.0"],
   "Wird abgeschlossen": ["Wird abgeschlossen", "Finalizing"],
+  "{key} abgeschlossen": ["{key} abgeschlossen", "{key} completed"],
+  "Intent abgeschlossen": ["Intent abgeschlossen", "Intent completed"],
   "Ergebnis liegt vor. Der Session-Verlauf wird noch gespeichert.": ["Ergebnis liegt vor. Der Session-Verlauf wird noch gespeichert.", "The result is available. The session history is still being saved."],
   "Wartend": ["Wartend", "Waiting"],
   "{queue} eingereiht · {waiting} wartend": ["{queue} eingereiht · {waiting} wartend", "{queue} queued · {waiting} waiting"],
@@ -119,6 +312,10 @@
   "OpenCode arbeitet": [
     "OpenCode arbeitet",
     "OpenCode is working"
+  ],
+  "Wird gesendet …": [
+    "Wird gesendet …",
+    "Sending …"
   ],
   "ChatGPT hat keinen Modell-Stream geliefert.": [
     "ChatGPT hat keinen Model-Stream geliefert.",
@@ -312,9 +509,9 @@
     "Projektpause nicht eindeutig bestätigt.",
     "Project pause not clearly confirmed."
   ],
-  "{} In der Diagnose über „Zustellungen prüfen“ abgleichen.": [
-    "{} In der Diagnose über „Zustellungen prüfen“ abgleichen.",
-    "{} Reconcile using “Check deliveries” in Diagnostics."
+  "{} Im Log über „Zustellungen prüfen“ abgleichen.": [
+    "{} Im Log über „Zustellungen prüfen“ abgleichen.",
+    "{} Reconcile using “Check deliveries” in the log."
   ],
   "Offline-Übertragung nicht eindeutig als Server-Entwurf bestätigt.": [
     "Offline-Übertragung nicht eindeutig als Server-Entwurf bestätigt.",
@@ -328,9 +525,9 @@
     "Gerätewiderruf nicht eindeutig bestätigt.",
     "Device revocation not clearly confirmed."
   ],
-  "Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen in der Diagnose.": [
-    "Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen in der Diagnose.",
-    "Could not confirm device access revocation. Details are in Diagnostics."
+  "Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen im Log.": [
+    "Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen im Log.",
+    "Could not confirm device access revocation. Details are in the log."
   ],
   "Gerätezugang: {}": [
     "Gerätezugang: {}",
@@ -344,9 +541,9 @@
     "Session-Prompt nicht eindeutig bestätigt.",
     "Session prompt not clearly confirmed."
   ],
-  "Prompt-Zustellung unklar. Bitte dieselbe Anfrage in der Diagnose über „Zustellungen prüfen“ abgleichen.": [
-    "Prompt-Zustellung unklar. Bitte dieselbe Anfrage in der Diagnose über „Zustellungen prüfen“ abgleichen.",
-    "Prompt delivery uncertain. Reconcile the same request using “Check deliveries” in Diagnostics."
+  "Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.": [
+    "Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.",
+    "Prompt delivery uncertain. Reconcile the same request using “Check deliveries” in the log."
   ],
   "Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.": [
     "Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.",
@@ -371,6 +568,10 @@
   "Aufgabe eingereiht.": [
     "Intent eingereiht.",
     "Intent queued."
+  ],
+  "Intent {key} eingereiht.": [
+    "Intent {key} eingereiht.",
+    "Intent {key} queued."
   ],
   "Offline-Aufgabe als Server-Entwurf übertragen.": [
     "Offline-Intent als Server-Entwurf übertragen.",
@@ -400,9 +601,9 @@
     "Gespeichert: {v}",
     "Saved: {v}"
   ],
-  "Lokaler Runner konnte nicht gestartet oder entfernt werden. Details stehen in der Diagnose.": [
-    "Lokaler Runner konnte nicht gestartet oder entfernt werden. Details stehen in der Diagnose.",
-    "Could not start or remove local Runner. Details are in Diagnostics."
+  "Lokaler Runner konnte nicht gestartet oder entfernt werden. Details stehen im Log.": [
+    "Lokaler Runner konnte nicht gestartet oder entfernt werden. Details stehen im Log.",
+    "Could not start or remove local Runner. Details are in the log."
   ],
   "YoloForge: letzte Desktop-Einstellungen konnten nicht bestätigt gespeichert werden.": [
     "YoloForge: letzte Desktop-Settings konnten nicht bestätigt gespeichert werden.",
@@ -531,6 +732,10 @@
   "Verbunden": [
     "Verbunden",
     "Connected"
+  ],
+  "Verbindung wird aufgebaut...": [
+    "Verbindung wird aufgebaut...",
+    "Connecting..."
   ],
   "Verbunden - Serverversion {version} - {runners}": [
     "Verbunden - Serverversion {version} - {runners}",
@@ -730,6 +935,10 @@
     "Verbindungsübersicht",
     "Connection overview"
   ],
+  "Factory arbeitet": [
+    "Factory arbeitet",
+    "Factory is working"
+  ],
   "Factory-Einstellungen": [
     "Factory-Settings",
     "Factory settings"
@@ -770,9 +979,9 @@
     "Default Model: {model}",
     "Default Model: {model}"
   ],
-  "Orchestrator, Implementer und Supervisor verwenden dieses Modell, solange kein eigenes Rollenmodell gewählt ist.": [
-    "Orchestrator, Implementer und Supervisor verwenden dieses Model, solange kein eigenes Rollenmodel gewählt ist.",
-    "Orchestrator, Implementer and Supervisor use this Model unless a role-specific Model is selected."
+  "Alle Rollen verwenden dieses Modell, solange kein eigenes Rollenmodell gewählt ist.": [
+    "Alle Rollen verwenden dieses Model, solange kein eigenes Rollenmodel gewählt ist.",
+    "All roles use this Model unless a role-specific Model is selected."
   ],
   "Zu den Default-Modellen": [
     "Zu den Default Models",
@@ -842,13 +1051,13 @@
     "Entfernen",
     "Remove"
   ],
-  "Die Aufgabe wird serverseitig gegen Einplanung gesichert. Erst nach Bestätigung öffnet sich der Editor mit allen Anhängen.": [
-    "Der Intent wird serverseitig gegen Einplanung gesichert. Erst nach Bestätigung öffnet sich der Editor mit allen Anhängen.",
-    "The Intent is reserved on the server to prevent scheduling. The editor opens with all attachments only after confirmation."
+  "Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.": [
+    "Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.",
+    "Editing was not confirmed. Reconcile the same request under “Check deliveries” in the log."
   ],
-  "Beim Schließen bleibt die Aufgabe als Draft gesichert. Erst „Einreihen“ gibt sie wieder frei.": [
-    "Beim Schließen bleibt der Intent als Draft gesichert. Erst „Einreihen“ gibt ihn wieder frei.",
-    "Closing keeps the Intent reserved as a draft. Only “Queue” releases it."
+  "Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.": [
+    "Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.",
+    "Could not open the Intent for editing. See the log for details."
   ],
   "Aufgabe {id}": [
     "Intent {id}",
@@ -870,13 +1079,17 @@
     "Exportieren …",
     "Export …"
   ],
-  "Vorschau auf maximal 4096 × 4096 Pixel skaliert. Originalbytes bleiben unverändert.": [
-    "Vorschau auf maximal 4096 × 4096 Pixel skaliert. Originalbytes bleiben unverändert.",
-    "Preview scaled to a maximum of 4096 × 4096 pixels. Original bytes remain unchanged."
+  "Vorschau an die maximale Texturgröße des Geräts angepasst. Originalbytes bleiben unverändert.": [
+    "Vorschau an die maximale Texturgröße des Geräts angepasst. Originalbytes bleiben unverändert.",
+    "Preview adjusted to the device's maximum texture size. Original bytes remain unchanged."
   ],
   "Originalbild speichern …": [
     "Originalbild speichern …",
     "Save original image …"
+  ],
+  "Bildvorschau überschreitet die maximale Texturgröße des Geräts.": [
+    "Bildvorschau überschreitet die maximale Texturgröße des Geräts.",
+    "Image preview exceeds the device's maximum texture size."
   ],
   "Verbrauch konnte nicht geladen werden.": [
     "Verbrauch konnte nicht geladen werden.",
@@ -1010,6 +1223,7 @@
     "OpenCode anzeigen",
     "Show OpenCode"
   ],
+  "Modell: {}": ["Modell: {}", "Model: {}"],
   "Zuordnung: {title}": [
     "Zuordnung: {title}",
     "Assignment: {title}"
@@ -1306,9 +1520,9 @@
     "Spiegelung zuletzt erfolgreich bestätigt.",
     "Mirror sync was last confirmed successfully."
   ],
-  "Spiegelung ist blockiert. Details stehen in der Diagnose.": [
-    "Spiegelung ist blockiert. Details stehen in der Diagnose.",
-    "Mirror sync is blocked. Details are available in diagnostics."
+  "Spiegelung ist blockiert. Details stehen im Log.": [
+    "Spiegelung ist blockiert. Details stehen im Log.",
+    "Mirror sync is blocked. Details are available in the log."
   ],
   "Spiegelung wird nach dem nächsten bestätigten Projektstand eingeplant.": [
     "Spiegelung wird nach dem nächsten bestätigten Projektstand eingeplant.",
@@ -1542,6 +1756,10 @@
     "Über das SSH-Profil des Runners",
     "Via the Runner's SSH profile"
   ],
+  "Bearbeitung": ["Bearbeitung", "Working"],
+  "OpenCode-Aktivität": ["OpenCode-Aktivität", "OpenCode activity"],
+  "Aktuellen Session-Text in den Kacheln anzeigen": ["Aktuellen Session-Text in den Kacheln anzeigen", "Show current session text on cards"],
+  "Noch kein Session-Text": ["Noch kein Session-Text", "No session text yet"],
   "In Bearbeitung": [
     "In Bearbeitung",
     "In progress"
@@ -1553,6 +1771,14 @@
   "Abgeschlossen": [
     "Abgeschlossen",
     "Completed"
+  ],
+  "Gesamte Session anzeigen": [
+    "Gesamte Session anzeigen",
+    "Show full session"
+  ],
+  "Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch.": [
+    "Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch.",
+    "After a Merger run, further work needs a new Intent on the target branch."
   ],
   "Abgebrochen": [
     "Abgebrochen",
@@ -1890,9 +2116,9 @@
     "Das Sessionlimit muss zwischen 1 und 16 liegen.",
     "The Session limit must be between 1 and 16."
   ],
-  "Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst in der Diagnose über „Zustellungen prüfen“ abgleichen.": [
-    "Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst in der Diagnose über „Zustellungen prüfen“ abgleichen.",
-    "An earlier request for “{}” is pending. Reconcile it first using “Check deliveries” in Diagnostics."
+  "Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst im Log über „Zustellungen prüfen“ abgleichen.": [
+    "Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst im Log über „Zustellungen prüfen“ abgleichen.",
+    "An earlier request for “{}” is pending. Reconcile it first using “Check deliveries” in the log."
   ],
   "Projekteinstellungen ({} · {}): {}": [
     "Projekt-Settings ({} · {}): {}",
@@ -1962,6 +2188,12 @@
     "Projektmenü",
     "Project menu"
   ],
+  "Eingebettete Factory-Laufzeit fehlt: {}": ["Eingebettete Factory-Laufzeit fehlt: {}", "Embedded Factory runtime is missing: {}"],
+  "Port 17433 ist bereits belegt. Eine ältere lokale Factory bitte gezielt beenden; fremde Prozesse werden nicht verändert.": [
+    "Port 17433 ist bereits belegt. Eine ältere lokale Factory bitte gezielt beenden; fremde Prozesse werden nicht verändert.",
+    "Port 17433 is already in use. Stop the previous local Factory manually; unrelated processes are not changed."
+  ],
+  "Problem": ["Problem", "Problem"],
   "Intent": [
     "Intent",
     "Intent"
@@ -2221,6 +2453,14 @@
   "Beantworten": [
     "Beantworten",
     "Answer"
+  ],
+  "Alle Fehlgeschlagenen ins Archiv verschieben": [
+    "Alle Fehlgeschlagenen ins Archiv verschieben",
+    "Move all failed runs to archive"
+  ],
+  "Fehlgeschlagene Orchestrator-Läufe archiviert.": [
+    "Fehlgeschlagene Orchestrator-Läufe archiviert.",
+    "Failed Orchestrator runs archived."
   ],
   "Sessions durchsuchen …": [
     "Sessions durchsuchen …",
@@ -2642,9 +2882,9 @@
     "Wird gestartet",
     "Starting"
   ],
-  "Ergebnis vorhanden": [
-    "Ergebnis vorhanden",
-    "Result available"
+  "Fertig": [
+    "Fertig",
+    "Finished"
   ],
   "Eingereiht": [
     "Eingereiht",
@@ -2809,6 +3049,10 @@
   "Lokalen Runner starten": [
     "Lokalen Runner starten",
     "Start local Runner"
+  ],
+  "Runner kann nicht gestartet werden: Serverversion inkompatibel.": [
+    "Runner kann nicht gestartet werden: Serverversion inkompatibel.",
+    "Runner cannot be started: incompatible server version."
   ],
   "Einen zusätzlichen Runner auf diesem Rechner starten und an die verbundene Factory hängen (Admin-Zugang erforderlich).": [
     "Einen zusätzlichen Runner auf diesem Rechner starten und an die verbundene Factory hängen (Admin-Zugang erforderlich).",
@@ -3301,6 +3545,10 @@
   "Eingang": [
     "Eingang",
     "Inbox"
+  ],
+  "Erledigt": [
+    "Erledigt",
+    "Done"
   ],
   "Entwürfe & neue Aufgaben": [
     "Entwürfe & neue Intents",
@@ -3866,6 +4114,20 @@
     "API-Schlüssel wird geprüft …",
     "Checking API key …"
   ],
+  "OpenCode (kostenlos)": ["OpenCode (kostenlos)", "OpenCode (free)"],
+  "API-Schlüssel in der OpenCode Console erstellen": [
+    "API-Schlüssel in der OpenCode Console erstellen",
+    "Create an API key in the OpenCode Console"
+  ],
+  "Die Nutzung wird über das Guthaben in der OpenCode Console abgerechnet.": [
+    "Die Nutzung wird über das Guthaben in der OpenCode Console abgerechnet.",
+    "Usage is billed to your OpenCode Console balance."
+  ],
+  "Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung.": [
+    "Keine Anmeldung und kein API-Schlüssel nötig. Manche Modelle speichern Eingaben zur Modellverbesserung.",
+    "No sign-in or API key needed. Some models retain inputs to improve their models."
+  ],
+  "Modelle werden geladen …": ["Modelle werden geladen …", "Loading models …"],
   "Die ChatGPT-Anmeldung konnte nicht gestartet werden.": [
     "Die ChatGPT-Anmeldung konnte nicht gestartet werden.",
     "Could not start ChatGPT sign-in."

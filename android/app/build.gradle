@@ -7,7 +7,7 @@ android {
     namespace 'dev.yoloforge.mobile'
     compileSdk 36
     defaultConfig {
-        applicationId 'dev.yoloforge.mobile'
+        applicationId 'com.trigonmedia.yoloforge'
         minSdk 26
         targetSdk 36
         versionCode androidVersionCode
@@ -33,6 +33,8 @@ android {
     } }
 }
 dependencies {
+    implementation 'androidx.activity:activity:1.10.1'
+    implementation 'com.google.firebase:firebase-messaging:24.1.2'
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
 }

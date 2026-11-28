@@ -2,7 +2,9 @@
 
 Die Workflows folgen dem Aufbau von LAML: native Runner, schreibgeschützte
 Build-Jobs und eine getrennte Veröffentlichung des vollständigen Paketsets.
-Frühere TUI-, Android- und Container-Image-Builds sind ersetzt.
+TUI- und Container-Image-Builds sind nicht Teil der Workflows. Android-Releases
+enthalten ein signiertes App Bundle für Google Play und eine signierte APK
+für die direkte Installation.
 
 | Plattform | Architektur | GUI | Runner | Separates Server-Paket |
 | --- | --- | --- | --- | --- |
@@ -19,6 +21,8 @@ Kein Paket enthält Laufzeitdaten, Tokens oder Journale.
 ## Workflows
 
 - `.github/workflows/ci.yml`: Push auf `main`, Pull Requests und manueller Start.
+  Der Android-Job baut und prüft die Debug-APK mit Gradle und stellt sie
+  sieben Tage als Actions-Artefakt `yoloforge-android-development` bereit.
 - `.github/workflows/build.yml`: gemeinsame native Build-Matrix für CI und Releases;
   Tests für Plattformcode, Protokoll, Runner, GUI und Server.
   GUI-Tests sind zustandslose egui-Tests ohne Benutzerfenster.
@@ -29,22 +33,25 @@ Kein Paket enthält Laufzeitdaten, Tokens oder Journale.
   Pakete stehen als `packages-OS-ARCH` sieben Tage
   als Actions-Artefakte bereit.
 - `.github/workflows/release.yml`: Tag-Push `v*` oder manueller Start mit einem
-  vorhandenen Tag. Tag und Workspace-Version müssen übereinstimmen. Alle Builds
-  müssen erfolgreich sein, alle zehn Pakete und ihre SHA-256-Prüfsummen müssen
+  vorhandenen Tag. Tag und Workspace-Version müssen übereinstimmen. Der
+  Release-Workflow führt die native Build- und Testmatrix selbst aus; ein
+  vorheriger `CI`-Lauf auf `main` ist keine Voraussetzung. Alle Release-Builds
+  müssen erfolgreich sein, die zehn nativen Pakete, beide Android-Dateien und ihre SHA-256-Prüfsummen müssen
   vorliegen. Erst dann wird das Draft-Release veröffentlicht.
 
-Beispiel bei Workspace-Version `1.2.3`:
+Beispiel bei Workspace-Version `1.2.3`: Nach dem Commit mit der neuen Version
+den Tag direkt pushen, ohne auf einen separaten CI-Lauf zu warten:
 
 ```sh
-git tag v1.2.3
+git tag -a v1.2.3 <release-commit> -m "Release v1.2.3"
 git push origin v1.2.3
 ```
 
 Tags mit Vorabkennung, z.B. `v1.2.3-rc.1`, werden als GitHub-Prerelease ohne
 `latest` veröffentlicht. Ein fehlgeschlagenes Draft-Release kann erneut befüllt
 werden; ein bereits veröffentlichtes Release wird nicht überschrieben.
-GitHub-Releases brauchen keine zusätzlichen Secrets, nur das automatisch
-bereitgestellte `GITHUB_TOKEN` mit `contents: write` im Publish-Job.
+Der Publish-Job nutzt `GITHUB_TOKEN` mit `contents: write`. Der Android-Build
+benötigt die [Signing-Secrets](android.md#stabile-release-signierung).
 Es erfolgt kein Deployment auf Betreiber-Server.
 
 ## Lokale Checks

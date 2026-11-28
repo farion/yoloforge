@@ -9,6 +9,7 @@ use factory_protocol::{
 use std::{path::PathBuf, time::Duration};
 mod agent;
 mod archive;
+mod draft_reset;
 mod archive_blobs;
 mod archive_files;
 mod attach;
@@ -27,7 +28,6 @@ mod presence;
 mod publication;
 mod questions;
 mod recovery;
-mod review;
 mod setup;
 mod termination;
 mod target_git;
@@ -95,6 +95,9 @@ struct Args {
     /// Repair publication of an already successful task (requires an operator Factory token).
     #[arg(long)]
     publish_result: Option<CommandId>,
+    /// Record an already integrated, manually reviewed Factory snapshot; do not write Git.
+    #[arg(long, requires = "publish_result")]
+    record_integrated_snapshot: Option<String>,
     /// Open the recorded OpenCode session without registering another runner or requiring a Factory token.
     #[arg(long, conflicts_with = "publish_result")]
     open_session: Option<CommandId>,
@@ -156,7 +159,11 @@ async fn report(
     if !compaction::process(client, journal, &mut record, args, registration, false).await? {
         return Ok(());
     }
-    let archived = archive::step(client, journal, &mut record, args, registration).await;
+    let archived = if publication::is_approved_publication(&record.command) {
+        Ok(true)
+    } else {
+        archive::step(client, journal, &mut record, args, registration).await
+    };
     if !matches!(archived, Ok(true)) {
         let (phase, summary) = if archived.is_ok() {
             (AgentPhase::Finalizing, "Execution result recorded locally; final session archive pending.")
@@ -171,6 +178,13 @@ async fn report(
         return Ok(());
     }
     sync_excerpt(client, registration, &record).await?;
+    if matches!(&record.result, Some(CommandOutput::Agent { agent })
+        if publication_was_confirmed(&agent.summary))
+    {
+        if let Err(error) = tokio::task::block_in_place(|| publication::cleanup_merged_worktree(journal, &record, args)) {
+            eprintln!("Merged worktree retained for {}: {error:#}", record.command.id);
+        }
+    }
     let result = record
         .result
         .clone()
@@ -285,6 +299,8 @@ async fn commands(
             command.runner_id == args.id,
             "server returned a different runner's command"
         );
+        anyhow::ensure!(command.agent_spec.as_ref().is_none_or(|spec| spec.role != APPROVED_PUBLICATION_ROLE),
+            "Separate publication commands were removed; use the Merger");
         let mut record = tokio::task::block_in_place(|| journal.receive(command))?;
         let effective = setup::effective(args, &record.command)?;
         let args = &effective;
@@ -324,6 +340,32 @@ async fn commands(
         record.command = ack;
         tokio::task::block_in_place(|| journal.save(&record))?;
         if termination::process(client, journal, &mut record, args, registration).await? {
+            return Ok(true);
+        }
+        if publication::is_approved_publication(&record.command) && record.result.is_none() {
+            client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
+                ownership_epoch: record.command.ownership_epoch,
+                progress: AgentProgress {
+                    session_id: record.command.session_id(),
+                    message_id: agent_message_id(record.command.id),
+                    phase: AgentPhase::Starting,
+                    summary: AGENT_START_GRANT.into(),
+                },
+            }).await?;
+            let result = tokio::task::block_in_place(|| publication::publish_approved(journal, &record, args));
+            let summary = match result {
+                Ok(()) => format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt."),
+                Err(error) if error.is::<publication::PublicationConflict>() => format!("{PUBLICATION_CONFLICT_PREFIX}\n{error}"),
+                Err(error) => format!("{PUBLICATION_BLOCKED_PREFIX}\nGeprüfter Snapshot erhalten; Übernahme blockiert: {error}"),
+            };
+            record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+                session_id: record.command.session_id(),
+                message_id: agent_message_id(record.command.id),
+                phase: AgentPhase::Succeeded,
+                summary,
+            } });
+            tokio::task::block_in_place(|| journal.save(&record))?;
+            report(client, journal, registration, record, args).await?;
             return Ok(true);
         }
         if record.command.kind == CommandKind::RunAgent && record.result.is_none() {
@@ -392,6 +434,14 @@ async fn commands(
                 return Ok(true);
             }
             let mut progress = agent::step(journal, &mut record, args, Some((client, registration))).await?;
+            // A stop can be requested while observing OpenCode. Process it
+            // before delivering answers or starting a new Git publication.
+            if termination::process(client, journal, &mut record, args, registration).await?
+                || client.runner_control(args.id, registration, record.command.id, record.command.ownership_epoch)
+                    .await?.is_some_and(|control| control.state != PauseState::Released)
+            {
+                return Ok(true);
+            }
             let allow_compaction = matches!(
                 progress.phase,
                 AgentPhase::Running | AgentPhase::WaitingInput
@@ -421,15 +471,44 @@ async fn commands(
                 tokio::task::block_in_place(|| journal.save(&record))?;
             }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed) {
+                if progress.phase == AgentPhase::Succeeded && is_implementer(&record.command)
+                    && record.command.requires_target_git()
+                {
+                    progress.phase = AgentPhase::Failed;
+                    progress.summary = "Implementer darf den Zielbranch nicht ändern. Arbeitsstand bleibt erhalten.".into();
+                }
                 if progress.phase == AgentPhase::Succeeded
                     && record
                         .command
                         .agent_spec
                         .as_ref()
-                        .is_some_and(|s| !s.read_only)
+                        .is_some_and(|s| !s.read_only && s.role != factory_protocol::directs::ROLE)
                 {
                     let planned_git = record.command.requires_target_git();
-                    let publication = tokio::task::block_in_place(|| publication::publish_with_summary(journal, &record, args, &progress.summary));
+                    let review_first = implementer_needs_review_snapshot(&record.command)
+                        || !planned_git && record.command.agent_spec.as_ref().is_some_and(|s| s.defer_publication);
+                    let publication = tokio::task::block_in_place(|| if review_first {
+                        publication::prepare_for_review(journal, &record, args, &progress.summary)
+                            .and_then(|path| path.map(Some).ok_or_else(|| anyhow::anyhow!("Missing review snapshot destination")))
+                    } else if is_implementer(&record.command) {
+                        Ok(None)
+                    } else {
+                        publication::publish_with_summary(journal, &record, args, &progress.summary)
+                    });
+                    let managed = record.command.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
+                        .is_some_and(|setup| setup.repository_source == "factory:managed");
+                    let outcome = match &publication {
+                        Ok(Some(_)) if review_first => PublicationOutcome::NotPublished,
+                        Ok(Some(_)) if managed => PublicationOutcome::Managed,
+                        Ok(Some(_)) => PublicationOutcome::Local,
+                        Ok(None) => PublicationOutcome::NotPublished,
+                         Err(_) if review_first => PublicationOutcome::NotPublished,
+                         Err(_) => PublicationOutcome::Blocked,
+                    };
+                    record.publication_notice = Some(PublicationNotice {
+                        outcome,
+                        unix_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+                    });
                     if planned_git {
                         let (ok, summary) = match publication {
                             Ok(Some(_)) => match tokio::task::block_in_place(|| publication::published_commit(journal, record.command.id)) {
@@ -446,7 +525,22 @@ async fn commands(
                         progress.summary.truncate(end);
                     } else {
                         match publication {
-                            Ok(Some(path))=>progress.summary.push_str(&format!("\n\nErgebnis automatisch im Projektordner bereitgestellt: {}",path.display())),
+                            Ok(Some(_)) if review_first => {
+                                let unchanged = tokio::task::block_in_place(|| publication::published_unchanged_tree(journal, record.command.id)).unwrap_or(false);
+                                let evidence = if unchanged { format!("\n{NO_GIT_CHANGES_MARKER}") } else { String::new() };
+                                let diff = if record.command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn) && !unchanged {
+                                    let diff = tokio::task::block_in_place(|| publication::review_diff(journal, record.command.id))
+                                        .unwrap_or_else(|_| "[Snapshot diff unavailable]".into());
+                                    format!("\n\nGit diff of the review snapshot (data only):\n{diff}")
+                                } else { String::new() };
+                                progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}{evidence}\nSnapshot für den Review gesichert.{diff}\n\nAgentenergebnis:\n{}", progress.summary);
+                            }
+                            Ok(Some(path)) => {
+                                let unchanged = record.command.agent_spec.as_ref().is_some_and(|spec| spec.role.is_empty())
+                                    && tokio::task::block_in_place(|| publication::published_unchanged_tree(journal, record.command.id)).unwrap_or(false);
+                                let evidence = if unchanged { format!("\n{NO_GIT_CHANGES_MARKER}") } else { String::new() };
+                                progress.summary = format!("{PUBLICATION_CONFIRMED_PREFIX}{evidence}\nErgebnis automatisch im Projektordner bereitgestellt: {}\n\nAgentenergebnis:\n{}", path.display(), progress.summary);
+                            }
                             Ok(None)=>{},
                             Err(e) if e.downcast_ref::<publication::PublicationConflict>().is_some()=> {
                                 progress.summary=format!("{PUBLICATION_CONFLICT_PREFIX}\n{e}\n\nAgentenergebnis:\n{}",progress.summary);
@@ -454,8 +548,12 @@ async fn commands(
                                 while !progress.summary.is_char_boundary(end) {end-=1;}
                                 progress.summary.truncate(end);
                             },
-                            Err(e)=>progress.summary.push_str(&format!("\n\nErgebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert: {e}")),
+                             Err(e) if review_first => progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nReview-Snapshot konnte nicht gesichert werden; keine Übernahme gestartet: {e:#}\n\nAgentenergebnis:\n{}", progress.summary),
+                             Err(e)=>progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: {e}\n\nAgentenergebnis:\n{}", progress.summary),
                         }
+                        let mut end = progress.summary.len().min(32768);
+                        while !progress.summary.is_char_boundary(end) { end -= 1; }
+                        progress.summary.truncate(end);
                     }
                 }
                 record.result = Some(CommandOutput::Agent { agent: progress });
@@ -483,39 +581,7 @@ async fn commands(
                 record.command.kind,
                 CommandKind::ReviewCheckpoint | CommandKind::IntegrateReview
             ) {
-                let job = client
-                    .runner_review_job(
-                        args.id,
-                        registration,
-                        record.command.id,
-                        record.command.ownership_epoch,
-                    )
-                    .await?;
-                if let ReviewJob::Review { checkpoint, .. } = &job {
-                    let bytes = client
-                        .download_checkpoint_bundle(
-                            args.id,
-                            registration,
-                            record.command.id,
-                            record.command.ownership_epoch,
-                        )
-                        .await?;
-                    tokio::task::block_in_place(|| {
-                        checkpoint::install_bundle(
-                            args.workspace_root
-                                .as_deref()
-                                .expect("workspace root initialized"),
-                            checkpoint,
-                            &bytes,
-                        )
-                    })?;
-                }
-                if let Some(output) = review::step(journal, &mut record, args, &job).await? {
-                    record.result = Some(output);
-                    tokio::task::block_in_place(|| journal.save(&record))?;
-                    report(client, journal, registration, record, args).await?;
-                }
-                return Ok(true);
+                anyhow::bail!("Separate checkpoint review and integration were removed");
             }
             if record.command.kind == CommandKind::PrepareWorkspace {
                 if let Some(import) = record
@@ -601,6 +667,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         CHECKPOINT_CAPABILITY,
         REVIEW_CAPABILITY,
         TARGET_GIT_CAPABILITY,
+        MERGER_CAPABILITY,
         PROJECT_SETUP_CAPABILITY,
         TASK_IMAGES_CAPABILITY,
         TASK_FILES_CAPABILITY,
@@ -609,6 +676,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
     ]
     .into_iter()
     .chain(managed.then_some([
+        factory_protocol::directs::CAPABILITY,
         factory_protocol::REPO_SKILLS_CAPABILITY,
         factory_protocol::mcp::LOCAL_MCP_CAPABILITY,
         factory_protocol::mcp::REMOTE_MCP_CAPABILITY,
@@ -617,6 +685,25 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
     ]).into_iter().flatten())
     .map(str::to_owned)
     .collect()
+}
+
+fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
+    capabilities.retain(|capability| {
+        capability != AUTOMATIC_CHECKPOINT_CAPABILITY
+            && capability != factory_protocol::directs::CAPABILITY
+            && capability != MERGER_CAPABILITY
+    });
+}
+
+fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
+    if capabilities.len() != 19 {
+        return false;
+    }
+    let Some(index) = capabilities.iter().position(|capability| capability == factory_protocol::directs::CAPABILITY) else {
+        return false;
+    };
+    capabilities.remove(index);
+    true
 }
 
 fn native_runner_boot(args: &Args) -> Option<NativeRunnerBoot> {
@@ -729,6 +816,28 @@ async fn run(mut args: Args) -> Result<()> {
                 && record.command.ownership_epoch == current.ownership_epoch,
             "Stream ownership changed"
         );
+        if let Some(integrated) = args.record_integrated_snapshot.as_deref() {
+            let (base_branch, target_commit) =
+                publication::verify_integrated_snapshot(&record, integrated)?;
+            let mut matched = 0;
+            for ticket in snapshot.tickets.iter().filter(|ticket|
+                !ticket.draft && ticket.status != TicketState::Cancelled
+                    && ticket.execution_command == Some(id) && owner.ticket_ids.contains(&ticket.id))
+            {
+                client.management_request(
+                    "POST", &format!("/v1/tickets/{}/reconcile-publication", ticket.id),
+                    &serde_json::to_value(ReconcilePublication {
+                        request_id: RequestId::new(), expected_revision: ticket.revision,
+                        command_id: id, base_branch: base_branch.clone(),
+                        integrated_snapshot: integrated.into(), target_commit: target_commit.clone(),
+                    })?,
+                ).await?;
+                println!("{}: Übernahme auf {} bestätigt ({})", ticket.key, base_branch, target_commit);
+                matched += 1;
+            }
+            anyhow::ensure!(matched > 0, "No current Intent is assigned to this execution");
+            return Ok(());
+        }
         anyhow::ensure!(
             !snapshot.commands.iter().any(|c| snapshot
                 .streams
@@ -764,6 +873,8 @@ async fn run(mut args: Args) -> Result<()> {
     let mut waiting_for_registration = false;
     let mut next_command = 0;
     let mut next_cleanup = 0;
+    let mut next_publication_recovery = 0usize;
+    let mut next_publication_check = std::time::Instant::now();
     let mut next_heartbeat = std::time::Instant::now();
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
@@ -809,10 +920,50 @@ async fn run(mut args: Args) -> Result<()> {
                     opencode,
                 };
             input.capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
+            input.capabilities.push(MERGER_RECOVERY_CAPABILITY.into());
+            input.capabilities.push(REVIEWED_MERGER_CAPABILITY.into());
+            input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
+            input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
+            if args.managed_opencode.is_some() {
+                input.capabilities.push(DRAFT_RESET_CAPABILITY.into());
+                input.capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
+            }
             let mut result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
+                input.capabilities.retain(|capability| capability != REVIEWED_PUBLICATION_CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400)
+                && input.capabilities.iter().any(|capability| capability == MERGER_DRAFT_RESET_CAPABILITY)
+            {
+                input.capabilities.retain(|capability| capability != MERGER_DRAFT_RESET_CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400)
+                && input.capabilities.iter().any(|capability| capability == DRAFT_RESET_CAPABILITY)
+            {
+                input.capabilities.retain(|capability| capability != DRAFT_RESET_CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
+                input.capabilities.retain(|capability| capability != INTENT_RECOVERY_CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
+                 input.capabilities.retain(|capability| capability != MERGER_RECOVERY_CAPABILITY);
+                 input.capabilities.retain(|capability| capability != REVIEWED_MERGER_CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400)
+                && fit_registration_to_v018(&mut input.capabilities)
+            {
+                // 0.1.18 supports Merger and checkpoint handoff but caps the
+                // registration at 18 capabilities. Preserve both for recovery.
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 // Older servers cap registration at 16 capability strings.
-                input.capabilities.pop();
+                legacy_registration_capabilities(&mut input.capabilities);
                 result = client.register(&input).await;
             }
             if result.is_ok() {
@@ -846,6 +997,54 @@ async fn run(mut args: Args) -> Result<()> {
                     .await;
                     next_presence = std::time::Instant::now() + Duration::from_secs(10);
                 }
+                let check_publication = std::time::Instant::now() >= next_publication_check;
+                if check_publication {
+                    next_publication_check = std::time::Instant::now() + Duration::from_secs(30);
+                    let registration = current.registration_id;
+                    let pending = tokio::time::timeout(Duration::from_secs(8),
+                        client.pending_review_snapshot_recoveries(args.id, registration)).await;
+                    let candidates = match pending {
+                        Ok(Ok(ids)) => ids,
+                        // Rolling upgrades may temporarily run this runner against an older server.
+                        Ok(Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, .. })) =>
+                            tokio::task::block_in_place(|| publication::review_snapshot_candidate(&journal, next_publication_recovery))?
+                                .into_iter().collect(),
+                        Ok(Err(error)) => {
+                            eprintln!("Review snapshot queue unavailable: {error}");
+                            Vec::new()
+                        }
+                        Err(_) => {
+                            eprintln!("Review snapshot queue timed out");
+                            Vec::new()
+                        }
+                    };
+                    for candidate in candidates {
+                        let grant = RequestId::new();
+                        let recovery = async {
+                            if !client.review_snapshot_recovery(args.id, registration, candidate, grant).await? {
+                                return Ok::<_, anyhow::Error>(false);
+                            }
+                            let proof = tokio::task::block_in_place(||
+                                publication::recover_review_snapshot(&journal, candidate, grant, &args))?;
+                            client.report_recovered_review_snapshot(args.id, registration, candidate, &proof).await?;
+                            tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
+                            Ok(true)
+                        };
+                        match tokio::time::timeout(Duration::from_secs(12), recovery).await {
+                            Ok(Ok(true)) => eprintln!("Review snapshot recovery confirmed for {candidate}"),
+                            Ok(Ok(false)) => {}
+                            outcome => {
+                                match outcome {
+                                    Ok(Err(error)) => eprintln!("Review snapshot recovery deferred for {candidate}: {error:#}"),
+                                    Err(_) => eprintln!("Review snapshot recovery timed out for {candidate}"),
+                                    _ => unreachable!(),
+                                }
+                                let _ = tokio::time::timeout(Duration::from_secs(4),
+                                    client.release_publication_recovery(args.id, registration, candidate, grant)).await;
+                            }
+                        }
+                    }
+                }
                 let command_result = commands(
                     &client,
                     &journal,
@@ -855,6 +1054,53 @@ async fn run(mut args: Args) -> Result<()> {
                     &mut next_cleanup,
                 )
                 .await;
+                if command_result.is_ok() && check_publication {
+                    if matches!(command_result, Ok(false)) && args.managed_opencode.is_some() {
+                        if let Ok(Err(error)) = tokio::time::timeout(Duration::from_secs(8),
+                            draft_reset::step(&client, &journal, &args, current.registration_id)).await
+                        {
+                            eprintln!("Draft reset deferred: {error}");
+                        }
+                    }
+                    let position = next_publication_recovery;
+                    next_publication_recovery = next_publication_recovery.wrapping_add(1);
+                    let registration = current.registration_id;
+                    let pending = tokio::time::timeout(Duration::from_secs(8),
+                        client.pending_publication_recoveries(args.id, registration)).await;
+                    let candidates = match pending {
+                        Ok(Ok(ids)) => ids,
+                        Ok(Err(ClientError::Http { status: reqwest::StatusCode::NOT_FOUND, .. })) =>
+                            tokio::task::block_in_place(|| publication::recovery_candidate(&journal, position))?
+                                .into_iter().collect(),
+                        Ok(Err(error)) => {
+                            eprintln!("Publication recovery queue unavailable: {error}");
+                            Vec::new()
+                        }
+                        Err(_) => Vec::new(),
+                    };
+                    for candidate in candidates {
+                        let grant = RequestId::new();
+                        let recovery = async {
+                            if !client.publication_recovery(args.id, registration, candidate, grant).await? {
+                                return Ok::<_, anyhow::Error>(true);
+                            }
+                            if let Some(proof) = tokio::task::block_in_place(|| publication::recover_prepared(&journal, candidate, grant))? {
+                                client.report_recovered_publication(args.id, registration, candidate, &proof).await?;
+                                tokio::task::block_in_place(|| publication::acknowledge_recovery(&journal, candidate))?;
+                                return Ok(true);
+                            }
+                            Ok(false)
+                        };
+                        let outcome = tokio::time::timeout(Duration::from_secs(8), recovery).await;
+                        if !matches!(outcome, Ok(Ok(true))) {
+                            if let Ok(Err(error)) = outcome {
+                                eprintln!("Publication recovery deferred for {candidate}: {error:#}");
+                            }
+                            let _ = tokio::time::timeout(Duration::from_secs(4),
+                                client.release_publication_recovery(args.id, registration, candidate, grant)).await;
+                        }
+                    }
+                }
                 registration = Some(current);
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
@@ -910,6 +1156,17 @@ async fn run(mut args: Args) -> Result<()> {
                 was_connected = false;
                 delay = Duration::from_millis(100);
             }
+            Err(ClientError::Http { status, code: None, .. })
+                if registration.is_some() && status.as_u16() == 404 =>
+            {
+                // A proxy or older Factory can lose the registration without
+                // returning the structured NotFound error. Discard the lease,
+                // not the process or its journal.
+                eprintln!("Factory heartbeat returned an unstructured 404; renewing runner registration");
+                registration = None;
+                was_connected = false;
+                delay = Duration::from_secs(3);
+            }
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
                 was_connected = false;
                 delay = Duration::from_secs(3);
@@ -921,7 +1178,7 @@ async fn run(mut args: Args) -> Result<()> {
                     "Factory rejected the runner registration"
                 }));
             }
-            Err(ClientError::Transport) => {
+            Err(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => {
                 if was_connected || registration.is_none() {
                     eprintln!("Factory unavailable; retrying without starting work");
                 }
@@ -935,6 +1192,8 @@ async fn run(mut args: Args) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    let (gui_closed, gui_shutdown) = tokio::sync::oneshot::channel();
+    factory_platform::watch_gui_lifetime(move || { let _ = gui_closed.send(()); })?;
     let control = control::listen(&args).await?;
     #[cfg(unix)]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -948,6 +1207,7 @@ async fn main() -> Result<()> {
         result = run(args) => result,
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate => Ok(()),
+        Ok(()) = gui_shutdown => Ok(()),
         result = control::serve(control) => result,
     }
 }
@@ -959,11 +1219,31 @@ mod startup_identity_tests {
     #[test]
     fn managed_runner_registration_fits_server_limit_without_losing_git_recovery() {
         for managed in [false, true] {
-            let capabilities = registration_capabilities(managed);
+            let mut capabilities = registration_capabilities(managed);
+            assert!(capabilities.len() <= 18);
+            assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
+            assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
+            assert!(!capabilities.iter().any(|cap| cap == RUNNER_RESTART_CAPABILITY));
+            capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
+            legacy_registration_capabilities(&mut capabilities);
             assert!(capabilities.len() <= 16);
             assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
-            assert!(!capabilities.iter().any(|cap| cap == RUNNER_RESTART_CAPABILITY));
+            assert!(capabilities.iter().any(|cap| cap == CHECKPOINT_CAPABILITY));
+            assert!(!capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
+            assert!(!capabilities.iter().any(|cap| cap == factory_protocol::directs::CAPABILITY));
+            assert!(!capabilities.iter().any(|cap| cap == AUTOMATIC_CHECKPOINT_CAPABILITY));
         }
+    }
+
+    #[test]
+    fn v018_registration_keeps_merger_and_checkpoint_handoff() {
+        let mut capabilities = registration_capabilities(true);
+        capabilities.push(AUTOMATIC_CHECKPOINT_CAPABILITY.into());
+        assert!(fit_registration_to_v018(&mut capabilities));
+        assert_eq!(capabilities.len(), 18);
+        assert!(capabilities.iter().any(|c| c == MERGER_CAPABILITY));
+        assert!(capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY));
+        assert!(!fit_registration_to_v018(&mut capabilities));
     }
 
     #[test]

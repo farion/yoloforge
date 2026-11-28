@@ -9,7 +9,7 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -19,8 +19,31 @@ pub const RED: Color32 = Color32::from_rgb(248, 116, 107);
 pub const MUTED: Color32 = Color32::from_rgb(173, 180, 192);
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToastKind { Info, Success, Warning, Error }
+
+impl ToastKind {
+    fn color(self) -> Color32 {
+        match self {
+            Self::Info => BLUE,
+            Self::Success => GREEN,
+            Self::Warning => AMBER,
+            Self::Error => RED,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<ProjectLogo>);
+
 pub struct SessionTab {
+    pub intent: Option<TicketId>,
+    pub preview: bool,
+    pub awaiting_session: bool,
+    pub direct_id: Option<CommandId>,
+    pub direct_options: crate::directs::Options,
     pub scroll_to_start: bool,
+    pub(crate) scroll_to_end: bool,
     pub selected_execution: Option<CommandId>,
     pub initialized: BTreeSet<CommandId>,
     pub older: BTreeMap<CommandId, Option<u64>>,
@@ -36,12 +59,34 @@ pub struct SessionTab {
     pub follow: bool,
     pub show_versions: bool,
     pub next_poll: Instant,
+    archive_poll_offset: usize,
+}
+
+impl SessionTab {
+    pub(crate) fn has_question(&self, snapshot: &Snapshot, question: &Question) -> bool {
+        snapshot.commands.iter().any(|c| c.id == question.command_id && c.session_root() == self.root)
+            || self.direct_id.is_some_and(|id| snapshot.directs.iter().any(|direct|
+                direct.id == id && direct.current_command_id == Some(question.command_id)))
+    }
+
+    pub(crate) fn select_intent(&mut self, intent: TicketId, execution: Option<CommandId>) {
+        if self.intent != Some(intent) || self.selected_execution != execution {
+            self.intent = Some(intent);
+            self.selected_execution = execution;
+            self.follow = true;
+            self.scroll_to_start = false;
+            self.next_poll = Instant::now();
+        }
+    }
 }
 
 pub struct App {
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
+    pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (TicketId, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
+    pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub local_runners_busy: bool,
+    pub(crate) restarting_runner: Option<RunnerId>,
     pub action_errors: Vec<(u64, String)>,
     restore_local_runners: bool,
     pub factory_flow: crate::overview::FlowState,
@@ -59,6 +104,7 @@ pub struct App {
     pub(crate) internet_tunnel_endpoint: Option<String>,
     pub snapshot: Option<std::sync::Arc<Snapshot>>,
     pub online: bool,
+    pub(crate) connecting: bool,
     pub access: Option<AccessView>,
     pub updated: Option<Instant>,
     pub error: Option<String>,
@@ -77,6 +123,7 @@ pub struct App {
     pub latest_notification: u64,
     pub events: Vec<FactoryEvent>,
     pub event_cursor: u64,
+    confirmed_intent_deletions: BTreeSet<TicketId>,
     pub events_loading: bool,
     pub event_before: Option<u64>,
     pub next_events_poll: Instant,
@@ -89,15 +136,17 @@ pub struct App {
     pub factory_skills: crate::factory_skills::Catalog,
     pub mcp_settings: crate::mcp_settings::Settings,
     pub detail: Option<TicketId>,
-    pub question_focus: Option<String>,
     pub query: String,
     pub task_filter: usize,
     pub show_answered: bool,
+    pub inbox_filter: InboxFilter,
     pub sessions_closed: bool,
-    pub diagnostics_project: bool,
+    pub(crate) log_source: Option<crate::views::LogSource>,
+    pub connection_log: VecDeque<(u64, String)>,
+    pub(crate) runner_log: VecDeque<(u64, RunnerId, String)>,
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
     pub in_flight: BTreeSet<u64>,
-    pub notices: Vec<(String, Instant)>,
+    pub(crate) notices: Vec<Toast>,
     pub next_request: u64,
     pub settings_dirty: bool,
     pub language_save: Option<(crate::i18n::Language, std::sync::mpsc::Receiver<bool>)>,
@@ -113,6 +162,7 @@ struct ViewState {
     query: String,
     filter: usize,
     answered: bool,
+    inbox_filter: InboxFilter,
     sessions_closed: bool,
     detail: Option<TicketId>,
 }
@@ -138,10 +188,20 @@ impl App {
         } else {
             crate::persistence::load_settings()
         };
-        let settings = loaded.as_ref().cloned().unwrap_or_default();
+        let mut settings = loaded.as_ref().cloned().unwrap_or_default();
+        let connection_load_failed = if cfg!(test) {
+            false
+        } else {
+            match crate::persistence::load_remembered_factory() {
+                Ok(Some(connection)) => { settings.apply_remembered_factory(connection); false }
+                Ok(None) => false, // Existing installations still read the old settings.
+                Err(_) => true,
+            }
+        };
         #[cfg(test)]
         let settings = Settings { language: crate::i18n::Language::German, ..settings };
         crate::i18n::set_language(settings.language);
+        let explicit = !server.is_empty();
         let server = settings.startup_server(server);
         let stored_credential = settings.credential_for(&server).cloned();
         let backend = Backend::new(ctx.clone());
@@ -150,7 +210,10 @@ impl App {
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
             session_prompts: BTreeMap::new(),
+            queued_session_prompts: BTreeMap::new(),
+            confirmed_session_prompts: BTreeMap::new(),
             local_runners_busy: false,
+            restarting_runner: None,
             action_errors: vec![],
             restore_local_runners: true,
             markdown_cache: egui_commonmark::CommonMarkCache::default(),
@@ -167,6 +230,7 @@ impl App {
             internet_tunnel_endpoint: std::env::var("YOLOFORGE_INTERNET_TUNNEL_ENDPOINT").ok(),
             snapshot: None,
             online: false,
+            connecting: false,
             access: None,
             updated: None,
             error: loaded
@@ -187,6 +251,7 @@ impl App {
             latest_notification: 0,
             events: vec![],
             event_cursor: 0,
+            confirmed_intent_deletions: BTreeSet::new(),
             events_loading: false,
             event_before: None,
             next_events_poll: Instant::now(),
@@ -196,12 +261,14 @@ impl App {
             factory_settings: None,
             models: Default::default(),
             detail: None,
-            question_focus: None,
             query: String::new(),
             task_filter: 0,
             show_answered: false,
+            inbox_filter: InboxFilter::All,
             sessions_closed: false,
-            diagnostics_project: false,
+            log_source: None,
+            connection_log: VecDeque::new(),
+            runner_log: VecDeque::new(),
             skill_settings: BTreeMap::new(),
             factory_skills: Default::default(),
             mcp_settings: Default::default(),
@@ -218,21 +285,27 @@ impl App {
             screenshot_requested: false,
             exit_after_ms,
         };
+        if connection_load_failed {
+            app.notice(crate::tr!("Gespeicherte Factory-Verbindung konnte nicht geladen werden."));
+        }
         if !cfg!(test) {
             match crate::local_runners::load() {
                 Ok(runners) => app.local_runners = runners,
                 Err(e) => {
                     app.error = Some(e.to_string());
-                    app.notice(crate::tr!("Gespeicherte lokale Runner konnten nicht geladen werden."));
+                    app.notice_error(crate::tr!("Gespeicherte lokale Runner konnten nicht geladen werden."));
                 }
             }
         }
-        let (token, credential_file) = match (
-            std::env::var("FACTORY_TOKEN"),
-            std::env::var_os("FACTORY_TOKEN_FILE"),
+        let (token, credential_file) = if server == crate::persistence::LOCAL_FACTORY_URL
+            && !explicit {
+            (None, None)
+        } else { match (
+            explicit.then(|| std::env::var("FACTORY_TOKEN")).transpose(),
+            explicit.then(|| std::env::var_os("FACTORY_TOKEN_FILE")).flatten(),
         ) {
-            (Ok(token), None) => (Some(token), None),
-            (Err(_), source) => {
+            (Ok(Some(token)), None) => (Some(token), None),
+            (Ok(None) | Err(_), source) => {
                 let (file, keep_path) = match source {
                     Some(path) => (Some(std::path::PathBuf::from(path)), false),
                     None => (stored_credential, true),
@@ -241,27 +314,27 @@ impl App {
                     match std::fs::read_to_string(path) {
                         Ok(token) => Some(token.trim_end_matches(['\r', '\n']).to_owned()),
                         Err(_) => {
-                            app.notice(crate::tr!("Gespeichertes Zugangstoken konnte nicht gelesen werden."));
+                            app.notice_error(crate::tr!("Gespeichertes Zugangstoken konnte nicht gelesen werden."));
                             None
                         }
                     }
                 });
                 (token, if keep_path { file } else { None })
             }
-            (Ok(_), Some(_)) => {
+            (Ok(Some(_)), Some(_)) => {
                 let error = crate::tr!("Nur FACTORY_TOKEN oder FACTORY_TOKEN_FILE setzen, nicht beides.");
                 app.error = Some(error.into());
-                app.notice(error);
+                app.notice_error(error);
                 (None, None)
             }
-        };
+        }};
         if let Some(token) = token {
             if cfg!(test) {
                 return app;
             }
             if let Err(error) = app.connect_with_credential(server, token, credential_file) {
                 app.error = Some(error);
-                app.notice(crate::tr!("Factory-Verbindung konnte nicht eingerichtet werden."));
+                app.notice_error(crate::tr!("Factory-Verbindung konnte nicht eingerichtet werden."));
             }
         } else {
             app.dialog = None;
@@ -292,8 +365,10 @@ impl App {
         self.server_peer = None;
         self.restore_local_runners = true;
         self.snapshot = None;
+        self.confirmed_session_prompts.clear();
         self.updated = None;
         self.online = false;
+        self.connecting = true;
         self.access = None;
         self.error = None;
         self.instances.clear();
@@ -302,6 +377,7 @@ impl App {
         self.client_error = None;
         self.previews.clear();
         self.task_payloads.clear();
+        self.confirmed_intent_deletions.clear();
         self.task_loading.clear();
         self.task_errors.clear();
         self.lists.clear();
@@ -312,6 +388,7 @@ impl App {
         self.events.clear();
         self.event_cursor = 0;
         self.tabs.clear();
+        self.queued_session_prompts.clear();
         for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
         self.active_tab = 0;
         self.detail = None;
@@ -329,12 +406,16 @@ impl App {
     fn remember_confirmed_connection(
         &mut self,
         save_token: impl FnOnce(&str, &str) -> anyhow::Result<std::path::PathBuf>,
+        save_connection: impl FnOnce(&crate::persistence::RememberedFactory) -> anyhow::Result<()>,
     ) -> anyhow::Result<bool> {
         let Some(credential) = self.pending_credential.take() else { return Ok(false); };
         let path = match credential {
             ConnectionCredential::Existing(path) => path,
             ConnectionCredential::New(token) => save_token(&self.server, &token)?,
         };
+        save_connection(&crate::persistence::RememberedFactory {
+            server: self.server.clone(), credential_file: path.clone(),
+        })?;
         if self.settings.server == self.server && self.settings.credential_file.as_ref() == Some(&path) {
             return Ok(false);
         }
@@ -352,8 +433,10 @@ impl App {
     pub fn manage_local_runners(&mut self, action: crate::local_runners::Action) {
         if self.local_runners_busy || !self.online || !self.backend.is_connected() { return; }
         self.local_runners_busy = true;
-        if matches!(&action, crate::local_runners::Action::Restart(_)) {
+        if let crate::local_runners::Action::Restart { id, .. } = &action {
+            self.restarting_runner = Some(*id);
             self.notice(crate::tr!("Lokaler Runner wird neu gestartet …"));
+            self.backend.context().request_repaint();
         }
         self.backend.local_runners(self.server.clone(), action);
     }
@@ -363,6 +446,7 @@ impl App {
         self.pending_credential = None;
         self.server_peer = None;
         self.online = false;
+        self.connecting = false;
         self.access = None;
         self.error = None;
         self.notice(crate::tr!("Verbindung zur Factory getrennt."));
@@ -382,34 +466,32 @@ impl App {
             Target::Task(_, task) => self.view_task(task),
             Target::Questions(project, session) => {
                 self.set_project(Some(project));
-                self.set_page(Page::Questions);
-                self.question_focus = Some(session.clone());
-                if let Some(s) = &self.snapshot {
-                    let qs = question_groups_for_tab(s, project, false)
-                        .remove(&session)
-                        .unwrap_or_default();
-                    if !qs.is_empty() {
-                        self.show_answered = false;
-                        self.dialog = Some(Dialog::questions(qs));
-                    } else {
-                        self.show_answered = true;
-                        self.notice(crate::tr!("Keine offene Frage mehr in dieser Session. Bereits beantwortete Fragen werden angezeigt."));
-                    }
+                let root = self.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c|
+                    c.session_id() == session && command_project(s, c) == Some(project)
+                )).map(|c| c.session_root());
+                if let Some(root) = root {
+                    self.open_question_session(project, root);
+                } else {
+                    self.notice(crate::tr!("Session ist im aktuellen Serverstand nicht verfügbar. Projekt und Verbindung prüfen."));
                 }
             }
-            Target::Session(project, root) => self.open_session(project, root),
-            Target::Orchestrator(project) => {
+            Target::IntentProblem(project, ticket) => {
                 self.set_project(Some(project));
-                self.set_page(Page::Orchestrator);
-                self.sessions_closed = false;
+                self.set_page(Page::Questions);
+                self.inbox_filter = InboxFilter::Problems;
                 self.query.clear();
+                self.show_answered = self.snapshot.as_ref().is_some_and(|s|
+                    !inbox_problems(s, project).any(|(_, t)| t.id == ticket)
+                    && inbox_problems_for_tab(s, project, true).any(|(_, t)| t.id == ticket));
             }
+            Target::Session(project, root) => self.open_session(project, root),
+            Target::RunDetails(id) => self.read(crate::tr!("Laufdetails …"), format!("/v1/commands/{id}")),
             Target::Diagnose(project) => {
                 if let Some(p) = project {
                     self.set_project(Some(p));
                 }
                 self.set_page(Page::Diagnostics);
-                self.diagnostics_project = project.is_some();
+                self.log_source = None;
             }
         }
         self.settings_dirty = true;
@@ -453,6 +535,7 @@ impl App {
                 query: self.query.clone(),
                 filter: self.task_filter,
                 answered: self.show_answered,
+                inbox_filter: self.inbox_filter,
                 sessions_closed: self.sessions_closed,
                 detail: self.detail,
             },
@@ -467,6 +550,7 @@ impl App {
         self.query = state.query;
         self.task_filter = state.filter;
         self.show_answered = state.answered;
+        self.inbox_filter = state.inbox_filter;
         self.sessions_closed = state.sessions_closed;
         self.detail = state.detail;
     }
@@ -479,7 +563,87 @@ impl App {
         }
     }
     pub fn open_session(&mut self, project: ProjectId, root: CommandId) {
+        self.open_session_view(project, root, None);
+    }
+
+    pub(crate) fn manual_session_idle(&self, root: CommandId) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root)
+            && !s.commands.iter().any(|c| c.session_root() == root
+                && matches!(c.state, CommandState::Pending | CommandState::Accepted))
+            && !s.questions.iter().any(|q| q.session_id == agent_session_id(root) && question_blocks_prompt(q))
+            && !self.settings.pending.iter().any(|r| r.server == self.server
+                && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt"))))
+    }
+
+    pub(crate) fn open_question_session(&mut self, project: ProjectId, root: CommandId) {
+        self.open_session(project, root);
+        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root && tab.project == project) {
+            tab.selected_execution = None;
+            tab.scroll_to_start = false;
+            tab.scroll_to_end = true;
+            tab.follow = true;
+            tab.next_poll = Instant::now();
+        }
+    }
+
+    pub(crate) fn open_intent_execution(&mut self, project: ProjectId, root: CommandId, execution: CommandId) {
+        self.open_session_view(project, root, Some(execution));
+    }
+
+    pub(crate) fn open_intent_session(&mut self, project: ProjectId, root: CommandId, execution: CommandId, status: TicketState) {
+        if status == TicketState::Done {
+            self.open_session(project, root);
+        } else {
+            self.open_intent_execution(project, root, execution);
+        }
+    }
+
+    pub(crate) fn submitted_session_prompts(&mut self, index: usize) -> BTreeMap<u64, (crate::conversation::SubmittedPrompt, &'static str, Color32)> {
+        let tab = &self.tabs[index];
+        let mut prompts = BTreeMap::new();
+
+        let path = format!("/v1/commands/{}/prompt", tab.root);
+        let manual_path = format!("/v1/commands/{}/manual-prompt", tab.root);
+        for request in self.settings.pending.iter().filter(|r| r.server == self.server && r.method == "POST" && (r.path == path || r.path == manual_path)) {
+            if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                let (status, color) = if self.in_flight.contains(&request.id) {
+                    (crate::tr!("Wird gesendet …"), BLUE)
+                } else {
+                    (crate::tr!("Zustellung prüfen"), AMBER)
+                };
+                prompts.insert(request.id, (prompt, status, color));
+            }
+        }
+        let mut archived = Vec::new();
+        for (&key, (ticket_id, execution, prompt)) in self.queued_session_prompts.range((tab.root, 0)..=(tab.root, u64::MAX)) {
+            let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == *ticket_id));
+            let command = ticket.and_then(|t| t.execution_command).or(*execution);
+            if command.is_some_and(|id| tab.message_positions.contains_key(&agent_message_id(id))) {
+                archived.push(key);
+                continue;
+            }
+            let (status, color) = if ticket.is_some_and(|t| t.status == TicketState::Cancelled) {
+                (crate::tr!("Abgebrochen"), AMBER)
+            } else if command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
+                s.commands.iter().any(|c| c.id == id && c.state == CommandState::Failed))) {
+                (crate::tr!("Fehlgeschlagen"), RED)
+            } else {
+                (crate::tr!("Eingereiht"), GREEN)
+            };
+            prompts.insert(key.1, (prompt.clone(), status, color));
+        }
+        for key in archived { self.queued_session_prompts.remove(&key); }
+        prompts
+    }
+
+    fn open_session_view(&mut self, project: ProjectId, root: CommandId, execution: Option<CommandId>) {
         if !self.online { return; }
+        if let Some(direct) = self.snapshot.as_ref().and_then(|s|
+            s.directs.iter().find(|d| d.project_id == project && d.root_command_id == Some(root))).cloned()
+        {
+            self.open_direct(&direct);
+            return;
+        }
         if self.snapshot.as_ref().is_none_or(|s| {
             !s.commands
                 .iter()
@@ -489,6 +653,14 @@ impl App {
             return;
         }
         if let Some(index) = self.tabs.iter().position(|t| t.root == root) {
+            let tab = &mut self.tabs[index];
+            tab.preview = false;
+            if tab.selected_execution != execution {
+                tab.selected_execution = execution;
+                tab.scroll_to_start = false;
+                tab.follow = true;
+                tab.next_poll = Instant::now();
+            }
             self.active_tab = index + 1;
             return;
         }
@@ -502,8 +674,27 @@ impl App {
                     .map(|c| session_title(s, c))
             })
             .unwrap_or_else(|| root.to_string());
+        self.push_session_tab(project, root, title, None);
+        self.tabs.last_mut().unwrap().selected_execution = execution;
+    }
+    pub(crate) fn open_direct(&mut self, direct: &directs::Direct) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.direct_id == Some(direct.id)) {
+            self.active_tab = index + 1;
+        } else {
+            let title = self.snapshot.as_ref().map(|s| crate::directs::title(s, direct))
+                .unwrap_or_else(|| crate::tr!("Manuelle Session").into());
+            self.push_session_tab(direct.project_id, direct.root_command_id.unwrap_or(direct.id), title, Some(direct.id));
+        }
+    }
+    fn push_session_tab(&mut self, project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) {
         self.tabs.push(SessionTab {
+            intent: None,
+            preview: false,
+            awaiting_session: false,
+            direct_id,
+            direct_options: Default::default(),
             scroll_to_start: false,
+            scroll_to_end: false,
             selected_execution: None,
             initialized: BTreeSet::new(),
             older: BTreeMap::new(),
@@ -519,6 +710,7 @@ impl App {
             follow: true,
             show_versions: false,
             next_poll: Instant::now(),
+            archive_poll_offset: 0,
         });
         self.active_tab = self.tabs.len();
     }
@@ -578,10 +770,6 @@ impl App {
             .iter()
             .find(|r| r.id == id && r.server == self.server)
         {
-            if r.path == "/v1/devices/enrollment" {
-                self.notice(crate::tr!("Einladungserstellung hat keinen idempotenten Abgleich. Unklare Einladungen nicht erneut senden; Gültigkeit abwarten oder Gerätezugang prüfen."));
-                return;
-            }
             self.in_flight.insert(id);
             self.responses.remove(&id);
             self.backend
@@ -589,18 +777,97 @@ impl App {
         }
     }
     pub fn notice(&mut self, message: impl Into<String>) {
-        self.notices.push((message.into(), Instant::now()));
+        self.project_notice(ToastKind::Info, None, message);
+    }
+
+    pub(crate) fn notice_error(&mut self, message: impl Into<String>) {
+        self.project_notice(ToastKind::Error, None, message);
+    }
+
+    pub(crate) fn notice_success(&mut self, message: impl Into<String>) {
+        self.project_notice(ToastKind::Success, None, message);
+    }
+
+    pub(crate) fn project_notice(&mut self, kind: ToastKind, project: Option<ProjectId>, message: impl Into<String>) {
+        self.notices.push(Toast(message.into(), Instant::now(), kind, self.toast_logo(project)));
+    }
+
+    fn toast_logo(&self, project: Option<ProjectId>) -> Option<ProjectLogo> {
+        let id = project?;
+        self.available_projects().iter().find(|p| p.id == id)?.logo.clone()
+    }
+
+    fn request_project(&self, request: &PendingWrite) -> Option<ProjectId> {
+        if let Some(task) = crate::model_settings::pending_task(&request.path, &request.body) {
+            return task["project_id"].as_str()?.parse().ok();
+        }
+        let mut path = request.path.strip_prefix("/v1/")?.split('/');
+        let (collection, id) = (path.next()?, path.next()?);
+        if collection == "projects" { return id.parse().ok(); }
+        let snapshot = self.snapshot.as_ref()?;
+        if collection == "tasks" {
+            let id: TicketId = id.parse().ok()?;
+            return snapshot.tickets.iter().find(|ticket| ticket.id == id).map(|ticket| ticket.project_id);
+        }
+        let command = match collection {
+            "commands" => id.parse().ok()?,
+            "questions" => {
+                let id: QuestionId = id.parse().ok()?;
+                snapshot.questions.iter().find(|q| q.id == id)?.command_id
+            }
+            _ => return None,
+        };
+        let stream = snapshot.commands.iter().find(|c| c.id == command)?.stream_id;
+        snapshot.streams.iter().find(|s| s.id == stream).map(|s| s.project_id)
+    }
+
+    pub(crate) fn draw_toasts(&self, ctx: &egui::Context) {
+        if self.notices.is_empty() { return; }
+        egui::Area::new("notifications-toast".into())
+            .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                for Toast(message, _, kind, logo) in self.notices.iter().rev().take(3) {
+                    let color = kind.color();
+                    egui::Frame::popup(ui.style())
+                        .fill(ui.visuals().window_fill().lerp_to_gamma(color, 0.18))
+                        .stroke(egui::Stroke::new(1.0_f32, color))
+                        .inner_margin(egui::Margin::symmetric(14, 8))
+                        .show(ui, |ui| {
+                            ui.set_max_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
+                            // Passive toast rows size to their contents rather than buttons.
+                            ui.spacing_mut().interact_size.y = 0.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                if let Some(logo) = logo {
+                                    crate::project_logo::show_image(ui, logo, 24.0);
+                                }
+                                ui.add(egui::Label::new(message).wrap());
+                            });
+                        });
+                }
+            });
     }
     fn connection_lost(&mut self, error: String) {
+        if self.online || self.error.as_deref() != Some(&error) {
+            self.record_connection_log(error.clone());
+        }
         egui::Popup::close_all(self.backend.context());
         if self.online {
-            self.notice(crate::tr!("Verbindung zur Factory unterbrochen."));
+            self.project_notice(ToastKind::Warning, None, crate::tr!("Verbindung zur Factory unterbrochen."));
         } else if self.error.is_none() {
-            self.notice(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
+            self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
         }
         self.online = false;
+        self.connecting = false;
         self.error = Some(error);
         self.enter_offline_mode();
+    }
+    fn record_connection_log(&mut self, message: String) {
+        if self.connection_log.len() >= 200 {
+            self.connection_log.pop_front();
+        }
+        self.connection_log.push_back((crate::overview::now_ms(), message));
     }
     pub fn task_data(&mut self, ticket: &Ticket) -> Option<std::sync::Arc<Ticket>> {
         if self.snapshot.as_ref().is_none_or(|s| !s.payloads_deferred)
@@ -739,26 +1006,97 @@ impl App {
             data.is_some(),
         ));
     }
+
+    pub(crate) fn view_intent(&mut self, id: TicketId) {
+        self.view_intent_run(id, None);
+    }
+
+    pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
+        let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
+            let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == id)?;
+            let command = match execution {
+                Some(id) => snapshot.commands.iter().find(|command| command.id == id
+                    && command.kind == CommandKind::RunAgent
+                    && command_project(snapshot, command) == Some(ticket.project_id)),
+                None => task_session_command(snapshot, ticket),
+            };
+            let session = command.map(|command| {
+                // The default view of a completed Intent is the whole session.
+                // A link from the history still points to a specific execution.
+                let selected = (execution.is_some() || ticket.status != TicketState::Done)
+                    .then_some(command.id);
+                (command.session_root(), selected, session_title(snapshot, command))
+            });
+            Some((ticket.project_id, task_intent_text(ticket), session))
+        }) else {
+            self.notice(crate::tr!("Aufgabe nicht mehr vorhanden."));
+            return;
+        };
+        let previous = self.active_tab;
+        let index = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
+            .position(|tab| tab.project == project && tab.root == *root))
+            .or_else(|| self.tabs.iter().position(|tab| tab.project == project
+                && tab.awaiting_session && tab.intent == Some(id)));
+        let index = index.unwrap_or_else(|| {
+            let (root, title) = session.as_ref().map(|(root, _, title)| (*root, title.clone()))
+                .unwrap_or_else(|| (CommandId::new(), title));
+            self.push_session_tab(project, root, title, None);
+            let tab = self.tabs.last_mut().unwrap();
+            tab.preview = true;
+            self.tabs.len() - 1
+        });
+        let tab = &mut self.tabs[index];
+        tab.awaiting_session = session.is_none();
+        let execution = session.and_then(|(root, execution, title)| {
+            tab.root = root;
+            tab.title = title;
+            execution
+        });
+        tab.select_intent(id, execution);
+        if tab.preview {
+            self.active_tab = previous;
+            self.dialog = Some(Dialog::IntentView(tab.root));
+        } else {
+            self.active_tab = index + 1;
+            self.dialog = None;
+        }
+        self.discard_intent_previews();
+    }
+
+    pub(crate) fn view_intent_history(&mut self, id: TicketId, parent: Option<CommandId>) {
+        let Some(ticket) = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id)) else { return; };
+        let Dialog::Task(task) = Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false) else { unreachable!() };
+        self.dialog = Some(Dialog::IntentHistory { task, parent });
+    }
+
+    fn discard_intent_previews(&mut self) {
+        let keep = match &self.dialog {
+            Some(Dialog::IntentView(root)) => Some(*root),
+            Some(Dialog::IntentHistory { parent, .. }) => *parent,
+            _ => None,
+        };
+        for index in (0..self.tabs.len()).rev() {
+            if self.tabs[index].preview && Some(self.tabs[index].root) != keep {
+                self.tabs.remove(index);
+                if self.active_tab > index + 1 { self.active_tab -= 1; }
+            }
+        }
+    }
+
     pub(crate) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        self.discard_intent_previews();
         let Some(mut dialog) = self.dialog.take() else { return; };
         let active_tab = self.active_tab;
         let close = dialog.show(ctx, self);
-        if let Dialog::Task(task) = &mut dialog {
-            if close && self.dialog.is_none() && self.active_tab == active_tab {
-                self.dialog = task.return_to_questions.take().map(|parent| *parent);
+        if close && self.dialog.is_none() && self.active_tab == active_tab {
+            if let Dialog::IntentHistory { parent: Some(root), .. } = &dialog {
+                self.dialog = Some(Dialog::IntentView(*root));
             }
         }
-        if !close {
-            if matches!(&dialog, Dialog::Questions(_) | Dialog::QuestionView(_)) {
-                if let Some(Dialog::Task(task)) = &mut self.dialog {
-                    task.return_to_questions = Some(Box::new(dialog));
-                    return;
-                }
-            }
-            if self.dialog.is_none() {
-                self.dialog = Some(dialog);
-            }
+        if !close && self.dialog.is_none() {
+            self.dialog = Some(dialog);
         }
+        self.discard_intent_previews();
     }
     pub(crate) fn accept_task_edit(&mut self, request: u64, edit: TaskEdit) {
         let ticket = edit.ticket;
@@ -875,7 +1213,9 @@ impl App {
                 }
             }
             self.previews.insert(key.clone(), None);
-            self.backend.preview(key.clone(), image.clone(), full);
+            let max_texture_side = ui.ctx().input(|input| input.max_texture_side);
+            self.backend
+                .preview(key.clone(), image.clone(), full, max_texture_side);
         }
         match self.previews.get(&key).and_then(Option::as_ref) {
             Some(Ok(texture)) => ui.add(
@@ -895,12 +1235,6 @@ impl App {
     pub fn read(&mut self, title: &str, path: String) {
         self.read_with_method(title, "GET", path);
     }
-    pub fn inspect(&mut self, title: &str, value: Value) {
-        let id = self.next_request;
-        self.next_request += 1;
-        self.responses.insert(id, Ok(value));
-        self.dialog = Some(Dialog::read(title.into(), id, String::new()));
-    }
     pub fn read_with_method(&mut self, title: &str, method: &str, path: String) {
         let id = self.next_request;
         self.next_request += 1;
@@ -909,6 +1243,63 @@ impl App {
             .request(id, method.into(), path.clone(), Value::Null);
         self.dialog = Some(Dialog::read(title.into(), id, path));
     }
+    pub(crate) fn publication_notification_status(&self, n: &Notification) -> Option<&'static str> {
+        if n.kind != "command.updated" { return None; }
+        let command = self.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| Some(c.id) == n.command_id));
+        if command.is_some_and(command_publication_blocked) || n.title == "Intent: Übernahme blockiert" {
+            Some(crate::tr!("Übernahme blockiert"))
+        } else if n.title == "Intent: Übernahme noch nicht bestätigt"
+            || (n.title == "Aufgabe abgeschlossen" && command.is_some_and(command_publication_unconfirmed))
+        {
+            Some(crate::tr!("Übernahme nicht bestätigt"))
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn notification_label(&self, n: &Notification) -> String {
+        let snapshot = self.snapshot.as_deref();
+        let project = n.project_id.and_then(|id| snapshot?.projects.iter().find(|p| p.id == id));
+        let project_name = project.map_or("Factory", |p| p.name.as_str());
+        let ticket = snapshot.and_then(|s| {
+            let mut matches = s.tickets.iter().filter(|t| Some(t.project_id) == n.project_id
+                && n.ticket_id.map_or_else(|| n.command_id.is_some() && t.execution_command == n.command_id, |id| t.id == id));
+            let ticket = matches.next()?;
+            matches.next().is_none().then_some(ticket)
+        });
+        let key = ticket.filter(|t| !t.key.is_empty()).map(|t| t.key.as_str());
+        if let Some(status) = self.publication_notification_status(n) {
+            return format!("{}: {status}", key.unwrap_or(project_name));
+        }
+        if n.kind == "command.updated" {
+            if n.title == "Aufgabe abgeschlossen" {
+                return key.map_or_else(|| format!("{project_name}: {}", crate::tr!("Intent abgeschlossen")),
+                    |key| crate::tr!("{key} abgeschlossen", key = key));
+            }
+        }
+        if n.kind == INTENT_ATTENTION_EVENT {
+            return format!("{}: {}", key.unwrap_or(project_name), crate::tr!("Intent braucht Aufmerksamkeit"));
+        }
+        format!("{project_name}: {}", n.title)
+    }
+
+    fn notification_needs_attention(&self, n: &Notification) -> bool {
+        if n.read { return false; }
+        match n.kind.as_str() {
+            INTENT_ATTENTION_EVENT => n.ticket_id.is_some_and(|id|
+                self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id))
+                    .is_none_or(|t| !t.draft && t.execution_command == n.command_id
+                        && matches!(t.status, TicketState::Blocked | TicketState::InProgress)
+                        || !t.draft && t.execution_command.is_none() && t.requested_session == n.command_id
+                            && matches!(t.status, TicketState::Backlog | TicketState::Ready))),
+            "scheduler.blocked" => true,
+            "question.created" | "question.updated" => n.question_id.is_some_and(|id|
+                self.snapshot.as_ref().and_then(|s| s.questions.iter().find(|q| q.id == id))
+                    .is_none_or(|q| needs_answer(q) && inbox_question(q))),
+            _ => false,
+        }
+    }
+
     pub fn notification_target(&self, n: &Notification) -> Option<Target> {
         let Some(project) = n.project_id else { return Some(Target::Diagnose(None)) };
         if let Some(q) = n.question_id {
@@ -925,14 +1316,18 @@ impl App {
         if let Some(t) = n.ticket_id
             .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == *id)))
         {
-            return Some(Target::Task(project, t));
+            return Some(if n.kind == INTENT_ATTENTION_EVENT {
+                Target::IntentProblem(project, t)
+            } else { Target::Task(project, t) });
         }
         if let Some(id) = n.command_id {
             let snapshot = self.snapshot.as_ref()?;
             let c = snapshot.commands.iter().find(|c| c.id == id)?;
             if c.kind != CommandKind::RunAgent {
-                if snapshot.streams.iter().any(|w| w.id == c.stream_id && w.goal == "Orchestrator") {
-                    return Some(Target::Orchestrator(project));
+                if c.kind == CommandKind::PrepareWorkspace
+                    && snapshot.streams.iter().any(|w| w.id == c.stream_id && w.goal == "Orchestrator")
+                {
+                    return Some(Target::RunDetails(c.id));
                 }
                 return Some(Target::Diagnose(Some(project)));
             }
@@ -978,9 +1373,28 @@ impl App {
                 continue;
             }
             match envelope.event {
+                Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    // A poll started before a successful DELETE can arrive
+                    // after its receipt. It must not resurrect the intent.
+                    s.tickets.retain(|ticket| !self.confirmed_intent_deletions.contains(&ticket.id));
+                    if let Some(previous) = &self.snapshot {
+                        for runner in &s.runners {
+                            if previous.runners.iter().any(|old| old.id == runner.id && old.connection != runner.connection) {
+                                if self.runner_log.len() >= 200 {
+                                    self.runner_log.pop_front();
+                                }
+                                self.runner_log.push_back((crate::overview::now_ms(), runner.id,
+                                    crate::tr!("Runner-Verbindungsstatus: {}", format!("{:?}", runner.connection))));
+                            }
+                        }
+                    }
                     let reconnected = !self.online && (self.updated.is_some() || self.error.is_some());
+                    let direct_preparation_failed = self.snapshot.as_ref().is_some_and(|old|
+                        s.directs.iter().any(|direct| direct.preparation_failed && old.directs.iter().any(|previous|
+                            previous.id == direct.id && !previous.preparation_failed))
+                    );
                     if self
                         .snapshot
                         .as_ref()
@@ -1026,14 +1440,27 @@ impl App {
                         }
                     }
                     self.cache_projects(&s.projects);
+                    self.confirmed_session_prompts.retain(|_, confirmed|
+                        !s.tickets.iter().any(|ticket| ticket.id == confirmed.id));
+                    let before = self.settings.question_drafts.len();
+                    self.settings.question_drafts.retain(|draft| draft.server != self.server
+                        || !s.questions.iter().any(|q| q.id == draft.question && q.state == QuestionState::Answered));
+                    self.settings_dirty |= self.settings.question_drafts.len() != before;
                     self.snapshot = Some(std::sync::Arc::new(s));
+                    if direct_preparation_failed {
+                        self.notice(crate::tr!("Manuelle Session konnte nicht gestartet werden. Details stehen im Log."));
+                    }
                     self.updated = Some(Instant::now());
                     self.online = true;
+                    self.connecting = false;
                     self.error = None;
-                    match self.remember_confirmed_connection(crate::persistence::save_connection_token) {
+                    let save_connection = |connection: &crate::persistence::RememberedFactory| {
+                        if cfg!(test) { Ok(()) } else { crate::persistence::save_remembered_factory(connection) }
+                    };
+                    match self.remember_confirmed_connection(crate::persistence::save_connection_token, save_connection) {
                         Ok(true) if !cfg!(test) => self.backend.persist(self.settings.clone()),
                         Ok(_) => {},
-                        Err(_) => self.notice(crate::tr!("Verbunden, aber die Verbindung konnte nicht für den nächsten Start gespeichert werden.")),
+                        Err(_) => self.project_notice(ToastKind::Warning, None, crate::tr!("Verbunden, aber die Verbindung konnte nicht für den nächsten Start gespeichert werden.")),
                     }
                     self.sync_offline_tasks(reconnected);
                     if self.restore_local_runners && !self.local_runners_busy && !cfg!(test) {
@@ -1041,11 +1468,15 @@ impl App {
                         self.manage_local_runners(crate::local_runners::Action::Restore);
                     }
                     if reconnected {
-                        self.notice(crate::tr!("Wieder mit der Factory verbunden."));
+                        self.record_connection_log(crate::tr!("Wieder mit der Factory verbunden.").into());
+                        self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
                     }
                 }
                 Event::Snapshot(Err(e)) => {
                     self.server_peer = None;
+                    if self.pending_credential.take().is_some() && !self.online {
+                        self.backend.disconnect();
+                    }
                     self.connection_lost(e);
                 }
                 Event::Instances(result) => match result {
@@ -1072,32 +1503,16 @@ impl App {
                     Ok(page) => {
                         if !append {
                             if self.notifications_initialized {
+                                let latest = self.latest_notification;
                                 for n in page
                                     .entries
                                     .iter()
                                     .rev()
-                                    .filter(|n| n.id > self.latest_notification)
+                                    .filter(|n| n.id > latest)
                                 {
-                                    let project = n
-                                        .project_id
-                                        .and_then(|p| {
-                                            self.snapshot
-                                                .as_ref()?
-                                                .projects
-                                                .iter()
-                                                .find(|v| v.id == p)
-                                        })
-                                        .map(|p| p.name.as_str())
-                                        .unwrap_or("Factory");
-                                    let label = format!("{project}: {}", n.title);
-                                    self.notices.push((label.clone(), Instant::now()));
-                                    if self.settings.desktop_notifications {
-                                        self.backend.desktop_notification(
-                                            n.id,
-                                            label,
-                                            self.notification_target(n).unwrap_or(Target::Diagnose(n.project_id)),
-                                        );
-                                    }
+                                    if !self.notification_needs_attention(n) { continue; }
+                                    let label = self.notification_label(n);
+                                    self.project_notice(ToastKind::Warning, n.project_id, label);
                                 }
                             }
                             self.latest_notification = self
@@ -1134,7 +1549,7 @@ impl App {
                                 }
                             }
                         }
-                        Err(e) => self.notice(e),
+                        Err(e) => self.notice_error(e),
                     }
                 }
                 Event::NotificationStates(result) => {
@@ -1153,14 +1568,38 @@ impl App {
                             self.notification_states_updated = Some(Instant::now());
                         }
                         Err(e) => {
-                            self.notice(crate::tr!("Lesestatus konnte nicht aktualisiert werden: {e}", e = e))
+                            self.notice_error(crate::tr!("Lesestatus konnte nicht aktualisiert werden: {e}", e = e))
                         }
                     }
                 }
                 Event::Request(id, result) => {
+                    let toast_project = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server)
+                        .and_then(|r| self.request_project(r));
+                    let toast_logo = self.toast_logo(toast_project);
                     self.next_events_poll = Instant::now();
                     self.in_flight.remove(&id);
                     let mut result = result;
+                    if let Ok(value) = &result {
+                        if self.settings.pending.iter().any(|request| request.id == id
+                            && request.server == self.server && request.method == "POST"
+                            && request.path == "/v1/projects")
+                        {
+                            if let Ok(project) = serde_json::from_value::<Project>(value.clone()) {
+                                if !project.deleted {
+                                    // The selector reads the snapshot, but the write receipt can
+                                    // arrive before the event-driven snapshot refresh.
+                                    let mut projects = self.available_projects().to_vec();
+                                    if !projects.iter().any(|current| current.id == project.id) {
+                                        projects.push(project);
+                                        if let Some(snapshot) = &mut self.snapshot {
+                                            std::sync::Arc::make_mut(snapshot).projects.clone_from(&projects);
+                                        }
+                                        self.cache_projects(&projects);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if let Some(read) = self.settings.pending.iter()
                         .find(|r| r.id == id && r.path == "/v1/notifications/read")
                         .and_then(|r| serde_json::from_value::<MarkNotifications>(r.body.clone()).ok())
@@ -1176,7 +1615,7 @@ impl App {
                                 }
                                 self.unread = if read.read { self.unread.saturating_sub(changed) } else { self.unread + changed };
                             }
-                            Err(error) => self.notice(crate::tr!("Lesestatus nicht bestätigt: {}", error.message)),
+                            Err(error) => self.notice_error(crate::tr!("Lesestatus nicht bestätigt: {}", error.message)),
                         }
                     }
                     if let Some(request) = self
@@ -1202,6 +1641,15 @@ impl App {
                                 _=>result=Err(Failure {message:crate::tr!("Reservierung nicht eindeutig bestätigt. Bitte dieselbe gespeicherte Anfrage abgleichen; keinen neuen Bearbeitungsversuch erzeugen.").into(),uncertain:true}),
                             }
                         }
+                        if let Err(error) = &result {
+                            self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                crate::tr!("Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.")
+                            } else {
+                                crate::tr!("Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.")
+                            });
+                            self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
+                            if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                        }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
                         && r.server == self.server && r.path.starts_with("/v1/projects/")
@@ -1220,26 +1668,61 @@ impl App {
                                             *current = project;
                                         }
                                     }
-                                    self.notice(if paused { crate::tr!("Projekt pausiert.") } else { crate::tr!("Projekt fortgesetzt.") });
+                                     self.project_notice(ToastKind::Success, toast_project, if paused { crate::tr!("Projekt pausiert.") } else { crate::tr!("Projekt fortgesetzt.") });
                                 }
                                 _ => result = Err(Failure { message: crate::tr!("Projektpause nicht eindeutig bestätigt.").into(), uncertain: true }),
                             }
                         }
                         if let Err(error) = &result {
-                            self.notice(if error.uncertain {
-                                crate::tr!("{} In der Diagnose über „Zustellungen prüfen“ abgleichen.", error.message)
+                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                crate::tr!("{} Im Log über „Zustellungen prüfen“ abgleichen.", error.message)
                             } else { error.message.clone() });
                         }
                     }
                     let mut task_notice = None;
-                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
-                        && r.method == "POST" && r.path.starts_with("/v1/tasks/") && r.path.ends_with("/retry")).cloned()
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id && r.method == "POST"
+                        && r.path.starts_with("/v1/tasks/") && r.path.ends_with("/return-to-draft")).cloned()
                     {
                         if let Ok(value) = &result {
+                            match serde_json::from_value::<DraftReset>(value.clone()) {
+                                Ok(reset) if request.path == format!("/v1/tasks/{}/return-to-draft", reset.ticket_id)
+                                    && request.body["previous_command"] == serde_json::json!(reset.command_id)
+                                    && request.body["request_id"] == serde_json::json!(reset.request_id) =>
+                                {
+                                    if request.server == self.server {
+                                        if let Some(s) = &mut self.snapshot {
+                                            let s = std::sync::Arc::make_mut(s);
+                                            if s.tickets.iter().any(|t| t.id == reset.ticket_id && t.execution_command == Some(reset.command_id))
+                                                && !s.draft_resets.iter().any(|d| d.request_id == reset.request_id)
+                                            {
+                                                s.draft_resets.push(reset);
+                                            }
+                                        }
+                                    }
+                                }
+                                _ => result = Err(Failure { message: crate::tr!("Zurück zum Entwurf konnte nicht angefordert werden. Details stehen im Log.").into(), uncertain: true }),
+                            }
+                        }
+                        if let Err(error) = &result {
+                            self.project_notice(ToastKind::Error, toast_project,
+                                crate::tr!("Zurück zum Entwurf konnte nicht angefordert werden. Details stehen im Log."));
+                            self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.method == "POST" && r.path.starts_with("/v1/tasks/")
+                        && (r.path.ends_with("/retry") || r.path.ends_with("/accept-solution"))).cloned()
+                    {
+                        let accept = request.path.ends_with("/accept-solution");
+                        let action = if accept { "accept-solution" } else { "retry" };
+                        if let Ok(value) = &result {
                             match serde_json::from_value::<Ticket>(value.clone()) {
-                                Ok(ticket) if request.path == format!("/v1/tasks/{}/retry", ticket.id)
-                                    && ticket.execution_command.is_some()
-                                    && serde_json::to_value(ticket.execution_command).ok().as_ref() != Some(&request.body["previous_command"]) =>
+                                Ok(ticket) if request.path == format!("/v1/tasks/{}/{action}", ticket.id)
+                                    && ((ticket.execution_command.is_some()
+                                        && serde_json::to_value(ticket.execution_command).ok().as_ref() != Some(&request.body["previous_command"]))
+                                        || (accept && !ticket.draft && ticket.execution_command.is_none()
+                                            && ticket.requested_session.is_none()
+                                            && matches!(ticket.status, TicketState::Backlog | TicketState::Ready))) =>
                                 {
                                     if request.server == self.server {
                                         if let Some(snapshot) = &mut self.snapshot {
@@ -1248,13 +1731,15 @@ impl App {
                                             { *current = ticket; }
                                         }
                                     }
-                                    task_notice = Some(crate::tr!("Intent erneut eingereiht."));
+                                    task_notice = Some(if accept { crate::tr!("Lösung angenommen.") } else { crate::tr!("Intent erneut eingereiht.") }.into());
                                 }
                                 _ => result = Err(Failure { message: crate::tr!("Erneutes Einreihen nicht eindeutig bestätigt.").into(), uncertain: true }),
                             }
                         }
                         if let Err(error) = &result {
-                            self.notice(crate::tr!("Intent konnte nicht erneut eingereiht werden. Details stehen in der Diagnose."));
+                             self.project_notice(ToastKind::Error, toast_project, if accept {
+                                 crate::tr!("Lösung konnte nicht angenommen werden. Details stehen im Log.")
+                             } else { crate::tr!("Intent konnte nicht erneut eingereiht werden. Details stehen im Log.") });
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
                     }
@@ -1273,7 +1758,7 @@ impl App {
                                             self.set_project(None);
                                         }
                                     }
-                                    task_notice = Some(crate::tr!("Projekt gelöscht."));
+                                    task_notice = Some(crate::tr!("Projekt gelöscht.").into());
                                 }
                                 _ => result = Err(Failure {
                                     message: crate::tr!("Löschen des Projekts nicht eindeutig bestätigt.").into(),
@@ -1282,7 +1767,7 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                            self.notice(if error.uncertain {
+                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
                                 crate::tr!("Löschen nicht bestätigt. Bitte die Zustellung prüfen.")
                             } else {
                                 crate::tr!("Projekt konnte nicht gelöscht werden. Bitte den aktuellen Projektstand prüfen.")
@@ -1300,6 +1785,84 @@ impl App {
                             result = Err(Failure { message: crate::tr!("Offline-Übertragung nicht eindeutig als Server-Entwurf bestätigt.").into(), uncertain: true });
                         }
                     }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.server == self.server && r.path.starts_with("/v1/tasks/")
+                        && r.path.ends_with("/discussion")).cloned()
+                    {
+                        if let Ok(value) = &result {
+                            let ticket_id = request.path.split('/').nth(3).and_then(|id| id.parse::<TicketId>().ok());
+                            if let Some(ticket) = serde_json::from_value::<Ticket>(value.clone()).ok()
+                                .filter(|ticket| Some(ticket.id) == ticket_id)
+                            {
+                                if let Some(s) = self.snapshot.as_mut() {
+                                    let s = std::sync::Arc::make_mut(s);
+                                    if let Some(current) = s.tickets.iter_mut().find(|t| t.id == ticket.id && t.revision.0 < ticket.revision.0) {
+                                        if let Some(root) = current.execution_command.and_then(|id| s.commands.iter().find(|c| c.id == id))
+                                            .map(RunnerCommand::session_root)
+                                        {
+                                            if ticket.routing_note == DISCUSSION_OPEN_NOTE && ticket.status == TicketState::InProgress {
+                                                if !s.manual_sessions.contains(&root) { s.manual_sessions.push(root); }
+                                            } else {
+                                                s.manual_sessions.retain(|id| *id != root);
+                                            }
+                                        }
+                                        *current = ticket;
+                                    }
+                                }
+                            }
+                        } else {
+                            self.project_notice(ToastKind::Error, toast_project,
+                                crate::tr!("Diskussionsaktion nicht bestätigt. Details stehen im Log."));
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.path.starts_with("/v1/commands/")
+                        && (r.path.ends_with("/manual") || r.path.ends_with("/manual-prompt"))).cloned()
+                    {
+                        let is_prompt = request.path.ends_with("/manual-prompt");
+                        let root = request.path.split('/').nth(3).and_then(|part| part.parse::<CommandId>().ok());
+                        if let (Ok(value), Some(root)) = (&result, root) {
+                            if is_prompt {
+                                if let Some(mut cmd) = serde_json::from_value::<RunnerCommand>(value.clone()).ok()
+                                    .filter(|cmd| cmd.session_root() == root && cmd.agent_spec.as_ref().is_some_and(|s| s.manual_turn))
+                                {
+                                    self.settings.session_prompts.retain(|saved| saved.draft.server != request.server
+                                        || serde_json::json!(saved.id) != request.body["request_id"]);
+                                    if let Some(s) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
+                                        let s = std::sync::Arc::make_mut(s);
+                                        if let Some(spec) = cmd.agent_spec.as_mut() {
+                                            for image in &mut spec.images { image.data.clear(); }
+                                            for file in &mut spec.files { file.data.clear(); }
+                                        }
+                                        if !s.commands.iter().any(|current| current.id == cmd.id) {
+                                            s.commands.push(cmd);
+                                        }
+                                    }
+                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
+                                } else {
+                                    result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true });
+                                }
+                            } else if let (Some(manual), Some(s)) = (value.as_bool(),
+                                self.snapshot.as_mut().filter(|_| request.server == self.server))
+                            {
+                                let sessions = &mut std::sync::Arc::make_mut(s).manual_sessions;
+                                sessions.retain(|session| *session != root);
+                                if manual { sessions.push(root); }
+                            }
+                        }
+                        if let Err(error) = &result {
+                            self.project_notice(ToastKind::Error, toast_project, if is_prompt {
+                                if error.uncertain {
+                                    crate::tr!("Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.")
+                                } else {
+                                    crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.")
+                                }
+                            } else {
+                                crate::tr!("Session-Wechsel nicht bestätigt. Details stehen im Log.")
+                            });
+                            self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                        }
+                    }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
                         r.path.starts_with("/v1/devices/") && r.path.ends_with("/revoke")).cloned()
                     {
@@ -1315,14 +1878,42 @@ impl App {
                                             }
                                         }
                                     }
-                                    task_notice = Some(crate::tr!("Gerätezugang widerrufen."));
+                                    task_notice = Some(crate::tr!("Gerätezugang widerrufen.").into());
                                 }
                                 _ => result = Err(Failure { message: crate::tr!("Gerätewiderruf nicht eindeutig bestätigt.").into(), uncertain: true }),
                             }
                         }
                         if let Err(error) = &result {
-                            self.notice(crate::tr!("Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen in der Diagnose."));
+                             self.notice_error(crate::tr!("Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen im Log."));
                             self.action_errors.push((crate::overview::now_ms(), crate::tr!("Gerätezugang: {}", error.message)));
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
+                        (r.path == "/v1/directs" || r.path.starts_with("/v1/directs/"))).cloned()
+                    {
+                        match &result {
+                            Ok(value) => {
+                                if let Ok(direct) = serde_json::from_value::<directs::Direct>(value.clone()) {
+                                    if let Some(s) = &mut self.snapshot {
+                                        let directs = &mut std::sync::Arc::make_mut(s).directs;
+                                        directs.retain(|previous| previous.id != direct.id);
+                                        directs.insert(0, direct.clone());
+                                    }
+                                     if request.path == "/v1/directs" {
+                                         if self.page() == Page::Sessions && self.settings.project == Some(direct.project_id) {
+                                             self.sessions_closed = false;
+                                         }
+                                         self.open_direct(&direct);
+                                    } else if request.path.ends_with("/prompt") {
+                                        self.settings.session_prompts.retain(|saved|
+                                            saved.draft.server != request.server || serde_json::json!(saved.id) != request.body["request_id"]);
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                 self.notice(crate::tr!("Aktion für die manuelle Session nicht bestätigt. Details stehen im Log."));
+                                self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                            }
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
@@ -1330,21 +1921,62 @@ impl App {
                     {
                         if let Ok(value) = &result {
                             match serde_json::from_value::<Ticket>(value.clone()) {
-                                Ok(ticket) if ticket.requested_session.is_some_and(|root|
-                                    request.path == format!("/v1/commands/{root}/prompt")) => {
+                                 Ok(mut ticket) if ticket.requested_session.is_some_and(|root|
+                                     request.path == format!("/v1/commands/{root}/prompt")) => {
+                                     if request.server == self.server && !self.snapshot.as_ref().is_some_and(|s|
+                                         s.tickets.iter().any(|current| current.id == ticket.id && current.session_prompt_request.is_some())) {
+                                         if let Ok(request_id) = serde_json::from_value(request.body["request_id"].clone()) {
+                                             for image in &mut ticket.images { image.data.clear(); }
+                                             for file in &mut ticket.files { file.data.clear(); }
+                                             self.confirmed_session_prompts.insert(request_id, ticket.clone());
+                                         }
+                                     }
                                     self.settings.session_prompts.retain(|saved|
                                         saved.draft.server != request.server || serde_json::json!(saved.id) != request.body["request_id"]);
-                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht."));
+                                    if request.server == self.server {
+                                        let root = ticket.requested_session.unwrap();
+                                        if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                                            self.queued_session_prompts.insert((root, id), (ticket.id, ticket.execution_command, prompt));
+                                        }
+                                        if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.root) == ticket.requested_session) {
+                                            tab.next_poll = Instant::now();
+                                        }
+                                    }
+                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
                                 }
                                 _ => result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true }),
                             }
                         }
                         if let Err(error) = &result {
-                            self.notice(if error.uncertain {
-                                crate::tr!("Prompt-Zustellung unklar. Bitte dieselbe Anfrage in der Diagnose über „Zustellungen prüfen“ abgleichen.")
+                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                crate::tr!("Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.")
                             } else { crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") });
                             self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({} · {}): {}", request.server, request.path, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                        }
+                    }
+                    if let Some(ticket_id) = self.settings.pending.iter().find(|r| r.id == id && r.method == "DELETE" && r.server == self.server)
+                        .and_then(|r| r.path.strip_prefix("/v1/tasks/"))
+                        .and_then(|raw| raw.strip_suffix("/intent").or_else(|| raw.strip_suffix("/inactive")).unwrap_or(raw).parse::<TicketId>().ok())
+                    {
+                        if result.as_ref().is_ok_and(|value|
+                            value["id"] == serde_json::json!(ticket_id) && value["status"] == "cancelled")
+                        {
+                            self.confirmed_intent_deletions.insert(ticket_id);
+                            self.task_payloads.remove(&ticket_id);
+                            if let Some(snapshot) = &mut self.snapshot {
+                                std::sync::Arc::make_mut(snapshot).tickets.retain(|t| t.id != ticket_id);
+                            }
+                            self.notice(crate::tr!("Intent gelöscht."));
+                        } else {
+                            if result.is_ok() {
+                                result = Err(Failure { message: "Unexpected delete receipt".into(), uncertain: true });
+                            }
+                            if let Err(error) = &result {
+                                self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                                if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            }
+                            self.notice(crate::tr!("Löschen nicht bestätigt. Details stehen im Log."));
                         }
                     }
                     let project_update = self.settings.pending.iter().any(|r| r.id == id
@@ -1353,8 +1985,8 @@ impl App {
                         if self.settings.pending.iter().any(|r| r.id == id
                             && r.method == "POST" && r.path.starts_with("/v1/questions/") && r.path.ends_with("/answer"))
                         {
-                            self.notice(if error.uncertain {
-                                crate::tr!("Antwort nicht bestätigt. Bitte die Zustellung in der Diagnose prüfen.")
+                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                crate::tr!("Antwort nicht bestätigt. Bitte die Zustellung im Log prüfen.")
                             } else {
                                 crate::tr!("Antwort konnte nicht abgegeben werden. Der Entwurf bleibt erhalten.")
                             });
@@ -1375,10 +2007,10 @@ impl App {
                                         *current = project;
                                     }
                                 }
-                                if !batch_update { self.notice(crate::tr!("Projekteinstellungen gespeichert.")); }
+                                 if !batch_update { self.project_notice(ToastKind::Success, toast_project, crate::tr!("Projekteinstellungen gespeichert.")); }
                             }
-                            Err(error) if !batch_update && error.uncertain => self.notice(crate::tr!("Speichern nicht bestätigt. Bitte Anfrage abgleichen.")),
-                            Err(_) if !batch_update => self.notice(crate::tr!("Projekteinstellungen konnten nicht gespeichert werden.")),
+                             Err(error) if !batch_update && error.uncertain => self.project_notice(ToastKind::Warning, toast_project, crate::tr!("Speichern nicht bestätigt. Bitte Anfrage abgleichen.")),
+                             Err(_) if !batch_update => self.project_notice(ToastKind::Error, toast_project, crate::tr!("Projekteinstellungen konnten nicht gespeichert werden.")),
                             Err(_) => {}
                         }
                     }
@@ -1403,9 +2035,11 @@ impl App {
                                          && d.local_mcps == local_mcps)
                                     });
                                     task_notice = Some(if submitted.draft {
-                                        crate::tr!("Entwurf gespeichert.")
+                                        crate::tr!("Entwurf gespeichert.").into()
+                                    } else if let Some(key) = value["key"].as_str().filter(|key| !key.trim().is_empty()) {
+                                        crate::tr!("Intent {key} eingereiht.", key = key)
                                     } else {
-                                        crate::tr!("Aufgabe eingereiht.")
+                                        crate::tr!("Aufgabe eingereiht.").into()
                                     });
                             }
                             if request.path.starts_with("/v1/questions/") && request.path.ends_with("/answer") {
@@ -1416,9 +2050,11 @@ impl App {
                                         && question.answer_request.is_some_and(|id|
                                             serde_json::json!(id) == request.body["request_id"])
                                     {
-                                        self.settings.question_drafts.retain(|d| {
-                                            d.server != request.server || d.question != question.id
-                                        });
+                                        if question.state == QuestionState::Answered {
+                                            self.settings.question_drafts.retain(|d| {
+                                                d.server != request.server || d.question != question.id
+                                            });
+                                        }
                                         if let Some(snapshot) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
                                             if let Some(current) = std::sync::Arc::make_mut(snapshot)
                                                 .questions.iter_mut().find(|q| q.id == question.id
@@ -1440,7 +2076,7 @@ impl App {
                                     let snapshot = std::sync::Arc::make_mut(snapshot);
                                     if !snapshot.tickets.iter().any(|t| t.id == ticket.id) { snapshot.tickets.push(ticket); }
                                 }
-                                task_notice = Some(crate::tr!("Offline-Aufgabe als Server-Entwurf übertragen."));
+                                task_notice = Some(crate::tr!("Offline-Aufgabe als Server-Entwurf übertragen.").into());
                             }
                             Err(error) => {
                                 if let Some(task) = self.settings.offline_tasks.iter_mut().find(|t| t.id == local.id) {
@@ -1448,13 +2084,13 @@ impl App {
                                     if !error.uncertain { task.sync_request = None; }
                                 }
                                 self.action_errors.push((crate::overview::now_ms(), crate::tr!("Offline-Aufgabe ({}): {}", local.project_name, error.message)));
-                                self.notice(crate::tr!("Offline-Aufgabe konnte noch nicht übertragen werden. Sie bleibt lokal erhalten."));
+                                 self.project_notice(ToastKind::Error, toast_project, crate::tr!("Offline-Aufgabe konnte noch nicht übertragen werden. Sie bleibt lokal erhalten."));
                             }
                         }
                         self.settings_dirty = true;
                     }
                     if let Some(message) = task_notice {
-                        self.notice(message);
+                         self.notices.push(Toast(message, Instant::now(), ToastKind::Success, toast_logo));
                     }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         self.settings.pending.retain(|r| r.id != id);
@@ -1494,8 +2130,11 @@ impl App {
                                 if matches!(mode, ArchiveRead::Older(_)) {
                                     tab.scroll_to_start = true;
                                 }
-                                if let Some(status) = &p.status {
-                                    tab.statuses.insert(id, status.clone());
+                                 if let Some(status) = &p.status {
+                                     let mut status = status.clone();
+                                     status.final_scan_complete &= tab.cursors.get(&id)
+                                         .is_some_and(|cursor| *cursor >= p.latest_sequence);
+                                     tab.statuses.insert(id, status);
                                 }
                                 let values = tab.archives.entry(id).or_default();
                                 for entry in &p.entries {
@@ -1518,11 +2157,8 @@ impl App {
                                         values.push(std::sync::Arc::new(entry.clone()));
                                     }
                                 }
-                                if p.more_newer {
-                                    if p.latest_sequence.saturating_sub(p.next_after) > 128 {
-                                        tab.initialized.remove(&id);
-                                    }
-                                    tab.next_poll = Instant::now();
+                                 if p.more_newer {
+                                     tab.next_poll = Instant::now();
                                 }
                             }
                             Err(e) => tab.error = Some(e.clone()),
@@ -1547,14 +2183,15 @@ impl App {
                                 .err()
                                 .map(str::to_string);
                             task.dirty = true;
+                            task.refocus_prompt();
                         } else {
                             self.notice(crate::tr!("Anhang gehört zu einem anderen oder bereits gesendeten Entwurf und wurde nicht übernommen."));
                         }
                     }
-                    Err(e) => self.notice(e),
+                    Err(e) => self.notice_error(e),
                 },
                 Event::TaskHistory(dialog, before, result) => {
-                    if let Some(Dialog::Task(task)) = &mut self.dialog {
+                    if let Some(Dialog::Task(task) | Dialog::IntentHistory { task, .. }) = &mut self.dialog {
                         if task.id == dialog {
                             task.receive_history(before, result);
                         }
@@ -1596,6 +2233,22 @@ impl App {
                     for cache in self.lists.values_mut() {
                         cache.list.reset();
                     }
+                    let max_texture_side = self
+                        .backend
+                        .context()
+                        .input(|input| input.max_texture_side);
+                    let result = result.and_then(|pixels| {
+                        if pixels.width() <= max_texture_side
+                            && pixels.height() <= max_texture_side
+                        {
+                            Ok(pixels)
+                        } else {
+                            Err(crate::tr!(
+                                "Bildvorschau überschreitet die maximale Texturgröße des Geräts."
+                            )
+                            .into())
+                        }
+                    });
                     self.previews.insert(
                         key.clone(),
                         Some(result.map(|pixels| {
@@ -1608,14 +2261,15 @@ impl App {
                     );
                 }
                 Event::Saved(result) => match result {
-                    Ok(v) => self.notice(crate::tr!("Gespeichert: {v}", v = v)),
-                    Err(e) => self.notice(e),
+                    Ok(v) => self.notice_success(crate::tr!("Gespeichert: {v}", v = v)),
+                    Err(e) => self.notice_error(e),
                 },
-                Event::OpenNotification(id, target) => self.open_notification(id, target),
                 Event::LocalRunners(report) => {
+                    let crate::local_runners::Report { runners, result, user_error } = report;
                     self.local_runners_busy = false;
-                    if let Some(runners) = report.runners { self.local_runners = runners; }
-                    match report.result {
+                    self.restarting_runner = None;
+                    if let Some(runners) = runners { self.local_runners = runners; }
+                    match result {
                         Ok(Some(message)) => self.notice(message),
                         Ok(None) => {},
                         Err(error) => {
@@ -1623,14 +2277,16 @@ impl App {
                             if self.action_errors.len() > 50 {
                                 self.action_errors.remove(0);
                             }
-                            self.notice(crate::tr!("Lokale Runner-Aktion fehlgeschlagen. Details stehen in der Diagnose."));
+                            self.notice_error(user_error.unwrap_or_else(|| crate::tr!(
+                                "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log."
+                            ).into()));
                         }
                     }
                 },
                 Event::Local(result) => match result {
                     Ok(c) => {
                         if let Err(e) = self.connect_with_credential(c.server, c.token, Some(c.credential_file)) {
-                            self.notice(e);
+                            self.notice_error(e);
                         } else {
                             self.dialog = None;
                         }
@@ -1639,7 +2295,7 @@ impl App {
                         if let Some(Dialog::LocalFactory { starting }) = &mut self.dialog {
                             *starting = false;
                         }
-                        self.notice(e);
+                        self.notice_error(e);
                     }
                 },
                 Event::Access(result) => {
@@ -1658,55 +2314,52 @@ impl App {
                             }
                             self.events.sort_by_key(|v| v.sequence);
                         }
-                        Err(e) => self.notice(e),
+                        Err(e) => self.notice_error(e),
                     }
                 }
             }
         }
     }
-    fn poll_tabs(&mut self) {
+    pub(crate) fn poll_tabs(&mut self) {
         if !self.online {
             return;
         }
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        // Only poll the visible tab. Other tabs retain their state and refresh on activation.
-        if let Some(tab) = self
-            .active_tab
-            .checked_sub(1)
-            .and_then(|i| self.tabs.get_mut(i))
-        {
+        // The preview uses the same archive state as a tab, but doesn't activate one.
+        let index = match &self.dialog {
+            Some(Dialog::IntentView(root)) => self.tabs.iter().position(|tab| tab.root == *root),
+            _ => self.active_tab.checked_sub(1),
+        };
+        if let Some(tab) = index.and_then(|index| self.tabs.get_mut(index)).filter(|tab| !tab.awaiting_session) {
             if Instant::now() < tab.next_poll {
                 return;
             }
             tab.next_poll = Instant::now() + Duration::from_secs(2);
-            let c = viewed_execution(snapshot, tab.root, tab.selected_execution);
-            if let Some(c) = c {
-                if tab.archives.len() >= 8 && !tab.archives.contains_key(&c.id) {
-                    if let Some(old) = tab.archives.keys().find(|id| **id != c.id).copied() {
-                        tab.archives.remove(&old);
-                        tab.cursors.remove(&old);
-                        tab.older.remove(&old);
-                        tab.statuses.remove(&old);
-                        tab.loading.remove(&old);
-                        tab.initialized.remove(&old);
-                    }
-                }
-                if let std::collections::btree_map::Entry::Vacant(entry) = tab.loading.entry(c.id) {
+            // Each command has its own archive, even when several commands
+            // belong to one OpenCode session. Never evict its earlier turns.
+            let mut commands = snapshot.commands.iter().rev().filter(|c|
+                c.kind == CommandKind::RunAgent && c.session_root() == tab.root
+                    && c.state != CommandState::Pending
+                    && !tab.loading.contains_key(&c.id)
+                    && !tab.statuses.get(&c.id).is_some_and(|s| s.final_scan_complete)
+            ).map(|c| c.id).collect::<Vec<_>>();
+            if !commands.is_empty() {
+                let count = commands.len();
+                commands.rotate_left(tab.archive_poll_offset % count);
+                let slots = 4usize.saturating_sub(tab.loading.len());
+                tab.archive_poll_offset = (tab.archive_poll_offset % count + slots.min(count)) % count;
+                for id in commands.into_iter().take(slots) {
                     let request = self.next_request;
                     self.next_request += 1;
-                    entry.insert(request);
-                    self.backend.archive(
-                        c.id,
-                        if tab.initialized.contains(&c.id) {
-                            ArchiveRead::Newer(tab.cursors.get(&c.id).copied().unwrap_or(0))
-                        } else {
-                            ArchiveRead::Recent
-                        },
-                        request,
-                        tab.show_versions,
-                    );
+                    tab.loading.insert(id, request);
+                    let mode = if tab.initialized.contains(&id) {
+                        ArchiveRead::Newer(tab.cursors.get(&id).copied().unwrap_or(0))
+                    } else {
+                        ArchiveRead::Recent
+                    };
+                    self.backend.archive(id, mode, request, tab.show_versions);
                 }
             }
         }
@@ -1731,15 +2384,18 @@ impl App {
         }
     }
     pub fn clipboard_image_target(&self) -> Option<RequestId> {
-        match &self.dialog {
-            Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => Some(task.id),
+        let tab = match &self.dialog {
+            Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => return Some(task.id),
+            Some(Dialog::IntentView(root)) => self.tabs.iter().find(|tab| tab.root == *root),
             Some(_) => None,
-            None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
-                .filter(|tab| self.snapshot.as_ref().is_some_and(|s|
-                    can_prompt_session(s, tab.project, tab.root)))
-                .and_then(|tab| self.session_prompts.get(&tab.root))
-                .filter(|composer| composer.request.is_none()).map(|composer| composer.id),
-        }
+            None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index)),
+        }?;
+        self.snapshot.as_ref().filter(|s|
+            !s.questions.iter().any(|q| question_blocks_prompt(q) && tab.has_question(s, q))
+                && (s.manual_sessions.contains(&tab.root) || tab.direct_id.is_some_and(|id|
+                    s.directs.iter().any(|d| d.id == id && d.state == directs::DirectState::Open))))?;
+        self.session_prompts.get(&tab.direct_id.unwrap_or(tab.root))
+            .filter(|composer| composer.request.is_none()).map(|composer| composer.id)
     }
 
     pub(crate) fn poll_language_save(&mut self) {
@@ -1756,9 +2412,9 @@ impl App {
                 crate::i18n::set_language(language);
                 // Persist the latest drafts too, in case another write was queued while saving.
                 self.settings_dirty = true;
-                self.notice(crate::tr!("Language saved."));
+                self.notice_success(crate::tr!("Language saved."));
             } else {
-                self.notice(crate::tr!("Could not save language. Please try again."));
+                self.notice_error(crate::tr!("Could not save language. Please try again."));
             }
         }
     }
@@ -1779,7 +2435,12 @@ impl App {
         crate::model_settings::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
-                if let Some(command) = snapshot
+                if let Some(direct) = tab.direct_id.and_then(|id|
+                    snapshot.directs.iter().find(|direct| direct.id == id))
+                {
+                    if let Some(root) = direct.root_command_id { tab.root = root; }
+                    tab.title = crate::directs::title(snapshot, direct);
+                } else if let Some(command) = snapshot
                     .commands
                     .iter()
                     .find(|c| c.session_root() == tab.root)
@@ -1787,12 +2448,6 @@ impl App {
                     tab.title = session_title(snapshot, command);
                 }
             }
-        }
-        if self.online && self
-            .updated
-            .is_some_and(|t| t.elapsed() > Duration::from_secs(10))
-        {
-            self.connection_lost(crate::tr!("Seit mehr als 10 Sekunden kein Factory-Stand empfangen.").into());
         }
         self.poll_tabs();
         if self.page() == Page::Notifications
@@ -1832,23 +2487,8 @@ impl App {
             self.settings_dirty = false;
             self.next_save = Instant::now() + Duration::from_millis(500);
         }
-        self.notices
-            .retain(|(_, t)| t.elapsed() < Duration::from_secs(12));
-        if !self.notices.is_empty() {
-            egui::Area::new("notifications-toast".into())
-                .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0])
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    for (text, _) in self.notices.iter().rev().take(3) {
-                        egui::Frame::popup(ui.style())
-                            .inner_margin(14)
-                            .show(ui, |ui| {
-                                ui.set_max_width(400.0);
-                                ui.label(text);
-                            });
-                    }
-                });
-        }
+        self.notices.retain(|toast| toast.1.elapsed() < Duration::from_secs(12));
+        self.draw_toasts(ctx);
         ctx.request_repaint_after(Duration::from_millis(500));
         if self.screenshot.is_some()
             && !self.screenshot_requested
@@ -1955,6 +2595,45 @@ pub fn card() -> egui::Frame {
 }
 
 #[cfg(test)]
+mod toast_tests {
+    use super::*;
+
+    #[test]
+    fn fresh_gui_has_no_active_factory_or_default_endpoint() {
+        let app = App::new(&egui::Context::default(), String::new(), None, None);
+        assert!(app.server.is_empty());
+        assert!(!app.connection_active());
+    }
+
+    #[test]
+    fn toast_vertical_padding_is_smaller_than_horizontal_padding() {
+        fn frame(shape: &egui::Shape) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Rect(rect) if rect.stroke.color == BLUE => Some(rect.rect),
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(frame),
+                _ => None,
+            }
+        }
+        let mut app = crate::tests::fixture();
+        let message = "Global notice";
+        app.notice(message);
+        let ctx = app.backend.context();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_toasts(ctx));
+        let output = ctx.run(egui::RawInput { time: Some(1.0), ..Default::default() }, |ctx| app.draw_toasts(ctx));
+        let outer = output.shapes.iter().find_map(|shape| frame(&shape.shape)).unwrap();
+        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == message =>
+                Some(text.galley.rect.translate(text.pos.to_vec2())),
+            _ => None,
+        }).unwrap();
+        let (left, right) = (text.left() - outer.left(), outer.right() - text.right());
+        let (top, bottom) = (text.top() - outer.top(), outer.bottom() - text.bottom());
+        assert!((left - right).abs() <= 1.0 && (top - bottom).abs() <= 1.0);
+        assert!(top.min(bottom) > 0.0 && top.max(bottom) < left.min(right));
+    }
+}
+
+#[cfg(test)]
 mod remembered_connection_tests {
     use super::*;
 
@@ -1965,13 +2644,16 @@ mod remembered_connection_tests {
         app.settings.server = "https://old.example".into();
         app.settings.credential_file = Some("old.token".into());
         app.server = "https://remote.example".into();
+        app.online = false;
         app.pending_credential = Some(ConnectionCredential::Existing("remote.token".into()));
 
         app.backend.emit_for_test(Event::Snapshot(Err("not connected".into())));
         app.receive();
         assert_eq!(app.settings.server, "https://old.example");
         assert_eq!(app.settings.credential_file.as_deref(), Some(std::path::Path::new("old.token")));
+        assert!(!app.connection_active());
 
+        app.pending_credential = Some(ConnectionCredential::Existing("remote.token".into()));
         app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
         app.receive();
         assert_eq!(app.settings.server, app.server);
@@ -1993,12 +2675,13 @@ mod remembered_connection_tests {
             assert_eq!(server, "https://remote.example");
             crate::persistence::write_new(&path, secret.as_bytes())?;
             Ok(path.clone())
-        }).unwrap());
+        }, |_| Ok(())).unwrap());
         let json = serde_json::to_string(&app.settings).unwrap();
         assert!(!json.contains(token));
         let restored: Settings = serde_json::from_str(&json).unwrap();
-        let server = restored.startup_server("http://127.0.0.1:7432".into());
+        let server = restored.startup_server(String::new());
         assert_eq!(server, "https://remote.example");
+        assert_eq!(restored.startup_server("http://127.0.0.1:7432".into()), "http://127.0.0.1:7432");
         assert_eq!(std::fs::read_to_string(restored.credential_for(&server).unwrap()).unwrap(), token);
         assert!(restored.credential_for("https://other.example").is_none());
     }

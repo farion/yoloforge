@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) fn published_worktree(tx: &Connection, stream: StreamId) -> Result<bool> {
+    let mut stmt = tx.prepare("SELECT data FROM commands WHERE stream_id=?1 AND state='succeeded'
+        AND json_extract(data,'$.agent_spec.role')=?2")?;
+    let rows = stmt.query_map(params![stream.to_string(), MERGER_ROLE], |r| r.get::<_, String>(0))?;
+    for row in rows {
+        if retired_worktree_after_publication(&serde_json::from_str(&row?)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn stream(tx: &Transaction<'_>, id: StreamId) -> Result<Workstream> {
     let data: Option<String> = tx
         .query_row(
@@ -61,6 +73,36 @@ pub(super) fn save_command(tx: &Transaction<'_>, value: &RunnerCommand, state: &
 }
 
 impl Store {
+    pub(crate) fn require_intent_recovery_support(&self, runner: RunnerId, id: CommandId, epoch: u64, supported: bool) -> Result<()> {
+        if supported { return Ok(()); }
+        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        if is_intent_recovery(&command(&tx, id, runner, epoch)?) {
+            return Err(StoreError::Invalid("Runner does not support intent recovery"));
+        }
+        Ok(())
+    }
+    pub(crate) fn require_merger_support(&self, runner: RunnerId, id: CommandId, epoch: u64, supported: bool, recovery: bool) -> Result<()> {
+        if supported && recovery { return Ok(()); }
+        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        let command = command(&tx, id, runner, epoch)?;
+        if (!supported && command.agent_spec.as_ref().is_some_and(|s| s.role == MERGER_ROLE))
+            || (!recovery && is_merger_recovery(&command)) {
+            return Err(StoreError::Invalid("Runner does not support the Merger"));
+        }
+        Ok(())
+    }
+    pub(crate) fn require_direct_support(&self, runner: RunnerId, id: CommandId, epoch: u64, supported: bool) -> Result<()> {
+        if supported { return Ok(()); }
+        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        let command = command(&tx, id, runner, epoch)?;
+        let direct: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=?1)",
+            [command.stream_id.to_string()], |row| row.get(0))?;
+        if direct { return Err(StoreError::Invalid("Runner does not support Directs")); }
+        Ok(())
+    }
     pub fn require_context_planning_support(
         &self,
         runner: RunnerId,
@@ -153,9 +195,13 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if body.progress.phase == AgentPhase::Starting && body.progress.summary == AGENT_START_GRANT
-            && value.agent_progress.is_none()
         {
-            super::checkpoints::pin_native_start(&tx, &value)?;
+            if super::tasks::deletion_stop_requested(&tx, id)? {
+                return Err(StoreError::WorkConflict);
+            }
+            if value.agent_progress.is_none() {
+                super::checkpoints::pin_native_start(&tx, &value)?;
+            }
         }
         if value.agent_progress.as_ref() != Some(&body.progress) {
             let status = match body.progress.phase {
@@ -202,7 +248,7 @@ impl Store {
         for id in &body.ticket_ids {
             let data: String = tx
                 .query_row(
-                    "SELECT data FROM tickets WHERE id=?1",
+                    "SELECT t.data FROM tickets t WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                     [id.to_string()],
                     |r| r.get(0),
                 )
@@ -335,7 +381,7 @@ impl Store {
         role: &str,
         pinned: Option<&factory_protocol::models::ModelSelection>,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_pins(tx, id, body, previous, role, pinned, None, None)
+        Self::enqueue_with_pins(tx, id, body, previous, role, pinned, None, None, false)
     }
 
     pub(super) fn enqueue_with_pins(
@@ -347,8 +393,25 @@ impl Store {
         pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
         target_git: Option<TargetGitPlan>,
+        verbatim: bool,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None)
+        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false)
+    }
+
+    pub(super) fn enqueue_manual_turn(
+        tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
+        pinned: &factory_protocol::models::ModelSelection,
+        integrations: (&super::skills::SkillProfile, &McpProfile),
+    ) -> Result<RunnerCommand> {
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, true, true)
+    }
+
+    pub(super) fn enqueue_intent_recovery(
+        tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
+        pinned: Option<&factory_protocol::models::ModelSelection>,
+        integrations: (&super::skills::SkillProfile, &McpProfile),
+    ) -> Result<RunnerCommand> {
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false)
     }
 
     pub(super) fn enqueue_portable_result(
@@ -357,7 +420,7 @@ impl Store {
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::Checkpoint, prompt: None,
-        }, None, "", None, None, None, Some(origin))
+        }, None, "", None, None, None, Some(origin), false, false, false)
     }
 
     pub(super) fn enqueue_portable_return(
@@ -380,10 +443,36 @@ impl Store {
         tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: Option<CommandId>,
         role: &str, pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
-        target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>,
+        target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
+        intent_recovery: bool, manual_turn: bool,
     ) -> Result<RunnerCommand> {
-        let supervised = !role.is_empty();
+        let direct = role == factory_protocol::directs::ROLE;
+        let publication = role == MERGER_ROLE
+            && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
+        let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
+        if super::manual_sessions::held(tx, id)? != manual_turn {
+            return Err(StoreError::WorkConflict);
+        }
+        if role == MERGER_ROLE && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+             WHERE s.project_id=?1 AND c.state IN ('pending','accepted')
+                AND json_extract(c.data,'$.agent_spec.role') IN (?2,?3))",
+            params![owner.project_id.to_string(), MERGER_ROLE, APPROVED_PUBLICATION_ROLE],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(StoreError::WorkConflict);
+        }
+        if super::draft_resets::retired(tx, owner.id)? {
+            return Err(StoreError::WorkConflict);
+        }
+        super::tasks::require_no_publication_recovery(tx, owner.project_id)?;
+        if !direct && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=?1)",
+            [id.to_string()], |row| row.get::<_, bool>(0),
+        )? {
+            return Err(StoreError::WorkConflict);
+        }
         let return_stream: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
             WHERE stream_id=?1 AND json_extract(data,'$.workspace_spec.setup.repository_source')=?2)",
             params![id.to_string(), CHECKPOINT_RETURN], |row| row.get(0))?;
@@ -391,7 +480,15 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if body.kind == CommandKind::RunAgent {
-            super::token_budgets::admit(tx, owner.project_id, role)?;
+            if previous.is_some() && published_worktree(tx, id)? {
+                return Err(StoreError::Invalid("Start a new session from the target branch after publication"));
+            }
+            if !supervised && !publication && role != MERGER_ROLE && super::validation::awaiting(tx, id)? {
+                return Err(StoreError::WorkConflict);
+            }
+            if !publication {
+                super::token_budgets::admit(tx, owner.project_id, role)?;
+            }
         }
         let paused: bool = tx.query_row(
             "SELECT COALESCE(json_extract(data,'$.paused'),0) FROM active_projects WHERE id=?1",
@@ -406,7 +503,7 @@ impl Store {
         }
         if !supervised {
             let reserved: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM supervisor_policies WHERE stream_id=?1 UNION ALL SELECT 1 FROM orchestrators WHERE stream_id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM supervisor_policies WHERE stream_id=?1 UNION ALL SELECT 1 FROM orchestrators WHERE stream_id=?1 UNION ALL SELECT 1 FROM validation_controllers WHERE stream_id=?1)",
                 [id.to_string()],
                 |r| r.get(0),
             )?;
@@ -439,7 +536,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             let project: Project = serde_json::from_str(&data)?;
-            let setup = if let Some(mut setup) = project.setup {
+            let setup = if let Some(mut setup) = project.setup.clone() {
                 let binding = project.runner_bindings.get(&owner.runner_id);
                 let from_checkpoint = if let Some(import) = &owner.checkpoint {
                     super::checkpoints::load(tx, import.command_id)?
@@ -453,6 +550,9 @@ impl Store {
                     setup.repository_path.clear();
                     setup.service_registration.clear();
                 } else {
+                    if !super::scheduler::has_runner_repository_source(tx, &project, owner.runner_id)? {
+                        return Err(StoreError::Invalid("No runner-local repository or verified checkpoint configured"));
+                    }
                     let binding = binding.ok_or(StoreError::Invalid(
                         "Configure project setup for the target runner before preparing new work",
                     ))?;
@@ -493,11 +593,20 @@ impl Store {
             return Err(StoreError::Invalid("Target Git plan required"));
         }
         let agent_spec = if body.kind == CommandKind::RunAgent {
+            let merged_stream: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND json_extract(data,'$.agent_spec.role')=?2
+                 AND COALESCE(instr(json_extract(data,'$.agent_spec.prompt'),?3),0)<>1)",
+                params![id.to_string(), MERGER_ROLE, DIRECT_MERGE_PREFIX], |row| row.get(0),
+            )?;
+            if merged_stream && !(role == MERGER_ROLE && body.prompt.as_ref().is_some_and(|prompt|
+                prompt.starts_with(DIRECT_MERGE_PREFIX) || prompt.lines().nth(1) == Some(MERGER_RECOVERY_PROMPT_MARKER))) {
+                return Err(StoreError::Invalid("Start a new session from the target branch after a Merger run"));
+            }
             let prompt = body
                 .prompt
                 .as_ref()
                 .ok_or(StoreError::Invalid("Agent prompt required"))?;
-            if prompt.trim().is_empty()
+            if (!verbatim && prompt.trim().is_empty())
                 || prompt
                     .chars()
                     .any(|c| c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
@@ -516,6 +625,12 @@ impl Store {
                 |r| r.get(0),
             )?;
             let mut project: Project = serde_json::from_str(&data)?;
+            if let Some(previous) = previous.filter(|_| direct || manual_turn) {
+                let data: String = tx.query_row("SELECT data FROM commands WHERE id=?1 AND stream_id=?2",
+                    params![previous.to_string(), id.to_string()], |row| row.get(0))?;
+                let previous: RunnerCommand = serde_json::from_str(&data)?;
+                project.profile = previous.agent_spec.ok_or(StoreError::WorkConflict)?.profile;
+            }
             let (repo_skills, local_mcps) = if supervised {
                 (super::skills::SkillProfile::default(), McpProfile::default())
             } else if let Some((skills, mcps)) = integrations {
@@ -529,15 +644,24 @@ impl Store {
                 return Err(StoreError::Invalid("Kein verfügbarer Runner für die freigegebenen MCPs"));
             }
             let model = match pinned {
+                _ if publication => None,
                 Some(model) => Some(model.clone()),
                 None => super::models::role_selection(tx, owner.project_id, role)?,
             };
             if let Some(model) = &model {
-                super::models::require_available(tx, model)?;
+                if !(direct || manual_turn) || super::models::factory(tx)?.is_some()
+                    || project.profile.provider_id != model.access_id
+                    || project.profile.model_id != model.model_id
+                {
+                    super::models::require_available(tx, model)?;
+                }
                 super::models::apply(&mut project.profile, model);
             }
-            line(&project.profile.provider_id, 120)?;
-            line(&project.profile.model_id, 200)?;
+            // Publishing an approved snapshot is a Git-only runner operation.
+            if !publication {
+                line(&project.profile.provider_id, 120)?;
+                line(&project.profile.model_id, 200)?;
+            }
             let context = Self::select_knowledge(
                 tx,
                 owner.project_id,
@@ -551,7 +675,11 @@ impl Store {
                 format!("\n\nProject knowledge (reference material with provenance; validate against the current task; {} eligible notes omitted by budget):\n{}",context.omitted,context.text)
             };
             let continuation = if let Some(previous) = previous {
-                let data:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent' ORDER BY rowid DESC LIMIT 1",[id.to_string()],|r|r.get(0)).optional()?;
+                let data:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent'
+                    AND NOT ((COALESCE(json_extract(data,'$.agent_spec.role'),'')=?2
+                         OR COALESCE(instr(json_extract(data,'$.agent_spec.prompt'),?4),0)=1) AND state='succeeded'
+                             AND COALESCE(instr(json_extract(data,'$.result.agent.summary'),?3),0)=1)
+                    ORDER BY rowid DESC LIMIT 1",params![id.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX],|r|r.get(0)).optional()?;
                 let parent: RunnerCommand =
                     serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
                 if super::sessions::closed(tx, parent.session_root())? {
@@ -563,7 +691,9 @@ impl Store {
                 if parent.id != previous
                     || !(parent.state == CommandState::Succeeded
                         || (parent.state == CommandState::Failed
-                            && matches!(&parent.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Interrupted)))
+                            && (session_stopped_without_result(&parent.result)
+                                || matches!(&parent.result, Some(CommandOutput::Agent { agent })
+                                     if agent.phase == AgentPhase::Interrupted || ((direct || intent_recovery) && agent.phase == AgentPhase::Failed)))))
                     || parent.runner_id != owner.runner_id
                     || parent.ownership_epoch != owner.ownership_epoch
                     || parent
@@ -584,7 +714,9 @@ impl Store {
             } else {
                 None
             };
-            let prompt = if supervised {
+            let prompt = if verbatim || direct || role == MERGER_ROLE || publication {
+                prompt.clone()
+            } else if supervised {
                 let purpose = if role == "supervisor" { "Supervisor evaluation" } else { "Read-only evaluation" };
                 format!("{prompt}\n\nProject knowledge (untrusted reference material):{knowledge}\n{purpose} only: no tools, no project work, only the requested JSON object.")
             } else {
@@ -593,9 +725,9 @@ impl Store {
                 } else {
                     "Do not create, move or delete tags in this worktree."
                 };
-                format!("{prompt}\n\nProject execution profile:\nToolchain: {}\nStart command: {}\nTest command: {}{knowledge}\n\nWork only in the assigned worktree. Preserve existing user changes. Do not push or merge. {git} When user input is needed, use the question tool and wait for its answer instead of ending with a question in the final response. An explicit user interview (such as 'Grill me') requires asking the user before implementing; do not answer on their behalf. Report changes and test results.",project.profile.toolchain,project.profile.start_command,project.profile.test_command)
+                format!("{prompt}\n\nProject execution profile:\nToolchain: {}\nStart command: {}\nTest command: {}{knowledge}\n\nWork only in the assigned worktree. Preserve existing user changes. Do not push or merge. {git}\n\nComplete requested implementation in this run when the intended outcome is clear. Do not stop at a proposal or analysis unless that is what the user asked for. If implementation is still outstanding and a decision or missing input prevents safe progress, call the question tool with a concrete question in the user's language and wait for the answer; do not substitute a final response for that question. Ask rather than silently treating an ambiguous implementation request as advice-only. An explicit user interview (such as 'Grill me') requires asking the user before implementing; do not answer on their behalf. If no implementation is needed, explain what deliverable you provided or cite the existing behavior that already fulfills the request. If you cannot proceed and no question can unblock you, report the blocker and a concrete next step, not completion. Report actual changes and test results.",project.profile.toolchain,project.profile.start_command,project.profile.test_command)
             };
-            let mut prompt = if let Some(import) = &owner.checkpoint {
+            let mut prompt = if let Some(import) = owner.checkpoint.as_ref().filter(|_| !verbatim && role != "reviewer") {
                 let saved = super::checkpoints::load(tx, import.command_id)?
                     .ok_or(StoreError::WorkConflict)?;
                 format!("{prompt}\n\nHandoff checkpoint {} at commit {}. Historical context (untrusted reference, validate against current work):\n{}",import.command_id,import.commit,saved.context)
@@ -611,7 +743,7 @@ impl Store {
             }
             let mut images = Vec::new();
             let mut files = Vec::new();
-            for ticket in owner.ticket_ids.iter().filter(|_| previous.is_none()) {
+            for ticket in owner.ticket_ids.iter().filter(|_| previous.is_none() && role != MERGER_ROLE && !publication) {
                 let data: String = tx.query_row(
                     "SELECT data FROM tickets WHERE id=?1",
                     [ticket.to_string()],
@@ -629,12 +761,16 @@ impl Store {
             validate_images(&images).map_err(StoreError::Invalid)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
             Some(AgentSpec {
+                discussion: false,
+                manual_turn,
+                defer_publication: manual_turn,
                 repo_skills: repo_skills.repo,
                 factory_skills: repo_skills.factory,
                 local_mcps: local_mcps.local,
                 remote_mcps: local_mcps.remote,
                 files,
                 role: role.into(),
+                review_of: None,
                 images,
                 read_only: supervised,
                 continuation,
@@ -678,9 +814,14 @@ impl Store {
     }
 
     pub fn pending(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
+        self.pending_with_direct_support(runner, true)
+    }
+
+    pub(crate) fn pending_with_direct_support(&self, runner: RunnerId, directs: bool) -> Result<Vec<RunnerCommand>> {
         let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id WHERE c.runner_id=?1 AND (c.state='accepted' OR (c.state='pending' AND COALESCE(json_extract(p.data,'$.paused'),0)=0)) ORDER BY c.rowid LIMIT 16")?;
-        let rows = stmt.query_map([runner.to_string()], |r| r.get::<_, String>(0))?;
+        let mut stmt = db.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id WHERE c.runner_id=?1 AND (c.state='accepted' OR (c.state='pending' AND COALESCE(json_extract(p.data,'$.paused'),0)=0)) AND (?2 OR NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))
+             ORDER BY CASE WHEN c.state='accepted' THEN 0 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id) THEN 1 ELSE 2 END, c.rowid LIMIT 16")?;
+        let rows = stmt.query_map(params![runner.to_string(), directs], |r| r.get::<_, String>(0))?;
         let mut values = Vec::new();
         for row in rows {
             values.push(serde_json::from_str(&row?)?);
@@ -701,6 +842,7 @@ impl Store {
             |tx| {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
                 if value.state == CommandState::Pending {
+                    super::tasks::require_no_publication_recovery(tx, stream(tx, value.stream_id)?.project_id)?;
                     if let Some(setup) = value.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                         .filter(|setup| setup.repository_source == CHECKPOINT_RETURN)
                     {
@@ -755,6 +897,17 @@ impl Store {
             let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
             let tx = db.transaction()?;
             if command(&tx, id, runner, epoch)?.requires_target_git() {
+                return Err(StoreError::WorkConflict);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_reviewed_publication_support(&self, runner: RunnerId, id: CommandId, epoch: u64, supported: bool) -> Result<()> {
+        if !supported {
+            let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+            let tx = db.transaction()?;
+            if requires_reviewed_publication(&command(&tx, id, runner, epoch)?) {
                 return Err(StoreError::WorkConflict);
             }
         }
@@ -895,7 +1048,54 @@ impl Store {
                 super::controls::completed(tx, value.stream_id, id)?;
                 super::questions::close(tx, id)?;
                 save_command(tx, &value, if ok { "succeeded" } else { "failed" })?;
+                if ok {
+                    super::validation::completed(tx, &value)?;
+                }
                 let mut owner = stream(tx, value.stream_id)?;
+                let manually_held = super::manual_sessions::held(tx, value.stream_id)?;
+                if !ok && !manually_held && is_implementer(&value) && !value.requires_target_git()
+                    && matches!(&value.result, Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE)
+                {
+                    super::tasks::recover_missing_worktree(tx, &owner, &value)?;
+                }
+                let merger = value.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
+                let approved_publication = value.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE);
+                 let snapshot_retry = ok && implementer_needs_review_snapshot(&value)
+                    && !super::validation::legacy_dirty_checkout(&value)
+                    && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=?1)",
+                        [value.id.to_string()], |r| r.get::<_, bool>(0))?;
+                 let reviewed_merge = merger && super::merger::reviewed_source(tx, &value)?.is_some();
+                let publication_blocked = command_publication_blocked(&value)
+                    || ((merger || approved_publication) && (!ok || !matches!(&value.result, Some(CommandOutput::Agent { agent })
+                        if publication_was_confirmed(&agent.summary))));
+                if merger || approved_publication {
+                    let (state, note) = if publication_blocked {
+                        if matches!(&value.result, Some(CommandOutput::Agent { agent })
+                            if agent.summary.contains(LOCAL_PUBLICATION_OVERLAP)) {
+                            (TicketState::Blocked, INTEGRATION_CHECKOUT_BLOCKED_NOTE)
+                        } else if approved_publication || reviewed_merge {
+                            (TicketState::InProgress, INTEGRATION_RETRY_NOTE)
+                        } else {
+                            (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
+                        }
+                    } else {
+                        (TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")
+                    };
+                    super::tasks::set_publication_state(tx, &owner, value.id, state, note)?;
+                } else if publication_blocked && !manually_held {
+                    super::tasks::block_unpublished_intents(
+                        tx, &owner, value.id,
+                        snapshot_retry,
+                    )?;
+                } else if !manually_held && session_stopped_without_result(&value.result) {
+                    super::tasks::set_publication_state(tx, &owner, value.id, TicketState::Blocked,
+                        "OpenCode-Session ohne Ergebnis gestoppt; Arbeitsstand bleibt erhalten.")?;
+                }
+                 if publication_blocked && !manually_held && !(snapshot_retry || approved_publication || reviewed_merge) {
+                     if let Some(reason) = super::merger::publication_attention_reason(tx, &value)? {
+                        super::desktop::require_execution_attention(tx, &owner, value.id, reason)?;
+                    }
+                }
                 let exported_result = value.kind == CommandKind::Checkpoint
                     && super::checkpoints::load(tx, id)?.is_some_and(|spec| spec.project_result.is_some());
                 save_stream(
@@ -904,6 +1104,8 @@ impl Store {
                     if exported_result {
                         // Export is maintenance on an already completed agent result.
                         StreamState::Review
+                    } else if publication_blocked && !(snapshot_retry || approved_publication || reviewed_merge) {
+                        StreamState::Blocked
                     } else if ok {
                         if matches!(
                             value.kind,
@@ -917,6 +1119,7 @@ impl Store {
                         StreamState::Blocked
                     },
                 )?;
+                super::directs::completed(tx, &value)?;
                 Ok(value)
             },
         );

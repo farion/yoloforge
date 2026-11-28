@@ -7,10 +7,15 @@ Platzmangel scrollt nur der Inhalt. „Speichern“ bleibt unten rechts.
 Zwischen einer Trennlinie und den Buttons der Einstellungs-Fußzeile liegen
 mindestens 12 pt Abstand; den Platz zentral über `design::settings_footer` reservieren.
 Factory-Settings enthalten Model Provider, Default Models, Skills,
-MCPs, Geräte/Zugänge und eine lokale Sprachansicht. Keine separaten Einladungs-, Widerruf-, Desktop-Meldungs-
+MCPs, Geräte/Zugänge, Android-Push und eine lokale Sprachansicht. Keine separaten Einladungs-, Widerruf-, Desktop-Meldungs-
 oder Zustellungsbereiche. Geräte zeigen aktive Zugänge ohne technische Rohdaten;
 Widerrufen erfolgt am Eintrag mit Bestätigung. Der technische Zustellungsabgleich
 bleibt in der Diagnose erreichbar.
+
+Statusmeldungen nennen das tatsächliche Ergebnis, den nächsten laufenden
+Schritt oder den konkreten Blocker. Keine leeren Formulierungen wie
+„Merge nicht bestätigt“; wenn ein Ereignis keinen dieser Zustände belegt,
+keinen Merge-Status daraus ableiten.
 
 Die vom Nutzer festgelegten Regeln gelten für alle neuen und überarbeiteten
 Oberflächen dieser Crate. Bestehendes Dark Theme erhalten. Die gesamte GUI
@@ -54,6 +59,15 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Lange Inhalte scrollen innerhalb des
   verfügbaren Raums; Kopfzeile und Schließen bleiben sichtbar. X/Escape darf
   keine Arbeit beenden oder Entwürfe verwerfen.
+- **Kurze Bestätigungen:** Für „Intent löschen“ höchstens 440 pt Inhaltsbreite
+  (zuzüglich Innenabstand). Umgebrochener Text bestimmt die Höhe; keine feste
+  oder minimale Dialoghöhe aus der Fensterhöhe ableiten. Die Aktionszeile
+  rechtsbündig mit `design::dialog_footer` direkt hinter Text und Trennlinie
+  platzieren, nicht über einen Füllabstand am unteren Fensterrand. Nur bei
+  Überlauf den Text vertikal scrollen; Kopf und Aktionen bleiben außerhalb.
+  Geometrietests prüfen ab dem ersten sichtbaren Frame die tatsächliche
+  Dialoggröße und den Abstand Text–Buttons auf kleinem und großem Fenster,
+  nicht nur, ob die Buttons sichtbar sind.
 - **Aufgabendialog:** nur ein Scrollbereich für den gesamten Inhalt, kein
   verschachtelter Aufgaben- oder Prompt-Scrollbereich. Historie bestehender
   Aufgaben direkt unter dem Prompt mit Zeitstempeln anzeigen; Fehler rot,
@@ -66,6 +80,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   anzeigen. Bilder direkt darstellen, Textdateien als begrenzte, passive
   Textvorschau in gleicher Größe; sonst Dateisymbol. Entfernen-X oben rechts
   auf der Vorschau, Dateiname/Typ/Größe nur im Hover-Tooltip.
+  Nach dem Anpinnen eines Anhangs erhält das Promptfeld wieder den Fokus.
   Der Dialog wächst mit dem Inhalt bis zur verfügbaren Fensterhöhe, erst dann scrollt der Inhalt.
   Unter der Trennlinie stehen zwei feste Zeilen außerhalb des Scrollbereichs:
   zuerst breite Modellauswahl („Default (<Modell / Provider>)“ ohne Begleittext),
@@ -85,6 +100,12 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    „Einreihen & neu“ öffnet einen leeren Auftrag im selben Projekt. Die
    Bestätigung erscheint als Toast, nicht im Dialog. Zuordnung
   zeigt nur offene, nicht beendete Sessions mit ihrem OpenCode-Titel statt IDs.
+  Während der Übertragung deckt ein Overlay den gesamten Dialog ab und zeigt
+  einen mittigen Spinner. Keine Inline-Ladeanzeige.
+  Beim Öffnen zur Bearbeitung blockiert bis zur Serverantwort ein Overlay das
+  gesamte Fenster. Nur ein mittiger Spinner, kein Zwischendialog.
+  Im Promptfeld löst Enter die aktuelle Sendeaktion aus; Shift+Enter fügt
+  einen Zeilenumbruch ein. Das gilt auch für die OpenCode-Session-Promptleiste.
   Das geöffnete Zuordnungsmenü nutzt gleich breite, mehrzeilige Auswahlzeilen:
    Titel in normaler Schriftgröße umbrechen; einzeilige Optionen vertikal
    zentrieren. Status als separate farbige Pill anzeigen, bei mehrzeiligen
@@ -99,6 +120,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
 - Gemeinsame Abstände und Komponenten zentral ändern und mit Geometrie- und
   Interaktionstests absichern, statt einzelne Ansichten unterschiedlich zu stylen.
+- Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise
+  mit Handlungsbedarf orange, Fehler rot und Informationen blau. Bei zugehörigem
+  Projekt mit Logo steht dieses links im Toast; globale Toasts haben kein Logo.
 - **Hover und Linien:** Buttons (auch farbige Hauptaktionen), Tabs und Menüs
   verwenden dieselbe Hoverfarbe aus `design::HOVER_FILL`. Buttons haben keine
   Rahmenlinie. Horizontale/vertikale Trennlinien und neutrale Flächenrahmen
@@ -116,10 +140,13 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Akzentlinie, kompakte benannte Toolzeilen. Keine schmalen Archivkarten und
   keine Rohdaten-/Exportknöpfe pro Nachricht im normalen Lesefluss. Technische
    Details und Archivoptionen bleiben in Verwaltungsmenüs erreichbar. Native Lesedarstellung,
-   kein Terminal und keine direkte Ausführungssteuerung. Offene und normal geschlossene Arbeitssessions
-   haben unter dem Verlauf den gemeinsamen Prompt-Editor mit Anhängen und
-   „Prompten“: Er erzeugt eine fest zugeordnete Factory-Folgeaufgabe ohne
-   Orchestrator, keine direkte OpenCode-Ausführung. Runner/MCP/Modell werden geerbt.
+   kein Terminal. Factory-Arbeitssessions zeigen „Session übernehmen“ statt
+   eines freien Prompts. Nach der Übernahme gehen Prompts mit Anhängen in
+   dieselbe OpenCode-Session, ohne einen neuen Intent zu erzeugen. Runner,
+   MCPs und Modell werden geerbt. „An Factory übergeben“ startet den Review
+   beim nächsten Scheduler-Lauf ohne Bestätigungsdialog.
+  Gesendete Prompts sofort als Nutzernachricht im Verlauf anzeigen; ihren
+  Zustellstatus kenntlich machen und sie durch die echte Archivnachricht ersetzen.
   CLI-Zeilen ohne zusätzlichen vertikalen Widgetabstand rendern. Keine vertikalen
   Pixel-Polster an Nachrichten: zwischen Nachrichten genau eine Leerzeile in
   tatsächlicher Monospace-Zeilenhöhe, sonst normale Folgezeilen. Keine Fußzeilen

@@ -71,12 +71,12 @@ pub enum Dialog {
     RestartLocalRunner { id: RunnerId, name: String },
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
+    IntentView(CommandId),
+    IntentHistory { task: Box<TaskDialog>, parent: Option<CommandId> },
     TaskEditing {
         id: TicketId,
         request: u64,
     },
-    Questions(QuestionDialog),
-    QuestionView(Vec<Question>),
     Form(FormDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
     FactorySettings,
@@ -100,7 +100,6 @@ pub struct TaskDialog {
     session_prompt: bool,
     pub read_only: bool,
     pub payloads_complete: bool,
-    pub(super) return_to_questions: Option<Box<Dialog>>,
     pub id: RequestId,
     image_keys: Vec<String>,
     focused: bool,
@@ -127,17 +126,10 @@ enum TaskSubmitAction {
     Queue,
     QueueAndNew,
 }
-pub struct QuestionDialog {
-    pub questions: Vec<QuestionAnswer>,
-    pub error: Option<String>,
-    step: usize,
-}
-pub struct QuestionAnswer {
-    pub question: Question,
+struct QuestionAnswer {
+    question: Question,
     values: BTreeMap<String, Value>,
     decision: String,
-    request: Option<u64>,
-    restored: bool,
 }
 pub struct FormDialog {
     pub(crate) settings_baseline: Option<Value>,
@@ -186,7 +178,6 @@ impl Dialog {
             session_prompt: false,
             read_only: false,
             payloads_complete: true,
-            return_to_questions: None,
             id: RequestId::new(),
             image_keys: vec![],
             focused: false,
@@ -213,41 +204,6 @@ impl Dialog {
             history: TaskHistory::default(),
             model: Default::default(),
         }))
-    }
-    pub fn questions(qs: Vec<Question>) -> Self {
-        Self::Questions(QuestionDialog {
-            questions: qs
-                .into_iter()
-                .map(|question| {
-                    let values = question.external.payload["fields"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|f| {
-                            Some((
-                                f["key"].as_str()?.into(),
-                                question
-                                    .answer
-                                    .as_ref()
-                                    .and_then(|a| a.get(f["key"].as_str()?))
-                                    .or(f.get("default"))
-                                    .cloned()
-                                    .unwrap_or(Value::Null),
-                            ))
-                        })
-                        .collect();
-                    QuestionAnswer {
-                        question,
-                        values,
-                        decision: String::new(),
-                        request: None,
-                        restored: false,
-                    }
-                })
-                .collect(),
-            error: None,
-            step: 0,
-        })
     }
     pub fn task_read_only(
         server: String,
@@ -288,7 +244,15 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
+        if let Self::TaskEditing { id, request } = self {
+            if !app.in_flight.contains(request) {
+                return true;
+            }
+            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-edit-loading", *id)));
+            return false;
+        }
         if let Self::Task(task) = self {
+            task.restore_submission(app);
             if !task.read_only
                 && (task.local_done || task.request.is_some_and(|id| app.responses.get(&id).is_some_and(Result::is_ok)))
             {
@@ -301,14 +265,24 @@ impl Dialog {
             }
         }
         let mut close = false;
-        let mut content_size = design::dialog_content_size(ctx.content_rect().size());
-        if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings) {
-            content_size.x = (ctx.content_rect().width()
+        let viewport = ctx.content_rect();
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+        let mut content_size = design::dialog_content_size(viewport.size());
+        if matches!(self, Self::IntentView(_)) {
+            content_size = (viewport.size() - egui::Vec2::splat(2.0 * design::DIALOG_OUTER_GAP)
+                - frame.total_margin().sum()).max(egui::Vec2::splat(80.0));
+        } else if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings) {
+            content_size.x = (viewport.width()
                 - 2.0 * (design::DIALOG_OUTER_GAP + design::DIALOG_PADDING as f32))
                 .clamp(80.0, 1100.0);
         }
         if matches!(self, Self::Form(form) if form.is_project_editor()) {
             content_size.x = content_size.x.min(520.0);
+        }
+        if let Self::Form(form) = self {
+            if form.intent_confirmation().is_some() {
+                content_size.x = content_size.x.min(if form.method == "DELETE" { 440.0 } else { 520.0 });
+            }
         }
         if matches!(self, Self::Read { path, .. } if is_project_usage(path)) {
             content_size.x = content_size.x.min(460.0);
@@ -337,13 +311,9 @@ impl Dialog {
                 crate::tr!("Neue Aufgabe")
             }
             .into(),
-            Self::TaskEditing { .. } => crate::tr!("Aufgabe zum Bearbeiten sichern").into(),
-            Self::Questions(group) => if group.questions.iter().any(|entry| needs_answer(&entry.question)) {
-                crate::tr!("Fragen beantworten")
-            } else {
-                crate::tr!("Fragen und Antworten")
-            }.into(),
-            Self::QuestionView(_) => crate::tr!("Fragen und Antworten").into(),
+            Self::TaskEditing { .. } => unreachable!("Task edit admission uses a window overlay"),
+            Self::IntentView(_) => "OpenCode".into(),
+            Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::ProjectSettings(settings) => settings.title(app),
             Self::ConnectionInfo => crate::tr!("Verbindungsübersicht").into(),
@@ -363,6 +333,8 @@ impl Dialog {
         let modal_id = match self {
             Self::Form(f) => egui::Id::new(("factory-form", f.id)),
             Self::Task(t) => egui::Id::new(("factory-task", t.id)),
+            Self::IntentView(root) => egui::Id::new(("intent-preview", *root)),
+            Self::IntentHistory { task, .. } => egui::Id::new(("intent-history", task.id)),
             Self::Image { key, .. } => egui::Id::new(("factory-image", *key)),
             Self::Read { request, .. } => egui::Id::new(("factory-read", *request)),
             Self::ProjectSettings(settings) => {
@@ -374,24 +346,75 @@ impl Dialog {
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
             _ => egui::Id::new("factory-dialog"),
         };
-        let response = egui::Modal::new(modal_id).frame(
-            egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING)
-        ).show(ctx, |ui| {
+        let mut modal = egui::Modal::new(modal_id).frame(frame);
+        if matches!(self, Self::IntentView(_)) {
+            // Keep the margins stable even while resizing, regardless of the Area's previous size.
+            modal = modal.area(egui::Modal::default_area(modal_id)
+                .anchor(egui::Align2::LEFT_TOP, egui::Vec2::splat(design::DIALOG_OUTER_GAP))
+                .constrain(false)
+                .default_size(content_size + frame.total_margin().sum()));
+        }
+        let response = modal.show(ctx, |ui| {
                 ui.set_width(width);
                 // Give the auto-sized Area the full available limit, not a fixed
                 // height or its previous small content height.
                  ui.set_max_height(content_size.y);
-                 if matches!(self, Self::ProjectSettings(settings) if settings.is_saving()) {
+                  if matches!(self, Self::ProjectSettings(settings) if settings.is_saving())
+                      || matches!(self, Self::Task(task) if task.is_transferring(app))
+                  {
                      ui.disable();
                  }
                 let header_top = ui.cursor().top();
-                header_close = design::dialog_header(ui, &title).clicked();
-                 ui.separator();
-                 let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
-                 if let Self::Questions(group) = self {
-                     close = group.show(ui, app, body_height);
-                     return;
-                 }
+                  if let Self::IntentView(root) = self {
+                      let sidebar_id = egui::Id::new("intent-preview-sidebar-visible");
+                      let mut sidebar_visible = ui.data(|data| data.get_temp::<bool>(sidebar_id)).unwrap_or(true);
+                      let tab = app.tabs.iter().find(|tab| tab.root == *root);
+                     let status = tab.and_then(|tab| app.snapshot.as_ref().and_then(|s| {
+                         let ticket = s.tickets.iter().find(|t| Some(t.id) == tab.intent)?;
+                         let status = task_display_status(s, ticket);
+                         Some((status, crate::views::status_color(status)))
+                     }));
+                      let sidebar_action = if sidebar_visible {
+                          (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
+                      } else {
+                          (egui_phosphor::regular::SIDEBAR_SIMPLE, crate::tr!("Sidebar einblenden"))
+                      };
+                      let (close_button, [promote, sidebar]) = design::dialog_header_with_actions(
+                          ui, tab.map_or(&title, |tab| &tab.title),
+                          [(egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen")), sidebar_action],
+                          status, true,
+                      );
+                      #[cfg(test)]
+                      ui.data_mut(|data| {
+                          data.insert_temp(egui::Id::new("test-intent-promote"), promote.rect);
+                          data.insert_temp(egui::Id::new("test-intent-sidebar-toggle"), sidebar.rect);
+                      });
+                      let Some(index) = app.tabs.iter().position(|tab| tab.root == *root) else { close = true; return; };
+                      if promote.clicked() {
+                          app.tabs[index].preview = false;
+                          app.active_tab = index + 1;
+                          close = true;
+                          return;
+                      }
+                      if sidebar.clicked() {
+                          sidebar_visible = !sidebar_visible;
+                          ui.data_mut(|data| data.insert_temp(sidebar_id, sidebar_visible));
+                      }
+                      header_close = close_button.clicked();
+                      ui.separator();
+                      let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                      app.intent_preview(ui, index, body_height, sidebar_visible);
+                      return;
+                  }
+                  header_close = design::dialog_header(ui, &title).clicked();
+                  ui.separator();
+                  let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                  if let Self::IntentHistory { task, .. } = self {
+                      close = egui::ScrollArea::vertical().max_height(body_height).show(ui, |ui| {
+                          task.show_history_body(ui, app, true)
+                      }).inner;
+                      return;
+                  }
                 if let Self::Task(task) = self {
                     close = task.show_layout(ui,app,body_height,modal_id);
                     return;
@@ -432,7 +455,7 @@ impl Dialog {
                  if let Self::ModelDefaultsConfigured { model } = self {
                      ui.label(crate::tr!("Die Factory hat deine Default-Modelle automatisch eingerichtet."));
                      ui.label(crate::tr!("Standardmodell: {model}", model = model));
-                     ui.label(crate::tr!("Orchestrator, Implementer und Supervisor verwenden dieses Modell, solange kein eigenes Rollenmodell gewählt ist."));
+                     ui.label(crate::tr!("Alle Rollen verwenden dieses Modell, solange kein eigenes Rollenmodell gewählt ist."));
                      ui.add_space(8.0);
                      ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                          if design::accent_button(ui, egui::Button::new(crate::tr!("Zu den Default-Modellen")), true, BLUE.gamma_multiply(0.7)).clicked() {
@@ -452,13 +475,21 @@ impl Dialog {
                  }
                if let Self::RestartLocalRunner { id, name } = self {
                   let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
+                  let recovery_start = blocked && app.snapshot.as_ref()
+                      .is_some_and(|s| crate::local_runners::recovery_start_available(s, *id));
                   let admin = app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
+                   let incompatible = app.snapshot.as_deref()
+                       .is_some_and(|s| !server_supports(s, RUNNER_RESTART_CAPABILITY));
                    let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body"))
                       .max_height((body_height - 72.0).max(24.0)).auto_shrink([false, true])
                       .show(ui, |ui| {
                           ui.label(crate::tr!("„{name}“ mit der installierten Runner-Version neben dieser GUI neu starten?", name = name));
                           ui.label(crate::tr!("Runner-Identität, Zugang, Journal und Arbeitsdaten bleiben erhalten. Eingereihte Aufträge werden danach fortgesetzt."));
-                          if blocked { ui.label(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")); }
+                          if recovery_start {
+                              ui.label(crate::tr!("Der Runner wird nur gestartet, wenn er lokal bereits beendet ist. Offene Aufträge bleiben zur Wiederaufnahme erhalten."));
+                          } else if blocked {
+                              ui.label(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden."));
+                          }
                           if !admin { ui.label(crate::tr!("Für den Runner-Neustart ist ein Admin-Zugang erforderlich.")); }
                        });
                    #[cfg(test)]
@@ -467,23 +498,73 @@ impl Dialog {
                   ui.separator();
                    let footer_bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
                    design::settings_footer(ui, footer_bottom, |ui| {
-                      let confirm = ui.add_enabled(!blocked && admin && app.online && !app.local_runners_busy,
-                          egui::Button::new(crate::tr!("Runner neu starten")));
+                       let confirm = design::server_compatibility_tooltip(
+                            ui.add_enabled(!incompatible && (!blocked || recovery_start) && admin && app.online && !app.local_runners_busy,
+                                egui::Button::new(if recovery_start { crate::tr!("Runner starten") } else { crate::tr!("Runner neu starten") })),
+                            incompatible,
+                        );
                       #[cfg(test)]
                       ui.ctx().data_mut(|d| {
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm"), confirm.rect);
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm-enabled"), confirm.enabled());
                       });
                        if confirm.clicked() {
-                          app.manage_local_runners(crate::local_runners::Action::Restart(*id));
+                          app.manage_local_runners(crate::local_runners::Action::Restart { id: *id, recovery_start });
                           close = true;
                       }
                       if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }
                    });
                    return;
               }
-              let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body")).max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
-            match self {
+             match self {
+                 Self::Form(form) if form.is_project_delete() => {
+                     let body = egui::ScrollArea::vertical().id_salt((modal_id, "body"))
+                         .max_height((body_height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
+                         .auto_shrink([false, true])
+                         .show(ui, |ui| form.show(ui, app, height));
+                     close = body.inner;
+                     if !close {
+                         ui.separator();
+                         form.show_delete_footer(ui, app);
+                     }
+                     #[cfg(test)]
+                     ui.ctx().data_mut(|data| data.insert_temp(modal_id.with("test-body-scroll"), (body.inner_rect, body.content_size)));
+                     return;
+                 }
+                 Self::Form(form) if form.intent_confirmation().is_some() => {
+                     let (action, color, test_id) = form.intent_confirmation().unwrap();
+                     form.restore_pending(app);
+                     if form.request.is_some_and(|id| app.responses.get(&id).is_some_and(Result::is_ok)) {
+                         close = true;
+                         return;
+                     }
+                      const DIVIDER_HEIGHT: f32 = 6.0;
+                      let text_limit = (body_height - design::SETTINGS_FOOTER_HEIGHT
+                          - DIVIDER_HEIGHT - 2.0 * ui.spacing().item_spacing.y).max(0.0);
+                      let text = egui::WidgetText::from(form.help.as_str()).into_galley(
+                          ui, Some(egui::TextWrapMode::Wrap), ui.available_width(), egui::TextStyle::Body,
+                      );
+                      // A short confirmation is just text and actions. Only give
+                      // the message a scroll viewport when it would crowd out the footer.
+                      if text.size().y <= text_limit {
+                          let _label = ui.label(text);
+                          #[cfg(test)]
+                          ui.ctx().data_mut(|d| d.insert_temp(modal_id.with("test-confirmation-body"), (_label.rect, false)));
+                      } else {
+                          let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body"))
+                              .max_height(text_limit).min_scrolled_height(0.0).auto_shrink([false, true])
+                              .show(ui, |ui| { ui.label(&form.help); });
+                          #[cfg(test)]
+                          ui.ctx().data_mut(|d| d.insert_temp(modal_id.with("test-confirmation-body"), (_body.inner_rect, true)));
+                      }
+                      ui.add(egui::Separator::default().spacing(DIVIDER_HEIGHT));
+                     close = form.show_intent_confirmation(ui, app, action, color, test_id);
+                     return;
+                 }
+                 _ => {}
+             }
+             let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body")).max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
+             match self {
                  Self::About => unreachable!("About uses its own full-bleed layout"),
                  Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
                 Self::ConnectionInfo=>crate::connection_info::show(ui,app),
@@ -495,7 +576,7 @@ impl Dialog {
                         if design::accent_button(ui,egui::Button::new(crate::tr!("Verbinden")),!app.connection_active(),BLUE.gamma_multiply(0.7)).clicked() {
                             match app.connect(server.clone(), token.clone()) {
                                 Ok(()) => close = true,
-                                Err(e) => app.notice(e),
+                                Err(e) => app.notice_error(e),
                             }
                         }
                     });
@@ -537,30 +618,13 @@ impl Dialog {
                         if ui.button(crate::tr!("Abbrechen")).clicked() { close = true; }
                     });
                 }
-                Self::Task(_) => {},
+                 Self::Task(_) => {},
+                 Self::IntentView(_) | Self::IntentHistory { .. } => unreachable!(),
                 Self::ProjectSettings(_)=>{},
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
                  Self::ModelDefaultsConfigured { .. }=>{},
-                Self::TaskEditing {id,request} => {
-                    ui.label(crate::tr!("Die Aufgabe wird serverseitig gegen Einplanung gesichert. Erst nach Bestätigung öffnet sich der Editor mit allen Anhängen."));
-                    ui.label(crate::tr!("Beim Schließen bleibt die Aufgabe als Draft gesichert. Erst „Einreihen“ gibt sie wieder frei."));
-                    request_status(ui,app,*request);
-                    ui.small(crate::tr!("Aufgabe {id}", id = id));
-                    close = ui.button(crate::tr!("Schließen")).clicked();
-                }
-                 Self::Questions(_) => unreachable!("Questions use a fixed footer"),
-                 Self::QuestionView(questions) => {
-                     if let Some((id, key)) = app.snapshot.as_deref().and_then(|snapshot| {
-                         let mut intents = questions.iter().map(|q| question_intent(snapshot, q));
-                         let first = intents.next().flatten()?;
-                         intents.all(|intent| intent.is_some_and(|t| t.id == first.id))
-                             .then(|| (first.id, first.key.clone()))
-                     }) {
-                         question_intent_link(ui, app, id, &key);
-                     }
-                     question_answers(ui, questions);
-                 }
+                 Self::TaskEditing { .. } => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::Read { request, path, .. } if is_project_usage(path) => {
                     match app.responses.get(request) {
@@ -600,7 +664,7 @@ impl Dialog {
                     egui::ScrollArea::both().max_height(height).show(ui, |ui| {
                         app.preview_image(ui, format!("full/{key}"), image, egui::vec2(width, height), true);
                     });
-                    ui.small(crate::tr!("Vorschau auf maximal 4096 × 4096 Pixel skaliert. Originalbytes bleiben unverändert."));
+                    ui.small(crate::tr!("Vorschau an die maximale Texturgröße des Geräts angepasst. Originalbytes bleiben unverändert."));
                     if ui.button(crate::tr!("Originalbild speichern …")).clicked() { app.backend.save_input_file(image.name.clone(), image.data.clone()); }
                     close = ui.button(crate::tr!("Schließen")).clicked();
                 }
@@ -616,6 +680,14 @@ impl Dialog {
         if matches!(self, Self::ModelSetupRequired) {
             ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-rect"), response.response.rect));
         }
+        #[cfg(test)]
+        if matches!(self, Self::IntentView(_)) {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-preview-bounds"), response.response.rect));
+        }
+        #[cfg(test)]
+        if matches!(self, Self::IntentHistory { .. }) {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-bounds"), response.response.rect));
+        }
         if let Self::ProjectSettings(settings) = self {
             if !close && !settings.confirmation_open() && !settings.is_saving()
                 && (header_close || response.should_close()) {
@@ -624,6 +696,9 @@ impl Dialog {
             if !close {
                 close = settings.overlay(ctx, app);
             }
+        } else if matches!(self, Self::Task(task) if task.is_transferring(app))
+        {
+            design::dialog_loading_overlay(&response.response, frame.corner_radius);
         } else if header_close || response.should_close() {
             close = true;
         }
@@ -672,7 +747,7 @@ fn usage_load_failed(ui: &mut egui::Ui, app: &mut App, modal_id: egui::Id) {
         !notified
     });
     if first {
-        app.notice(crate::tr!("Verbrauch konnte nicht geladen werden."));
+        app.notice_error(crate::tr!("Verbrauch konnte nicht geladen werden."));
     }
     ui.label(crate::tr!("Keine Verbrauchsdaten verfügbar."));
 }
@@ -731,7 +806,36 @@ fn german_count(value: u128) -> String {
     formatted
 }
 
+fn history_line(ui: &mut egui::Ui, at: u64, message: impl Into<egui::RichText>, color: egui::Color32) {
+    ui.horizontal_top(|ui| {
+        ui.colored_label(MUTED, timestamp(at));
+        ui.add(egui::Label::new(message.into().color(color)).wrap());
+    });
+}
+
 impl TaskDialog {
+    pub(crate) fn refocus_prompt(&mut self) {
+        self.focused = false;
+    }
+
+    fn is_transferring(&self, app: &App) -> bool {
+        !self.read_only && self.request.is_some_and(|id| app.in_flight.contains(&id))
+    }
+
+    fn restore_submission(&mut self, app: &App) {
+        if self.read_only || self.request.is_some() || self.session_prompt || self.local_task.is_some() {
+            return;
+        }
+        self.request = app.settings.pending.iter().find(|r| {
+            r.server == app.server
+                && crate::model_settings::pending_task(&r.path, &r.body).is_some_and(|task|
+                    task["project_id"] == json!(self.draft.project) && task["id"] == json!(self.draft.ticket)
+                        && !app.settings.offline_tasks.iter().any(|local| task["request_id"] == json!(local.id))
+                        && (self.draft.ticket.is_some() || task["prompt"] == json!(self.draft.prompt)
+                            && task["images"] == json!(self.draft.images)))
+        }).map(|r| r.id);
+    }
+
     fn has_prompt_content(&self) -> bool {
         !self.draft.prompt.trim().is_empty()
             || !self.draft.images.is_empty()
@@ -767,7 +871,7 @@ impl TaskDialog {
                 self.dirty = false;
                 if app.online { app.sync_offline_tasks(false); }
             }
-            Err(error) => app.notice(error),
+            Err(error) => app.project_notice(crate::app::ToastKind::Error, Some(self.draft.project), error),
         }
     }
     pub(crate) fn session(app: &App, project: ProjectId, root: CommandId) -> Box<Self> {
@@ -783,9 +887,19 @@ impl TaskDialog {
         composer
     }
 
-    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App) {
+    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, history: Option<(TicketId, Option<CommandId>)>) -> Option<u64> {
+        self.show_prompt_in_session(ui, app, None, history)
+    }
+
+    pub(crate) fn show_prompt_in_session(
+        &mut self, ui: &mut egui::Ui, app: &mut App,
+        direct: Option<(bool, Option<factory_protocol::directs::DirectSelection>)>,
+        history: Option<(TicketId, Option<CommandId>)>,
+    ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
-        let path = format!("/v1/commands/{root}/prompt");
+        let incompatible = direct.is_some() && app.snapshot.as_deref()
+            .is_some_and(|s| !server_supports(s, factory_protocol::directs::CAPABILITY));
+        let path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
         if self.request.is_none() {
             self.request = app.settings.pending.iter().find(|r|
                 r.server == self.draft.server && r.path == path && r.body["request_id"] == json!(self.id)).map(|r| r.id);
@@ -811,20 +925,30 @@ impl TaskDialog {
             }
         }
         let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
-        egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
+        let submit_from_prompt = egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
             .max_height(editor_height)
             // Measure against the editor budget, not the bottom panel's cached
             // height. Auto-shrink still fits short prompts to their content.
             .min_scrolled_height(editor_height)
             .auto_shrink([false, true])
-            .show(ui, |ui| self.show_body(ui, app));
+            .show(ui, |ui| self.show_body(ui, app)).inner;
+        let mut submitted = None;
         ui.horizontal(|ui| {
+            app.session_history_button(ui, history);
+            if direct.is_none() {
+                app.manual_session_action(ui, root, true);
+            }
             let editable = self.request.is_none();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let submit = design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")), app.online && editable, BLUE.gamma_multiply(0.7));
+                 let submit = design::server_compatibility_tooltip(
+                     design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")),
+                         !incompatible && app.online && editable && direct.as_ref().map_or_else(
+                             || app.manual_session_idle(root), |(ready, _)| *ready), BLUE.gamma_multiply(0.7)),
+                     incompatible,
+                 );
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect));
-                if submit.clicked() {
+                if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
                     if !self.has_prompt_content() {
                         self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
                     } else if let Err(error) = validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files)) {
@@ -832,17 +956,31 @@ impl TaskDialog {
                     } else {
                         self.error = None;
                         self.persist(app);
-                        self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), json!(PromptSession {
-                            request_id: self.id, prompt: self.draft.prompt.clone(),
-                            images: self.draft.images.clone(), files: self.draft.files.clone(),
-                        })));
+                         let body = if let Some((_, selection)) = &direct {
+                             json!(factory_protocol::directs::PromptDirect {
+                                 request_id: self.id, prompt: self.draft.prompt.clone(),
+                                 selection: selection.clone(), images: self.draft.images.clone(), files: self.draft.files.clone(),
+                             })
+                         } else { json!(PromptSession {
+                             request_id: self.id, prompt: self.draft.prompt.clone(),
+                             images: self.draft.images.clone(), files: self.draft.files.clone(),
+                         }) };
+                         self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
+                        submitted = self.request;
+                        if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == root) {
+                            tab.selected_execution = None;
+                            tab.scroll_to_start = false;
+                            tab.follow = true;
+                        }
                         self.dirty = true;
                     }
                 }
                 if let Some(id) = self.request {
                     if app.responses.get(&id).is_some_and(|r| r.as_ref().is_err_and(|e| e.uncertain))
                         || (!app.in_flight.contains(&id) && !app.responses.contains_key(&id)) {
-                        if ui.button(crate::tr!("Zustellung prüfen")).clicked() { app.retry(id); }
+                         if design::server_compatibility_tooltip(
+                             ui.add_enabled(!incompatible, egui::Button::new(crate::tr!("Zustellung prüfen"))), incompatible,
+                         ).clicked() { app.retry(id); }
                     } else { ui.spinner(); }
                 }
             });
@@ -851,6 +989,7 @@ impl TaskDialog {
             self.persist(app);
             self.dirty = false;
         }
+        submitted
     }
 
     pub(crate) fn receive_history(&mut self, before: Option<u64>, result: Result<TaskHistoryPage, String>) {
@@ -878,10 +1017,20 @@ impl TaskDialog {
         }
     }
 
-    fn show_history(&mut self, ui: &mut egui::Ui, app: &App) {
-        let Some(ticket) = self.draft.ticket else { return };
+    fn show_history(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
+        if self.draft.ticket.is_none() || self.draft.server != app.server {
+            return false;
+        }
+        ui.add_space(8.0);
+        ui.separator();
+        design::section_heading(ui, crate::tr!("Verlauf"));
+        self.show_history_body(ui, app, false)
+    }
+
+    fn show_history_body(&mut self, ui: &mut egui::Ui, app: &mut App, standalone: bool) -> bool {
+        let Some(ticket) = self.draft.ticket else { return false };
         if self.draft.server != app.server {
-            return;
+            return false;
         }
         let cursor = app.snapshot.as_ref().map_or(0, |s| s.event_cursor);
         if app.online && !self.history.loading && self.history.error.is_none()
@@ -891,43 +1040,84 @@ impl TaskDialog {
             self.history.cursor = Some(cursor);
             app.backend.task_history(self.id, ticket, None);
         }
-        ui.add_space(8.0);
-        ui.separator();
-        ui.strong(crate::tr!("Verlauf"));
-        if let Some(reason) = app.snapshot.as_ref().and_then(|s| {
-            let ticket = s.tickets.iter().find(|t| t.id == ticket)?;
-            task_runner_blocker(s, ticket)
-        }) {
-            design::routing_note_spacing(ui);
-            ui.colored_label(AMBER, reason);
+        ui.scope(|ui| {
+            let mut font = egui::TextStyle::Body.resolve(ui.style());
+            font.size += 1.0;
+            ui.style_mut().text_styles.insert(egui::TextStyle::Body, font);
+            self.show_history_entries(ui, app, ticket, standalone)
+        }).inner
+    }
+
+    fn show_history_entries(&mut self, ui: &mut egui::Ui, app: &mut App, ticket: TicketId, standalone: bool) -> bool {
+        let snapshot = app.snapshot.clone();
+        let intent = snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket));
+        let mut linked = std::collections::BTreeSet::new();
+        if let Some((s, intent)) = snapshot.as_deref().zip(intent) {
+            if self.read_only && intent.execution_command.is_none() {
+                let status = task_display_status(s, intent);
+                history_line(ui, intent.updated_unix_ms, status, crate::views::status_color(status));
+            }
+            if let Some(reason) = task_runner_blocker(s, intent) {
+                design::routing_note_spacing(ui);
+                history_line(ui, intent.updated_unix_ms, reason, AMBER);
+            }
+            // The current execution and queued/running review should be reachable
+            // even before the paginated journal has returned.
+            if self.read_only {
+                for c in s.commands.iter().rev().filter(|c| {
+                    Some(c.id) == intent.execution_command
+                        || (matches!(c.state, CommandState::Pending | CommandState::Accepted)
+                            && c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(ticket)))
+                }) {
+                    if self.history.entries.iter().any(|entry| entry.command_id == Some(c.id)) {
+                        continue;
+                    }
+                    linked.insert(c.id);
+                    if self.show_intent_run(ui, app, c, None, standalone) {
+                        return true;
+                    }
+                }
+            }
         }
         for entry in &self.history.entries {
-            ui.horizontal_top(|ui| {
-                ui.colored_label(MUTED, timestamp(entry.created_unix_ms));
+            let open = ui.push_id(entry.sequence, |ui| {
+                if self.read_only {
+                    if let Some(c) = entry.command_id.filter(|id| linked.insert(*id))
+                        .and_then(|id| snapshot.as_ref()?.commands.iter().find(|c| c.id == id))
+                    {
+                        return self.show_intent_run(ui, app, c, Some(entry), standalone);
+                    }
+                }
                 let level = if entry.level == TaskHistoryLevel::Info {
                     task_routing_level(&entry.message)
                 } else {
                     entry.level
                 };
-                ui.add(egui::Label::new(egui::RichText::new(&entry.message)
-                    .color(design::history_color(level, ui.visuals().text_color()))).wrap());
+                let message = crate::i18n::label(&entry.message);
+                let color = if entry.message == "Merger eingereiht" {
+                    crate::views::status_color(message)
+                } else {
+                    design::history_color(level, ui.visuals().text_color())
+                };
+                history_line(ui, entry.created_unix_ms, message, color);
+                false
             });
+            if open.inner { return true; }
         }
         if self.history.entries.is_empty() {
             if let Some(ticket) = app.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket))
                 .filter(|t| !t.routing_note.is_empty())
             {
                 design::routing_note_spacing(ui);
-                ui.colored_label(
+                history_line(ui, ticket.updated_unix_ms, &ticket.routing_note,
                     design::history_color(task_routing_level(&ticket.routing_note), ui.visuals().text_color()),
-                    format!("{} · {}", timestamp(ticket.updated_unix_ms), ticket.routing_note),
                 );
             } else if app.online && !self.history.loading && self.history.error.is_none() {
                 ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));
             }
         }
         if !app.online {
-            return;
+            return false;
         }
         if self.history.loading {
             ui.label(crate::tr!("Verlauf wird geladen …"));
@@ -942,9 +1132,55 @@ impl TaskDialog {
                 app.backend.task_history(self.id, ticket, Some(before));
             }
         }
+        false
     }
 
-    fn show_read_only_body(&mut self, ui: &mut egui::Ui, app: &mut App) {
+    fn show_intent_run(&self, ui: &mut egui::Ui, app: &mut App, c: &RunnerCommand, entry: Option<&TaskHistoryEntry>, standalone: bool) -> bool {
+        ui.push_id(c.id, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.colored_label(MUTED, timestamp(entry.map_or(c.created_unix_ms, |entry| entry.created_unix_ms)));
+                ui.strong(intent_run_role(c));
+                let pending_merger = app.snapshot.as_deref().and_then(|s| merger_pending_status(s, c));
+                let (summary, color) = if let Some(status) = pending_merger {
+                    (status.to_owned(), crate::views::status_color(status))
+                } else {
+                    let (summary, level) = intent_run_summary(c, entry);
+                    let color = level.map_or_else(|| crate::views::status_color(command_status(c)),
+                        |level| design::history_color(level, ui.visuals().text_color()));
+                    (summary, color)
+                };
+                let link = (app.online && c.kind == CommandKind::RunAgent)
+                    .then(|| if standalone { crate::tr!("Anzeigen") } else { crate::tr!("OpenCode anzeigen") });
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let link_space = link.map_or(0.0, |text| {
+                    ui.fonts_mut(|fonts| fonts.layout_no_wrap(text.into(), font.clone(), color).size().x)
+                        + ui.spacing().item_spacing.x
+                });
+                let job = design::elided_text_job(
+                    design::elide_first_line(&summary, 88),
+                    font, color, (ui.available_width() - link_space).max(0.0), 1,
+                );
+                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                ui.label(galley).on_hover_text(summary);
+                if let Some(link) = link {
+                    let open = ui.link(link);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-intent-run-open", c.id)), open.rect));
+                    if open.clicked() {
+                        if let Some(ticket) = self.draft.ticket.filter(|_| standalone) {
+                            app.view_intent_run(ticket, Some(c.id));
+                        } else {
+                            app.open_intent_execution(self.draft.project, c.session_root(), c.id);
+                        }
+                        return true;
+                    }
+                }
+                false
+            }).inner
+        }).inner
+    }
+
+    fn show_read_only_body(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
         if !self.payloads_complete {
             if let Some(ticket) = app
                 .snapshot
@@ -1020,7 +1256,44 @@ impl TaskDialog {
             });
         }
         design::task_prompt_read_only(ui, &self.draft.prompt, 3);
-        self.show_history(ui, app);
+        self.show_run_assignment(ui, app);
+        self.show_history(ui, app)
+    }
+
+    fn show_run_assignment(&mut self, ui: &mut egui::Ui, app: &mut App) {
+        let Some(id) = self.draft.ticket else { return };
+        if app.models.managed() && app.online && self.draft.server == app.server {
+            self.model.load(app, &format!("/v1/tasks/{id}/models"));
+        }
+        let snapshot = app.snapshot.as_deref();
+        let ticket = snapshot.and_then(|s| s.tickets.iter().find(|t| t.id == id));
+        let command = snapshot.zip(ticket).and_then(|(s, t)| task_command(s, t));
+        let model = self.model.value.as_ref().and_then(Option::as_ref)
+            .and_then(|models| models.implementer.clone())
+            .or_else(|| {
+                let profile = &command?.agent_spec.as_ref()?.profile;
+                (!profile.model_id.is_empty()).then(|| factory_protocol::models::ModelSelection {
+                    access_id: profile.provider_id.clone(),
+                    model_id: profile.model_id.clone(),
+                })
+            });
+        if let Some(model) = model {
+            let accesses = app.models.factory.value.as_ref().map_or(&[][..], |catalog| catalog.accesses.as_slice());
+            let text = crate::tr!("Modell: {}", crate::model_settings::label(accesses, &model));
+            ui.add(egui::Label::new(&text).truncate()).on_hover_text(text);
+        }
+        let assigned = command.or_else(|| {
+            let root = ticket?.requested_session?;
+            snapshot?.commands.iter().find(|c| c.id == root)
+        });
+        let runner = assigned.map_or("Auto Runner", |c| {
+            snapshot.and_then(|s| s.runners.iter().find(|r| r.id == c.runner_id))
+                .map_or(crate::tr!("Runner nicht verfügbar"), |r| r.name.as_str())
+        });
+        let text = crate::tr!("Zuordnung: {title}", title = runner);
+        let detail = snapshot.zip(assigned)
+            .map_or_else(|| text.clone(), |(s, c)| format!("{text}\n{}", session_title(s, c)));
+        ui.add(egui::Label::new(text).truncate()).on_hover_text(detail);
     }
 
     fn show_layout(
@@ -1034,18 +1307,16 @@ impl TaskDialog {
         let rows = if expanded { 2.0 } else { 1.0 };
         let footer_height = rows * ui.spacing().interact_size.y + (rows + 1.0) * ui.spacing().item_spacing.y
             + if expanded { 44.0 } else { 20.0 };
-        let _body = egui::ScrollArea::vertical()
+        let body = egui::ScrollArea::vertical()
             .id_salt((modal_id, "body"))
             .max_height((height - footer_height).max(40.0))
             .auto_shrink([false, true])
-            .show(ui, |ui| {
-                self.show_body(ui, app);
-            });
+            .show(ui, |ui| self.show_body(ui, app));
         ui.separator();
         let close = if self.read_only {
-            ui.horizontal(|ui| self.show_footer(ui, app)).inner
+            body.inner || ui.horizontal(|ui| self.show_footer(ui, app, false)).inner
         } else {
-            self.show_footer(ui, app)
+            self.show_footer(ui, app, body.inner)
         };
         #[cfg(test)]
         ui.ctx().data_mut(|data| {
@@ -1053,13 +1324,13 @@ impl TaskDialog {
                 modal_id.with("test-body-scroll"),
                 (
                     egui::Rect::from_min_size(
-                        _body.inner_rect.min,
+                        body.inner_rect.min,
                         egui::vec2(
-                            _body.inner_rect.width(),
-                            _body.inner_rect.height().min(_body.content_size.y),
+                            body.inner_rect.width(),
+                            body.inner_rect.height().min(body.content_size.y),
                         ),
                     ),
-                    _body.content_size,
+                    body.content_size,
                 ),
             )
         });
@@ -1112,26 +1383,13 @@ impl TaskDialog {
         }
         app.settings_dirty = true;
     }
-    fn show_body(&mut self, ui: &mut egui::Ui, app: &mut App) {
+    fn show_body(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
         ui.spacing_mut().item_spacing.y = 6.0;
         if !self.read_only && !self.session_prompt && app.online {
             self.load_model(app);
         }
         if self.read_only {
-            if app.models.managed() {
-                if let Some(ticket) = self.draft.ticket {
-                    self.model.load(app, &format!("/v1/tasks/{ticket}/models"));
-                    if let Some((models, catalog)) = self.model.value.as_ref().and_then(Option::as_ref)
-                        .zip(app.models.factory.value.as_ref())
-                    {
-                        if let Some(model) = &models.implementer {
-                            ui.label(format!("Implementer: {}", crate::model_settings::label(&catalog.accesses, model)));
-                        }
-                    }
-                }
-            }
-            self.show_read_only_body(ui, app);
-            return;
+            return self.show_read_only_body(ui, app);
         }
         if self.draft.edit_token.is_some() && self.request.is_none() {
             if let Some(current) = app
@@ -1157,21 +1415,6 @@ impl TaskDialog {
                 });
             }
         }
-        if self.request.is_none() && !self.session_prompt && self.local_task.is_none() {
-            self.request = app
-                .settings
-                .pending
-                .iter()
-                .find(|r| {
-                    r.server == app.server
-                        && crate::model_settings::pending_task(&r.path, &r.body).is_some_and(|task|
-                            task["project_id"] == json!(self.draft.project) && task["id"] == json!(self.draft.ticket)
-                                && !app.settings.offline_tasks.iter().any(|local| task["request_id"] == json!(local.id))
-                                && (self.draft.ticket.is_some() || task["prompt"] == json!(self.draft.prompt)
-                                    && task["images"] == json!(self.draft.images)))
-                })
-                .map(|r| r.id);
-        }
         let locked = self.request.is_some();
         if self.image_keys.len() != self.draft.images.len() {
             self.image_keys = self
@@ -1181,7 +1424,7 @@ impl TaskDialog {
                 .map(|image| image_digest(std::slice::from_ref(image)))
                 .collect();
         }
-        ui.add_enabled_ui(!locked, |ui| {
+        let submit_from_prompt = ui.add_enabled_ui(!locked, |ui| {
             let mut remove_image = None;
             let mut remove_file = None;
             if !self.draft.images.is_empty() || !self.draft.files.is_empty() {
@@ -1225,20 +1468,24 @@ impl TaskDialog {
                 self.draft.files.remove(i);
                 self.dirty = true;
             }
-            let prompt = design::task_prompt(ui, &mut self.draft.prompt, 3);
-            if !self.focused {
+            let (prompt, submit) = design::task_prompt(ui, &mut self.draft.prompt, 3);
+            if !self.focused && prompt.enabled() && ui.is_visible() && !ui.is_sizing_pass()
+                && (!self.session_prompt || app.dialog.is_none())
+                && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
+            {
                 prompt.request_focus();
                 self.focused = true;
             }
             if prompt.changed() {
                 self.dirty = true;
             }
-        });
+            submit
+        }).inner;
         if !self.session_prompt { self.show_history(ui, app); }
         if let Some(error) = &self.error {
             ui.colored_label(RED, error);
         }
-        if let Some(id) = self.request.filter(|_| !self.session_prompt) {
+        if let Some(id) = self.request.filter(|id| !self.session_prompt && !app.in_flight.contains(id)) {
             request_status(ui, app, id);
             if app
                 .responses
@@ -1249,6 +1496,7 @@ impl TaskDialog {
                 self.request = None;
             }
         }
+        submit_from_prompt
     }
     fn load_model(&mut self, app: &mut App) {
         if !app.models.managed() { return; }
@@ -1357,11 +1605,11 @@ impl TaskDialog {
         self.request = Some(app.write(label, "POST", path.into(), value));
     }
 
-    fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
+    fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool) -> bool {
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;
-                task_session_command(s, ticket).map(|c| c.session_root())
+                task_session_command(s, ticket).map(|c| (c.session_root(), c.id, ticket.status))
             });
             return ui
                 .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1376,30 +1624,15 @@ impl TaskDialog {
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-retry", ticket.id)), retry.rect));
                         if retry.clicked() { app.requeue_task(&ticket); }
                     }
-                    if let Some(root) = execution {
+                    if let Some((root, id, status)) = execution {
                         let open = ui.button(crate::tr!("OpenCode anzeigen"));
                         #[cfg(test)]
                         ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-task-dialog-opencode", self.id)), open.rect));
                         if open.clicked() {
-                            app.open_session(self.draft.project, root);
+                            app.open_intent_session(self.draft.project, root, id, status);
                             close = true;
                         }
                     }
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        let title = app
-                            .snapshot
-                            .as_ref()
-                            .and_then(|s| {
-                                s.tickets
-                                    .iter()
-                                    .find(|t| Some(t.id) == self.draft.ticket)
-                                    .and_then(|t| task_command(s, t))
-                                    .map(|c| session_title(s, c))
-                            })
-                            .unwrap_or_else(|| "Auto Runner".into());
-                        ui.add(egui::Label::new(crate::tr!("Zuordnung: {title}", title = title)).truncate())
-                            .on_hover_text(title);
-                    });
                     close
                 })
                 .inner;
@@ -1509,7 +1742,7 @@ impl TaskDialog {
             let submit = design::accent_button(ui, egui::Button::new(label).min_size(egui::vec2(200.0, 36.0)), enabled, BLUE.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-action", self.id, false)), submit.rect));
-            if submit.clicked() {
+            if submit.clicked() || (submit.enabled() && submit_from_prompt) {
                 self.submit(app, match (draft, keep) {
                     (false, false) => TaskSubmitAction::Queue,
                     (false, true) => TaskSubmitAction::QueueAndNew,
@@ -1571,361 +1804,59 @@ pub(crate) fn question_answer_text(question: &Question, field: Option<&Value>) -
     }
 }
 
-fn permission_details(ui: &mut egui::Ui, question: &Question) {
-    if question.external.kind != QuestionKind::Permission {
-        return;
-    }
-    // Keep the requested operation visible without exposing the raw payload.
-    for (key, label) in [
-        ("action", crate::tr!("Aktion")), ("permission", crate::tr!("Berechtigung")),
-        ("resource", crate::tr!("Ziel")), ("patterns", crate::tr!("Geltungsbereich")), ("command", crate::tr!("Befehl")),
-    ] {
-        if let Some(value) = question.external.payload.get(key).filter(|v| !v.is_null()) {
-            read_text(ui, &format!("{label}: {}", answer_text(value, None)), false);
-        }
-    }
-    if let Some(command) = question.external.payload["metadata"]["command"].as_str() {
-        read_text(ui, &crate::tr!("Befehl: {command}", command = command), false);
-    }
-}
-
-/// Human-readable question/answer pairs only: no raw payloads or export controls.
-fn question_answers(ui: &mut egui::Ui, questions: &[Question]) {
-    let mut first = true;
-    for question in questions {
-        let title = question.external.payload["title"].as_str().unwrap_or(
-            if question.external.kind == QuestionKind::Permission { crate::tr!("Berechtigung") } else { crate::tr!("Rückfrage") },
-        );
-        let fields: Vec<_> = question.external.payload["fields"].as_array()
-            .into_iter().flatten().filter(|field| field["hidden"] != true).collect();
-        let pairs: Vec<Option<&Value>> = if fields.is_empty() { vec![None] } else {
-            fields.into_iter().map(Some).collect()
-        };
-        for field in pairs {
-            if !first {
-                ui.add_space(8.0);
-                let _separator = ui.separator();
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| {
-                    let id = egui::Id::new("test-question-pair-separators");
-                    let count = d.get_temp::<usize>(id).unwrap_or(0);
-                    d.insert_temp(id, count + 1);
-                });
-                ui.add_space(8.0);
-            }
-            first = false;
-            design::question_heading(ui, crate::tr!("Frage"));
-            // Native forms may have a generic container title ("Questions").
-            // Prefer the actual field question instead of repeating that wrapper.
-            if !generic_question_title(title) {
-                read_text(ui, title, false);
-            }
-            if let Some(description) = question.external.payload["description"].as_str() {
-                read_text(ui, description, false);
-            }
-            permission_details(ui, question);
-            if let Some(field) = field {
-                if let Some(label) = field["title"].as_str().filter(|label| *label != title) {
-                    read_text(ui, label, false);
-                }
-                if let Some(description) = field["description"].as_str() {
-                    read_text(ui, description, false);
-                }
-            }
-            ui.add_space(8.0);
-            design::question_heading(ui, crate::tr!("Antwort"));
-            let text = question_answer_text(question, field);
-            read_text(ui, &text, false);
-        }
-    }
-}
-
-fn question_intent_link(ui: &mut egui::Ui, app: &mut App, id: TicketId, key: &str) {
-    let label = if key.is_empty() { crate::tr!("Intent anzeigen").into() }
-        else { crate::tr!("Intent {key} anzeigen", key = key) };
-    let button = ui.button(label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    #[cfg(test)]
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-question-intent", id)), button.rect));
-    if button.clicked() {
-        app.view_task(id);
-    }
-    ui.add_space(8.0);
-}
-
-impl QuestionDialog {
-    fn steps(&self) -> Vec<(usize, Option<usize>)> {
-        let mut steps = Vec::new();
-        for (index, entry) in self.questions.iter().enumerate() {
-            if !needs_answer(&entry.question) {
-                continue;
-            }
-            let start = steps.len();
-            if entry.question.external.kind == QuestionKind::Form {
-                if let Some(fields) = entry.question.external.payload["fields"].as_array() {
-                    steps.extend(fields.iter().enumerate()
-                        .filter(|(_, field)| field["hidden"] != true && field_enabled(field, &entry.values))
-                        .map(|(field, _)| (index, Some(field))));
-                }
-            }
-            if steps.len() == start {
-                steps.push((index, None));
-            }
-        }
-        steps
-    }
-
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
-        if let Some(snapshot) = &app.snapshot {
-            for entry in &mut self.questions {
-                if let Some(current) = snapshot.questions.iter().find(|current|
-                    current.id == entry.question.id && current.update_seq.0 > entry.question.update_seq.0
-                ) {
-                    if !needs_answer(current) {
-                        entry.question = current.clone();
-                    } else if current.external == entry.question.external {
-                        if !needs_answer(&entry.question) {
-                            entry.request = None;
-                        }
-                        entry.question = current.clone();
-                    }
-                }
-            }
-        }
-        if self.questions.iter().all(|entry| !needs_answer(&entry.question)) {
-            if self.questions.iter().any(|entry| entry.request.is_some())
-                && self.questions.iter().all(|entry| matches!(
-                    entry.question.state, QuestionState::AnswerQueued | QuestionState::Answered))
-            {
-                return true;
-            }
-            let questions: Vec<_> = self.questions.iter().map(|entry| entry.question.clone()).collect();
-            egui::ScrollArea::vertical().max_height(height).auto_shrink([false, true])
-                .show(ui, |ui| question_answers(ui, &questions));
-            return false;
-        }
-        for entry in &mut self.questions {
-            if !entry.restored {
-                if let Some(draft) = app
-                    .settings
-                    .question_drafts
-                    .iter()
-                    .find(|d| d.server == app.server && d.question == entry.question.id)
-                {
-                    entry.values = draft.values.clone();
-                    entry.decision = draft.decision.clone();
-                }
-                entry.request = app
-                    .settings
-                    .pending
-                    .iter()
-                    .find(|r| {
-                        r.server == app.server
-                            && r.path == format!("/v1/questions/{}/answer", entry.question.id)
-                    })
-                    .map(|r| r.id);
-                entry.restored = true;
-            }
-            if entry.request.and_then(|id| app.responses.get(&id))
-                .is_some_and(|result| result.as_ref().is_err_and(|error| !error.uncertain))
-            {
-                entry.request = None;
-            }
-        }
-        let steps = self.steps();
-        self.step = self.step.min(steps.len().saturating_sub(1));
-        let (index, field) = steps[self.step];
-        let entry = &mut self.questions[index];
-        let question_id = entry.question.id;
-        let height = if let Some((id, key)) = app.snapshot.as_deref()
-            .and_then(|snapshot| question_intent(snapshot, &entry.question))
-            .map(|intent| (intent.id, intent.key.clone()))
-        {
-            let top = ui.cursor().top();
-            question_intent_link(ui, app, id, &key);
-            height - (ui.cursor().top() - top)
-        } else { height };
-        egui::ScrollArea::vertical()
-            .id_salt(("questions-dialog-scroll", question_id, field))
-            .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 26.0).max(20.0))
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                    if steps.len() > 1 {
-                        ui.colored_label(MUTED, crate::tr!("Frage {current} von {total}", current = self.step + 1, total = steps.len()));
-                    }
-                    ui.push_id(entry.question.id, |ui| {
-                        ui.vertical(|ui| {
-                            let q = &entry.question;
-                             let title = q.external.payload["title"].as_str().unwrap_or(
-                                if q.external.kind == QuestionKind::Permission {
-                                    crate::tr!("Berechtigung")
-                                } else {
-                                    crate::tr!("Rückfrage")
-                                },
-                             );
-                             if field.is_none() {
-                                 design::question_heading(ui, title);
-                                 if let Some(text) = q.external.payload["description"].as_str() {
-                                     read_text(ui, text, false);
-                                 }
-                             }
-                            permission_details(ui, q);
-                            if let Some(id) = entry.request {
-                                if app.in_flight.contains(&id) {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        ui.label(crate::tr!("Wird übertragen …"));
-                                    });
-                                }
-                            }
-                             ui.add_enabled_ui(entry.request.is_none(), |ui| {
-                                if q.external.kind == QuestionKind::Permission {
-                                    for (value, label) in [
-                                        ("once", crate::tr!("Einmal erlauben")),
-                                        ("always", crate::tr!("Dauerhaft erlauben (erweiterte Freigabe)")),
-                                        ("reject", crate::tr!("Ablehnen")),
-                                    ] {
-                                        if question_option(ui, entry.decision == value, false, label, None) {
-                                            entry.decision = value.into();
-                                        }
-                                    }
-                                 } else if let Some(schema) = field.and_then(|field| q.external.payload["fields"].get(field))
-                                 {
-                                         let Some(key) = schema["key"].as_str() else {
-                                             ui.colored_label(RED, crate::tr!("Feld ohne Schlüssel"));
-                                             return;
-                                        };
-                                         ui.push_id(key, |ui| {
-                                              question_field(
-                                                  ui,
-                                                  schema,
-                                                  q.external.payload["description"].as_str(),
-                                                  entry.values.entry(key.into()).or_insert(Value::Null),
-                                             );
-                                         });
-                                 } else if q.external.payload["fields"].is_array() {
-                                     if q.external.payload["fields"].as_array().is_some_and(|fields| fields.is_empty()) {
-                                         ui.colored_label(RED, crate::tr!("Dieses Frageformat kann hier nicht beantwortet werden."));
-                                     }
-                                } else {
-                                    ui.colored_label(
-                                        RED,
-                                        crate::tr!("Dieses Frageformat kann hier nicht beantwortet werden."),
-                                    );
-                                }
-                            });
-                        });
-                    });
-                if let Some(error) = &self.error {
-                    ui.colored_label(RED, error);
-                }
-            });
-        ui.add_space(12.0);
-        ui.separator();
-        let footer_bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
-        let steps = self.steps();
-        let current = steps.iter().position(|step| *step == (index, field))
-            .unwrap_or_else(|| self.step.min(steps.len().saturating_sub(1)));
-        self.step = current;
-        let last = current + 1 >= steps.len();
-        let submit = design::settings_footer(ui, footer_bottom, |ui| {
-            let enabled = !last || (app.online && self.questions.iter().any(|q|
-                q.request.is_none() && needs_answer(&q.question)));
-            let button = design::accent_button(
-                ui, egui::Button::new(if last { crate::tr!("Antwort abgeben") } else { crate::tr!("Weiter") }),
-                enabled,
-                BLUE.gamma_multiply(0.7),
-            );
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-question-submit"), button.rect));
-            let back = if current > 0 {
-                let back = ui.button(crate::tr!("Zurück")).on_hover_cursor(egui::CursorIcon::PointingHand);
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-question-back"), back.rect));
-                back.clicked()
-            } else { false };
-            if back {
-                self.step -= 1;
-                self.error = None;
-            } else if !last && button.clicked() {
-                self.step += 1;
-                self.error = None;
-            }
-            last && button.clicked()
-        });
-        if submit {
-            let mut bodies = Vec::new();
-            self.error = None;
-            for (index, q) in self.questions.iter().enumerate().filter(|(_, q)| {
-                q.request.is_none() && needs_answer(&q.question)
-            }) {
-                if !app.snapshot.as_ref().is_some_and(|s| s.questions.iter().any(|current|
-                    current.id == q.question.id && current.external == q.question.external && needs_answer(current)))
-                {
-                    app.notice(crate::tr!("Die Frage ist nicht mehr offen. Dein Entwurf bleibt erhalten."));
-                    bodies.clear();
-                    break;
-                }
-                match q.payload() {
-                    Ok(body) => bodies.push((index, body)),
-                    Err(e) => {
-                        if let Some(step) = steps.iter().position(|(entry, _)| *entry == index) {
-                            self.step = step;
-                        }
-                        self.error = Some(e);
-                        break;
-                    }
-                }
-            }
-            if self.error.is_none() {
-                for (index, body) in bodies {
-                    let q = &mut self.questions[index];
-                    q.request = Some(app.write(
-                        crate::tr!("Frage beantworten"),
-                        "POST",
-                        format!("/v1/questions/{}/answer", q.question.id),
-                        json!(body),
-                    ));
-                }
-            }
-        }
-        for entry in &self.questions {
-            if !needs_answer(&entry.question) {
-                continue;
-            }
-            if entry
-                .request
-                .and_then(|id| app.responses.get(&id))
-                .is_some_and(Result::is_ok)
-            {
-                continue;
-            }
-            let draft = crate::persistence::QuestionDraft {
-                server: app.server.clone(),
-                question: entry.question.id,
-                values: entry.values.clone(),
-                decision: entry.decision.clone(),
-            };
-            let old = app
-                .settings
-                .question_drafts
-                .iter_mut()
-                .find(|d| d.server == draft.server && d.question == draft.question);
-            if let Some(old) = old {
-                if old.values != draft.values
-                    || old.decision != draft.decision
-                {
-                    *old = draft;
-                    app.settings_dirty = true;
-                }
-            } else {
-                app.settings.question_drafts.push(draft);
-                app.settings_dirty = true;
-            }
-        }
-        false
-    }
-}
 impl QuestionAnswer {
+    fn new(question: Question) -> Self {
+        let values = question.external.payload["fields"].as_array().into_iter().flatten()
+            .filter_map(|field| {
+                let key = field["key"].as_str()?;
+                let value = question.answer.as_ref().and_then(|answer| answer.get(key))
+                    .or(field.get("default")).cloned().unwrap_or(Value::Null);
+                Some((key.to_owned(), value))
+            }).collect();
+        Self { question, values, decision: String::new() }
+    }
+
+    fn restore_draft(&mut self, app: &App) {
+        if let Some(draft) = app.settings.question_drafts.iter()
+            .find(|d| d.server == app.server && d.question == self.question.id)
+        {
+            self.values.clone_from(&draft.values);
+            self.decision.clone_from(&draft.decision);
+        }
+    }
+
+    fn save_draft(&self, app: &mut App) {
+        let drafts = &mut app.settings.question_drafts;
+        if let Some(draft) = drafts.iter_mut()
+            .find(|d| d.server == app.server && d.question == self.question.id)
+        {
+            if draft.values == self.values && draft.decision == self.decision {
+                return;
+            }
+            draft.values.clone_from(&self.values);
+            draft.decision.clone_from(&self.decision);
+        } else {
+            drafts.push(crate::persistence::QuestionDraft {
+                server: app.server.clone(), question: self.question.id,
+                values: self.values.clone(), decision: self.decision.clone(),
+            });
+        }
+        app.settings_dirty = true;
+    }
+
+    fn path(&self) -> String {
+        format!("/v1/questions/{}/answer", self.question.id)
+    }
+
+    fn pending_request(&self, app: &App) -> Option<u64> {
+        let path = self.path();
+        app.settings.pending.iter().find(|r| r.server == app.server && r.path == path).map(|r| r.id)
+    }
+
+    fn send(&self, app: &mut App, body: AnswerQuestion) {
+        app.write(crate::tr!("Frage beantworten"), "POST", self.path(), json!(body));
+    }
+
     fn payload(&self) -> Result<AnswerQuestion, String> {
         let q = &self.question;
         let answer = if q.external.kind == QuestionKind::Permission {
@@ -1966,6 +1897,103 @@ impl QuestionAnswer {
             legacy_revision: None,
             answer,
         })
+    }
+}
+
+/// Edit an open question in the session transcript without a modal or another scroll area.
+pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question: &Question) {
+    let mut entry = QuestionAnswer::new(question.clone());
+    entry.restore_draft(app);
+    let pending = entry.pending_request(app);
+    let error_id = ui.make_persistent_id(("inline-question-validation", question.update_seq.0));
+    let tab_id = ui.make_persistent_id("question-tab");
+    let permission = question.external.kind == QuestionKind::Permission;
+    let fields = question.external.payload["fields"].as_array();
+    if !permission && fields.is_none_or(Vec::is_empty) {
+        ui.label(crate::tr!("Dieses Frageformat kann hier nicht beantwortet werden."));
+        return;
+    }
+
+    let before = (entry.values.clone(), entry.decision.clone());
+    let mut submit_from_editor = false;
+    let visible: Vec<_> = fields.into_iter().flatten()
+        .filter(|schema| schema["hidden"] != true && field_enabled(schema, &entry.values))
+        .collect();
+    let mut selected = ui.data(|data| data.get_temp::<String>(tab_id))
+        .and_then(|key| visible.iter().position(|field| field["key"] == key))
+        .unwrap_or(0);
+    if !permission && visible.len() > 1 {
+        let width = (ui.available_width() / visible.len() as f32 - ui.spacing().item_spacing.x)
+            .clamp(96.0, 180.0);
+        ui.horizontal_wrapped(|ui| {
+            for (index, schema) in visible.iter().enumerate() {
+                let title = schema["title"].as_str().or(schema["key"].as_str()).unwrap_or(crate::tr!("Frage"));
+                let response = design::tab(ui, title, selected == index, width, false).0;
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-inline-question-tab", question.id, index)), response.rect));
+                if response.clicked() {
+                    selected = index;
+                    if let Some(key) = schema["key"].as_str() {
+                        ui.data_mut(|data| data.insert_temp(tab_id, key.to_owned()));
+                    }
+                }
+            }
+        });
+    }
+    ui.add_enabled_ui(pending.is_none(), |ui| {
+        if permission {
+            permission_options(ui, &mut entry.decision);
+        } else if let Some(schema) = visible.get(selected) {
+            if let Some(key) = schema["key"].as_str() {
+                ui.add_space(8.0);
+                submit_from_editor = ui.push_id(key, |ui| question_field(
+                    ui, schema, None, entry.values.entry(key.to_owned()).or_insert(Value::Null),
+                )).inner;
+            }
+        }
+    });
+    if before.0 != entry.values || before.1 != entry.decision {
+        entry.save_draft(app);
+        ui.data_mut(|data| data.remove::<String>(error_id));
+    }
+
+    ui.add_space(8.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let enabled = app.online && pending.is_none();
+        let label = if visible.len() > 1 { crate::tr!("Alle Antworten abschicken") } else { crate::tr!("Antwort abgeben") };
+        let submit = design::accent_button(
+            ui, egui::Button::new(label),
+            enabled, BLUE.gamma_multiply(0.7),
+        );
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-inline-question-submit", question.id)), submit.rect));
+        if submit.clicked() || (enabled && visible.len() <= 1 && submit_from_editor) {
+            match entry.payload() {
+                Ok(body) => {
+                    entry.save_draft(app);
+                    entry.send(app, body);
+                    ui.data_mut(|data| data.remove::<String>(error_id));
+                }
+                Err(error) => ui.data_mut(|data| {
+                    if let Some(key) = visible.iter().find_map(|schema| {
+                        let key = schema["key"].as_str()?;
+                        let value = entry.values.get(key).unwrap_or(&Value::Null);
+                        ((!value.is_null() || schema["required"] == true)
+                            && validate_field(schema, value).is_err()).then_some(key)
+                    }) {
+                        data.insert_temp(tab_id, key.to_owned());
+                    }
+                    data.insert_temp(error_id, error);
+                }),
+            }
+        }
+        if pending.is_some_and(|id| app.in_flight.contains(&id)) {
+            ui.label(crate::tr!("Wird übertragen …"));
+            ui.spinner();
+        }
+    });
+    if let Some(error) = ui.data(|data| data.get_temp::<String>(error_id)) {
+        ui.add(egui::Label::new(egui::RichText::new(error).color(RED)).wrap());
     }
 }
 
@@ -2023,6 +2051,39 @@ impl FormDialog {
 
     fn is_project_editor(&self) -> bool {
         (self.method == "POST" && self.path == "/v1/projects") || self.is_project_update()
+    }
+
+    fn is_project_delete(&self) -> bool {
+        self.method == "DELETE" && self.body.get("confirm_name").is_some()
+    }
+
+    fn show_delete_footer(&mut self, ui: &mut egui::Ui, app: &mut App) {
+        let confirmed = self.path.strip_prefix("/v1/projects/")
+            .and_then(|id| id.parse::<ProjectId>().ok())
+            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|project| project.id == id))
+            .is_some_and(|project| self.body["confirm_name"].as_str() == Some(project.name.as_str()));
+        let button = design::dialog_footer(ui, |ui| {
+            let button = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt löschen")),
+                app.online && self.request.is_none() && confirmed, RED.gamma_multiply(0.7));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new("test-project-delete-confirm"), button.rect);
+                d.insert_temp(egui::Id::new("test-project-delete-right"), ui.max_rect().right());
+            });
+            if let Some(id) = self.request {
+                if app.in_flight.contains(&id) {
+                    ui.spinner();
+                } else if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Zustellung prüfen"))).clicked() {
+                    app.retry(id);
+                }
+            }
+            button
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-project-delete-button"), (button.rect, button.enabled())));
+        if button.clicked() {
+            self.request = Some(app.write(&self.title, &self.method, self.path.clone(), self.body.clone()));
+        }
     }
 
     fn project_fields(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
@@ -2173,7 +2234,7 @@ impl FormDialog {
             });
         }
         if let Some(error) = self.logo_picker.show(ui, &mut self.body, editing) {
-            app.notice(error);
+            app.notice_error(error);
         }
         if changed {
             self.error = None;
@@ -2334,7 +2395,7 @@ impl FormDialog {
                 Some(CommandState::Pending) => crate::tr!("Spiegelung wartet auf den lokalen Runner."),
                 Some(CommandState::Accepted) => crate::tr!("Spiegelung läuft."),
                 Some(CommandState::Succeeded) => crate::tr!("Spiegelung zuletzt erfolgreich bestätigt."),
-                Some(CommandState::Failed) => crate::tr!("Spiegelung ist blockiert. Details stehen in der Diagnose."),
+                Some(CommandState::Failed) => crate::tr!("Spiegelung ist blockiert. Details stehen im Log."),
                 None => crate::tr!("Spiegelung wird nach dem nächsten bestätigten Projektstand eingeplant."),
             };
             ui.colored_label(MUTED, status);
@@ -2444,8 +2505,8 @@ impl FormDialog {
         self.show_form(ui, app, height, saves_settings.then_some(bottom), false)
     }
 
-    fn show_form(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, settings_bottom: Option<f32>, staged: bool) -> bool {
-        if self.request.is_none() && !staged {
+    fn restore_pending(&mut self, app: &App) {
+        if self.request.is_none() {
             if let Some(pending) = app.settings.pending.iter().find(|r| {
                 r.server == app.server
                     && r.path == self.path
@@ -2464,6 +2525,29 @@ impl FormDialog {
                 }
             }
         }
+    }
+
+    fn intent_confirmation(&self) -> Option<(&'static str, egui::Color32, &'static str)> {
+        if self.method == "PATCH" && self.path.starts_with("/v1/tickets/") {
+            if self.body["status"] == "cancelled" {
+                return Some((crate::tr!("Intent abbrechen"), RED, "test-intent-cancel-confirm"));
+            }
+            if self.body["status"] == "done" {
+                return Some((crate::tr!("Als umgesetzt bestätigen"), BLUE, "test-intent-complete-confirm"));
+            }
+        }
+        if !self.path.starts_with("/v1/tasks/") { return None; }
+        if self.method == "DELETE" {
+            Some((crate::tr!("Löschen"), RED, "test-task-delete-confirm"))
+        } else if self.method == "POST" && self.path.ends_with("/accept-solution") {
+            Some((crate::tr!("Lösung annehmen"), BLUE, "test-inbox-solution-confirm"))
+        } else if self.method == "POST" && self.path.ends_with("/return-to-draft") {
+            Some((crate::tr!("Session und Worktree verwerfen"), RED, "test-inbox-draft-confirm"))
+        } else { None }
+    }
+
+    fn show_form(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, settings_bottom: Option<f32>, staged: bool) -> bool {
+        if !staged { self.restore_pending(app); }
         if self.method == "POST" && self.path.starts_with("/v1/devices/") && self.path.ends_with("/revoke") {
             return self.show_device_revoke(ui, app);
         }
@@ -2738,31 +2822,43 @@ impl FormDialog {
             #[cfg(not(test))]
             let _ = input;
         });
-        let valid = project.is_some_and(|project| project.name == name);
         self.body["confirm_name"] = json!(name);
-        ui.add_space(12.0);
-        ui.separator();
-        ui.add_space(12.0);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let confirm = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt löschen")),
-                app.online && self.request.is_none() && valid, RED.gamma_multiply(0.7));
+        false
+    }
+
+    fn show_intent_confirmation(&mut self, ui: &mut egui::Ui, app: &mut App, action: &str, color: egui::Color32, _test_id: &str) -> bool {
+        // Do not silently retarget the confirmation if the Intent changed.
+        let rejected = self.request.is_some_and(|id| app.responses.get(&id)
+            .is_some_and(|r| r.as_ref().is_err_and(|error| !error.uncertain)));
+        let capability = if self.method != "DELETE" { None }
+            else if self.path.ends_with("/intent") { Some(DELETE_TASK_CAPABILITY) }
+            else if self.path.ends_with("/inactive") { Some(DELETE_INACTIVE_TASK_CAPABILITY) }
+            else { Some(DELETE_FAILED_TASK_CAPABILITY) };
+        let incompatible = capability.is_some_and(|cap| app.snapshot.as_deref()
+            .is_some_and(|s| !server_supports(s, cap)));
+        design::dialog_footer(ui, |ui| {
+            let confirm = design::server_compatibility_tooltip(
+                design::accent_button(ui, egui::Button::new(action),
+                    !incompatible && app.online && self.request.is_none(), color.gamma_multiply(0.7)),
+                incompatible,
+            );
             #[cfg(test)]
-            ui.ctx().data_mut(|d| {
-                d.insert_temp(egui::Id::new("test-project-delete-confirm"), confirm.rect);
-                d.insert_temp(egui::Id::new("test-project-delete-right"), ui.max_rect().right());
-            });
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(_test_id), confirm.rect));
             if confirm.clicked() {
                 self.request = Some(app.write(&self.title, &self.method, self.path.clone(), self.body.clone()));
             }
-            if let Some(id) = self.request {
+            let close = ui.button(crate::tr!("Abbrechen")).clicked();
+            if let Some(id) = self.request.filter(|_| !rejected) {
                 if app.in_flight.contains(&id) {
                     ui.spinner();
-                } else if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Zustellung prüfen"))).clicked() {
+                } else if design::server_compatibility_tooltip(
+                    ui.add_enabled(app.online && !incompatible, egui::Button::new(crate::tr!("Zustellung prüfen"))), incompatible,
+                ).clicked() {
                     app.retry(id);
                 }
             }
-        });
-        false
+            close
+        })
     }
 
     fn show_device_revoke(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
@@ -2797,6 +2893,14 @@ pub(crate) fn is_project_update(method: &str, path: &str) -> bool {
 }
 
 pub(crate) fn same_form_body(method: &str, path: &str, first: &Value, second: &Value) -> bool {
+    if method == "PATCH" && path.starts_with("/v1/tickets/") {
+        return first.get("status") == second.get("status") && first.get("expected_revision") == second.get("expected_revision");
+    }
+    if method == "POST" && path.starts_with("/v1/tasks/")
+        && (path.ends_with("/accept-solution") || path.ends_with("/return-to-draft")) {
+        return first.get("previous_command") == second.get("previous_command")
+            && first.get("expected_revision") == second.get("expected_revision");
+    }
     first.get("project_id") == second.get("project_id")
         && (!is_project_update(method, path) || first.get("name").is_some() == second.get("name").is_some())
 }
@@ -2835,10 +2939,21 @@ fn local_project_branch(path: &str) -> Result<String, String> {
     if !path.is_absolute() {
         return Err(crate::tr!("Bitte einen absoluten lokalen Pfad angeben.").into());
     }
-    match std::fs::symlink_metadata(path) {
+    let metadata = match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok("main".into()),
-        Ok(_) if path.is_dir() => {}
+        Ok(meta) if path.is_dir() => meta,
         _ => return Err(crate::tr!("Der lokale Pfad muss ein Ordner sein.").into()),
+    };
+    let mut entries = std::fs::read_dir(path)
+        .map_err(|_| crate::tr!("Der lokale Ordner kann nicht gelesen werden."))?;
+    if entries.next().transpose().map_err(|_| crate::tr!("Der lokale Ordner kann nicht gelesen werden."))?.is_none() {
+        if !metadata.is_dir() {
+            return Err(crate::tr!("Bitte den leeren Ordner direkt statt über einen Link angeben.").into());
+        }
+        return Ok("main".into());
+    }
+    if !path.join(".git").exists() {
+        return Err(crate::tr!("Der Ordner ist nicht leer und enthält kein Git-Repository. Bitte einen leeren Ordner wählen.").into());
     }
     let run_git = |args: &[&str]| {
         let mut command = std::process::Command::new("git");
@@ -2850,18 +2965,25 @@ fn local_project_branch(path: &str) -> Result<String, String> {
         if let Some(parent) = path.parent() {
             command.env("GIT_CEILING_DIRECTORIES", parent);
         }
-        command.arg("-C").arg(path).args(args).output().ok()
-            .filter(|output| output.status.success())
+        command.arg("-C").arg(path).args(args).output()
     };
-    let branch = run_git(&["symbolic-ref", "--quiet", "HEAD"])
-        .and_then(|output| String::from_utf8(output.stdout).ok());
+    let branch = run_git(&["symbolic-ref", "--quiet", "HEAD"]).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            crate::tr!("Git wurde nicht gefunden. Bitte Git installieren und die App neu starten.")
+        } else {
+            crate::tr!("Git konnte nicht gestartet werden.")
+        }
+    })?;
+    let branch = if branch.status.success() { String::from_utf8(branch.stdout).ok() } else { None };
     if let Some(branch) = branch.as_deref()
         .and_then(|branch| branch.trim_end().strip_prefix("refs/heads/"))
-        .filter(|_| run_git(&["rev-parse", "--verify", "HEAD^{commit}"]).is_some())
     {
+        if !run_git(&["rev-parse", "--verify", "HEAD^{commit}"]).is_ok_and(|out| out.status.success()) {
+            return Err(crate::tr!("Der ausgecheckte Branch hat keinen gültigen Commit.").into());
+        }
         Ok(branch.into())
     } else {
-        Err(crate::tr!("Bitte ein Git-Repository mit ausgechecktem Branch und mindestens einem Commit oder einen noch nicht vorhandenen Ordner angeben.").into())
+        Err(crate::tr!("Git konnte keinen ausgecheckten Branch lesen. Bitte den Branch und den Zugriff auf das Repository prüfen.").into())
     }
 }
 
@@ -2878,7 +3000,6 @@ pub(crate) fn pending_requests(
                 ui.strong(&request.label);ui.label(&request.server);ui.monospace(&request.path);
                 ui.collapsing(crate::tr!("Unveränderte gespeicherte Anfrage"),|ui|json_read(ui,&request.body));
                 if request.server!=app.server {ui.label(crate::tr!("Zum zugehörigen Server verbinden, um abzugleichen."));} else {request_status(ui,app,request.id);}
-                if request.path=="/v1/devices/enrollment" && !app.in_flight.contains(&request.id) && ui.button(crate::tr!("Hinweis verwerfen · unbekannte Einladung bleibt bis Ablauf gültig")).clicked() {app.settings.pending.retain(|p|p.id!=request.id);app.settings_dirty=true;}
             });});
         }
     });
@@ -2886,15 +3007,6 @@ pub(crate) fn pending_requests(
 }
 
 pub fn request_status(ui: &mut egui::Ui, app: &mut App, id: u64) {
-    let replayable = app
-        .settings
-        .pending
-        .iter()
-        .find(|r| r.id == id)
-        .is_none_or(|r| r.path != "/v1/devices/enrollment");
-    if !replayable {
-        ui.colored_label(AMBER, crate::tr!("Einladungserstellung wird bei unklarem Ausgang nicht wiederholt. Unbekannter Code läuft gemäß Gültigkeit ab; gegebenenfalls Geräteverwaltung prüfen."));
-    }
     if app.in_flight.contains(&id) {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -2922,8 +3034,7 @@ pub fn request_status(ui: &mut egui::Ui, app: &mut App, id: u64) {
             }
         }
     }
-    if replayable
-        && app.settings.pending.iter().any(|r| r.id == id)
+    if app.settings.pending.iter().any(|r| r.id == id)
         && ui
             .add_enabled(
                 app.online && !app.in_flight.contains(&id),
@@ -3004,6 +3115,18 @@ fn field_enabled(schema: &Value, values: &BTreeMap<String, Value>) -> bool {
     })
 }
 
+fn permission_options(ui: &mut egui::Ui, decision: &mut String) {
+    for (value, label) in [
+        ("once", crate::tr!("Einmal erlauben")),
+        ("always", crate::tr!("Dauerhaft erlauben (erweiterte Freigabe)")),
+        ("reject", crate::tr!("Ablehnen")),
+    ] {
+        if question_option(ui, decision.as_str() == value, false, label, None) {
+            *decision = value.into();
+        }
+    }
+}
+
 fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool, label: &str, description: Option<&str>) -> bool {
     ui.add_space(6.0);
     let width = ui.available_width();
@@ -3030,7 +3153,7 @@ fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool, label: &st
     row.inner
 }
 
-fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Option<&str>, value: &mut Value) {
+fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Option<&str>, value: &mut Value) -> bool {
     let title = schema["title"]
         .as_str()
         .or(schema["key"].as_str())
@@ -3052,7 +3175,7 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
         } else {
             ui.label(crate::tr!("Kein gültiger Link zum externen Formular vorhanden."));
         }
-        return;
+        return false;
     }
     let multiple = schema["type"] == "multiselect";
     if let Some(options) = schema["options"].as_array().filter(|v| !v.is_empty()) {
@@ -3092,12 +3215,12 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
             }
             ui.data_mut(|d| d.insert_temp(custom_id, own));
             if !own {
-                return;
+                return false;
             }
             ui.add_space(4.0);
         } else {
             if schema["custom"] != true {
-                return;
+                return false;
             }
             ui.add_space(8.0);
             ui.label(crate::tr!("Eigene Antwort (optional)"));
@@ -3116,12 +3239,13 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
         }
         Some("string") => {
             let mut text = value.as_str().unwrap_or("").to_string();
-            let input = design::question_answer_editor(ui, &mut text);
+            let (input, submit) = design::question_answer_editor(ui, &mut text);
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-question-text-editor"), input.rect));
             if input.changed() {
                 *value = json!(text);
             }
+            return submit;
         }
         Some("number" | "integer") => {
             // Preserve invalid text in egui memory rather than silently resetting it.
@@ -3153,6 +3277,7 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
             );
         }
     }
+    false
 }
 pub fn validate_field(schema: &Value, value: &Value) -> Result<(), String> {
     let valid = match schema["type"].as_str() {
@@ -3408,7 +3533,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
                 s.tickets
                     .iter()
                     .filter(|t| Some(t.project_id) == app.settings.project && !t.draft)
-                    .map(|t| (json!(t.id), task_summary(t)))
+                    .map(|t| (json!(t.id), task_summary(s, t)))
                     .collect()
             };
             let mut values = value.as_array().cloned().unwrap_or_default();
@@ -3505,7 +3630,7 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
             ));
         }
     } else if let Ok(question) = serde_json::from_value::<Question>(value.clone()) {
-        question_answers(ui, &[question]);
+        crate::conversation::question(ui, &question, None);
         return;
     } else if let Ok(snapshot) = serde_json::from_value::<Snapshot>(value.clone()) {
         let selected_project = app.settings.project;
@@ -3812,6 +3937,9 @@ mod tests {
         assert_eq!(local_project_branch(nested.to_str().unwrap()).unwrap(), "main");
         assert!(!nested.exists());
         std::fs::create_dir(&nested).unwrap();
+        assert_eq!(local_project_branch(nested.to_str().unwrap()).unwrap(), "main");
+        assert!(!nested.join(".git").exists(), "Only the runner may initialize Git");
+        std::fs::write(nested.join("keep.txt"), "preserve").unwrap();
         assert!(local_project_branch(nested.to_str().unwrap()).is_err());
         assert!(local_project_branch("relative").is_err());
     }

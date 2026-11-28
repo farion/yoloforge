@@ -46,7 +46,9 @@ pub(super) fn for_command(db: &Connection, command: &RunnerCommand) -> Result<Op
         .query_row(
             "SELECT m.data FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
          JOIN task_models m ON m.ticket_id=t.id WHERE st.stream_id=?1
-         AND json_extract(t.data,'$.execution_command')=?2 LIMIT 1",
+         AND (json_extract(t.data,'$.execution_command')=?2 OR EXISTS(
+             SELECT 1 FROM validations v WHERE v.ticket_id=t.id AND v.source_id=?2 AND v.retired=0))
+         LIMIT 1",
             params![command.stream_id.to_string(), command.id.to_string()],
             |r| r.get(0),
         )
@@ -82,7 +84,7 @@ fn check_selection(catalog: &FactoryModelSettings, selection: &ModelSelection) -
 }
 
 fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels) -> Result<()> {
-    for model in [&roles.orchestrator, &roles.implementer, &roles.supervisor, &roles.memorizer]
+    for model in [&roles.orchestrator, &roles.implementer, &roles.supervisor, &roles.memorizer, &roles.merger, &roles.reviewer]
         .into_iter()
         .flatten()
     {
@@ -93,7 +95,7 @@ fn check_roles(catalog: &FactoryModelSettings, roles: &RoleModels) -> Result<()>
 
 fn clear_role_accesses(roles: &mut RoleModels, alias: &str) -> bool {
     let mut changed = false;
-    for model in [&mut roles.orchestrator, &mut roles.implementer, &mut roles.supervisor, &mut roles.memorizer] {
+    for model in [&mut roles.orchestrator, &mut roles.implementer, &mut roles.supervisor, &mut roles.memorizer, &mut roles.merger, &mut roles.reviewer] {
         if model.as_ref().is_some_and(|m| m.access_id == alias) {
             *model = None;
             changed = true;
@@ -108,7 +110,9 @@ fn role(roles: &RoleModels, role: &str) -> Option<ModelSelection> {
             roles.orchestrator.clone()
         }
         "supervisor" => roles.supervisor.clone(),
+        "reviewer" => roles.reviewer.clone(),
         "memorizer" => roles.memorizer.clone(),
+        MERGER_ROLE => roles.merger.clone(),
         _ => roles.implementer.clone(),
     }
 }
@@ -173,6 +177,7 @@ pub(super) fn for_task(
             implementer_override: chosen,
             orchestrator: None,
             implementer: None,
+            reviewer: None,
             supervisor: None,
             memorizer: None,
         }));
@@ -195,15 +200,18 @@ pub(super) fn for_task(
             .or_else(|| resolve(&factory, &roles, "implementer")),
     )?;
     let supervisor = required(resolve(&factory, &roles, "supervisor"))?;
+    let reviewer = required(resolve(&factory, &roles, "reviewer"))?;
     let memorizer = required(resolve(&factory, &roles, "memorizer"))?;
     check_selection(&factory, &orchestrator)?;
     check_selection(&factory, &implementer)?;
     check_selection(&factory, &supervisor)?;
+    check_selection(&factory, &reviewer)?;
     check_selection(&factory, &memorizer)?;
     Ok(Some(TaskModels {
         implementer_override: chosen,
         orchestrator: Some(orchestrator),
         implementer: Some(implementer),
+        reviewer: Some(reviewer),
         supervisor: Some(supervisor),
         memorizer: Some(memorizer),
     }))
@@ -227,6 +235,7 @@ fn pin_legacy_tasks(tx: &Transaction<'_>, default: &ModelSelection) -> Result<()
         implementer_override: None,
         orchestrator: Some(default.clone()),
         implementer: Some(default.clone()),
+        reviewer: Some(default.clone()),
         supervisor: Some(default.clone()),
         memorizer: Some(default.clone()),
     };
@@ -311,7 +320,7 @@ mod tests {
         drop(store);
         let settings = Store::open(&path).unwrap().factory_models().unwrap();
         assert_eq!(settings.default_model, Some(first.clone()));
-        for role in ["orchestrator", "implementer", "supervisor", "memorizer"] {
+        for role in ["orchestrator", "implementer", "reviewer", "supervisor", "memorizer"] {
             assert_eq!(
                 resolve(&settings, &RoleModels::default(), role),
                 Some(first.clone())
@@ -384,6 +393,19 @@ impl Store {
         access: ModelAccess,
         credential: &str,
     ) -> Result<Option<ModelSelection>> {
+        self.add_model_access(access, Some(credential))
+    }
+
+    pub(crate) fn add_opencode_free_access(&self, access: ModelAccess) -> Result<Option<ModelSelection>> {
+        debug_assert_eq!(access.id, OPENCODE_FREE_ACCESS);
+        self.add_model_access(access, None)
+    }
+
+    fn add_model_access(
+        &self,
+        access: ModelAccess,
+        credential: Option<&str>,
+    ) -> Result<Option<ModelSelection>> {
         let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut settings = factory(&tx)?.ok_or(StoreError::Internal)?;
@@ -394,11 +416,8 @@ impl Store {
         {
             return Err(StoreError::WorkConflict);
         }
-        let already_connected: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM model_access_bindings)",
-            [],
-            |r| r.get(0),
-        )?;
+        let already_connected = settings.accesses.iter().any(|a| a.id == OPENCODE_FREE_ACCESS)
+            || tx.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings)", [], |r| r.get::<_, bool>(0))?;
         let automatic_default = if !already_connected && settings.default_model.is_none() {
             access.models.first().map(|model_id| ModelSelection {
                 access_id: access.id.clone(),
@@ -411,10 +430,12 @@ impl Store {
             settings.default_model = Some(default.clone());
             pin_legacy_tasks(&tx, default)?;
         }
-        tx.execute(
-            "INSERT INTO model_access_bindings(access_id,credential_id) VALUES(?1,?2)",
-            params![access.id, credential],
-        )?;
+        if let Some(credential) = credential {
+            tx.execute(
+                "INSERT INTO model_access_bindings(access_id,credential_id) VALUES(?1,?2)",
+                params![access.id, credential],
+            )?;
+        }
         settings.revision.0 = settings
             .revision
             .0
@@ -514,10 +535,16 @@ impl Store {
             if next.revision != revision { return Err(StoreError::RevisionConflict(revision)); }
             let mut ids = HashSet::new();
             let mut names = HashSet::new();
+            let free_access = |settings: &FactoryModelSettings| {
+                settings.accesses.iter().find(|a| a.id == OPENCODE_FREE_ACCESS).cloned()
+            };
+            if free_access(&next) != previous.as_ref().and_then(free_access) {
+                return Err(StoreError::Invalid("Den kostenlosen OpenCode-Zugang über Modell-Anbieter verwalten."));
+            }
             if next.accesses.len() > 64 { return Err(StoreError::Invalid("Zu viele Modellzugänge")); }
             for access in &next.accesses {
-                if !access.id.strip_prefix("factory-").is_some_and(|id|
-                    !id.is_empty() && id.len() <= 80 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+                if !(access.id == OPENCODE_FREE_ACCESS || access.id.strip_prefix("factory-").is_some_and(|id|
+                    !id.is_empty() && id.len() <= 80 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')))
                     || !ids.insert(&access.id) || !names.insert(access.name.trim().to_lowercase())
                     || !super::super::valid_text(&access.name, 120) || access.models.len() > 256
                 {

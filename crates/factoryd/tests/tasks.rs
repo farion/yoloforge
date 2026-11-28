@@ -2,6 +2,20 @@ use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
 
+async fn post_prompt(store: &Store, path: &str, body: &impl serde::Serialize) -> Ticket {
+    const TOKEN: &str = "test-only-credential-0123456789abcdef";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let router = factoryd::router(TOKEN, store.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let client = factory_protocol::client::FactoryClient::new(&url, TOKEN).unwrap();
+    let result = client
+        .management_request("POST", path, &serde_json::to_value(body).unwrap())
+        .await;
+    server.abort();
+    serde_json::from_value(result.unwrap()).unwrap()
+}
+
 fn configure_models(s: &Store) {
     for p in s.snapshot().unwrap().projects {
         if p.profile.provider_id.is_empty() {
@@ -20,6 +34,48 @@ fn configure_models(s: &Store) {
             .unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Long prompt".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let runner = RunnerId::new();
+    let prompt = format!("Implement changes\n{}Do not push.", "Details: ä, ö, ü.\n".repeat(3_000));
+    let ticket = post_prompt(&store, "/v1/tasks/submit-with-model", &models::SubmitTaskWithModel {
+        submission: SubmitTask {
+            task: SaveTask {
+                request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+                project_id: project.id, requested_session: None, prompt: prompt.clone(), images: vec![],
+            },
+            edit_token: None,
+            draft: false,
+            files: vec![],
+        },
+        implementer: None,
+        local_mcps: None,
+    }).await;
+    assert_eq!(ticket.prompt.as_deref(), Some(prompt.as_str()));
+    store.autostart_runner(runner).unwrap();
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let routing = store.pending(runner).unwrap().pop().unwrap();
+    let spec = routing.agent_spec.as_ref().unwrap();
+    assert_eq!(spec.role, "orchestrator");
+    assert!(spec.prompt.contains(&format!("\nTask: {}\n", serde_json::to_string(&prompt).unwrap())));
+    decide(&store, &routing, r#"{"action":"new","reason":"New workspace"}"#);
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let worker = store.pending(runner).unwrap().pop().unwrap();
+    let spec = worker.agent_spec.unwrap();
+    assert!(!spec.read_only);
+    assert!(spec.prompt.starts_with(&prompt));
 }
 
 #[test]
@@ -122,6 +178,18 @@ fn skills_reach_only_the_implementer_and_are_pinned_before_routing() {
 
 #[test]
 fn orchestrator_retries_failed_preparation_after_cooldown_and_restart() {
+    check_preparation_retry("OpenCode unavailable", false);
+}
+
+#[test]
+fn inaccessible_project_path_waits_on_its_assigned_runner_and_recovers() {
+    check_preparation_retry(
+        "Cannot create project parent folder on the runner: Permission denied (os error 13); path: /opt/repos",
+        true,
+    );
+}
+
+fn check_preparation_retry(error: &str, access_denied: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open(&path).unwrap();
@@ -150,17 +218,30 @@ fn orchestrator_retries_failed_preparation_after_cooldown_and_restart() {
     let first = s.pending(runner).unwrap().pop().unwrap();
     assert_eq!(first.kind, CommandKind::PrepareWorkspace);
     complete(&s, &first, CommandOutput::WorkspaceError {
-        workspace_error: "OpenCode unavailable".into(),
+        workspace_error: error.into(),
     });
     s.scheduler_tick().unwrap();
     assert!(s.pending(runner).unwrap().is_empty());
-    assert_eq!(s.notifications("test", None).unwrap().entries[0].command_id, Some(first.id));
+    assert!(s.notifications("test", None).unwrap().entries.is_empty(),
+        "Routine preparation failures belong in task history, not in notifications");
     let history = s.task_history(ticket.id, None).unwrap();
-    assert!(history.entries.iter().any(|entry| {
-        entry.level == TaskHistoryLevel::Error
-            && entry.message.starts_with("Orchestrator-Vorbereitung fehlgeschlagen")
-            && entry.created_unix_ms > 0
-    }));
+    if access_denied {
+        assert_eq!(s.task_payload(ticket.id).unwrap().routing_note,
+            "Orchestrator wartet: Runner hat keinen Zugriff auf den Projektpfad");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE events SET created_unix_ms=?1 WHERE aggregate_id=?2 AND kind='command.updated'",
+            rusqlite::params![now - 120_000, first.id.to_string()]).unwrap();
+        drop(db);
+        s.scheduler_tick().unwrap();
+        assert!(s.pending(runner).unwrap().is_empty(), "Do not retry a permission error every minute");
+    } else {
+        assert!(history.entries.iter().any(|entry| {
+            entry.level == TaskHistoryLevel::Error
+                && entry.message.starts_with("Orchestrator-Vorbereitung fehlgeschlagen")
+                && entry.created_unix_ms > 0
+        }));
+    }
     assert!(history.entries.iter().any(|entry| entry.message == "Aufgabe eingereiht"));
     assert!(history.entries.windows(2).all(|pair| pair[0].sequence > pair[1].sequence));
     drop(s);
@@ -186,6 +267,8 @@ fn orchestrator_retries_failed_preparation_after_cooldown_and_restart() {
     assert!(s.snapshot().unwrap().streams.iter().any(|w| w.ticket_ids == [ticket.id]));
     let history = s.task_history(ticket.id, None).unwrap();
     assert!(history.entries.iter().any(|entry| entry.message == "Arbeitsbereich wird vorbereitet"));
+    assert!(history.entries.iter().any(|entry| entry.command_id == Some(decision.id)
+        && entry.message == "Orchestrator-Lauf abgeschlossen"));
 }
 
 #[test]
@@ -293,15 +376,19 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                     session_id: work.session_id(),
                     message_id: agent_message_id(work.id),
                     phase: AgentPhase::Succeeded,
-                    summary: "Implemented calculator; tests pass".into(),
+                     summary: format!("{PUBLICATION_PREPARED_PREFIX}\nImplemented calculator; tests pass"),
                 },
             },
         );
         s.scheduler_tick().unwrap();
-        assert!(
-            s.pending(runner).unwrap().is_empty(),
-            "Memory must wait for final archive"
-        );
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let review = s.pending(runner).unwrap().pop().unwrap();
+        assert_eq!(review.agent_spec.as_ref().unwrap().role, "reviewer");
+        agent_reply(&s, &review, r#"{"action":"approve"}"#);
+        s.scheduler_tick().unwrap();
+        finish_publication(&s, runner);
+         assert!(s.pending(runner).unwrap().is_empty(), "Memory must wait for final archive");
         s.report_archive(
             runner,
             work.id,
@@ -317,8 +404,6 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             },
         )
         .unwrap();
-        s.scheduler_tick().unwrap();
-        prepare(&s, &s.pending(runner).unwrap()[0]);
         s.scheduler_tick().unwrap();
         let eval = s.pending(runner).unwrap()[0].clone();
         assert_eq!(
@@ -375,19 +460,22 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
         } else {
             assert!(notes.is_empty());
         }
-        assert_eq!(s.snapshot().unwrap().commands.len(), 4);
+        assert_eq!(s.snapshot().unwrap().commands.len(), 6);
         if output.contains("calculator implementation") {
             let old = notes[0].clone();
-            s.save_task(SaveTask {
+            let follow_ticket = s.save_task(SaveTask {
                 request_id: RequestId::new(),
                 id: None,
                 expected_revision: Revision(0),
                 project_id: p.id,
                 prompt: "Correct the calculator tests".into(),
                 images: vec![],
-                requested_session: Some(work.id),
+                requested_session: None,
             })
             .unwrap();
+            route_new(&s, follow_ticket.id);
+            let prep = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            prepare(&s, &prep);
             s.scheduler_tick().unwrap();
             let follow = s
                 .pending(runner)
@@ -405,8 +493,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                         session_id: follow.session_id(),
                         message_id: agent_message_id(follow.id),
                         phase: AgentPhase::Succeeded,
-                        summary: "Earlier tests were incomplete; now added negative-number cases"
-                            .into(),
+                         summary: format!("{PUBLICATION_PREPARED_PREFIX}\nEarlier tests were incomplete; now added negative-number cases"),
                     },
                 },
             );
@@ -426,6 +513,12 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             )
             .unwrap();
             s.scheduler_tick().unwrap();
+            let review = s.pending(runner).unwrap().pop().unwrap();
+            assert_eq!(review.agent_spec.as_ref().unwrap().role, "reviewer");
+             agent_reply(&s, &review, r#"{"action":"approve"}"#);
+             s.scheduler_tick().unwrap();
+            finish_publication(&s, runner);
+            s.scheduler_tick().unwrap();
             let evaluation = s
                 .pending(runner)
                 .unwrap()
@@ -436,7 +529,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                         .is_some_and(|a| a.role == "memorizer")
                 })
                 .unwrap();
-            assert!(evaluation
+            assert!(!evaluation
                 .agent_spec
                 .as_ref()
                 .unwrap()
@@ -459,22 +552,14 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             let previous = s.knowledge_note(old.id).unwrap();
-            assert!(previous.retired);
-            if racing {
-                assert!(previous.superseded_by.is_none());
-            } else {
-                let replacement = s.knowledge_note(previous.superseded_by.unwrap()).unwrap();
-                assert_eq!(replacement.supersedes, Some(old.id));
-                assert_eq!(replacement.source_command, Some(follow.id));
-                assert_eq!(replacement.branch, old.branch);
-                assert!(replacement.content.contains("Correction"));
-            }
+            assert_eq!(previous.retired, racing);
+            assert!(previous.superseded_by.is_none(), "A new worktree cannot replace branch-local knowledge from the published one");
         }
     }
 }
 
 #[test]
-fn forms_wait_for_humans_and_permission_orchestration_remains_once_only() {
+fn only_approved_form_answers_and_once_only_permissions_are_automated() {
     for (human, reply, expected) in [
         (
             false,
@@ -498,6 +583,10 @@ fn forms_wait_for_humans_and_permission_orchestration_remains_once_only() {
         ),
         (false, "interview", None),
         (false, "ordinary form", None),
+        (false, "approved form", Some("blue")),
+        (false, "conflicting form", None),
+        (false, "interview with FAQ", None),
+        (false, "permission timeout", None),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
@@ -517,7 +606,7 @@ fn forms_wait_for_humans_and_permission_orchestration_remains_once_only() {
             request_id: RequestId::new(),
             project_id: p.id,
             title: "Build blue UI".into(),
-            description: if reply == "interview" {
+            description: if reply.starts_with("interview") {
                 "Use blue. Grill me"
             } else {
                 "Use blue"
@@ -543,12 +632,29 @@ fn forms_wait_for_humans_and_permission_orchestration_remains_once_only() {
             },
         )
         .unwrap();
-        let form = matches!(reply, "interview" | "ordinary form");
+        let form = reply.starts_with("interview") || reply.ends_with(" form");
+        let schema = serde_json::json!({"title":"Which color?","fields":[{
+            "key":"color","type":"string","required":true,
+            "options":[{"value":"blue"},{"value":"green"}]
+        }]});
+        if matches!(reply, "approved form" | "conflicting form" | "interview with FAQ") {
+            for answer in ["blue", "green"].into_iter().take(if reply == "conflicting form" { 2 } else { 1 }) {
+                s.create_knowledge(CreateKnowledge {
+                    request_id: RequestId::new(), project_id: p.id, ticket_id: None, branch: Some("main".into()),
+                    title: "Approved question".into(), source: "orchestrator-approved-faq".into(),
+                    content: serde_json::json!({ "form": schema, "answer": { "color": answer } }).to_string(),
+                    source_command: None, priority: 1, supersedes: None,
+                }).unwrap();
+            }
+        }
+        let mut form_payload = schema;
+        form_payload["id"] = "request_test".into();
+        form_payload["sessionID"] = worker.session_id().into();
         let external = ExternalQuestion {
             external_id: "request_test".into(),
             kind: if form { QuestionKind::Form } else { QuestionKind::Permission },
             payload: if form {
-                serde_json::json!({"id":"request_test","sessionID":worker.session_id(),"title":"Which color?","fields":[{"key":"color","type":"string","required":true}]})
+                form_payload
             } else {
                 serde_json::json!({"id":"request_test","sessionID":worker.session_id(),"action":"read","resources":["resource"]})
             },
@@ -557,6 +663,20 @@ fn forms_wait_for_humans_and_permission_orchestration_remains_once_only() {
             ownership_epoch: 1,
             questions: vec![external.clone()],
         }).unwrap()[0].clone();
+        let alerts = || s.notifications("test-operator", None).unwrap().entries.into_iter()
+            .filter(|n| n.question_id == Some(question.id)).count();
+        assert_eq!(alerts(), usize::from(form && expected.is_none()));
+        if reply == "permission timeout" {
+            let db = rusqlite::Connection::open(&path).unwrap();
+            db.execute("UPDATE events SET created_unix_ms=0 WHERE kind='question.created' AND aggregate_id=?1",
+                [question.id.to_string()]).unwrap();
+            for _ in 0..3 { s.scheduler_tick().unwrap(); }
+            let timed_out = &s.snapshot().unwrap().questions[0];
+            assert_eq!(timed_out.state, QuestionState::Pending);
+            assert!(timed_out.orchestration_note.starts_with("human:"));
+            assert_eq!(alerts(), 1);
+            continue;
+        }
         s.scheduler_tick().unwrap();
         if form {
             drop(s);
@@ -565,6 +685,15 @@ fn forms_wait_for_humans_and_permission_orchestration_remains_once_only() {
                 s.scheduler_tick().unwrap();
             }
             let snapshot = s.snapshot().unwrap();
+            if let Some(answer) = expected {
+                let answered = &snapshot.questions[0];
+                assert_eq!(answered.state, QuestionState::AnswerQueued);
+                assert_eq!(answered.answer, Some(serde_json::json!({"color":answer})));
+                assert!(answered.orchestration_note.contains("approved project FAQ"));
+                assert!(answered.answer_request.is_some());
+                assert_eq!(snapshot.commands.len(), 2);
+                continue;
+            }
             assert_eq!(snapshot.questions[0].state, QuestionState::Pending);
             assert!(snapshot.questions[0].answer.is_none());
             assert_eq!(snapshot.questions[0], question);
@@ -695,6 +824,898 @@ fn prepare(s: &Store, c: &RunnerCommand) {
         },
     );
 }
+fn agent_reply(s: &Store, c: &RunnerCommand, text: &str) {
+    complete(s, c, CommandOutput::Agent { agent: AgentProgress {
+        session_id: c.session_id(), message_id: agent_message_id(c.id),
+        phase: AgentPhase::Succeeded, summary: text.into(),
+    }});
+}
+
+fn final_archive(s: &Store, c: &RunnerCommand) {
+    s.report_archive(c.runner_id, c.id, ReportArchive {
+        ownership_epoch: c.ownership_epoch,
+        batch: ArchiveBatch { session_id: c.session_id(), revision: 1,
+            captured_unix_ms: 1, final_scan_complete: true, messages: vec![] },
+    }).unwrap();
+}
+
+#[test]
+fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Workspace guard".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let original = store.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "A task".into(),
+        description: "Original request".into(), acceptance_criteria: String::new(), priority: 0,
+    }).unwrap();
+    let runner = RunnerId::new();
+    store.autostart_runner(runner).unwrap();
+    let next = || {
+        store.scheduler_tick().unwrap();
+        prepare(&store, &store.pending(runner).unwrap().into_iter()
+            .find(|command| command.kind == CommandKind::PrepareWorkspace).unwrap());
+        store.scheduler_tick().unwrap();
+        store.pending(runner).unwrap().into_iter()
+            .find(|command| is_implementer(command)).unwrap()
+    };
+    let fail = |command: &RunnerCommand| complete(&store, command, CommandOutput::Agent { agent: AgentProgress {
+        session_id: command.session_id(), message_id: agent_message_id(command.id),
+        phase: AgentPhase::Failed, summary: WORKSPACE_IDENTITY_FAILURE.into(),
+    }});
+    let first = next();
+    fail(&first);
+    let requeued = store.snapshot().unwrap();
+    assert_eq!(requeued.tickets[0].id, original.id);
+    assert_eq!(requeued.tickets[0].status, TicketState::Backlog);
+    let second = next();
+    assert_ne!(second.stream_id, first.stream_id);
+    assert!(second.agent_spec.as_ref().unwrap().prompt.contains("Original request"));
+    fail(&second);
+    store.scheduler_tick().unwrap();
+    let blocked = store.snapshot().unwrap();
+    assert_eq!(blocked.tickets.len(), 1);
+    assert_eq!(blocked.tickets[0].status, TicketState::Blocked);
+    assert!(blocked.intent_problems.iter().any(|problem| problem.ticket_id == original.id
+        && problem.reason.contains("Runner-Zuordnung")));
+}
+
+#[test]
+fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Discussion".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let runner = RunnerId::new();
+    let original = "Grill me about the import format";
+    let ticket = store.save_task(SaveTask {
+        request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+        project_id: project.id, requested_session: None, prompt: original.into(), images: vec![],
+    }).unwrap();
+    store.autostart_runner(runner).unwrap();
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let routing = store.pending(runner).unwrap().pop().unwrap();
+    assert!(routing.agent_spec.as_ref().unwrap().prompt.contains(r#""action":"discussion""#));
+    decide(&store, &routing, r#"{"action":"discussion","reason":"Interactive interview"}"#);
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let first = store.pending(runner).unwrap().pop().unwrap();
+    let spec = first.agent_spec.as_ref().unwrap();
+    assert!(spec.discussion && spec.read_only && !spec.defer_publication);
+    let action = |action| store.set_discussion(ticket.id, SetDiscussion { request_id: RequestId::new(), action });
+    assert!(action(DiscussionAction::Close).is_err());
+    agent_reply(&store, &first, "Would CSV or JSON fit?");
+    final_archive(&store, &first);
+    store.scheduler_tick().unwrap();
+    let snapshot = store.snapshot().unwrap();
+    assert_eq!(snapshot.tickets[0].routing_note, DISCUSSION_OPEN_NOTE);
+    assert_eq!(snapshot.manual_sessions, [first.id]);
+    assert!(store.pending(runner).unwrap().is_empty());
+    assert_eq!(action(DiscussionAction::Close).unwrap().status, TicketState::Done);
+    assert!(store.snapshot().unwrap().manual_sessions.is_empty());
+    assert_eq!(action(DiscussionAction::Resume).unwrap().status, TicketState::InProgress);
+
+    let followup = store.prompt_manual_session(first.id, PromptSession {
+        request_id: RequestId::new(), prompt: "We decided on JSON only".into(), files: vec![], images: vec![],
+    }).unwrap();
+    assert_eq!(followup.session_root(), first.id);
+    assert!(followup.agent_spec.as_ref().unwrap().discussion);
+    agent_reply(&store, &followup, "The outcome is JSON import.");
+    final_archive(&store, &followup);
+    assert_eq!(action(DiscussionAction::Implement).unwrap().status, TicketState::Backlog);
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let implementer = store.pending(runner).unwrap().pop().unwrap();
+    assert_ne!(implementer.stream_id, first.stream_id);
+    let spec = implementer.agent_spec.as_ref().unwrap();
+    assert!(!spec.discussion && !spec.read_only);
+    assert!(spec.prompt.contains("We decided on JSON only"));
+    assert_eq!(store.snapshot().unwrap().tickets[0].prompt.as_deref(), Some(original));
+}
+
+#[test]
+fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
+    for changed in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let s = Store::open(&path).unwrap();
+        let project = s.create_project(CreateProject {
+            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            name: "Manual session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+        }).unwrap();
+        s.set_session_limit(project.id, SetSessionLimit {
+            request_id: RequestId::new(), expected_revision: project.revision, max_sessions: 1,
+        }).unwrap();
+        configure_models(&s);
+        let intent = s.create_ticket(CreateTicket {
+            request_id: RequestId::new(), project_id: project.id, title: "Original request".into(),
+            description: "Implement the original proposal".into(), acceptance_criteria: String::new(), priority: 1,
+        }).unwrap();
+        let runner = RunnerId::new();
+        s.autostart_runner(runner).unwrap();
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let first = s.pending(runner).unwrap().pop().unwrap();
+        let change_mode = |manual| SetSessionManual { request_id: RequestId::new(), manual };
+        let prompt = || PromptSession { request_id: RequestId::new(),
+            prompt: "Revised goal: only decide the format".into(), files: vec![], images: vec![] };
+        assert!(s.prompt_manual_session(first.id, prompt()).is_err());
+        assert!(s.set_session_manual(first.id, change_mode(true)).unwrap());
+        assert!(s.set_session_manual(first.id, change_mode(false)).is_err());
+        assert!(s.prompt_manual_session(first.id, prompt()).is_err());
+        assert!(s.prompt_session(first.id, prompt()).is_err(), "Legacy clients cannot queue an Intent into a held session");
+        agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nOriginal work"));
+        final_archive(&s, &first);
+        s.scheduler_tick().unwrap();
+        assert!(s.pending(runner).unwrap().is_empty());
+
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
+        let body = prompt();
+        let turn = s.prompt_manual_session(first.id, body.clone()).unwrap();
+        assert_eq!(s.prompt_manual_session(first.id, body).unwrap().id, turn.id);
+        assert_eq!(turn.session_root(), first.id);
+        assert_eq!(turn.stream_id, first.stream_id);
+        let spec = turn.agent_spec.as_ref().unwrap();
+        assert!(spec.manual_turn && spec.defer_publication);
+        assert_eq!(spec.prompt, "Revised goal: only decide the format");
+        let report = if changed {
+            format!("{PUBLICATION_PREPARED_PREFIX}\nGit diff: +Format decision")
+        } else {
+            format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\nFormat decided in conversation.")
+        };
+        agent_reply(&s, &turn, &report);
+        final_archive(&s, &turn);
+        s.scheduler_tick().unwrap();
+        let snapshot = s.snapshot().unwrap();
+        assert_eq!(snapshot.tickets.len(), 1);
+        assert_eq!(snapshot.tickets[0].id, intent.id);
+        assert_eq!(snapshot.tickets[0].description, intent.description);
+        assert_eq!(snapshot.tickets[0].status, TicketState::InProgress);
+        assert!(s.pending(runner).unwrap().is_empty());
+
+        assert!(!s.set_session_manual(first.id, change_mode(false)).unwrap());
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let review = s.pending(runner).unwrap().pop().unwrap();
+        let spec = review.agent_spec.as_ref().unwrap();
+        assert_eq!(spec.role, "reviewer");
+        assert!(spec.prompt.contains("Revised goal: only decide the format"));
+        assert!(spec.prompt.contains(&report.lines().last().unwrap()));
+        agent_reply(&s, &review, r#"{"action":"approve","no_change_reason":"Format selected as requested."}"#);
+        s.scheduler_tick().unwrap();
+        if changed {
+            let merger = s.pending(runner).unwrap().pop().unwrap();
+            assert_eq!(merger.agent_spec.as_ref().unwrap().prompt, format!("{DIRECT_MERGE_PREFIX}{}", turn.id));
+            assert!(s.set_session_manual(first.id, change_mode(true)).is_err());
+            agent_reply(&s, &merger, &format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}"));
+            for _ in 0..2 { s.merger_tick().unwrap(); }
+            let blocked = s.task_payload(intent.id).unwrap();
+            assert_eq!(blocked.status, TicketState::Blocked);
+            assert_eq!(blocked.routing_note, INTEGRATION_CHECKOUT_BLOCKED_NOTE);
+            assert!(s.pending(runner).unwrap().is_empty());
+            assert!(s.snapshot().unwrap().intent_problems.iter()
+                .any(|p| p.ticket_id == intent.id && p.solution == Some(IntentSolution::RetryIntegration)));
+            s.accept_intent_solution(intent.id, AcceptIntentSolution {
+                request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: merger.id,
+            }).unwrap();
+            s.merger_tick().unwrap();
+            let merger = s.pending(runner).unwrap().into_iter()
+                .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
+            agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
+            let reopened = s.set_discussion(intent.id, SetDiscussion {
+                request_id: RequestId::new(), action: DiscussionAction::Resume,
+            }).unwrap();
+            assert_eq!(reopened.routing_note, DISCUSSION_OPEN_NOTE);
+            assert_eq!(reopened.status, TicketState::Backlog);
+            s.scheduler_tick().unwrap();
+            let prepare_command = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            assert_ne!(prepare_command.stream_id, first.stream_id);
+            prepare(&s, &prepare_command);
+            s.scheduler_tick().unwrap();
+            let discussion = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.agent_spec.as_ref().is_some_and(|spec| spec.discussion)).unwrap();
+            assert!(discussion.agent_spec.unwrap().prompt.contains("Revised goal: only decide the format"));
+            assert_eq!(s.snapshot().unwrap().tickets.len(), 1);
+        } else {
+            assert!(!s.pending(runner).unwrap().iter().any(|cmd| cmd.agent_spec.as_ref()
+                .is_some_and(|spec| spec.role == MERGER_ROLE)));
+            assert_eq!(s.snapshot().unwrap().tickets[0].status, TicketState::Done);
+        }
+    }
+}
+
+#[test]
+fn deleting_an_intent_with_an_open_question_hides_it_and_persists_the_stop_request() {
+    check_stop_with_open_question(false);
+}
+
+#[test]
+fn cancelling_an_intent_with_an_open_question_keeps_it_in_the_archive() {
+    check_stop_with_open_question(true);
+}
+
+fn check_stop_with_open_question(keep_intent: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db");
+    let s = Store::open(&db).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Delete active".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let intent = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Work".into(),
+        description: "Wait for input".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let run = s.pending(runner).unwrap().pop().unwrap();
+    s.acknowledge(runner, run.id, AckCommand {
+        request_id: RequestId::new(), ownership_epoch: run.ownership_epoch,
+    }).unwrap();
+    let snapshot = || QuestionSnapshot { ownership_epoch: run.ownership_epoch, questions: vec![ExternalQuestion {
+        external_id: "request_form".into(), kind: QuestionKind::Form,
+        payload: serde_json::json!({"id":"request_form","sessionID":run.session_id(),"title":"Continue?",
+            "fields":[{"key":"answer","type":"string","required":true}]}),
+    }] };
+    let question = s.sync_questions(runner, run.id, snapshot()).unwrap().pop().unwrap();
+    let request = RequestId::new();
+    let revision = s.task_payload(intent.id).unwrap().revision;
+    let stop = |s: &Store| if keep_intent {
+        s.update_ticket(intent.id, UpdateTicket { request_id: request, expected_revision: revision,
+            title: None, description: None, acceptance_criteria: None, priority: None, status: Some(TicketState::Cancelled) })
+    } else { s.delete_task(intent.id, DeleteTask { request_id: request }) };
+    assert_eq!(stop(&s).unwrap().status, TicketState::Cancelled);
+    drop(s);
+    let s = Store::open(&db).unwrap();
+    assert_eq!(stop(&s).unwrap().status, TicketState::Cancelled);
+    assert_eq!(s.task_payload(intent.id).is_ok(), keep_intent);
+    assert!(s.sync_questions(runner, run.id, snapshot()).unwrap().is_empty());
+    assert!(s.answer_question(question.id, AnswerQuestion {
+        request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"answer":"yes"}),
+    }).is_err());
+    let control = s.runner_control(runner, run.id, run.ownership_epoch).unwrap().unwrap();
+    assert_eq!(control.state, PauseState::Requested);
+    assert_eq!(control.command_id, Some(run.id));
+    assert_eq!(s.command_payload(run.id).unwrap().state, CommandState::Accepted,
+        "Deleting must not fabricate proof that the runner stopped");
+}
+
+#[test]
+fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("factory.sqlite3");
+    let s = Store::open(&path).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Snapshot recovery".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let intent = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Work".into(),
+        description: "Implement a change".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let run = s.pending(runner).unwrap().pop().unwrap();
+    assert!(run.agent_spec.as_ref().unwrap().defer_publication);
+    agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nSnapshot failed\n\nAgentenergebnis:\nImplemented change"));
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    let grant_id = RequestId::new();
+    assert!(!s.claim_review_snapshot_recovery(runner, run.id, grant_id).unwrap());
+    assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty());
+    s.merger_tick().unwrap();
+    let blocked = s.task_payload(intent.id).unwrap();
+    assert_eq!(blocked.status, TicketState::Blocked);
+    assert_ne!(blocked.routing_note, SNAPSHOT_RETRY_NOTE,
+        "Do not advertise a retry while no runner can claim it");
+    final_archive(&s, &run);
+    // Model the deployed legacy state and restart, as with WOAI-4.
+    drop(s);
+    rusqlite::Connection::open(&path).unwrap().execute(
+        "UPDATE tickets SET data=json_set(data,'$.status','blocked','$.routing_note','Automatische Übernahme blockiert; Änderungen liegen im Arbeitsbereich.') WHERE id=?1",
+        [intent.id.to_string()]).unwrap();
+    let s = Store::open(&path).unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for rowid in -31..0 {
+        let stale = CommandId::new();
+        db.execute(
+            "INSERT INTO commands(rowid,id,stream_id,runner_id,state,data)
+             SELECT ?1,?2,stream_id,runner_id,state,json_set(data,'$.id',?2) FROM commands WHERE id=?3",
+            rusqlite::params![rowid, stale.to_string(), run.id.to_string()],
+        ).unwrap();
+    }
+    s.merger_tick().unwrap();
+    assert_eq!(s.task_payload(intent.id).unwrap().routing_note, SNAPSHOT_RETRY_NOTE);
+    assert_eq!(s.pending_review_snapshot_recoveries(runner).unwrap(), vec![run.id]);
+    assert!(s.pending_publication_recoveries(runner).unwrap().is_empty(),
+        "Neither the current unreviewed snapshot nor older results may enter publication recovery");
+    assert!(s.pending_review_snapshot_recoveries(RunnerId::new()).unwrap().is_empty());
+    db.execute("DELETE FROM commands WHERE rowid BETWEEN -31 AND -1", []).unwrap();
+    db.execute("UPDATE tickets SET data=json_set(data,'$.updated_unix_ms',0) WHERE id=?1",
+        [intent.id.to_string()]).unwrap();
+    s.merger_tick().unwrap();
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Blocked);
+    assert!(s.desktop_snapshot().unwrap().intent_problems.iter().any(|problem|
+        problem.ticket_id == intent.id && problem.command_id == run.id && problem.reason.contains("Lösung:")));
+    assert_eq!(s.pending_review_snapshot_recoveries(runner).unwrap(), vec![run.id],
+        "Inbox escalation must not prevent safe automatic recovery");
+    assert!(!s.claim_publication_recovery(runner, run.id, grant_id).unwrap());
+    assert!(!s.claim_review_snapshot_recovery(RunnerId::new(), run.id, grant_id).unwrap());
+    assert!(s.claim_review_snapshot_recovery(runner, run.id, grant_id).unwrap());
+    assert!(s.report_recovered_publication(runner, run.id, ReportRecoveredPublication {
+        request_id: RequestId::new(), grant_id, ownership_epoch: run.ownership_epoch,
+        base_branch: "main".into(), snapshot_commit: "a".repeat(40), target_commit: "b".repeat(40),
+    }).is_err(), "A snapshot grant cannot authorize publication");
+    let proof = ReportRecoveredReviewSnapshot {
+        request_id: RequestId::new(), grant_id, ownership_epoch: run.ownership_epoch,
+        snapshot_commit: "a".repeat(40), unchanged_tree: false,
+    };
+    s.report_recovered_review_snapshot(runner, run.id, proof.clone()).unwrap();
+    s.report_recovered_review_snapshot(runner, run.id, proof).unwrap();
+    assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty());
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Validating);
+    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(run.id));
+    assert!(s.task_history(intent.id, None).unwrap().entries.iter().any(|entry|
+        entry.message == "Review-Snapshot nachträglich gesichert"));
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let pending = s.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].agent_spec.as_ref().unwrap().role, "reviewer");
+    approve_review(&s, runner);
+    let pending = s.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    let publication = &pending[0];
+    assert_eq!(direct_merge_source(publication), Some(run.id));
+    db.execute("UPDATE commands SET data=json_set(data,'$.agent_spec.role',?1,'$.agent_spec.prompt',?2) WHERE id=?3",
+        rusqlite::params![APPROVED_PUBLICATION_ROLE, run.id.to_string(), publication.id.to_string()]).unwrap();
+    s.merger_tick().unwrap();
+    assert_eq!(s.command_payload(publication.id).unwrap().state, CommandState::Failed);
+    let publication = s.pending(runner).unwrap().pop().unwrap();
+    assert_eq!(direct_merge_source(&publication), Some(run.id));
+
+    agent_reply(&s, &publication, &format!("{PUBLICATION_BLOCKED_PREFIX}\nTarget checkout temporarily unavailable"));
+    db.execute("UPDATE delivery_retries SET next_ms=0", []).unwrap();
+    s.merger_tick().unwrap();
+    let retry = s.pending(runner).unwrap().pop().unwrap();
+    assert_eq!(direct_merge_source(&retry), Some(run.id));
+    agent_reply(&s, &retry, &format!("{PUBLICATION_CONFLICT_PREFIX}\nBoth sides changed the same file"));
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    s.merger_tick().unwrap();
+    assert!(s.pending(runner).unwrap().is_empty(), "Retries must respect durable pacing");
+    drop(s);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE delivery_retries SET next_ms=0", []).unwrap();
+    let s = Store::open(&path).unwrap();
+    s.merger_tick().unwrap();
+    s.merger_tick().unwrap();
+    let pending = s.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    let merger = &pending[0];
+    assert!(reviewed_merger(merger));
+    assert!(merger.agent_spec.as_ref().unwrap().prompt.contains(&format!("refs/yoloforge/merger-targets/{}", merger.id)));
+    agent_reply(&s, merger, &format!("{PUBLICATION_BLOCKED_PREFIX}\nTarget changed during resolution"));
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    db.execute("UPDATE delivery_retries SET next_ms=0", []).unwrap();
+    s.merger_tick().unwrap();
+    let newer = s.pending(runner).unwrap().pop().unwrap();
+    assert!(reviewed_merger(&newer));
+    assert_ne!(merger.id, newer.id);
+    assert_eq!(newer.agent_spec.as_ref().unwrap().prompt.lines().next(),
+        merger.agent_spec.as_ref().unwrap().prompt.lines().next());
+    agent_reply(&s, &newer, PUBLICATION_CONFIRMED_PREFIX);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Done);
+    assert!(s.snapshot().unwrap().intent_problems.iter().all(|problem|
+        problem.ticket_id == intent.id && problem.command_id == run.id),
+        "Only the historical snapshot escalation may remain");
+    assert_eq!(s.snapshot().unwrap().commands.iter().filter(|c|
+        c.kind == CommandKind::RunAgent && c.stream_id == run.stream_id
+        && c.agent_spec.as_ref().is_some_and(|a| a.role.is_empty())).count(), 1);
+}
+
+#[test]
+fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("db")).unwrap();
+    let runner = RunnerId::new();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None,
+        request_id: RequestId::new(), name: "Saved result".into(),
+        repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let intent = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Work".into(),
+        description: "Verify publication".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let run = s.pending(runner).unwrap().pop().unwrap_or_else(|| {
+        panic!("Agent did not queue: {}", s.task_payload(intent.id).unwrap().routing_note)
+    });
+    agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nBlocked checkout"));
+    // Model a completed local-checkout command without running a runner in this store test.
+    let db = rusqlite::Connection::open(dir.path().join("db")).unwrap();
+    db.execute("UPDATE projects SET data=json_set(data,'$.repository','/local/project') WHERE id=?1",
+        [project.id.to_string()]).unwrap();
+    db.execute("UPDATE commands SET data=json_set(data,'$.workspace_spec.setup.repository_source','/local/project') WHERE id=?1",
+        [run.id.to_string()]).unwrap();
+    let grant = RequestId::new();
+    assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(), "Require a final archive");
+    final_archive(&s, &run);
+    assert!(!s.claim_publication_recovery(RunnerId::new(), run.id, grant).unwrap());
+    assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(),
+        "A pre-review snapshot failure must not authorize publication");
+    // The remainder exercises legacy recovery for a command that had
+    // already been allowed to publish, rather than a review-first command.
+    db.execute("UPDATE commands SET data=json_remove(data,'$.agent_spec.defer_publication') WHERE id=?1",
+        [run.id.to_string()]).unwrap();
+    assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(),
+        "A scheduled legacy intent must recover through a review, not by publishing an unapproved result");
+    db.execute("DELETE FROM scheduler_runs WHERE agent_id=?1", [run.id.to_string()]).unwrap();
+    assert!(s.claim_publication_recovery(runner, run.id, grant).unwrap());
+    assert!(!s.claim_publication_recovery(runner, run.id, RequestId::new()).unwrap());
+    let blocked = s.task_payload(intent.id).unwrap();
+    assert!(s.delete_inactive_task(intent.id, DeleteInactiveTask {
+        request_id: RequestId::new(), expected_revision: blocked.revision, execution_command: Some(run.id),
+    }).is_err());
+    let proof = ReportRecoveredPublication {
+        request_id: RequestId::new(), grant_id: grant, ownership_epoch: run.ownership_epoch,
+        base_branch: "main".into(), snapshot_commit: "b".repeat(40), target_commit: "c".repeat(40),
+    };
+    let mut wrong = proof.clone();
+    wrong.base_branch = "other".into();
+    assert!(s.report_recovered_publication(runner, run.id, wrong).is_err());
+    s.report_recovered_publication(runner, run.id, proof.clone()).unwrap();
+    s.report_recovered_publication(runner, run.id, proof).unwrap();
+    let ticket = s.task_payload(intent.id).unwrap();
+    assert_eq!(ticket.status, TicketState::Done);
+    assert_eq!(ticket.execution_command, Some(run.id));
+    assert!(!s.claim_publication_recovery(runner, run.id, RequestId::new()).unwrap());
+    assert!(s.pending(runner).unwrap().is_empty());
+}
+
+#[test]
+fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_but_not_active_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("db")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Delete inactive".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let create = || s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Work".into(),
+        description: "Preserve worktree".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let delete = |ticket: &Ticket| s.delete_inactive_task(ticket.id, DeleteInactiveTask {
+        request_id: RequestId::new(), expected_revision: ticket.revision,
+        execution_command: ticket.execution_command,
+    });
+    let unstarted = create();
+    assert_eq!(delete(&unstarted).unwrap().status, TicketState::Cancelled);
+    assert!(s.task_payload(unstarted.id).is_err());
+    let intent = create();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let run = s.pending(runner).unwrap().pop().unwrap();
+    let running = s.task_payload(intent.id).unwrap();
+    assert_eq!(running.execution_command, Some(run.id));
+    assert!(delete(&running).is_err());
+    agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nProject checkout dirty"));
+    let blocked = s.task_payload(intent.id).unwrap();
+    assert_eq!(blocked.status, TicketState::InProgress);
+    assert_eq!(blocked.routing_note, SNAPSHOT_RETRY_NOTE);
+    assert_eq!(delete(&blocked).unwrap().status, TicketState::Cancelled);
+    assert!(s.task_payload(intent.id).is_err());
+    assert!(command_publication_blocked(&s.command_payload(run.id).unwrap()));
+}
+
+#[test]
+fn stopped_intent_recovers_once_in_the_same_archived_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let s = Store::open(&path).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Continue stopped session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let intent = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Finish the work".into(),
+        description: "Keep existing work".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let first = s.pending(runner).unwrap().pop().unwrap();
+    let stopped = |s: &Store, cmd: &RunnerCommand| {
+        complete(s, cmd, CommandOutput::Agent { agent: AgentProgress {
+            session_id: cmd.session_id(), message_id: agent_message_id(cmd.id),
+            phase: AgentPhase::Failed, summary: format!("{SESSION_STOPPED_PREFIX}\nNo final response"),
+        }});
+    };
+    stopped(&s, &first);
+    s.scheduler_tick().unwrap();
+    assert!(s.pending(runner).unwrap().is_empty());
+    final_archive(&s, &first);
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    s.scheduler_tick().unwrap();
+    s.scheduler_tick().unwrap();
+    let pending = s.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    let next = &pending[0];
+    assert_eq!(next.session_id(), first.session_id());
+    assert_eq!(next.workspace_spec, first.workspace_spec);
+    assert_eq!(next.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
+    stopped(&s, next);
+    final_archive(&s, next);
+    s.scheduler_tick().unwrap();
+    assert!(s.pending(runner).unwrap().is_empty());
+    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
+}
+
+#[test]
+fn recovery_answer_restarts_diagnosis_but_does_not_authorize_a_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open(&dir.path().join("db")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Recovery question".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let ticket = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Finish the work".into(),
+        description: "Keep existing work".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let failed = s.pending(runner).unwrap().pop().unwrap();
+    complete(&s, &failed, CommandOutput::Agent { agent: AgentProgress {
+        session_id: failed.session_id(), message_id: agent_message_id(failed.id),
+        phase: AgentPhase::Failed, summary: "The destination was not specified".into(),
+    }});
+    final_archive(&s, &failed);
+    s.scheduler_tick().unwrap();
+    let diagnosis = s.pending(runner).unwrap().pop().unwrap();
+    let diagnosis = if diagnosis.kind == CommandKind::PrepareWorkspace {
+        prepare(&s, &diagnosis);
+        s.scheduler_tick().unwrap();
+        s.pending(runner).unwrap().pop().unwrap()
+    } else {
+        diagnosis
+    };
+    assert!(diagnosis.agent_spec.as_ref().unwrap().read_only);
+    agent_reply(&s, &diagnosis, r#"{"action":"clarify","question":"Which destination is intended?"}"#);
+    s.scheduler_tick().unwrap();
+    assert!(s.pending(runner).unwrap().is_empty());
+    let [question]: [Question; 1] = s.snapshot().unwrap().questions.try_into().unwrap();
+    assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::Blocked);
+    s.answer_question(question.id, AnswerQuestion {
+        request_id: RequestId::new(), legacy_revision: None,
+        answer: serde_json::json!({"response":"Use the existing destination."}),
+    }).unwrap();
+    s.scheduler_tick().unwrap();
+    let reassessment = s.pending(runner).unwrap().pop().unwrap();
+    let spec = reassessment.agent_spec.as_ref().unwrap();
+    assert!(spec.read_only && spec.prompt.contains("Use the existing destination."));
+    agent_reply(&s, &reassessment, r#"{"action":"continue","reason":"The user supplied the destination"}"#);
+    s.scheduler_tick().unwrap();
+    assert!(s.pending(runner).unwrap().is_empty());
+    assert_eq!(s.task_payload(ticket.id).unwrap().execution_command, Some(failed.id));
+}
+
+#[test]
+fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let s = Store::open(&path).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Existing project".into(), repository: "/source/project".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let ticket = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Existing change".into(),
+        description: "Existing change".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let implementation = s.pending(runner).unwrap().pop().unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute(
+        "UPDATE commands SET data=json_remove(data,'$.agent_spec.defer_publication') WHERE id=?1",
+        [implementation.id.to_string()],
+    ).unwrap();
+    agent_reply(&s, &implementation, &format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: Lokale Änderungen überschneiden sich mit dem Ergebnis; die Übernahme bleibt vorbereitet, nichts wurde überschrieben.\n\nAgentenergebnis:\nExisting result"));
+    final_archive(&s, &implementation);
+    drop(s);
+
+    let s = Store::open(&path).unwrap();
+    let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == ticket.id).unwrap();
+    assert_eq!(current().status, TicketState::Blocked);
+    assert!(!s.claim_publication_recovery(runner, implementation.id, RequestId::new()).unwrap());
+    s.scheduler_tick().unwrap();
+    assert_eq!(current().status, TicketState::Validating);
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    approve_review(&s, runner);
+    let [publication]: [RunnerCommand; 1] = s.pending(runner).unwrap().try_into().unwrap();
+    let agent = publication.agent_spec.as_ref().unwrap();
+    assert_eq!(agent.role, MERGER_ROLE);
+    assert_eq!(agent.prompt, format!("{DIRECT_MERGE_PREFIX}{}", implementation.id));
+    agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
+    assert_eq!(current().status, TicketState::Done);
+}
+
+#[test]
+fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_blocker() {
+    for read_only in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let s = Store::open(&path).unwrap();
+        let project = s.create_project(CreateProject {
+            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+        }).unwrap();
+        configure_models(&s);
+        let (request, report) = if read_only {
+            ("Analyze the Overview without editing it", "The Overview mixes the queue and execution statuses across six columns.")
+        } else {
+            ("Reduce the Overview to four columns", "I would reduce the Overview to four columns. I did not change anything.")
+        };
+        let intent = s.create_ticket(CreateTicket {
+            request_id: RequestId::new(), project_id: project.id, title: request.into(),
+            description: request.into(), acceptance_criteria: String::new(), priority: 1,
+        }).unwrap();
+        let runner = RunnerId::new();
+        s.autostart_runner(runner).unwrap();
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let implementation = s.pending(runner).unwrap().pop().unwrap();
+        assert!(implementation.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
+        agent_reply(&s, &implementation, &format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n\nAgentenergebnis:\n{report}"));
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let reviewer = s.pending(runner).unwrap().pop().unwrap();
+        assert!(reviewer.agent_spec.as_ref().unwrap().prompt.contains("a proposal"));
+        agent_reply(&s, &reviewer, r#"{"action":"approve"}"#);
+        s.scheduler_tick().unwrap();
+        let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == intent.id).unwrap();
+        assert_eq!(current().status, TicketState::Validating);
+        assert!(s.pending(runner).unwrap().is_empty(), "No Merger without a justified approval");
+        rusqlite::Connection::open(&path).unwrap().execute(
+            "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=?1 AND step='review'", [intent.id.to_string()],
+        ).unwrap();
+        s.scheduler_tick().unwrap();
+        let reviewer = s.pending(runner).unwrap().pop().unwrap();
+        if read_only {
+            agent_reply(&s, &reviewer, r#"{"action":"approve","no_change_reason":"The report identifies how the six Overview columns mix queue and execution statuses; the request was analysis only."}"#);
+            s.scheduler_tick().unwrap();
+            let merger = s.pending(runner).unwrap().pop().unwrap();
+            assert_eq!(direct_merge_source(&merger), Some(implementation.id));
+            agent_reply(&s, &merger, PUBLICATION_CONFIRMED_PREFIX);
+            assert_eq!(current().status, TicketState::Done);
+        } else {
+            agent_reply(&s, &reviewer, r#"{"action":"uncertain","reason":"No implementation was delivered.","next_step":"Restore access to the Overview source and retry the review."}"#);
+            s.scheduler_tick().unwrap();
+            s.scheduler_tick().unwrap();
+            assert_eq!(current().status, TicketState::Blocked);
+            assert!(s.pending(runner).unwrap().is_empty());
+            let [problem]: [IntentProblem; 1] = s.desktop_snapshot().unwrap().intent_problems.try_into().unwrap();
+            assert_eq!(problem.ticket_id, intent.id);
+            assert!(problem.reason.contains("No implementation was delivered."));
+            assert!(problem.reason.contains("Restore access"));
+            let retried = s.retry_task(intent.id, RetryTask {
+                request_id: RequestId::new(), expected_revision: current().revision,
+                previous_command: implementation.id,
+            }).unwrap();
+            assert_eq!(retried.status, TicketState::Validating);
+            assert_eq!(retried.execution_command, Some(implementation.id));
+        }
+    }
+}
+
+#[test]
+fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let s = Store::open(&path).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    s.set_session_limit(project.id, SetSessionLimit {
+        request_id: RequestId::new(), expected_revision: project.revision, max_sessions: 1,
+    }).unwrap();
+    configure_models(&s);
+    let create = |s: &Store, text: &str, priority| s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: text.into(),
+        description: text.into(), acceptance_criteria: String::new(), priority,
+    }).unwrap();
+    let intent = create(&s, "Implement all three steps", 1);
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let first = s.pending(runner).unwrap().pop().unwrap();
+    assert!(first.agent_spec.as_ref().unwrap().defer_publication);
+    let sample = |s: &Store, command: &RunnerCommand, revision, text: &str| {
+        s.report_excerpt(command.runner_id, command.id, ReportExcerpt {
+            ownership_epoch: command.ownership_epoch,
+            excerpt: SessionExcerpt {
+                session_title: None, session_id: command.session_id(), revision: Revision(revision),
+                captured_unix_ms: revision, older_omitted: false, messages: vec![], activity: Some(text.into()),
+            },
+        }).unwrap();
+    };
+    agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n\nAgentenergebnis:\nI implemented step one."));
+    sample(&s, &first, 1, "Implementer response");
+    assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Implementer response");
+    assert!(s.snapshot().unwrap().intent_session_activity.is_empty());
+    let current = |s: &Store, id| s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == id).unwrap();
+    assert_eq!(current(&s, intent.id).status, TicketState::Validating);
+    let owner = s.snapshot().unwrap().streams.into_iter().find(|w| w.id == first.stream_id).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let review = s.pending(runner).unwrap().pop().unwrap();
+    let spec = review.agent_spec.as_ref().unwrap();
+    assert_eq!(spec.role, "reviewer");
+    assert_eq!(spec.review_of, Some(intent.id));
+    assert!(spec.read_only && spec.images.is_empty() && spec.files.is_empty());
+    assert!(spec.prompt.contains("Implement all three steps"));
+    assert!(spec.prompt.contains("I implemented step one."));
+    assert!(spec.prompt.contains("\"runner_reports_unchanged_git_tree\":true"));
+    assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
+    agent_reply(&s, &review, r#"{"action":"clarify","question":"Are steps two and three required?"}"#);
+    sample(&s, &review, 1, "Review in progress");
+    assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review in progress");
+    sample(&s, &review, 2, "Review update");
+    assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review update");
+    s.scheduler_tick().unwrap();
+    assert_eq!(current(&s, intent.id).status, TicketState::Blocked);
+    let [question]: [Question; 1] = s.snapshot().unwrap().questions.try_into().unwrap();
+    assert_eq!(question.state, QuestionState::Pending);
+    assert!(s.pending(runner).unwrap().is_empty());
+    s.answer_question(question.id, AnswerQuestion {
+        request_id: RequestId::new(), legacy_revision: None,
+        answer: serde_json::json!({"response":"Both remaining steps are required."}),
+    }).unwrap();
+    s.scheduler_tick().unwrap();
+    let clarified_review = s.pending(runner).unwrap().pop().unwrap();
+    assert_ne!(clarified_review.id, review.id);
+    assert_eq!(clarified_review.agent_spec.as_ref().unwrap().role, "reviewer");
+    assert!(clarified_review.agent_spec.as_ref().unwrap().prompt.contains("Both remaining steps are required."));
+    agent_reply(&s, &clarified_review, r#"{"action":"rework","followup":"Implement steps two and three."}"#);
+    s.scheduler_tick().unwrap();
+    assert_eq!(current(&s, intent.id).status, TicketState::ReworkQueued);
+    assert!(s.pending(runner).unwrap().is_empty(), "Do not resume before the final archive");
+    final_archive(&s, &first);
+    assert!(s.continue_agent(first.stream_id, ContinueAgent {
+        request_id: RequestId::new(), expected_revision: owner.revision,
+        previous_command_id: first.id, prompt: "Unrelated work".into(),
+    }).is_err(), "Only the queued Reviewer handoff may resume this session");
+    let fresh = create(&s, "A high-priority new intent", 3);
+    drop(s);
+    let s = Store::open(&path).unwrap();
+    s.scheduler_tick().unwrap();
+    s.scheduler_tick().unwrap();
+    let pending = s.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    let rework = &pending[0];
+    assert_eq!(rework.stream_id, first.stream_id);
+    assert_eq!(rework.session_id(), first.session_id());
+    assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+    assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Implement steps two and three."));
+    assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
+    assert_eq!(current(&s, intent.id).execution_command, Some(rework.id));
+    assert_eq!(current(&s, fresh.id).execution_command, None);
+    assert!(rework.agent_spec.as_ref().unwrap().defer_publication);
+    agent_reply(&s, rework, &format!("{PUBLICATION_PREPARED_PREFIX}\nI implemented steps two and three."));
+    s.scheduler_tick().unwrap();
+    let reviewer = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
+    let prompt = &reviewer.agent_spec.as_ref().unwrap().prompt;
+    assert!(prompt.contains("I implemented step one.") && prompt.contains("I implemented steps two and three."));
+    agent_reply(&s, &reviewer, "Not a valid verdict");
+    s.scheduler_tick().unwrap();
+    let retried = current(&s, intent.id);
+    assert_eq!(retried.status, TicketState::Validating);
+    assert_eq!(retried.execution_command, Some(rework.id), "Retry only the Reviewer, not the Implementer");
+    rusqlite::Connection::open(&path).unwrap().execute(
+        "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=?1 AND step='review'", [intent.id.to_string()]).unwrap();
+    s.scheduler_tick().unwrap();
+    let new_review = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
+    assert_ne!(new_review.id, reviewer.id);
+    assert!(s.snapshot().unwrap().commands.iter().any(|c| c.id == reviewer.id));
+    let current_project = s.snapshot().unwrap().projects.into_iter()
+        .find(|p| p.id == project.id).unwrap();
+    s.update_profile(project.id, UpdateProfile {
+        request_id: RequestId::new(),
+        expected_revision: current_project.revision,
+        profile: ExecutionProfile {
+            provider_id: String::new(),
+            model_id: String::new(),
+            ..current_project.profile
+        },
+    }).unwrap();
+    agent_reply(&s, &new_review, r#"{"action":"approve"}"#);
+    s.scheduler_tick().unwrap();
+    let publication = s.pending(runner).unwrap().into_iter()
+        .find(|c| direct_merge_source(c).is_some()).unwrap();
+    assert_eq!(direct_merge_source(&publication), Some(rework.id));
+    assert_eq!(publication.workspace_spec, rework.workspace_spec);
+    assert_eq!(current(&s, intent.id).status, TicketState::InProgress);
+    agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
+    assert_eq!(current(&s, intent.id).status, TicketState::Done);
+    let history = s.task_history(intent.id, None).unwrap();
+    assert!(history.entries.iter().any(|e| e.message.contains("Nacharbeit")));
+    assert!(history.entries.iter().any(|e| e.message == "Reviewer hat die Erfüllung anhand des Textes bestätigt"
+        && e.command_id == Some(new_review.id)));
+    for command in [first.id, rework.id, reviewer.id, new_review.id] {
+        assert!(history.entries.iter().any(|e| e.command_id == Some(command)), "Missing {command}");
+        assert!(!s.task_history(fresh.id, None).unwrap().entries.iter().any(|e| e.command_id == Some(command)));
+    }
+}
+
 fn decide(s: &Store, c: &RunnerCommand, text: &str) {
     assert_eq!(c.agent_spec.as_ref().unwrap().role, "orchestrator");
     assert!(c.agent_spec.as_ref().unwrap().read_only);
@@ -729,11 +1750,29 @@ fn route_new(s: &Store, task: TicketId) {
             .unwrap();
         if c.kind == CommandKind::PrepareWorkspace {
             prepare(s, c);
+        } else if c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer") {
+            agent_reply(s, c, r#"{"action":"approve"}"#);
         } else {
             decide(s, c, r#"{"action":"new","reason":"Independent task"}"#);
         }
     }
     panic!("routing did not assign task");
+}
+
+fn approve_review(s: &Store, runner: RunnerId) {
+    s.scheduler_tick().unwrap();
+    let review = s.pending(runner).unwrap().into_iter()
+        .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
+    agent_reply(s, &review, r#"{"action":"approve"}"#);
+    s.scheduler_tick().unwrap();
+}
+
+fn finish_publication(s: &Store, runner: RunnerId) {
+    if let Some(publication) = s.pending(runner).unwrap().into_iter()
+        .find(|c| direct_merge_source(c).is_some())
+    {
+        agent_reply(s, &publication, PUBLICATION_CONFIRMED_PREFIX);
+    }
 }
 
 #[test]
@@ -839,7 +1878,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
 }
 
 #[test]
-fn archived_session_with_new_skill_grants_queues_and_sends_to_same_root() {
+fn published_session_cannot_be_reused_even_after_reopening_it() {
     let store = Store::open(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
@@ -864,7 +1903,7 @@ fn archived_session_with_new_skill_grants_queues_and_sends_to_same_root() {
     assert!(original.agent_spec.as_ref().unwrap().repo_skills.is_none());
     complete(&store, &original, CommandOutput::Agent { agent: AgentProgress {
         session_id: original.session_id(), message_id: agent_message_id(original.id),
-        phase: AgentPhase::Succeeded, summary: "Done".into(),
+        phase: AgentPhase::Succeeded, summary: format!("{PUBLICATION_PREPARED_PREFIX}\nDone"),
     }});
     store.report_archive(runner, original.id, ReportArchive {
         ownership_epoch: original.ownership_epoch, batch: ArchiveBatch {
@@ -872,6 +1911,8 @@ fn archived_session_with_new_skill_grants_queues_and_sends_to_same_root() {
             final_scan_complete: true, messages: vec![],
         },
     }).unwrap();
+    approve_review(&store, runner);
+    finish_publication(&store, runner);
     let owner = store.snapshot().unwrap().streams.into_iter()
         .find(|w| w.id == original.stream_id).unwrap();
     store.close_session(original.id, CloseSession {
@@ -888,18 +1929,15 @@ fn archived_session_with_new_skill_grants_queues_and_sends_to_same_root() {
     assert!(store.session_closure(original.id).unwrap().is_none());
     store.scheduler_tick().unwrap();
     store.scheduler_tick().unwrap();
-    let continued = store.pending(runner).unwrap().into_iter()
-        .find(|c| c.id != original.id && c.session_root() == original.id).unwrap();
-    assert_eq!(continued.session_id(), original.session_id());
-    assert_eq!(continued.runner_id, original.runner_id);
-    let spec = continued.agent_spec.unwrap();
-    assert!(spec.prompt.starts_with("Follow up in this session"));
-    assert_eq!(spec.repo_skills, Some(Vec::new()), "Newly approved skills are not inherited");
-    assert!(spec.factory_skills.is_empty());
+    let snapshot = store.desktop_snapshot().unwrap();
+    assert!(snapshot.commands.iter().all(|c| c.id == original.id || c.session_root() != original.id));
+    assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == queued.id
+        && problem.solution == Some(IntentSolution::ReassignSession)));
+
 }
 
-#[test]
-fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
+#[tokio::test]
+async fn fixed_session_waits_then_offers_reassignment_after_merge_and_limit_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open(&path).unwrap();
@@ -954,7 +1992,9 @@ fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
     };
     let routing_count = s.snapshot().unwrap().commands.iter()
         .filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count();
-    let follow = s.prompt_session(c.id, direct.clone()).unwrap();
+    let follow = post_prompt(&s, &format!("/v1/commands/{}/prompt", c.id), &direct).await;
+    assert_eq!(follow.prompt.as_deref(), Some(direct.prompt.as_str()));
+    assert_eq!(follow.session_prompt_request, Some(direct.request_id));
     assert_eq!(follow.requested_session, Some(c.id));
     assert_eq!(follow.project_id, p.id);
     assert_eq!(s.prompt_session(c.id, direct.clone()).unwrap().id, follow.id);
@@ -963,6 +2003,32 @@ fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
     assert!(s.prompt_session(controller.id, PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     assert!(s.prompt_session(CommandId::new(), PromptSession { request_id: RequestId::new(), ..direct.clone() }).is_err());
     s.scheduler_tick().unwrap();
+    assert!(s.desktop_snapshot().unwrap().intent_problems.iter().all(|problem| problem.ticket_id != follow.id),
+        "Waiting for an active session is not an Inbox problem");
+    let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
+    let missing = CommandId::new();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute("UPDATE tickets SET data=json_set(data,'$.requested_session',?1) WHERE id=?2",
+            rusqlite::params![missing.to_string(), orphan.id.to_string()]).unwrap();
+    }
+    for _ in 0..2 { s.scheduler_tick().unwrap(); }
+    let problems = s.desktop_snapshot().unwrap().intent_problems;
+    let matching: Vec<_> = problems.iter().filter(|p| p.ticket_id == orphan.id).collect();
+    assert_eq!(matching.len(), 1);
+    assert_eq!(matching[0].solution, Some(IntentSolution::ReassignSession));
+    assert_eq!(matching[0].command_id, missing);
+    let before = s.task_payload(orphan.id).unwrap();
+    assert_eq!(before.requested_session, Some(missing));
+    let reassigned = s.accept_intent_solution(orphan.id, AcceptIntentSolution {
+        request_id: RequestId::new(), expected_revision: before.revision, previous_command: missing,
+    }).unwrap();
+    assert_eq!(reassigned.requested_session, None);
+    assert_eq!(reassigned.execution_command, None);
+    assert_eq!(reassigned.prompt, orphan.prompt);
+    s.delete_inactive_task(orphan.id, DeleteInactiveTask {
+        request_id: RequestId::new(), expected_revision: reassigned.revision, execution_command: None,
+    }).unwrap();
     assert!(!s
         .snapshot()
         .unwrap()
@@ -977,7 +2043,7 @@ fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
                 session_id: c.session_id(),
                 message_id: agent_message_id(c.id),
                 phase: AgentPhase::Succeeded,
-                summary: "Calculator done".into(),
+                summary: format!("{PUBLICATION_PREPARED_PREFIX}\nCalculator done"),
             },
         },
     );
@@ -1003,117 +2069,26 @@ fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
         },
     )
     .unwrap();
+    approve_review(&s, runner);
+    finish_publication(&s, runner);
     s.scheduler_tick().unwrap();
-    s.scheduler_tick().unwrap();
-    let continued = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|a| a.kind == CommandKind::RunAgent)
-        .unwrap();
-    assert_eq!(continued.session_root(), c.id);
-    assert_eq!(continued.stream_id, c.stream_id);
-    assert_eq!(continued.runner_id, c.runner_id);
-    assert_eq!(continued.agent_spec.as_ref().unwrap().files, direct.files);
-    assert_eq!(continued.agent_spec.as_ref().unwrap().local_mcps, c.agent_spec.as_ref().unwrap().local_mcps);
-    assert_eq!(s.snapshot().unwrap().commands.iter()
-        .filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count(), routing_count);
-    assert!(continued
-        .agent_spec
-        .as_ref()
-        .unwrap()
-        .prompt
-        .starts_with(&direct.prompt));
-    assert_eq!(
-        s.snapshot()
-            .unwrap()
-            .tickets
-            .iter()
-            .find(|t| t.id == first.id)
-            .unwrap()
-            .execution_command,
-        Some(c.id)
-    );
-    complete(
-        &s,
-        &continued,
-        CommandOutput::Agent {
-            agent: AgentProgress {
-                session_id: continued.session_id(),
-                message_id: agent_message_id(continued.id),
-                phase: AgentPhase::Succeeded,
-                summary: "Multiplication done".into(),
-            },
-        },
-    );
-    s.report_archive(
-        runner,
-        continued.id,
-        ReportArchive {
-            ownership_epoch: 1,
-            batch: ArchiveBatch {
-                session_id: continued.session_id(),
-                revision: 1,
-                captured_unix_ms: 1,
-                final_scan_complete: true,
-                messages: vec![],
-            },
-        },
-    )
-    .unwrap();
+    let snapshot = s.desktop_snapshot().unwrap();
+    let fixed = snapshot.tickets.iter().find(|ticket| ticket.id == follow.id).unwrap();
+    assert!(fixed.execution_command.is_none());
+    assert_eq!(fixed.requested_session, Some(c.id));
+    assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == fixed.id
+        && problem.solution == Some(IntentSolution::ReassignSession)));
+    assert_eq!(snapshot.commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count(), routing_count);
     let automatic = s.save_task(task("Add division", None)).unwrap();
     s.scheduler_tick().unwrap();
-    let routing = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| {
-            c.agent_spec
-                .as_ref()
-                .is_some_and(|a| a.role == "orchestrator")
-        })
-        .unwrap();
-    assert!(routing
-        .agent_spec
-        .as_ref()
-        .unwrap()
-        .prompt
-        .contains(&c.id.to_string()));
-    decide(
-        &s,
-        &routing,
-        &serde_json::json!({"action":"session","session_id":c.id,"reason":"Continue calculator"})
-            .to_string(),
-    );
+    let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|a| a.role == "orchestrator")).unwrap();
+    assert!(!routing.agent_spec.as_ref().unwrap().prompt.contains(&c.id.to_string()));
+    decide(&s, &routing, r#"{"action":"new","reason":"Use a fresh worktree"}"#);
     s.scheduler_tick().unwrap();
-    let reuse = s
-        .pending(runner)
-        .unwrap()
-        .into_iter()
-        .find(|c| c.agent_spec.as_ref().is_some_and(|a| !a.read_only))
-        .unwrap();
-    assert_eq!(reuse.session_root(), c.id);
-    assert_eq!(
-        reuse
-            .agent_spec
-            .as_ref()
-            .unwrap()
-            .continuation
-            .as_ref()
-            .unwrap()
-            .previous_command_id,
-        continued.id
-    );
-    assert_eq!(
-        s.snapshot()
-            .unwrap()
-            .tickets
-            .iter()
-            .find(|t| t.id == automatic.id)
-            .unwrap()
-            .execution_command,
-        Some(reuse.id)
-    );
+    let preparation = s.pending(runner).unwrap().into_iter().find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+    assert_ne!(preparation.stream_id, c.stream_id);
+    assert_eq!(s.task_payload(automatic.id).unwrap().execution_command, Some(preparation.id));
     let p = s.snapshot().unwrap().projects[0].clone();
     let limit = SetSessionLimit {
         request_id: RequestId::new(),
@@ -1146,6 +2121,8 @@ fn fixed_session_waits_then_continues_same_root_and_limit_survives_restart() {
 fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
     for answer in [
         r#"{"action":"wait","reason":"Need a related result"}"#,
+        r#"{"action":"wait","reason":"Start source missing","question":"Start main or a session?"}"#,
+        r#"{"action":"defer","reason":"Unsupported target operation"}"#,
         r#"{"action":"discard","reason":"Repeated text without an intent"}"#,
         r#"{"action":"session","session_id":"00000000-0000-0000-0000-000000000000","reason":"invalid candidate"}"#,
         "not JSON",
@@ -1189,7 +2166,7 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
         let db = rusqlite::Connection::open(&path).unwrap();
         // Simulate the old retry timer expiring, also for malformed replies
         // after they have reached the bounded attempt limit.
-        let terminal = answer.contains("\"wait\"") || answer.contains("\"discard\"");
+        let terminal = ["\"wait\"", "\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
         if !terminal {
             let count: u32 = db.query_row("SELECT json_extract(data,'$.attempts') FROM task_routing WHERE ticket_id=?1",
                 [t.id.to_string()], |r| r.get(0)).unwrap();
@@ -1216,6 +2193,28 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
             assert!(s.task_history(t.id,None).unwrap().entries.iter().any(|e| e.message.contains("Intent verworfen")));
         } else {
             assert_eq!(snap.tickets[0].status, TicketState::Backlog);
+        }
+        if answer.contains("\"wait\"") {
+            let [question] = snap.questions.as_slice() else { panic!("Expected exactly one durable clarification") };
+            let expected = if answer.contains("\"question\"") { "Start main or a session?" } else { "Need a related result" };
+            assert_eq!(question.external.payload["fields"][0]["title"], expected);
+            assert_eq!(question.state, QuestionState::Pending);
+            assert!(s.answer_question(question.id, AnswerQuestion {
+                request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"response":" "}),
+            }).is_err());
+            let receipt = s.answer_question(question.id, AnswerQuestion {
+                request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"response":"Start main on the local runner."}),
+            }).unwrap();
+            assert_eq!(receipt.state, QuestionState::Answered);
+            s.scheduler_tick().unwrap();
+            let next = s.pending(runner).unwrap().pop().unwrap();
+            assert_ne!(next.id, c.id);
+            assert!(next.agent_spec.unwrap().prompt.contains("Start main on the local runner."));
+            let snap = s.snapshot().unwrap();
+            assert_eq!(snap.tickets.len(), 1);
+            assert_eq!(snap.tickets[0].id, t.id);
+        } else {
+            assert!(snap.questions.is_empty());
         }
     }
 }
@@ -1262,7 +2261,10 @@ fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_scheduler_conti
     s.complete(runner,old.id,CommandResult{request_id:RequestId::new(),ownership_epoch:1,result:CommandOutput::WorkspaceError{workspace_error:"Repository import failed; check runner Git access. Retry preparation after fixing access; no files deleted".into()}}).unwrap();
     drop(s);
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP TABLE local_project_recovery; PRAGMA user_version=23;")
+    db.execute_batch("DROP TABLE local_project_recovery;
+        DROP TABLE IF EXISTS android_push_delivered;
+        DROP TABLE IF EXISTS android_push_devices;
+        PRAGMA user_version=23;")
         .unwrap();
     drop(db);
     let s = Store::open(&path).unwrap();

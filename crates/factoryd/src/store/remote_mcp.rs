@@ -255,6 +255,9 @@ mod tests {
             agent_progress: None,
             created_unix_ms: 0,
             agent_spec: Some(AgentSpec {
+                discussion: false,
+                defer_publication: false,
+                manual_turn: false,
                 repo_skills: None,
                 factory_skills: vec![],
                 local_mcps: vec![],
@@ -262,6 +265,7 @@ mod tests {
                 files: vec![],
                 images: vec![],
                 role: String::new(),
+                review_of: None,
                 read_only: false,
                 continuation: None,
                 prompt: "Read docs".into(),

@@ -49,12 +49,24 @@ pub enum Action {
     Add,
     Restore,
     Remove(RunnerId),
-    Restart(RunnerId),
+    Restart { id: RunnerId, recovery_start: bool },
 }
 pub struct Report {
     pub runners: Option<Vec<LocalRunner>>,
     pub result: Result<Option<String>, String>,
+    pub user_error: Option<String>,
 }
+
+#[derive(Debug)]
+struct ConfirmationPending(String);
+
+impl std::fmt::Display for ConfirmationPending {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ConfirmationPending {}
 
 fn config_dir() -> Result<PathBuf> {
     let dirs = directories::ProjectDirs::from("de", "yoloforge", "YoloForge")
@@ -257,7 +269,10 @@ fn start(runner: &LocalRunner) -> Result<()> {
 fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<()> {
     let root = runner.root()?;
     private_dir(&root)?;
-    if find_process(runner, &root)?.is_some() {
+    let owned_factory = runner.server == crate::persistence::LOCAL_FACTORY_URL;
+    if let Some(process) = find_process(runner, &root)? {
+        ensure!(!owned_factory || crate::persistence::owns_local_runner(runner.id, process.pid),
+            "Älterer lokaler Runner läuft noch. Bitte gezielt beenden; fremde Prozesse werden nicht verändert.");
         ensure!(instance.is_none(), crate::tr!("Runner wurde noch nicht vollständig beendet"));
         return Ok(());
     }
@@ -321,7 +336,10 @@ fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000200); // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     }
-    let mut child = command.spawn()?;
+    if owned_factory {
+        return crate::persistence::spawn_owned(runner.id.to_string(), &mut command);
+    }
+    let mut child = command.env_remove(factory_platform::GUI_LIFETIME_PIPE).spawn()?;
     // Reap eventual exits but keep the runner independent of GUI lifetime.
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -337,7 +355,7 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
             let managed = bytes
                 .split(|b| *b == 0)
                 .any(|arg| arg == b"--managed-opencode");
-            if !managed {
+            if !managed && runner.server != crate::persistence::LOCAL_FACTORY_URL {
                 ensure!(!busy(&client.desktop_snapshot().await?, runner.id),
                 crate::tr!("Runner hat laufende oder ungeklärte Aufträge; automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden."));
                 stop(runner).await?;
@@ -366,7 +384,9 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
-    bail!("{}", crate::tr!("Runner läuft, aber die Factory hat die Anmeldung noch nicht bestätigt. Runner bleibt gespeichert.", ))
+    Err(ConfirmationPending(crate::tr!(
+        "Runner läuft, aber die Factory hat die Anmeldung noch nicht bestätigt. Runner bleibt gespeichert.",
+    ).into()).into())
 }
 
 fn startup_diagnostic(root: &Path, name: &str) -> String {
@@ -480,6 +500,27 @@ pub fn restart_blocked(snapshot: &Snapshot, id: RunnerId) -> bool {
             && snapshot.commands.iter().any(|c| c.id == r.command_id && c.runner_id == id))
 }
 
+pub fn recovery_start_available(snapshot: &Snapshot, id: RunnerId) -> bool {
+    snapshot.runners.iter().any(|runner| runner.id == id && runner.connection == ConnectionState::Unreachable)
+}
+
+fn runner_journal_available(root: &Path) -> Result<bool> {
+    if !root.join("runner.sqlite3").is_file() {
+        return Ok(false);
+    }
+    let lock = match fs::OpenOptions::new().read(true).write(true).open(root.join("runner.lock")) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.into()),
+    };
+    if lock.try_lock().is_ok() {
+        lock.unlock()?;
+        Ok(true)
+    } else {
+        Ok(false)
+    }
+}
+
 async fn wait_for_journal_release(root: &Path) -> Result<()> {
     let path = root.join("runner.lock");
     for _ in 0..50 {
@@ -493,17 +534,24 @@ async fn wait_for_journal_release(root: &Path) -> Result<()> {
     bail!("{}", crate::tr!("Runner-Journal ist noch belegt; kein zweiter Runner gestartet"))
 }
 
-async fn restart(client: &FactoryClient, runner: &LocalRunner) -> Result<()> {
+async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: bool) -> Result<()> {
     ensure!(!runner.removing, crate::tr!("Dieser Runner wird gerade entfernt"));
-    let request = runner.restarting.context(crate::tr!("Neustartauftrag fehlt"))?;
     let root = runner.root()?;
     // Validate all local prerequisites before stopping an existing process.
     runner_executable()?;
     ensure!(root.join("runner.token").is_file(), crate::tr!("Gespeicherter Runner-Zugang fehlt"));
-    // This transaction fences new claims and rejects already accepted work.
-    // A snapshot alone would have a race with a runner accepting queued work.
-    client.hold_runner_restart(runner.id, request).await?;
-    stop(runner).await?;
+    if recovery_start {
+        client.runner_restart_status(runner.id).await?;
+        // With a stopped process there is nothing to interrupt. Never use
+        // this path to signal a process, even if the server calls it offline.
+        ensure!(find_process(runner, &root)?.is_none() && runner_journal_available(&root)?,
+            crate::tr!("Runner läuft lokal noch oder sein Journal ist nicht verfügbar. Kein Prozess wurde beendet."));
+    } else {
+        // Fence claims before stopping a process; a snapshot cannot do that.
+        let request = runner.restarting.context(crate::tr!("Neustartauftrag fehlt"))?;
+        client.hold_runner_restart(runner.id, request).await?;
+        stop(runner).await?;
+    }
     if root.join("runner.lock").exists() { wait_for_journal_release(&root).await?; }
     let instance = InstanceId::new();
     start_instance(runner, Some(instance))?;
@@ -515,12 +563,19 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner) -> Result<()> {
         // The prior registration can remain online until its lease expires.
         // Only this exact newly spawned instance confirms a successful restart.
         if restart_confirmed(&status, instance) {
-            client.release_runner_restart(runner.id, request).await?;
+            if let Some(request) = runner.restarting {
+                client.release_runner_restart(runner.id, request).await?;
+            }
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
-    bail!("{}", crate::tr!("Runner-Neustart noch nicht bestätigt. Neustartauftrag bleibt gespeichert."))
+    if recovery_start {
+        return Err(ConfirmationPending(crate::tr!("Runner-Start noch nicht bestätigt.").into()).into());
+    }
+    Err(ConfirmationPending(crate::tr!(
+        "Runner-Neustart noch nicht bestätigt. Neustartauftrag bleibt gespeichert."
+    ).into()).into())
 }
 
 fn restart_confirmed(status: &RunnerRestartStatus, expected: InstanceId) -> bool {
@@ -534,17 +589,11 @@ async fn create(client: &FactoryClient, runner: &mut LocalRunner) -> Result<()> 
     let credential: DeviceCredential = if credential_path.exists() {
         serde_json::from_slice(&fs::read(&credential_path)?)?
     } else {
-        let invitation = client
-            .enrollment(&CreateEnrollment {
+        let credential = client
+            .create_device(&CreateDevice {
+                name: runner.name.clone(),
                 role: DeviceRole::Runner,
                 runner_id: Some(runner.id),
-                ttl_seconds: 60,
-            })
-            .await?;
-        let credential = client
-            .redeem(&RedeemEnrollment {
-                code: invitation.code,
-                name: runner.name.clone(),
             })
             .await?;
         // Save identity and secret together so a crash cannot lose the revocation ID.
@@ -584,6 +633,7 @@ async fn remove(
 }
 
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
+    let starts_runner = matches!(&action, Action::Add | Action::Restore | Action::Restart { .. });
     let result = async {
         let dir = config_dir()?;
         let _lock = lock(&dir)?;
@@ -626,20 +676,21 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         .into(),
                 )
             }
-            Action::Restart(id) => {
+            Action::Restart { id, recovery_start } => {
                 let index = runners.iter().position(|r| r.id == id && r.visible(server))
                     .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
-                if runners[index].restarting.is_none() {
+                if !recovery_start && runners[index].restarting.is_none() {
                     runners[index].restarting = Some(RequestId::new());
                     atomic_json(&catalog, &runners)?;
                 }
-                restart(client, &runners[index]).await?;
+                restart(client, &runners[index], recovery_start).await?;
                 runners[index].restarting = None;
                 atomic_json(&catalog, &runners)?;
                 Some(crate::tr!("Lokaler Runner neu gestartet und bestätigt.").into())
             }
             Action::Restore => {
                 let mut errors = vec![];
+                let mut awaiting_confirmation = 0;
                 for index in 0..runners.len() {
                     if !runners[index].visible(server) {
                         continue;
@@ -648,7 +699,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         if runners[index].removing {
                             remove(client, &mut runners, index, &catalog).await
                         } else if runners[index].restarting.is_some() {
-                            restart(client, &runners[index]).await?;
+                            restart(client, &runners[index], false).await?;
                             runners[index].restarting = None;
                             atomic_json(&catalog, &runners)
                         } else {
@@ -659,8 +710,12 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                     }
                     .await;
                     if let Err(error) = restored {
-                        errors.push(format!("{}: {error}", runners[index].name));
+                        awaiting_confirmation += usize::from(error.is::<ConfirmationPending>());
+                        errors.push(format!("{}: {error:#}", runners[index].name));
                     }
+                }
+                if !errors.is_empty() && awaiting_confirmation == errors.len() {
+                    return Err(ConfirmationPending(errors.join("\n")).into());
                 }
                 ensure!(errors.is_empty(), "{}", errors.join("\n"));
                 None
@@ -669,10 +724,26 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
         Ok::<_, anyhow::Error>(message)
     }
     .await;
+    let user_error = result.as_ref().err().and_then(|error| runner_action_message(starts_runner, error));
     Report {
         runners: load().ok(),
-        result: result.map_err(|e| e.to_string()),
+        result: result.map_err(|e| format!("{e:#}")),
+        user_error,
     }
+}
+
+fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<String> {
+    if error.is::<ConfirmationPending>() {
+        return Some(crate::tr!("Die Factory hat den Runner-Start noch nicht bestätigt.").into());
+    }
+    (starts_runner && incompatible_registration(error)).then(|| {
+        crate::tr!("Runner kann nicht gestartet werden: Serverversion inkompatibel.").into()
+    })
+}
+
+fn incompatible_registration(error: &anyhow::Error) -> bool {
+    let diagnostic = format!("{error:#}");
+    diagnostic.contains("Factory rejected the runner registration")
 }
 
 /// Register the original local-Factory runner in the same durable catalog.
@@ -721,7 +792,7 @@ pub async fn ensure_builtin(client: &FactoryClient, server: &str, root: &Path) -
         crate::tr!("Entfernen des lokalen Runners zuerst abschließen")
     );
     if runners[index].restarting.is_some() {
-        restart(client, &runners[index]).await?;
+        restart(client, &runners[index], false).await?;
         runners[index].restarting = None;
         atomic_json(&dir.join("local-runners.json"), &runners)?;
         return Ok(());
@@ -750,6 +821,21 @@ pub(crate) fn fixture(id: RunnerId, server: &str) -> LocalRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_start_requires_an_existing_unlocked_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!runner_journal_available(dir.path()).unwrap());
+        let lock = fs::OpenOptions::new().read(true).write(true).create_new(true)
+            .open(dir.path().join("runner.lock")).unwrap();
+        assert!(!runner_journal_available(dir.path()).unwrap());
+        fs::File::create(dir.path().join("runner.sqlite3")).unwrap();
+        assert!(runner_journal_available(dir.path()).unwrap());
+        lock.try_lock().unwrap();
+        assert!(!runner_journal_available(dir.path()).unwrap());
+        lock.unlock().unwrap();
+        assert!(runner_journal_available(dir.path()).unwrap());
+    }
 
     #[test]
     fn restart_keeps_identity_and_journal_and_requires_the_new_instance() {
@@ -804,6 +890,16 @@ mod tests {
         assert!(diagnostic.contains("Error: konkrete Startursache"));
         assert!(diagnostic.contains(&path.display().to_string()));
         assert!(diagnostic.len() < 17_000);
+    }
+
+    #[test]
+    fn registration_rejection_is_classified_as_server_incompatibility() {
+        assert!(incompatible_registration(&anyhow::anyhow!(
+            "Runner wurde beim Start beendet: Factory rejected the runner registration"
+        )));
+        assert!(!incompatible_registration(&anyhow::anyhow!(
+            "Gespeicherter Runner-Zugang fehlt"
+        )));
     }
 
     #[test]

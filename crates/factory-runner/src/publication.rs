@@ -14,6 +14,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
+fn per_attempt_merger(record: &Record) -> bool {
+    reviewed_merger(&record.command)
+}
+
+fn merger_target_ref(record: &Record, source: CommandId) -> String {
+    format!("refs/yoloforge/merger-targets/{}", if per_attempt_merger(record) { record.command.id } else { source })
+}
+
+fn merger_pin(j: &Journal, record: &Record, source: CommandId) -> Result<String> {
+    let plan = source_plan(j, record, source)?;
+    if per_attempt_merger(record) {
+        return git(&plan.repository, &["rev-parse", "--verify", &merger_target_ref(record, source)]);
+    }
+    plan.merger_target.context("Merger target commit missing")
+}
+
 #[derive(Debug)]
 pub(crate) struct PublicationConflict(pub String);
 impl std::fmt::Display for PublicationConflict {
@@ -29,6 +45,12 @@ struct Plan {
     /// Older journals used commit for both.
     #[serde(default)]
     snapshot: Option<String>,
+    #[serde(default)]
+    merger_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery_failed_at: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    recovery_reported: bool,
     stream: StreamId,
     epoch: u64,
     target: PathBuf,
@@ -42,7 +64,142 @@ fn save(j: &Journal, id: CommandId, p: &Plan) -> Result<()> {
     j.db.execute("INSERT INTO publications(command_id,data) VALUES(?1,?2) ON CONFLICT(command_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(p)?])?;
     Ok(())
 }
-fn unchanged_target(target: &Path, branch: &str, parent: &str) -> Result<()> {
+
+fn load(j: &Journal, id: CommandId) -> Result<Option<Plan>> {
+    let raw: Option<String> = j.db.query_row("SELECT data FROM publications WHERE command_id=?1",
+        [id.to_string()], |row| row.get(0)).optional()?;
+    Ok(raw.map(|raw| serde_json::from_str(&raw)).transpose()?)
+}
+
+fn merger_parent(record: &Record) -> Result<Option<CommandId>> {
+    if direct_merge_source(&record.command).is_some() { return Ok(None); }
+    let Some(spec) = record.command.agent_spec.as_ref().filter(|s| s.role == MERGER_ROLE) else { return Ok(None); };
+    Ok(Some(spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
+        .context("Merger source command missing")?.parse().map_err(|_| anyhow::anyhow!("Invalid Merger source command"))?))
+}
+
+// Conflict resolution now lives in the original worktree. A continuation
+// after a resolution must diff from the combined tree, not the old snapshot.
+fn previous_implementation(j: &Journal, record: &Record, managed: bool) -> Result<Option<String>> {
+    let previous: Option<(String, String)> = j.db.query_row(
+        "SELECT p.data,c.data FROM publications p JOIN commands c ON c.id=p.command_id
+         WHERE json_extract(p.data,'$.stream')=?1 AND json_extract(p.data,'$.epoch')=?2
+           AND json_extract(p.data,'$.published')=1
+            AND (?3=0 OR (json_extract(c.data,'$.command.agent_spec.role')=?4
+                AND (instr(json_extract(c.data,'$.command.agent_spec.prompt'),?5)>0
+                  OR instr(json_extract(c.data,'$.command.agent_spec.prompt'),?6)=1)))
+         ORDER BY p.rowid DESC LIMIT 1",
+        params![record.command.stream_id.to_string(), record.command.ownership_epoch,
+            managed, MERGER_ROLE, REVIEWED_MERGER_POLICY, DIRECT_MERGE_PREFIX],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional()?;
+    let Some((plan, command)) = previous else { return Ok(None); };
+    let plan: Plan = serde_json::from_str(&plan)?;
+    let command: Record = serde_json::from_str(&command)?;
+    if reviewed_merger(&command.command) {
+        return Ok(Some(plan.commit));
+    }
+    Ok(Some(plan.snapshot.unwrap_or(plan.commit)))
+}
+
+fn source_plan(j: &Journal, record: &Record, source: CommandId) -> Result<Plan> {
+    let raw: String = j.db.query_row("SELECT data FROM publications WHERE command_id=?1",
+        [source.to_string()], |r| r.get(0)).context("Original publication snapshot unavailable on this runner")?;
+    let plan: Plan = serde_json::from_str(&raw)?;
+    ensure!(!plan.published && plan.stream == record.command.stream_id && plan.epoch == record.command.ownership_epoch,
+        "Merger source no longer belongs to this execution");
+    Ok(plan)
+}
+
+fn prepare_merger(j: &Journal, record: &Record, source: CommandId) -> Result<()> {
+    let mut plan = source_plan(j, record, source)?;
+    let snapshot = plan.snapshot.as_deref().context("Original publication snapshot missing")?;
+    let snapshot_ref = format!("refs/yoloforge/publication-snapshots/{source}");
+    ensure!(git(&plan.repository, &["rev-parse", &snapshot_ref])? == snapshot, "Original publication snapshot changed");
+    let target_ref = merger_target_ref(record, source);
+    let pinned = git(&plan.repository, &["for-each-ref", "--format=%(objectname)", &target_ref])?;
+    if per_attempt_merger(record) && !pinned.is_empty() {
+        return Ok(());
+    }
+    let managed = record.command.workspace_spec.as_ref().and_then(|s| s.setup.as_ref())
+        .is_some_and(|s| s.repository_source == "factory:managed");
+    let current = if managed {
+        git(&plan.repository, &["rev-parse", &format!("refs/heads/{}", plan.branch)])?
+    } else {
+        let current = if per_attempt_merger(record) {
+            git(&plan.target, &["rev-parse", "--verify", &format!("refs/heads/{}", plan.branch)])?
+        } else {
+            let head = git(&plan.target, &["rev-parse", "HEAD"])?;
+            target_at(&plan.target, &plan.branch, &head)?;
+            head
+        };
+        git(&plan.repository, &["fetch", "--refmap=", "--no-tags", "--no-write-fetch-head", &git_path(&plan.target)?, &current])?;
+        current
+    };
+    if !per_attempt_merger(record) {
+        match &plan.merger_target {
+            Some(pinned) => ensure!(pinned == &current, "Target branch changed after Merger was prepared"),
+            None => {
+                plan.merger_target = Some(current.clone());
+                save(j, source, &plan)?;
+            }
+        }
+    }
+    if pinned.is_empty() {
+        git(&plan.repository, &["update-ref", &target_ref, &current, &"0".repeat(current.len())])?;
+    } else {
+        ensure!(pinned == current, "Target branch changed after Merger was prepared");
+    }
+    Ok(())
+}
+
+pub(crate) fn execution_workspace(j: &Journal, r: &Record, args: &Args, prepare: bool) -> Result<Workspace> {
+    let root = args.workspace_root.as_deref().context("Workspace root missing")?;
+    let Some(source) = merger_parent(r)? else {
+        return workspace::existing(j, &r.command, args.repositories.as_deref(), root);
+    };
+    let plan = source_plan(j, r, source)?;
+    if prepare {
+        prepare_merger(j, r, source)?;
+    }
+    let existing = workspace::existing_for_snapshot(j, &r.command, args.repositories.as_deref(), root)?;
+    let path = Path::new(&existing.path);
+    let common = |directory: &Path| -> Result<PathBuf> {
+        Ok(fs::canonicalize(git(directory, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?)?)
+    };
+    ensure!(common(path)? == common(&plan.repository)?
+        && fs::canonicalize(git(path, &["rev-parse", "--show-toplevel"])?)? == path,
+        "Merger workspace identity changed");
+    Ok(Workspace {
+        path: git_path(&path)?.into_owned(),
+        branch: r.command.workspace_spec.as_ref().context("Workspace specification missing")?.branch.clone(),
+        base_commit: plan.snapshot.context("Original publication snapshot missing")?,
+    })
+}
+
+fn verify_merger(j: &Journal, record: &Record, args: &Args) -> Result<()> {
+    let Some(source) = merger_parent(record)? else { return Ok(()); };
+    prepare_merger(j, record, source)?;
+    let workspace = execution_workspace(j, record, args, false)?;
+    let path = Path::new(&workspace.path);
+    ensure!(git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty(),
+        "{MERGER_UNCOMMITTED_RESULT}");
+    for reference in [format!("refs/yoloforge/publication-snapshots/{source}"), merger_target_ref(record, source)] {
+        git(path, &["merge-base", "--is-ancestor", &reference, "HEAD"])
+            .context("Merger resolution must contain both original results")?;
+    }
+    Ok(())
+}
+
+fn check_merger_target(j: &Journal, r: &Record, current: &str, published: Option<&str>) -> Result<()> {
+    if let Some(source) = merger_parent(r)? {
+        let pinned = merger_pin(j, r, source)?;
+        ensure!(current == pinned || published == Some(current),
+            "Target branch advanced after Merger preparation; resolution retained without publication");
+    }
+    Ok(())
+}
+fn target_at(target: &Path, branch: &str, parent: &str) -> Result<()> {
     ensure!(
         git(target, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{branch}"),
         "Projektordner steht auf einem anderen Branch; nichts ueberschrieben"
@@ -51,11 +208,88 @@ fn unchanged_target(target: &Path, branch: &str, parent: &str) -> Result<()> {
         git(target, &["rev-parse", "HEAD"])? == parent,
         "Projektstand wurde inzwischen geaendert; Ergebnis bleibt im Arbeitsbereich"
     );
+    Ok(())
+}
+
+fn unchanged_target(target: &Path, branch: &str, parent: &str) -> Result<()> {
+    target_at(target, branch, parent)?;
     ensure!(
         git(target, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
         "Projektordner enthaelt eigene Aenderungen; nichts ueberschrieben"
     );
     Ok(())
+}
+
+fn protect_local_edits(target: &Path, parent: &str, commit: &str) -> Result<()> {
+    // NUL separators preserve whitespace and newlines in Git paths. Disable
+    // rename detection so both ends of a rename are protected.
+    let changed = git(target, &["diff", "--no-renames", "--name-only", "-z", parent, commit, "--"])?;
+    let changed: Vec<_> = changed.split_terminator('\0').map(str::to_lowercase).collect();
+    for args in [
+        &["diff", "--no-renames", "--name-only", "-z", "--"][..],
+        &["diff", "--cached", "--no-renames", "--name-only", "-z", "--"],
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    ] {
+        let local = git(target, args)?;
+        for path in local.split_terminator('\0') {
+            let local = path.to_lowercase();
+            ensure!(
+                !changed.iter().any(|result| *result == local
+                    || result.strip_prefix(&local).is_some_and(|rest| rest.starts_with('/'))
+                    || local.strip_prefix(result).is_some_and(|rest| rest.starts_with('/'))),
+                "{LOCAL_PUBLICATION_OVERLAP}: {}. Der geprüfte Snapshot ist erhalten; nichts wurde überschrieben.",
+                format!("{path:?}")
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Calculate both checkout layers without changing HEAD, the index contents, or
+/// the working files. The reviewed commit must never contain either layer.
+/// The caller still needs a recoverable checkout update before publishing them.
+fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<(String, String)> {
+    safe_checkout_filters(target)?;
+    ensure!(git(target, &["ls-files", "--unmerged"])?.is_empty(),
+        "Der lokale Index enthält bereits ungelöste Konflikte.");
+    // `stash create` does not capture untracked or ignored files. Never
+    // describe the preview as clean when one would be overwritten by checkout.
+    let new_paths = git(target, &["diff", "--no-renames", "--name-only", "-z", parent, reviewed, "--"])?;
+    let new_paths = new_paths.split_terminator('\0').map(str::to_lowercase).collect::<Vec<_>>();
+    let untracked = git(target, &["ls-files", "--others", "-z"])?;
+    for path in untracked.split_terminator('\0') {
+        let local = path.to_lowercase();
+        ensure!(!new_paths.iter().any(|result| *result == local
+            || result.strip_prefix(&local).is_some_and(|rest| rest.starts_with('/'))
+            || local.strip_prefix(result).is_some_and(|rest| rest.starts_with('/'))),
+            "Konflikt mit einer nicht getrackten Datei: {path:?}");
+    }
+    // `stash create` creates objects only; unlike `stash push` it does not
+    // clean the working tree or move the shared stash ref.
+    let work = git(target, &["stash", "create", "Factory checkout preview"])?;
+    let reviewed_tree = || git(target, &["rev-parse", &format!("{reviewed}^{{tree}}")]);
+    if work.is_empty() {
+        let tree = reviewed_tree()?;
+        return Ok((tree.clone(), tree));
+    }
+    let stash_base = git(target, &["rev-parse", &format!("{work}^1")])?;
+    ensure!(stash_base == parent, "Der Zielcommit hat sich während der Vorschau geändert.");
+    let index = git(target, &["rev-parse", &format!("{work}^2")])?;
+    let merge_layer = |base: &str, new_base: &str, local: &str, layer: &str| -> Result<String> {
+        let (clean, output) = workspace::merge_tree(target, base, new_base, local)?;
+        if !clean {
+            let paths = output.lines().skip(1).take(4).collect::<Vec<_>>().join(", ");
+            anyhow::bail!("Konflikt in {layer}: {paths}");
+        }
+        Ok(output.lines().next().context("Git hat keinen Ergebnisbaum geliefert")?.to_owned())
+    };
+    let staged = merge_layer(parent, reviewed, &index, "gestagten Änderungen")?;
+    // merge-tree expects commits as inputs. This temporary commit has no ref
+    // on main and contains only the staged preview, not a publication result.
+    let staged_base = managed_commit(target, &["commit-tree", &staged, "-p", reviewed,
+        "-m", "Factory staged checkout preview"])?;
+    let unstaged = merge_layer(&index, &staged_base, &work, "ungestagten Änderungen")?;
+    Ok((staged, unstaged))
 }
 fn safe_checkout_filters(target: &Path) -> Result<()> {
     ensure!(!git(target, &["config", "--list", "--name-only"])?.lines()
@@ -71,7 +305,9 @@ fn initialize_mirror(root: &Path, selected: &Path, spec: &WorkspaceSpec) -> Resu
     let parent = fs::canonicalize(parent).context("Der Elternordner der lokalen Spiegelkopie fehlt.")?;
     let name = selected.file_name().context("Mirror folder name missing")?;
     let target = parent.join(name);
-    ensure!(target == selected && fs::symlink_metadata(&target).is_err(),
+    ensure!(
+        (target == selected || git_path(&target)? == git_path(selected)?)
+            && fs::symlink_metadata(&target).is_err(),
         "Der Pfad der lokalen Spiegelkopie ist nicht neu oder nicht kanonisch.");
     let temp = tempfile::tempdir_in(&parent)?;
     git(temp.path(), &["init", "-b", &spec.base_branch])?;
@@ -84,7 +320,7 @@ fn initialize_mirror(root: &Path, selected: &Path, spec: &WorkspaceSpec) -> Resu
     fs::rename(&staged, &target)?;
     factory_platform::sync_dir(&parent)?;
     Ok(Workspace {
-        path: target.to_str().context("Non-UTF8 mirror path")?.into(),
+        path: selected.to_str().context("Non-UTF8 mirror path")?.into(),
         branch: spec.base_branch.clone(),
         base_commit: commit,
     })
@@ -157,19 +393,21 @@ fn managed_commit(repository: &Path, args: &[&str]) -> Result<String> {
     ])
 }
 
-fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
+fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
     let spec = r.command.workspace_spec.as_ref().context("Workspace specification missing")?;
     let root = args.workspace_root.as_deref().context("Workspace root missing")?;
-    let workspace = workspace::existing(j, &r.command, args.repositories.as_deref(), root)?;
-    let work = PathBuf::from(&workspace.path);
     let repository = workspace::repository(spec, args.repositories.as_deref(), root)?;
-    let previous: Option<String> = j.db.query_row(
-        "SELECT data FROM publications WHERE command_id=?1",
-        [r.command.id.to_string()],
-        |row| row.get(0),
-    ).optional()?;
-    let mut plan: Plan = if let Some(raw) = previous {
-        let plan: Plan = serde_json::from_str(&raw)?;
+    let previous = load(j, r.command.id)?;
+    let approved = is_approved_publication(&r.command);
+    let (work, base_commit) = if approved {
+        let plan = previous.as_ref().context("Missing reviewed publication plan")?;
+        let snapshot = plan.snapshot.as_ref().context("Missing reviewed snapshot")?;
+        (plan.target.clone(), git(&repository, &["rev-parse", &format!("{snapshot}^1")])?)
+    } else {
+        let workspace = execution_workspace(j, r, args, false)?;
+        (PathBuf::from(workspace.path), workspace.base_commit)
+    };
+    let mut plan: Plan = if let Some(plan) = previous {
         ensure!(plan.target == work && plan.repository == repository
             && plan.branch == spec.base_branch, "Managed publication binding changed");
         if plan.published {
@@ -189,13 +427,24 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str) -> Resul
             .any(|line| line.starts_with("160000 ")),
             "Verschachtelte Repositories/Submodule werden nicht automatisch uebernommen");
         let tree = git_env(&work, &["write-tree"], &env)?;
-        let parent = workspace.base_commit.clone();
+        let (parent, snapshot_parent) = if let Some(source) = merger_parent(r)? {
+            let pin = merger_pin(j, r, source)?;
+            (pin, git(&work, &["rev-parse", "HEAD"])?)
+        } else {
+            // A reviewed publication leaves the implementation worktree
+            // untouched. Its next snapshot is relative to the last approved
+            // worktree tree, not the original checkout or combined target tree.
+            let previous = previous_implementation(j, r, true)?;
+            let base = previous.unwrap_or_else(|| base_commit.clone());
+            (base.clone(), base)
+        };
         let message = summary_commit_message(summary).unwrap_or_else(|| "Record task result".into());
         let snapshot = managed_commit(&repository, &[
-            "commit-tree", &tree, "-p", &parent, "-m", &message,
+            "commit-tree", &tree, "-p", &snapshot_parent, "-m", &message,
         ])?;
         let plan = Plan {
-            snapshot: Some(snapshot.clone()), stream: r.command.stream_id,
+            snapshot: Some(snapshot.clone()), merger_target: None, recovery_failed_at: None,
+            recovery_reported: false, stream: r.command.stream_id,
             epoch: r.command.ownership_epoch, target: work.clone(),
             repository: repository.clone(), branch: spec.base_branch.clone(),
             parent, commit: snapshot, published: false,
@@ -211,12 +460,14 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str) -> Resul
     } else {
         ensure!(existing == snapshot, "Managed publication snapshot changed");
     }
+    if prepare_only {
+        return Ok(Some(work));
+    }
     let base_ref = format!("refs/heads/{}", spec.base_branch);
     let current = git(&repository, &["rev-parse", &base_ref])?;
+    check_merger_target(j, r, &current, Some(&plan.commit))?;
     if current != plan.parent && current != plan.commit {
         ensure!(plan.commit == snapshot, "Managed base changed after result merge");
-        git(&repository, &["merge-base", "--is-ancestor", &workspace.base_commit, &current])
-            .context("Managed project history diverged")?;
         let base = git(&repository, &["merge-base", &snapshot, &current])?;
         let (clean, output) = workspace::merge_tree(&repository, &base, &current, &snapshot)?;
         if !clean {
@@ -244,9 +495,6 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str) -> Resul
         ensure!(current == plan.parent, "Managed project base changed during publication");
         git(&repository, &["update-ref", &base_ref, &plan.commit, &current])?;
     }
-    git(&work, &["reset", "--hard", &plan.commit])?;
-    ensure!(git(&work, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
-        "Managed result worktree is not clean after publication");
     plan.published = true;
     save(j, r.command.id, &plan)?;
     Ok(Some(work))
@@ -271,6 +519,101 @@ pub(crate) fn commit_tree(target: &Path, repository: &Path, args: &[&str]) -> Re
 }
 
 pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
+    ensure!(!is_implementer(&r.command), "Implementer cannot publish to the target branch");
+    publish_or_prepare(j, r, args, summary, false)
+}
+
+pub(crate) fn is_approved_publication(command: &RunnerCommand) -> bool {
+    direct_merge_source(command).is_some()
+}
+
+pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
+    publish_or_prepare(j, r, args, summary, true)
+}
+
+pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<()> {
+    let source = direct_merge_source(&r.command)
+        .context("Invalid publication source")?;
+    let plan = source_plan(j, r, source)?;
+    let snapshot = plan.snapshot.as_ref().context("Missing reviewed snapshot")?;
+    let reference = format!("refs/yoloforge/publication-snapshots/{source}");
+    ensure!(git(&plan.repository, &["rev-parse", &reference])? == *snapshot, "Reviewed snapshot changed");
+    let managed = r.command.workspace_spec.as_ref().and_then(|s| s.setup.as_ref())
+        .is_some_and(|setup| setup.repository_source == "factory:managed");
+    let destination = if managed { &plan.repository } else { &plan.target };
+    let branch = format!("refs/heads/{}", plan.branch);
+    if git(destination, &["merge-base", "--is-ancestor", snapshot, &branch]).is_ok()
+        && git(&plan.repository, &["merge-base", "--is-ancestor", snapshot, &branch]).is_ok()
+    {
+        let commit = git(destination, &["rev-parse", "--verify", &branch])?;
+        let mut confirmed = plan;
+        confirmed.commit = commit;
+        confirmed.published = true;
+        save(j, r.command.id, &confirmed)?;
+        return Ok(());
+    }
+    j.db.execute("INSERT OR IGNORE INTO publications(command_id,data) VALUES(?1,?2)",
+        params![r.command.id.to_string(), serde_json::to_string(&plan)?])?;
+    publish_with_summary(j, r, args, "")?.context("Missing publication destination")?;
+    Ok(())
+}
+
+fn snapshot_workspace(j: &Journal, r: &Record, args: &Args, prepare_only: bool) -> Result<Workspace> {
+    let workspace = if prepare_only && is_implementer(&r.command) {
+        let root = args.workspace_root.as_deref().context("Workspace root missing")?;
+        workspace::existing_for_snapshot(j, &r.command, args.repositories.as_deref(), root)
+    } else {
+        execution_workspace(j, r, args, false)
+    };
+    workspace.context("Ausführungs-Worktree konnte nicht geprüft werden")
+}
+
+/// Remove only the original worktree, after its exact contents are accounted
+/// for by the confirmed merge. A later edit is never part of that proof.
+pub(crate) fn cleanup_merged_worktree(j: &Journal, r: &Record, args: &Args) -> Result<()> {
+    if direct_merge_source(&r.command).is_none() && !reviewed_merger(&r.command) {
+        return Ok(());
+    }
+    let plan = load(j, r.command.id)?.filter(|p| p.published).context("Missing confirmed merge")?;
+    let snapshot = plan.snapshot.as_deref().context("Missing merged snapshot")?;
+    let root = args.workspace_root.as_deref().context("Workspace root missing")?;
+    let workspace = workspace::existing_for_snapshot(j, &r.command, args.repositories.as_deref(), root)?;
+    let path = Path::new(&workspace.path);
+    ensure!(workspace::common_dir(path)? == workspace::common_dir(&plan.repository)?,
+        "Merged worktree repository differs from the journal");
+    let branch = format!("refs/heads/{}", plan.branch);
+    let target = if r.command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref())
+        .is_some_and(|s| s.repository_source == "factory:managed") { &plan.repository } else { &plan.target };
+    git(target, &["merge-base", "--is-ancestor", &plan.commit, &branch])?;
+    safe_checkout_filters(path)?;
+    ensure!(git(path, &["ls-files", "--unmerged"])?.is_empty(), "Worktree has unresolved changes");
+    ensure!(git(path, &["ls-files", "--others", "--ignored", "--exclude-standard"])?.is_empty(),
+        "Worktree contains ignored files that were not merged");
+    let dir = tempfile::tempdir_in(root)?;
+    let index = dir.path().join("index");
+    let index = git_path(&index)?;
+    let env = [("GIT_INDEX_FILE", index.as_ref())];
+    git_env(path, &["read-tree", "HEAD"], &env)?;
+    git_env(path, &["add", "--all", "--", "."], &env)?;
+    let tree = git_env(path, &["write-tree"], &env)?;
+    ensure!(tree == git(path, &["rev-parse", &format!("{snapshot}^{{tree}}")])?,
+        "Worktree has changes outside the merged snapshot");
+    // Staging can contain a version not present in either HEAD or the files.
+    let staged = git(path, &["write-tree"])?;
+    ensure!(staged == tree || staged == git(path, &["rev-parse", "HEAD^{tree}"])?,
+        "Worktree index contains separate unmerged changes");
+    git(&plan.repository, &["worktree", "remove", "--force", "--", &git_path(path)?])?;
+    Ok(())
+}
+
+fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
+    // Publication already journaled may be recovering after it advanced the
+    // target. In that case the existing plan is the durable proof.
+    let already_planned: bool = j.db.query_row("SELECT EXISTS(SELECT 1 FROM publications WHERE command_id=?1)",
+        [r.command.id.to_string()], |row| row.get(0))?;
+    if !already_planned {
+        verify_merger(j, r, args)?;
+    }
     let spec = r
         .command
         .workspace_spec
@@ -280,7 +623,7 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
         return Ok(None);
     };
     if setup.repository_source == "factory:managed" && setup.repository_path.is_empty() {
-        return publish_managed(j, r, args, summary);
+        return publish_managed(j, r, args, summary, prepare_only);
     }
     // Remote URLs and Factory-managed storage have no user-selected local output folder.
     let source = Path::new(&setup.repository_source);
@@ -291,24 +634,21 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
         .workspace_root
         .as_deref()
         .context("Workspace root missing")?;
-    let workspace = workspace::existing(j, &r.command, args.repositories.as_deref(), root)?;
     let repository = workspace::repository(spec, args.repositories.as_deref(), root)?;
-    let target = fs::canonicalize(source).context("Projektordner fehlt")?;
-    ensure!(
-        fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"])?)? == target,
-        "Projektordner ist kein eigenstaendiges Repository"
-    );
-    let previous: Option<String> =
-        j.db.query_row(
-            "SELECT data FROM publications WHERE command_id=?1",
-            [r.command.id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let mut plan: Plan = if let Some(raw) = previous {
-        let plan: Plan = serde_json::from_str(&raw)?;
+    // The requested repository is pinned by the runner workspace binding.
+    // The review snapshot needs no access to the destination index or HEAD.
+    let target = if prepare_only { source.to_path_buf() } else {
+        let target = fs::canonicalize(source).context("Projektordner fehlt")?;
+        ensure!(fs::canonicalize(git(&target, &["rev-parse", "--show-toplevel"])?)? == target,
+            "Projektordner ist kein eigenstaendiges Repository");
+        target
+    };
+    let reviewed = is_approved_publication(&r.command) || reviewed_merger(&r.command);
+    let mut plan: Plan = if let Some(plan) = load(j, r.command.id)? {
         ensure!(
-            plan.target == target
+            (plan.target == target
+                || reviewed && fs::canonicalize(&plan.target).ok().as_ref() == Some(&target)
+                || prepare_only && fs::canonicalize(&target).ok().as_ref() == Some(&plan.target))
                 && plan.repository == repository
                 && plan.branch == spec.base_branch,
             "Publication binding changed"
@@ -318,10 +658,21 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
         }
         plan
     } else {
-        let previous:Option<String>=j.db.query_row("SELECT COALESCE(json_extract(data,'$.snapshot'),json_extract(data,'$.commit')) FROM publications WHERE json_extract(data,'$.stream')=?1 AND json_extract(data,'$.epoch')=?2 AND json_extract(data,'$.published')=1 ORDER BY rowid DESC LIMIT 1",params![r.command.stream_id.to_string(),r.command.ownership_epoch],|row|row.get(0)).optional()?;
-        let parent = previous.unwrap_or_else(|| workspace.base_commit.clone());
-        let current = git(&target, &["rev-parse", "HEAD"])?;
-        unchanged_target(&target, &spec.base_branch, &current)?;
+        ensure!(!is_approved_publication(&r.command), "Missing reviewed publication plan");
+        let workspace = snapshot_workspace(j, r, args, prepare_only)?;
+        let current = if prepare_only { workspace.base_commit.clone() } else if reviewed {
+            git(&target, &["rev-parse", "--verify", &format!("refs/heads/{}", spec.base_branch)])?
+        } else { git(&target, &["rev-parse", "HEAD"])? };
+        check_merger_target(j, r, &current, None)?;
+        let parent = if merger_parent(r)?.is_some() { current.clone() } else {
+            previous_implementation(j, r, false)?.unwrap_or_else(|| workspace.base_commit.clone())
+        };
+        if !prepare_only && !reviewed {
+            target_at(&target, &spec.base_branch, &current)?;
+        }
+        if spec.target_git.is_some() {
+            unchanged_target(&target, &spec.base_branch, &current)?;
+        }
         let work = Path::new(&workspace.path);
         ensure!(
             git(work, &["ls-files", "--unmerged"])?.is_empty(),
@@ -331,15 +682,15 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
         let index = temp.path().join("index");
         let index = git_path(&index)?;
         let env = [("GIT_INDEX_FILE", index.as_ref())];
-        git_env(work, &["read-tree", "HEAD"], &env)?;
-        git_env(work, &["add", "--all", "--", "."], &env)?;
+        git_env(work, &["read-tree", "HEAD"], &env).context("Snapshot-Index konnte nicht initialisiert werden")?;
+        git_env(work, &["add", "--all", "--", "."], &env).context("Dateien konnten nicht in den Snapshot-Index aufgenommen werden")?;
         ensure!(
             !git_env(work, &["ls-files", "--stage"], &env)?
                 .lines()
                 .any(|line| line.starts_with("160000 ")),
             "Verschachtelte Repositories/Submodule werden nicht automatisch uebernommen"
         );
-        let tree = git_env(work, &["write-tree"], &env)?;
+        let tree = git_env(work, &["write-tree"], &env).context("Snapshot-Baum konnte nicht gespeichert werden")?;
         if spec.target_git.is_some() {
             ensure!(tree != git(work, &["rev-parse", &format!("{parent}^{{tree}}")])?,
                 "Arbeitsbereich enthält keine Änderungen für die angeforderte Übernahme");
@@ -366,9 +717,16 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
             }
         };
         commit_args.extend(["-m", message.as_str()]);
-        let commit = commit_tree(&target, work, &commit_args)?;
+        // Taking custody of a reviewed candidate must not depend on the
+        // target checkout's branch, index, or configured Git author.
+        let commit = if prepare_only || reviewed { managed_commit(work, &commit_args) }
+            else { commit_tree(&target, work, &commit_args) }
+            .context("Snapshot-Commit konnte nicht erstellt werden")?;
         let plan = Plan {
             snapshot: Some(commit.clone()),
+            merger_target: None,
+            recovery_failed_at: None,
+            recovery_reported: false,
             stream: r.command.stream_id,
             epoch: r.command.ownership_epoch,
             target: target.clone(),
@@ -401,13 +759,18 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
         } else {
             ensure!(existing == *snapshot, "Publication snapshot ref changed");
         }
-        let current = git(&target, &["rev-parse", "HEAD"])?;
+        if prepare_only {
+            return Ok(Some(target));
+        }
+        let current = if reviewed { git(&target, &["rev-parse", "--verify", &format!("refs/heads/{}", plan.branch)])? }
+            else { git(&target, &["rev-parse", "HEAD"])? };
+        check_merger_target(j, r, &current, Some(&plan.commit))?;
         if current != plan.parent && current != plan.commit {
             ensure!(
                 plan.commit == *snapshot,
                 "Projektstand nach gepinnter Zusammenfuehrung geaendert; Ergebnis erhalten"
             );
-            unchanged_target(&target, &plan.branch, &current)?;
+            if !reviewed { target_at(&target, &plan.branch, &current)?; }
             git(
                 &repository,
                 &[
@@ -420,16 +783,6 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
                     &current,
                 ],
             )?;
-            git(
-                &repository,
-                &[
-                    "merge-base",
-                    "--is-ancestor",
-                    &workspace.base_commit,
-                    &current,
-                ],
-            )
-            .context("Projektgeschichte ist abgezweigt; keine automatische Zusammenfuehrung")?;
             let base = git(&repository, &["merge-base", snapshot, &current])?;
             let (clean, output) = workspace::merge_tree(&repository, &base, &current, snapshot)?;
             if !clean {
@@ -443,20 +796,10 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
             }
             let tree = output.lines().next().context("Merge tree missing")?;
             let message = git(&repository, &["show", "-s", "--format=%B", snapshot])?;
-            let commit = commit_tree(
-                &target,
-                &repository,
-                &[
-                    "commit-tree",
-                    tree,
-                    "-p",
-                    &current,
-                    "-p",
-                    snapshot,
-                    "-m",
-                    &message,
-                ],
-            )?;
+            let args = [
+                "commit-tree", tree, "-p", &current, "-p", snapshot, "-m", &message,
+            ];
+            let commit = if reviewed { managed_commit(&repository, &args) } else { commit_tree(&target, &repository, &args) }?;
             plan.parent = current;
             plan.commit = commit;
             save(j, r.command.id, &plan)?;
@@ -480,41 +823,77 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
     } else {
         ensure!(existing == plan.commit, "Publication ref changed");
     }
-    let target_head = git(&target, &["rev-parse", "HEAD"])?;
-    if target_head != plan.commit {
-        unchanged_target(&target, &plan.branch, &plan.parent)?;
-        git(
-            &target,
-            &[
-                "fetch",
-                "--no-tags",
-                "--refmap=",
-                "--no-write-fetch-head",
-                "--no-auto-maintenance",
-                &git_path(&repository)?,
-                &reference,
-            ],
-        )?;
-        // Recheck after fetch. Git itself refuses overlapping dirty/untracked files at checkout.
-        unchanged_target(&target, &plan.branch, &plan.parent)?;
-        git(
-            &target,
-            &[
-                "-c",
-                "merge.autoStash=false",
-                "merge",
-                "--ff-only",
-                "--no-overwrite-ignore",
-                "--no-edit",
-                &plan.commit,
-            ],
-        )?;
-    }
-    ensure!(
-        git(&target, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{}", plan.branch),
-        "Target branch changed during publication"
-    );
+    promote_local(&target, &repository, &plan, &reference, spec.target_git.is_some(), reviewed)?;
+    plan.published = true;
+    save(j, r.command.id, &plan)?;
+    Ok(Some(target))
+}
+
+fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str, explicit_git: bool, reviewed: bool) -> Result<()> {
     let base = format!("refs/heads/{}", plan.branch);
+    let target_head = git(target, &["rev-parse", if reviewed { &base } else { "HEAD" }])?;
+    let target_checked_out = git(target, &["symbolic-ref", "-q", "HEAD"]).ok().as_deref() == Some(&base);
+    if reviewed && !target_checked_out {
+        if target_head != plan.commit {
+            ensure!(target_head == plan.parent, "Target branch advanced during reviewed publication");
+            // This is a non-forced fetch: Git refuses non-fast-forwards and
+            // refuses any branch checked out in any linked worktree.
+            git(target, &["fetch", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance",
+                "--refmap=", &git_path(repository)?, &format!("{reference}:{base}")])
+                .context("Cannot advance the inactive target branch without switching or overwriting a checkout")?;
+        }
+    } else {
+        if target_head != plan.commit {
+            target_at(target, &plan.branch, &plan.parent)?;
+            git(
+                target,
+                &[
+                    "fetch",
+                    "--no-tags",
+                    "--refmap=",
+                    "--no-write-fetch-head",
+                    "--no-auto-maintenance",
+                    &git_path(repository)?,
+                    reference,
+                ],
+            )?;
+            // Recheck after fetch. Git itself refuses overlapping dirty/untracked files at checkout.
+            target_at(target, &plan.branch, &plan.parent)?;
+            if explicit_git {
+                unchanged_target(target, &plan.branch, &plan.parent)?;
+            } else {
+                if let Err(overlap) = protect_local_edits(target, &plan.parent, &plan.commit) {
+                    if reviewed && overlap.to_string().contains(LOCAL_PUBLICATION_OVERLAP) {
+                        match preview_local_layers(target, &plan.parent, &plan.commit) {
+                            Ok(_) => anyhow::bail!("{overlap} Git kann die getrackten Änderungen getrennt zusammenführen; der Checkout wurde nicht verändert."),
+                            Err(error) => anyhow::bail!("{overlap} {error}"),
+                        }
+                    }
+                    return Err(overlap);
+                }
+            }
+            git(
+                target,
+                &[
+                    "-c",
+                    "merge.autoStash=false",
+                    "-c",
+                    "submodule.recurse=false",
+                    "merge",
+                    "--ff-only",
+                    "--no-overwrite-ignore",
+                    "--no-edit",
+                    &plan.commit,
+                ],
+            )?;
+        }
+        ensure!(
+            git(target, &["symbolic-ref", "HEAD"])? == base,
+            "Target branch changed during publication"
+        );
+    }
+    git(&target, &["merge-base", "--is-ancestor", &plan.commit, &base])
+        .context("Target branch does not contain the published result")?;
     let current = git(&repository, &["rev-parse", &base])?;
     if current != plan.commit {
         ensure!(
@@ -529,9 +908,179 @@ pub fn publish_with_summary(j: &Journal, r: &Record, args: &Args, summary: &str)
         );
         git(&repository, &["update-ref", &base, &plan.commit, &current])?;
     }
-    plan.published = true;
-    save(j, r.command.id, &plan)?;
-    Ok(Some(target))
+    Ok(())
+}
+
+pub(crate) fn published_unchanged_tree(journal: &Journal, id: CommandId) -> Result<bool> {
+    let raw: Option<String> = journal.db.query_row("SELECT data FROM publications WHERE command_id=?1",
+        [id.to_string()], |row| row.get(0)).optional()?;
+    let Some(raw) = raw else { return Ok(false); };
+    let plan: Plan = serde_json::from_str(&raw)?;
+    let Some(snapshot) = plan.snapshot else { return Ok(false); };
+    let tree = git(&plan.repository, &["rev-parse", &format!("{snapshot}^{{tree}}")])?;
+    let parent_tree = git(&plan.repository, &["rev-parse", &format!("{snapshot}^1^{{tree}}")])?;
+    Ok(tree == parent_tree)
+}
+
+pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
+    let plan = load(journal, id)?.context("Missing review snapshot plan")?;
+    let snapshot = plan.snapshot.context("Missing review snapshot")?;
+    let parent = format!("{snapshot}^1");
+    let mut diff = git(&plan.repository, &["diff", "--no-ext-diff", "--no-textconv", "--no-color",
+        &parent, &snapshot, "--"]).or_else(|_| {
+        git(&plan.repository, &["diff", "--stat", "--no-ext-diff", "--no-textconv", "--no-color",
+            &parent, &snapshot, "--"]).map(|stat| format!("[Patch unavailable; diff stat only]\n{stat}"))
+    })?;
+    if diff.len() > 12_000 {
+        let mut end = 12_000;
+        while !diff.is_char_boundary(end) { end -= 1; }
+        diff.truncate(end);
+        diff.push_str("\n[Diff truncated]");
+    }
+    Ok(diff)
+}
+
+pub(crate) fn recovery_candidate(journal: &Journal, position: usize) -> Result<Option<CommandId>> {
+    let candidates: i64 = journal.db.query_row(
+        &format!("SELECT COUNT(*) {RECOVERY_CANDIDATES}"), [], |row| row.get(0),
+    )?;
+    if candidates == 0 { return Ok(None); }
+    let id: String = journal.db.query_row(
+        &format!("SELECT p.command_id {RECOVERY_CANDIDATES} ORDER BY p.rowid LIMIT 1 OFFSET ?1"),
+        [position as u64 % candidates as u64], |row| row.get(0),
+    )?;
+    Ok(Some(id.parse()?))
+}
+
+pub(crate) fn review_snapshot_candidate(journal: &Journal, position: usize) -> Result<Option<CommandId>> {
+    let mut statement = journal.db.prepare(
+        "SELECT id FROM commands
+         WHERE json_extract(data,'$.reported')=1
+           AND COALESCE(json_extract(data,'$.recovery_required'),0)=0
+           AND COALESCE(json_extract(data,'$.command.agent_spec.read_only'),0)=0
+         AND COALESCE(json_extract(data,'$.command.agent_spec.role'),'') IN ('','implementer')
+           AND json_extract(data,'$.result.agent.phase')='succeeded'
+           AND (instr(json_extract(data,'$.result.agent.summary'),?1)=1
+                OR instr(json_extract(data,'$.result.agent.summary'),?2)=1
+                OR instr(json_extract(data,'$.result.agent.summary'),?3)>0)
+           AND NOT EXISTS(SELECT 1 FROM publications p WHERE p.command_id=commands.id
+                            AND json_extract(p.data,'$.recovery_reported')=1)
+          ORDER BY rowid DESC",
+    )?;
+    let ids = statement.query_map(params![PUBLICATION_BLOCKED_PREFIX, PUBLICATION_CONFLICT_PREFIX,
+        "Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:"], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ids[position % ids.len()].parse()?))
+}
+
+pub(crate) fn recover_review_snapshot(
+    journal: &Journal, id: CommandId, grant_id: RequestId, args: &Args,
+) -> Result<factory_protocol::ReportRecoveredReviewSnapshot> {
+    let record = journal.record(id)?.context("Missing implementation record")?;
+    ensure!(record.reported && !record.recovery_required && !record.command.requires_target_git()
+        && is_implementer(&record.command)
+        && record.command.agent_spec.as_ref().is_some_and(|s| !s.read_only),
+        "Not a recoverable review snapshot");
+    let Some(CommandOutput::Agent { agent }) = &record.result else {
+        anyhow::bail!("Missing implementation result");
+    };
+    ensure!(agent.phase == AgentPhase::Succeeded && publication_was_blocked(&agent.summary),
+        "Implementation did not finish with a snapshot failure");
+    let report = agent.summary.split_once("\n\nAgentenergebnis:\n")
+        .map_or(agent.summary.as_str(), |(_, report)| report);
+    prepare_for_review(journal, &record, args, report)?.context("Missing review snapshot destination")?;
+    let raw: String = journal.db.query_row("SELECT data FROM publications WHERE command_id=?1",
+        [id.to_string()], |row| row.get(0))?;
+    let plan: Plan = serde_json::from_str(&raw)?;
+    ensure!(!plan.published, "Review snapshot was already published");
+    Ok(factory_protocol::ReportRecoveredReviewSnapshot {
+        request_id: RequestId::new(),
+        grant_id,
+        ownership_epoch: record.command.ownership_epoch,
+        snapshot_commit: plan.snapshot.context("Missing saved snapshot ID")?,
+        unchanged_tree: published_unchanged_tree(journal, id)?,
+    })
+}
+
+const RECOVERY_CANDIDATES: &str = "FROM publications p JOIN commands c ON c.id=p.command_id
+    WHERE json_extract(c.data,'$.reported')=1
+         AND COALESCE(json_extract(c.data,'$.recovery_required'),0)=0
+         AND COALESCE(json_extract(c.data,'$.command.agent_spec.defer_publication'),0)=0
+      AND COALESCE(json_extract(p.data,'$.recovery_reported'),0)=0
+      AND json_extract(c.data,'$.result.agent.phase')='succeeded'
+      AND json_extract(p.data,'$.snapshot') IS NOT NULL
+      AND (instr(json_extract(c.data,'$.result.agent.summary'),'[yoloforge:publication-blocked]')=1
+           OR instr(json_extract(c.data,'$.result.agent.summary'),
+              'Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:')>0)";
+
+pub(crate) fn acknowledge_recovery(journal: &Journal, id: CommandId) -> Result<()> {
+    journal.db.execute("UPDATE publications SET data=json_set(data,'$.recovery_reported',json('true'))
+        WHERE command_id=?1", [id.to_string()])?;
+    Ok(())
+}
+
+pub(crate) fn recover_prepared(
+    journal: &Journal, id: CommandId, grant_id: RequestId,
+) -> Result<Option<factory_protocol::ReportRecoveredPublication>> {
+    use sha2::{Digest, Sha256};
+    let Some(record) = journal.record(id)? else { return Ok(None); };
+    let Some(spec) = record.command.workspace_spec.as_ref() else { return Ok(None); };
+    let Some(setup) = spec.setup.as_ref() else { return Ok(None); };
+    if !record.reported || record.recovery_required || record.command.requires_target_git()
+        || is_implementer(&record.command)
+        || record.command.agent_spec.as_ref().is_some_and(|s| s.defer_publication)
+        || !setup.repository_path.is_empty() || !Path::new(&setup.repository_source).is_absolute()
+        || !matches!(&record.result, Some(CommandOutput::Agent { agent })
+            if agent.phase == AgentPhase::Succeeded && publication_was_blocked(&agent.summary)
+                && !agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX))
+    {
+        return Ok(None);
+    }
+    let raw: Option<String> = journal.db.query_row("SELECT data FROM publications WHERE command_id=?1",
+        [id.to_string()], |row| row.get(0)).optional()?;
+    let Some(raw) = raw else { return Ok(None); };
+    let mut plan: Plan = serde_json::from_str(&raw)?;
+    let Some(snapshot) = plan.snapshot.clone() else { return Ok(None); };
+    ensure!(plan.stream == record.command.stream_id && plan.epoch == record.command.ownership_epoch
+        && plan.branch == spec.base_branch && fs::canonicalize(&setup.repository_source)? == plan.target,
+        "Recovery publication binding changed");
+    let reference = format!("refs/yoloforge/publications/{id}");
+    // Only finish a candidate that reached the durable publication ref.
+    // Never read or snapshot today's execution worktree during recovery.
+    if git(&plan.repository, &["for-each-ref", "--format=%(objectname)", &reference])? != plan.commit
+        || git(&plan.repository, &["for-each-ref", "--format=%(objectname)",
+            &format!("refs/yoloforge/publication-snapshots/{id}")])? != snapshot
+    {
+        return Ok(None);
+    }
+    git(&plan.repository, &["merge-base", "--is-ancestor", &snapshot, &plan.commit])?;
+    let branch = format!("refs/heads/{}", plan.branch);
+    let mut head = git(&plan.target, &["rev-parse", "--verify", &branch])?;
+    if git(&plan.target, &["merge-base", "--is-ancestor", &plan.commit, &head]).is_err() {
+        if plan.published || head != plan.parent { return Ok(None); }
+        target_at(&plan.target, &plan.branch, &plan.parent)?;
+        safe_checkout_filters(&plan.target)?;
+        let state = git(&plan.target, &["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"])?;
+        let fingerprint = format!("{head}:{:x}", Sha256::digest(state.as_bytes()));
+        if plan.recovery_failed_at.as_deref() == Some(&fingerprint) { return Ok(None); }
+        if let Err(error) = promote_local(&plan.target, &plan.repository, &plan, &reference, false,
+            is_approved_publication(&record.command) || reviewed_merger(&record.command)) {
+            plan.recovery_failed_at = Some(fingerprint);
+            save(journal, id, &plan)?;
+            return Err(error);
+        }
+        plan.published = true;
+        save(journal, id, &plan)?;
+        head = git(&plan.target, &["rev-parse", "--verify", &branch])?;
+    }
+    git(&plan.target, &["merge-base", "--is-ancestor", &plan.commit, &head])?;
+    Ok(Some(factory_protocol::ReportRecoveredPublication {
+        request_id: RequestId::new(), grant_id, ownership_epoch: plan.epoch, base_branch: plan.branch,
+        snapshot_commit: snapshot, target_commit: head,
+    }))
 }
 
 pub(crate) fn published_commit(j: &Journal, id: CommandId) -> Result<String> {
@@ -543,6 +1092,44 @@ pub(crate) fn published_commit(j: &Journal, id: CommandId) -> Result<String> {
         != git(&plan.target, &["rev-parse", &format!("{}^{{tree}}", plan.parent)])?,
         "Übernahme enthält keine Änderungen; kein Tag oder Push ausgelöst");
     Ok(plan.commit)
+}
+
+/// The Merger publishes from a detached worktree, not from the stream's
+/// original workspace. Export the confirmed commit rather than that old HEAD.
+pub(crate) fn managed_export_commit(j: &Journal, command: &RunnerCommand, repository: &Path) -> Result<Option<String>> {
+    let raw: Option<String> = j.db.query_row(
+        "SELECT data FROM publications WHERE json_extract(data,'$.stream')=?1
+         AND json_extract(data,'$.epoch')=?2 AND json_extract(data,'$.published')=1
+         ORDER BY rowid DESC LIMIT 1",
+        params![command.stream_id.to_string(), command.ownership_epoch],
+        |row| row.get(0),
+    ).optional()?;
+    let Some(raw) = raw else { return Ok(None); };
+    let plan: Plan = serde_json::from_str(&raw)?;
+    let base = &command.workspace_spec.as_ref().context("Workspace specification missing")?.base_branch;
+    ensure!(plan.branch == *base && workspace::common_dir(&plan.repository)? == repository,
+        "Managed publication does not match the checkpoint repository");
+    git(repository, &["merge-base", "--is-ancestor", &plan.commit, &format!("refs/heads/{base}")])
+        .context("Published result is no longer on the managed base branch")?;
+    Ok(Some(plan.commit))
+}
+
+pub(crate) fn verify_integrated_snapshot(record: &Record, snapshot: &str) -> Result<(String, String)> {
+    ensure!(matches!(snapshot.len(), 40 | 64) && snapshot.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Expected a full Git commit ID");
+    let spec = record.command.workspace_spec.as_ref().context("Workspace specification missing")?;
+    let setup = spec.setup.as_ref().filter(|s| s.repository_path.is_empty())
+        .context("No direct project checkout configured")?;
+    let target = Path::new(&setup.repository_source);
+    ensure!(target.is_absolute(), "No local project checkout configured");
+    let source = format!("refs/yoloforge/consolidation/{}", record.command.stream_id);
+    ensure!(git(target, &["rev-parse", "--verify", &format!("{source}^{{commit}}")])? == snapshot,
+        "Snapshot does not match the archived source for this stream");
+    let branch = format!("refs/heads/{}", spec.base_branch);
+    let commit = git(target, &["rev-parse", "--verify", &format!("{branch}^{{commit}}")])?;
+    git(target, &["merge-base", "--is-ancestor", snapshot, &commit])
+        .context("Archived snapshot is not integrated into the configured target branch")?;
+    Ok((spec.base_branch.clone(), commit))
 }
 
 #[cfg(test)]
@@ -603,6 +1190,235 @@ mod tests {
             target,
         }
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn implementer_without_defer_flag_cannot_publish_and_can_only_prepare_snapshot() {
+        let mut f = fixture().await;
+        f.record.command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "prompt": "Implement change", "profile": ExecutionProfile::default()
+        })).unwrap());
+        let before = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        assert!(implementer_needs_review_snapshot(&f.record.command));
+        assert!(publish_with_summary(&f.journal, &f.record, &f.args, "").is_err());
+        assert!(prepare_for_review(&f.journal, &f.record, &f.args, "").unwrap().is_some());
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert!(!f.target.join("result.txt").exists());
+        assert!(published_commit(&f.journal, f.record.command.id).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn confirmed_direct_merge_removes_only_the_unchanged_worktree() {
+        let mut f = fixture().await;
+        fs::remove_dir_all(f.work.join("target")).unwrap();
+        f.record.command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "prompt": "Implement change", "profile": ExecutionProfile::default()
+        })).unwrap());
+        prepare_for_review(&f.journal, &f.record, &f.args, "").unwrap();
+        let mut command = f.record.command.clone();
+        command.id = CommandId::new();
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{}", f.record.command.id);
+        let merger = f.journal.receive(command).unwrap();
+        assert!(cleanup_merged_worktree(&f.journal, &merger, &f.args).is_err());
+        publish_approved(&f.journal, &merger, &f.args).unwrap();
+        fs::write(f.work.join("later.txt"), "not merged").unwrap();
+        assert!(cleanup_merged_worktree(&f.journal, &merger, &f.args).is_err());
+        assert!(f.work.join("later.txt").is_file());
+        fs::remove_file(f.work.join("later.txt")).unwrap();
+        cleanup_merged_worktree(&f.journal, &merger, &f.args).unwrap();
+        assert!(!f.work.exists());
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "result");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn checkout_preview_keeps_staged_and_unstaged_edits_out_of_the_reviewed_commit() {
+        let f = fixture().await;
+        let path = f.target.join("layers.txt");
+        let content = (0..30).map(|i| format!("line {i:02}\n")).collect::<String>();
+        fs::write(&path, &content).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        let base = managed_commit(&f.target, &["commit-tree",
+            &git(&f.target, &["write-tree"]).unwrap(), "-p",
+            &git(&f.target, &["rev-parse", "HEAD"]).unwrap(), "-m", "Base layers"]).unwrap();
+        git(&f.target, &["merge", "--ff-only", &base]).unwrap();
+        let intent = content.replace("line 02", "intent result");
+        fs::write(&path, &intent).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        let reviewed = managed_commit(&f.target, &["commit-tree",
+            &git(&f.target, &["write-tree"]).unwrap(), "-p", &base, "-m", "Reviewed intent"]).unwrap();
+        let staged = content.replace("line 12", "private staged edit");
+        let working = staged.replace("line 25", "private unstaged edit");
+        fs::write(&path, &staged).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        fs::write(&path, &working).unwrap();
+        let (new_index, new_work) = preview_local_layers(&f.target, &base, &reviewed).unwrap();
+        assert_eq!(git(&f.target, &["show", &format!("{new_index}:layers.txt")]).unwrap(),
+            staged.replace("line 02", "intent result").trim_end());
+        assert_eq!(git(&f.target, &["show", &format!("{new_work}:layers.txt")]).unwrap(),
+            working.replace("line 02", "intent result").trim_end());
+        assert_eq!(git(&f.target, &["show", &format!("{reviewed}:layers.txt")]).unwrap(), intent.trim_end());
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(), staged.trim_end());
+        assert_eq!(fs::read_to_string(&path).unwrap(), working);
+        fs::write(&path, working.replace("line 02", "overlapping private edit")).unwrap();
+        let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
+        assert!(error.contains("Konflikt in ungestagten Änderungen") && error.contains("layers.txt"), "{error}");
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
+        assert!(error.contains("Konflikt in gestagten Änderungen") && error.contains("layers.txt"), "{error}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn dirty_target_does_not_prevent_review_and_merge_uses_only_the_reviewed_snapshot() {
+        let mut f = fixture().await;
+        let before = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(f.target.join("result.txt"), "local edit").unwrap();
+        git(&f.work, &["switch", "--detach"]).unwrap();
+        git(&f.work, &["add", "--", "result.txt"]).unwrap();
+        git(&f.work, &["-c", "user.name=Test Runner", "-c", "user.email=runner@example.invalid",
+            "commit", "-m", "Detached implementation result"]).unwrap();
+        let detached_head = git(&f.work, &["rev-parse", "HEAD"]).unwrap();
+        f.record.command.agent_spec.get_or_insert_with(|| serde_json::from_value(serde_json::json!({
+            "prompt": "Implement change", "profile": ExecutionProfile::default()
+        })).unwrap()).defer_publication = true;
+        f.record.reported = true;
+        f.record.recovery_required = false;
+        f.record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id: f.record.command.session_id(),
+            message_id: agent_message_id(f.record.command.id),
+            phase: AgentPhase::Succeeded,
+            summary: format!("{PUBLICATION_BLOCKED_PREFIX}\nSnapshot failed\n\nAgentenergebnis:\nReviewed result"),
+        }});
+        f.journal.save(&f.record).unwrap();
+        assert!(execution_workspace(&f.journal, &f.record, &f.args, false).is_err());
+        assert_eq!(review_snapshot_candidate(&f.journal, 0).unwrap(), Some(f.record.command.id));
+        assert_eq!(recovery_candidate(&f.journal, 0).unwrap(), None);
+        let proof = recover_review_snapshot(&f.journal, f.record.command.id, RequestId::new(), &f.args).unwrap();
+        assert!(!proof.unchanged_tree);
+        let diff = review_diff(&f.journal, f.record.command.id).unwrap();
+        assert!(diff.contains("+++ b/result.txt") && diff.contains("+result"), "{diff}");
+        assert!(!diff.contains("local edit"), "Review the immutable candidate, not the target checkout");
+        assert_eq!(git(&f.work, &["rev-parse", "HEAD"]).unwrap(), detached_head);
+        assert_eq!(git(&f.work, &["rev-parse", "--symbolic-full-name", "HEAD"]).unwrap(), "HEAD");
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "local edit");
+        assert!(published_commit(&f.journal, f.record.command.id).is_err());
+
+        let mut command = f.record.command.clone();
+        command.id = CommandId::new();
+        command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "role": MERGER_ROLE,
+            "prompt": format!("{DIRECT_MERGE_PREFIX}{}", f.record.command.id),
+            "profile": ExecutionProfile::default()
+        })).unwrap());
+        let merge = f.journal.receive(command).unwrap();
+        let failure = publish_approved(&f.journal, &merge, &f.args).unwrap_err().to_string();
+        assert!(failure.contains(LOCAL_PUBLICATION_OVERLAP) && failure.contains("result.txt"), "{failure}");
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "local edit");
+        git(&f.target, &["switch", "-c", "personal-work"]).unwrap();
+        fs::write(f.work.join("result.txt"), "post-review edit").unwrap();
+        publish_approved(&f.journal, &merge, &f.args).unwrap();
+        publish_approved(&f.journal, &merge, &f.args).unwrap();
+        assert_eq!(git(&f.target, &["show", "main:result.txt"]).unwrap(), "result");
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "local edit");
+        assert_eq!(fs::read_to_string(f.work.join("result.txt")).unwrap(), "post-review edit");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reviewed_merge_retries_against_a_new_target_in_the_same_worktree() {
+        let f = fixture().await;
+        let (source, source_work) = parallel(&f);
+        fs::write(source_work.join("result.txt"), "reviewed change").unwrap();
+        prepare_for_review(&f.journal, &source, &f.args, "Implemented").unwrap();
+        publish(&f.journal, &f.record, &f.args).unwrap();
+        let mut approved = source.command.clone();
+        approved.id = CommandId::new();
+        approved.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "role":MERGER_ROLE,"prompt":format!("{DIRECT_MERGE_PREFIX}{}", source.command.id),"profile":ExecutionProfile::default()
+        })).unwrap());
+        let approved = f.journal.receive(approved).unwrap();
+        assert!(publish_approved(&f.journal, &approved, &f.args).unwrap_err().is::<PublicationConflict>());
+        let attempt = || {
+            let mut command = merger_command(&approved.command);
+            command.agent_spec.as_mut().unwrap().prompt.push_str(&format!(
+                "\n{MERGER_RECOVERY_PROMPT_MARKER}\n{REVIEWED_MERGER_POLICY}"));
+            f.journal.receive(command).unwrap()
+        };
+        let first = attempt();
+        let first_work = execution_workspace(&f.journal, &first, &f.args, true).unwrap();
+        git(&source_work, &["add", "--all"]).unwrap();
+        managed_commit(&source_work, &["commit", "-m", "Save worktree changes"]).unwrap();
+        managed_commit(&source_work, &["merge", "-s", "ours", "--no-edit", &first_work.base_commit]).unwrap();
+        let first_pin = merger_pin(&f.journal, &first, approved.command.id).unwrap();
+        let resolve = |workspace: &Workspace, pin: &str| {
+            let work = Path::new(&workspace.path);
+            assert!(managed_commit(work, &["merge", "--no-edit", pin]).is_err());
+            fs::write(work.join("result.txt"), "combined change").unwrap();
+            git(work, &["add", "--", "result.txt"]).unwrap();
+            managed_commit(work, &["commit", "-m", "resolve reviewed change"]).unwrap();
+        };
+        resolve(&first_work, &first_pin);
+        fs::write(f.target.join("parallel.txt"), "new target change").unwrap();
+        git(&f.target, &["add", "--", "parallel.txt"]).unwrap();
+        managed_commit(&f.target, &["commit", "-m", "advance target"]).unwrap();
+        let new_target = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        assert!(publish(&f.journal, &first, &f.args).is_err());
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), new_target);
+
+        let second = attempt();
+        let second_work = execution_workspace(&f.journal, &second, &f.args, true).unwrap();
+        let second_pin = merger_pin(&f.journal, &second, approved.command.id).unwrap();
+        assert_eq!(second_pin, new_target);
+        assert_eq!(first_work.path, second_work.path);
+        assert_eq!(merger_pin(&f.journal, &first, approved.command.id).unwrap(), first_pin);
+        managed_commit(&source_work, &["merge", "--no-edit", &second_pin]).unwrap();
+        publish(&f.journal, &second, &f.args).unwrap();
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "combined change");
+        assert_eq!(fs::read_to_string(f.target.join("parallel.txt")).unwrap(), "new target change");
+        assert_eq!(fs::read_to_string(source_work.join("result.txt")).unwrap(), "combined change");
+        for ancestor in [new_target.as_str(), &second_work.base_commit] {
+            git(&f.target, &["merge-base", "--is-ancestor", ancestor, "HEAD"]).unwrap();
+        }
+
+        let mut continuation = source.command.clone();
+        continuation.id = CommandId::new();
+        let continuation = f.journal.receive(continuation).unwrap();
+        fs::write(source_work.join("followup.txt"), "follow-up").unwrap();
+        prepare_for_review(&f.journal, &continuation, &f.args, "Follow-up").unwrap();
+        let next = load(&f.journal, continuation.command.id).unwrap().unwrap();
+        assert_eq!(next.parent, published_commit(&f.journal, second.command.id).unwrap());
+        let mut publication = approved.command.clone();
+        publication.id = CommandId::new();
+        publication.agent_spec.as_mut().unwrap().prompt = format!("{DIRECT_MERGE_PREFIX}{}", continuation.command.id);
+        let publication = f.journal.receive(publication).unwrap();
+        publish_approved(&f.journal, &publication, &f.args).unwrap();
+        assert_eq!(fs::read_to_string(f.target.join("parallel.txt")).unwrap(), "new target change");
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "combined change");
+        assert_eq!(fs::read_to_string(f.target.join("followup.txt")).unwrap(), "follow-up");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn approved_snapshot_updates_an_unchecked_branch_without_touching_local_work() {
+        let f = fixture().await;
+        let before = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        git(&f.target, &["switch", "-c", "personal"]).unwrap();
+        fs::write(f.target.join("result.txt"), "personal untracked work").unwrap();
+        prepare_for_review(&f.journal, &f.record, &f.args, "Implemented").unwrap();
+        assert_eq!(git(&f.target, &["rev-parse", "refs/heads/main"]).unwrap(), before);
+        let mut command = f.record.command.clone();
+        command.id = CommandId::new();
+        command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "role":MERGER_ROLE,"prompt":format!("{DIRECT_MERGE_PREFIX}{}", f.record.command.id),"profile":ExecutionProfile::default()
+        })).unwrap());
+        let publication = f.journal.receive(command).unwrap();
+        fs::rename(&f.work, f.work.with_extension("saved")).unwrap();
+        publish_approved(&f.journal, &publication, &f.args).unwrap();
+        assert_eq!(git(&f.target, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "personal");
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);
+        assert_eq!(git(&f.target, &["show", "main:result.txt"]).unwrap(), "result");
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "personal untracked work");
+    }
     fn parallel(f: &Fixture) -> (Record, PathBuf) {
         let mut command = f.record.command.clone();
         command.id = CommandId::new();
@@ -619,8 +1435,21 @@ mod tests {
         };
         (record, PathBuf::from(workspace.path))
     }
+
+    fn merger_command(source: &RunnerCommand) -> RunnerCommand {
+        let mut command = source.clone();
+        command.id = CommandId::new();
+        command.state = CommandState::Pending;
+        command.agent_spec = Some(serde_json::from_value(serde_json::json!({
+            "prompt": format!("{MERGE_PARENT_PREFIX}{}", source.id),
+            "role": MERGER_ROLE,
+            "profile": ExecutionProfile::default(),
+        })).unwrap());
+        command
+    }
+
     #[tokio::test(flavor = "multi_thread")]
-    async fn factory_managed_results_advance_the_base_and_leave_a_clean_checkpoint_source() {
+    async fn factory_managed_results_advance_the_base_without_resetting_the_worktree() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("work");
         let journal_path = dir.path().join("journal");
@@ -648,17 +1477,44 @@ mod tests {
         ) else { panic!("managed workspace failed") };
         let work = PathBuf::from(workspace.path);
         fs::write(work.join("result.txt"), "remote result").unwrap();
+        let mut parallel = record.command.clone();
+        parallel.id = CommandId::new();
+        parallel.stream_id = StreamId::new();
+        parallel.workspace_spec.as_mut().unwrap().branch = format!("factory/{}", parallel.stream_id);
+        let source = journal.receive(parallel).unwrap();
+        let CommandOutput::Workspace { workspace: parallel_work } =
+            workspace::prepare(&journal, &source.command, None, &root)
+        else { panic!("parallel managed workspace failed") };
+        let original = Path::new(&parallel_work.path);
+        fs::write(original.join("result.txt"), "parallel result").unwrap();
         let published = publish_with_summary(&journal, &record, &args, "Remote result")
             .unwrap().unwrap();
         assert_eq!(published, work);
-        assert_eq!(git(&work, &["status", "--porcelain", "--untracked-files=all"]).unwrap(), "");
+        assert_eq!(git(&work, &["status", "--porcelain", "--untracked-files=all"]).unwrap(), "?? result.txt");
         let repository = workspace::repository(
             record.command.workspace_spec.as_ref().unwrap(), None, &root,
         ).unwrap();
         assert_eq!(git(&repository, &["show", "main:result.txt"]).unwrap(), "remote result");
-        assert_eq!(git(&work, &["rev-parse", "HEAD"]).unwrap(),
+        assert_ne!(git(&work, &["rev-parse", "HEAD"]).unwrap(),
             git(&repository, &["rev-parse", "main"]).unwrap());
         assert!(publish_with_summary(&journal, &record, &args, "Remote result").is_ok());
+        assert!(publish(&journal, &source, &args).unwrap_err().is::<PublicationConflict>());
+        let merger = journal.receive(merger_command(&source.command)).unwrap();
+        let isolated = execution_workspace(&journal, &merger, &args, true).unwrap();
+        git(original, &["add", "--all"]).unwrap();
+        managed_commit(original, &["commit", "-m", "Save worktree changes"]).unwrap();
+        managed_commit(original, &["merge", "-s", "ours", "--no-edit", &isolated.base_commit]).unwrap();
+        let isolated = Path::new(&isolated.path);
+        let target = git(&repository, &["rev-parse", "main"]).unwrap();
+        assert!(managed_commit(isolated, &["merge", "--no-edit", &target]).is_err());
+        fs::write(isolated.join("result.txt"), "merged result").unwrap();
+        git(isolated, &["add", "--", "result.txt"]).unwrap();
+        managed_commit(isolated, &["commit", "-m", "resolve conflict"]).unwrap();
+        publish(&journal, &merger, &args).unwrap();
+        assert_eq!(git(&repository, &["show", "main:result.txt"]).unwrap(), "merged result");
+        assert_eq!(fs::read_to_string(original.join("result.txt")).unwrap(), "merged result");
+        assert_eq!(managed_export_commit(&journal, &merger.command, &workspace::common_dir(&repository).unwrap()).unwrap(),
+            Some(git(&repository, &["rev-parse", "main"]).unwrap()));
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn split_git_tags_the_published_commit_and_reconciles_without_a_second_tag() {
@@ -804,6 +1660,75 @@ mod tests {
             }
         }
     }
+    #[tokio::test(flavor = "multi_thread")]
+    async fn merger_publishes_both_parents_from_the_implementer_worktree() {
+        let f = fixture().await;
+        let (source, original_work) = parallel(&f);
+        fs::write(original_work.join("result.txt"), "competing result").unwrap();
+        publish(&f.journal, &f.record, &f.args).unwrap();
+        let target = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        fs::write(f.target.join(".gitignore"), "target/\n# local staged edit\n").unwrap();
+        git(&f.target, &["add", "--", ".gitignore"]).unwrap();
+        fs::write(f.target.join(".gitignore"), "target/\n# local unstaged edit\n").unwrap();
+        fs::write(f.target.join(" local notes"), "untracked user file").unwrap();
+        fs::write(f.target.join("result.txt"), "unpublished user changes").unwrap();
+        let staged = git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap();
+        assert!(publish(&f.journal, &source, &f.args).unwrap_err().is::<PublicationConflict>());
+        let mut merger = f.journal.receive(merger_command(&source.command)).unwrap();
+        let workspace = execution_workspace(&f.journal, &merger, &f.args, true).unwrap();
+        let work = Path::new(&workspace.path);
+        assert_eq!(work, original_work);
+        assert!(publish(&f.journal, &merger, &f.args).is_err());
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), target);
+        git(work, &["add", "--all"]).unwrap();
+        managed_commit(work, &["commit", "-m", "Save worktree changes"]).unwrap();
+        managed_commit(work, &["merge", "-s", "ours", "--no-edit", &workspace.base_commit]).unwrap();
+        assert!(managed_commit(work, &["merge", "--no-edit", &target]).is_err());
+        fs::write(work.join("result.txt"), "combined result").unwrap();
+        git(work, &["add", "--", "result.txt"]).unwrap();
+        managed_commit(work, &["commit", "-m", "resolve conflict"]).unwrap();
+        let error = publish(&f.journal, &merger, &f.args).unwrap_err();
+        assert!(error.to_string().contains("überschneiden"), "{error}");
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), target);
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "unpublished user changes");
+        assert_eq!(git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap(), staged);
+        assert!(published_commit(&f.journal, merger.command.id).is_err());
+        merger.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id: merger.command.session_id(), message_id: agent_message_id(merger.command.id),
+            phase: AgentPhase::Succeeded, summary: format!("{PUBLICATION_BLOCKED_PREFIX}\n{error}"),
+        }});
+        merger.reported = true;
+        f.journal.save(&merger).unwrap();
+        assert_eq!(recovery_candidate(&f.journal, 0).unwrap(), Some(merger.command.id));
+        assert!(recover_prepared(&f.journal, merger.command.id, RequestId::new()).is_err());
+        assert!(recover_prepared(&f.journal, merger.command.id, RequestId::new()).unwrap().is_none());
+        let journal_path = f.args.journal.as_ref().unwrap().clone();
+        drop(f.journal);
+        let journal = Journal::open(&journal_path, &f.args.server, f.args.id).unwrap();
+        assert_eq!(recovery_candidate(&journal, 0).unwrap(), Some(merger.command.id));
+        assert!(recover_prepared(&journal, merger.command.id, RequestId::new()).unwrap().is_none());
+        fs::write(work.join("result.txt"), "later edit in merger worktree").unwrap();
+        // Simulate the user moving the overlapping edit out of the checkout.
+        git(&f.target, &["restore", "--", "result.txt"]).unwrap();
+        let proof = recover_prepared(&journal, merger.command.id, RequestId::new()).unwrap().unwrap();
+        let replay = recover_prepared(&journal, merger.command.id, RequestId::new()).unwrap().unwrap();
+        assert_eq!(proof.target_commit, replay.target_commit);
+        assert_eq!(proof.snapshot_commit, replay.snapshot_commit);
+        acknowledge_recovery(&journal, merger.command.id).unwrap();
+        assert!(recovery_candidate(&journal, 0).unwrap().is_none());
+        let head = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(proof.target_commit, head);
+        for commit in [&target, &workspace.base_commit] {
+            git(&f.target, &["merge-base", "--is-ancestor", commit, &head]).unwrap();
+        }
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "combined result");
+        assert_eq!(fs::read_to_string(original_work.join("result.txt")).unwrap(), "later edit in merger worktree");
+        assert_eq!(fs::read_to_string(work.join("result.txt")).unwrap(), "later edit in merger worktree");
+        assert_eq!(git(&f.target, &["diff", "--cached", "--", ".gitignore"]).unwrap(), staged);
+        assert_eq!(fs::read_to_string(f.target.join(".gitignore")).unwrap(), "target/\n# local unstaged edit\n");
+        assert_eq!(fs::read_to_string(f.target.join(" local notes")).unwrap(), "untracked user file");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn parallel_conflict_retains_snapshot_and_explicit_followup_can_resolve_it() {
         let f = fixture().await;

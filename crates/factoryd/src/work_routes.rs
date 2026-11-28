@@ -347,11 +347,25 @@ pub(super) async fn pending_commands(
         let local_mcp = guard.entries[&id].input.capabilities.iter().any(|c| c == mcp::LOCAL_MCP_CAPABILITY);
         let remote_mcp = guard.entries[&id].input.capabilities.iter().any(|c| c == mcp::REMOTE_MCP_CAPABILITY);
         let target_git = guard.entries[&id].input.capabilities.iter().any(|c| c == TARGET_GIT_CAPABILITY);
+        let directs = guard.entries[&id].input.capabilities.iter().any(|c| c == factory_protocol::directs::CAPABILITY);
+        let merger = guard.entries[&id].input.capabilities.iter().any(|c| c == MERGER_CAPABILITY);
+        let merger_recovery = guard.entries[&id].input.capabilities.iter().any(|c| c == MERGER_RECOVERY_CAPABILITY);
+        let reviewed_merger_supported = guard.entries[&id].input.capabilities.iter().any(|c| c == REVIEWED_MERGER_CAPABILITY);
+        let intent_recovery = guard.entries[&id].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
+        let reviewed_publication = guard.entries[&id].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
         let result = tokio::task::spawn_blocking(move || {
             if !identity.active(&store) {
                 return Err(StoreError::NotFound);
             }
-            store.pending(id).map(|mut commands| {
+            store.pending_with_direct_support(id, directs).map(|mut commands| {
+                commands.retain(|c| c.agent_spec.as_ref().is_none_or(|s| s.role != APPROVED_PUBLICATION_ROLE)
+                    && !matches!(c.kind, CommandKind::ReviewCheckpoint | CommandKind::IntegrateReview));
+                commands.retain(|c| merger || c.agent_spec.as_ref().is_none_or(|s| s.role != MERGER_ROLE));
+                commands.retain(|c| merger_recovery || !is_merger_recovery(c));
+                commands.retain(|c| reviewed_merger_supported
+                    || (!reviewed_merger(c) && direct_merge_source(c).is_none()));
+                commands.retain(|c| intent_recovery || !is_intent_recovery(c));
+                commands.retain(|c| reviewed_publication || !requires_reviewed_publication(c));
                 commands
                     .retain(|c| files || c.agent_spec.as_ref().is_none_or(|s| s.files.is_empty()));
                 commands.retain(|c| repo_skills || c.agent_spec.as_ref().is_none_or(|s| s.repo_skills.is_none()));
@@ -458,7 +472,21 @@ pub(super) async fn ack_command(
     let target_git = guard.entries[&runner].input.capabilities.iter().any(|c| c == TARGET_GIT_CAPABILITY);
     let automatic_checkpoint = guard.entries[&runner].input.capabilities.iter()
         .any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
+    let directs = guard.entries[&runner].input.capabilities.iter().any(|c| c == factory_protocol::directs::CAPABILITY);
+    let merger = guard.entries[&runner].input.capabilities.iter().any(|c| c == MERGER_CAPABILITY);
+    let merger_recovery = guard.entries[&runner].input.capabilities.iter().any(|c| c == MERGER_RECOVERY_CAPABILITY);
+    let reviewed_merger_supported = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_MERGER_CAPABILITY);
+    let intent_recovery = guard.entries[&runner].input.capabilities.iter().any(|c| c == INTENT_RECOVERY_CAPABILITY);
+    let reviewed_publication = guard.entries[&runner].input.capabilities.iter().any(|c| c == REVIEWED_PUBLICATION_CAPABILITY);
     db_call(body.request_id, move || {
+        store.require_direct_support(runner, id, body.ownership_epoch, directs)?;
+        store.require_merger_support(runner, id, body.ownership_epoch, merger, merger_recovery)?;
+        let payload = store.command_payload(id)?;
+        if !reviewed_merger_supported && (reviewed_merger(&payload) || direct_merge_source(&payload).is_some()) {
+            return Err(StoreError::WorkConflict);
+        }
+        store.require_intent_recovery_support(runner, id, body.ownership_epoch, intent_recovery)?;
+        store.require_reviewed_publication_support(runner, id, body.ownership_epoch, reviewed_publication)?;
         store.require_context_planning_support(
             runner,
             id,
@@ -498,4 +526,123 @@ pub(super) async fn command_result(
     };
     let store = app.store.clone();
     db_call(body.request_id, move || store.complete(runner, id, body)).await
+}
+
+pub(super) async fn pending_publication_recoveries(
+    State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.pending_publication_recoveries(runner)).await
+}
+
+pub(super) async fn publication_recovery(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap,
+    Json(body): Json<PublicationRecoveryClaim>,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(body.grant_id, move || store.claim_publication_recovery(runner, id, body.grant_id)).await
+}
+
+pub(super) async fn pending_review_snapshot_recoveries(
+    State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.pending_review_snapshot_recoveries(runner)).await
+}
+
+pub(super) async fn claim_review_snapshot_recovery(
+    State(app): State<App>, Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap, Json(body): Json<PublicationRecoveryClaim>,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(body.grant_id, move || store.claim_review_snapshot_recovery(runner, id, body.grant_id)).await
+}
+
+pub(super) async fn report_recovered_review_snapshot(
+    State(app): State<App>, Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap, Json(body): Json<ReportRecoveredReviewSnapshot>,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(body.request_id, move || store.report_recovered_review_snapshot(runner, id, body)).await
+}
+
+pub(super) async fn pending_draft_reset(
+    State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+) -> Response {
+    let guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    if !guard.entries[&runner].input.capabilities.iter().any(|cap| cap == DRAFT_RESET_CAPABILITY) {
+        return Json(Option::<DraftReset>::None).into_response();
+    }
+    let mergers = guard.entries[&runner].input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY);
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || Ok(store.pending_draft_reset(runner)?
+        .filter(|reset| mergers || reset.merger_commands.is_empty()))).await
+}
+
+pub(super) async fn confirm_draft_reset(
+    State(app): State<App>, Path((runner, request)): Path<(RunnerId, RequestId)>, headers: HeaderMap,
+) -> Response {
+    let guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    if !guard.entries[&runner].input.capabilities.iter().any(|cap| cap == DRAFT_RESET_CAPABILITY) {
+        return error(StatusCode::CONFLICT, ErrorCode::WorkConflict, "Runner does not support draft reset");
+    }
+    let mergers = guard.entries[&runner].input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY);
+    let store = app.store.clone();
+    db_call(request, move || store.confirm_draft_reset_with_mergers(runner, request, mergers).map(|_| ())).await
+}
+
+pub(super) async fn release_publication_recovery(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap,
+    Json(body): Json<PublicationRecoveryClaim>,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(body.grant_id, move || store.release_publication_recovery(runner, id, body.grant_id)).await
+}
+
+pub(super) async fn report_recovered_publication(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap,
+    Json(body): Json<ReportRecoveredPublication>,
+) -> Response {
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(g) => g,
+        Err(e) => return *e,
+    };
+    let store = app.store.clone();
+    db_call(body.request_id, move || store.report_recovered_publication(runner, id, body)).await
 }

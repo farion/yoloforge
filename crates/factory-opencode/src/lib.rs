@@ -307,7 +307,8 @@ impl OpenCodeClient {
     pub async fn excerpt(
         &self,
         session: &str,
-    ) -> Result<(Vec<factory_core::ExcerptMessage>, bool)> {
+        prompt_id: &str,
+    ) -> Result<(Vec<factory_core::ExcerptMessage>, bool, Option<String>)> {
         safe_id(session)?;
         let mut response = self
             .client
@@ -330,7 +331,13 @@ impl OpenCodeClient {
             );
             bytes.extend_from_slice(&chunk);
         }
-        excerpt::project(serde_json::from_slice(&bytes)?)
+        let page = serde_json::from_slice(&bytes)?;
+        let older_prompt_confirmed = excerpt::prompt_may_be_on_older_page(&page)
+            && self.message(session, prompt_id).await.ok().flatten()
+                .is_some_and(|message| message["id"] == prompt_id && message["type"] == "user");
+        let activity = excerpt::activity(&page, prompt_id, older_prompt_confirmed);
+        let (messages, older_omitted) = excerpt::project(page)?;
+        Ok((messages, older_omitted, activity))
     }
     pub async fn interrupt(&self, session: &str) -> Result<()> {
         safe_id(session)?;
@@ -446,6 +453,13 @@ impl OpenCodeClient {
             .await?
             .map(|v| v["data"].clone()))
     }
+
+    pub async fn delete_session(&self, id: &str) -> Result<()> {
+        safe_id(id)?;
+        self.request(Method::DELETE, &format!("/api/session/{id}"), None).await?;
+        ensure!(self.session(id).await?.is_none(), "OpenCode session removal not confirmed");
+        Ok(())
+    }
     /// Open the original terminal client on an existing, location-checked session.
     /// Credentials are inherited through the child environment, never command-line arguments.
     pub async fn terminal_command(
@@ -489,8 +503,13 @@ impl OpenCodeClient {
         provider: &str,
         model: &str,
         permissions: Option<serde_json::Value>,
+        direct: bool,
     ) -> Result<()> {
         safe_id(id)?;
+        let mut metadata = serde_json::json!({"factory_command":command});
+        if direct {
+            metadata["factory_direct"] = serde_json::Value::Bool(true);
+        }
         let result = self
             .request(
                 Method::POST,
@@ -498,7 +517,7 @@ impl OpenCodeClient {
                 Some(serde_json::json!({
                     "id":id,"agent":"build",
                     "location":{"directory":directory},"model":{"providerID":provider,"id":model},
-                    "metadata":{"factory_command":command},
+                    "metadata":metadata,
                     "permissions": permissions
                 })),
             )

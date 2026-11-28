@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 pub enum Event {
+    ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
     SnapshotPeer(Option<std::net::IpAddr>),
     Instances(Result<Vec<OpenCodeInstance>, String>),
@@ -26,7 +27,6 @@ pub enum Event {
     Attachment(RequestId, Result<InputAttachment, String>),
     Preview(String, Result<egui::ColorImage, String>),
     Saved(Result<String, String>),
-    OpenNotification(u64, crate::model::Target),
     Local(Result<crate::persistence::LocalConnection, String>),
     LocalRunners(crate::local_runners::Report),
     Access(Result<AccessView, String>),
@@ -171,13 +171,21 @@ impl Backend {
         self.connection = Some(self.runtime.spawn(async move {
             let mut cursor = None;
             let mut feed: Option<AbortTask> = None;
+            let mut metadata: Option<AbortTask> = None;
+            let mut snapshots = SnapshotStatus::default();
+            let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let mut timer = tokio::time::interval(Duration::from_secs(3));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! { _ = timer.tick() => {}, _ = dirty_rx.changed() => { tokio::time::sleep(Duration::from_millis(120)).await; } }
+                if !online {
+                    sender.send(Event::ConnectionAttemptStarted);
+                }
                 match client.desktop_snapshot_with_peer().await {
                     Ok((snapshot, peer)) => {
+                        snapshots.succeeded();
+                        online = true;
                         // Restart on server restore: durable cursors may move backwards.
                         if cursor.is_some_and(|v| snapshot.event_cursor < v) {
                             feed = None;
@@ -196,12 +204,22 @@ impl Backend {
                         }
                         sender.send(Event::SnapshotPeer(peer));
                         sender.send(Event::Snapshot(Ok(snapshot)));
-                        sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
-                        sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
-                        sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
-                        sender.send(Event::Notifications(client.notifications(None).await.map_err(|e| e.to_string()), false));
+                        if metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
+                            let client = client.clone();
+                            let sender = sender.clone();
+                            metadata = Some(AbortTask(tokio::spawn(async move {
+                                sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
+                                sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
+                                sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
+                                sender.send(Event::Notifications(client.notifications(None).await.map_err(|e| e.to_string()), false));
+                            })));
+                        }
                     }
-                    Err(error) => sender.send(Event::Snapshot(Err(snapshot_error(&error)))),
+                    Err(error) if snapshots.report_failure(&error) => {
+                        online = false;
+                        sender.send(Event::Snapshot(Err(snapshot_error(&error))));
+                    }
+                    Err(_) => {}
                 }
             }
         }));
@@ -465,30 +483,17 @@ impl Backend {
             s.send(Event::Saved(result.map_err(|e| e.to_string())));
         });
     }
-    pub fn preview(&self, key: String, image: PromptImage, full: bool) {
+    pub fn preview(
+        &self,
+        key: String,
+        image: PromptImage,
+        full: bool,
+        max_texture_side: usize,
+    ) {
         let s = self.sender();
         self.runtime.spawn_blocking(move || {
-            let result = (|| -> anyhow::Result<egui::ColorImage> {
-                let bytes = crate::persistence::image_bytes(&image);
-                let mut reader =
-                    image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
-                let mut limits = image::Limits::default();
-                limits.max_alloc = Some(64 * 1024 * 1024);
-                limits.max_image_width = Some(8192);
-                limits.max_image_height = Some(8192);
-                reader.limits(limits);
-                let decoded = reader.decode()?;
-                let decoded = if full {
-                    decoded.thumbnail(4096, 4096)
-                } else {
-                    decoded.thumbnail(256, 192)
-                }
-                .into_rgba8();
-                Ok(egui::ColorImage::from_rgba_unmultiplied(
-                    [decoded.width() as usize, decoded.height() as usize],
-                    decoded.as_raw(),
-                ))
-            })();
+            let bytes = crate::persistence::image_bytes(&image);
+            let result = decode_preview(bytes, full, max_texture_side);
             s.send(Event::Preview(key, result.map_err(|e| e.to_string())));
         });
     }
@@ -558,15 +563,6 @@ impl Backend {
             s.send(Event::Saved(result.map_err(|e| e.to_string())));
         });
     }
-    pub fn desktop_notification(&self, id: u64, title: String, target: crate::model::Target) {
-        let s = self.sender();
-        self.runtime.spawn_blocking(move || {
-            match notify_rust::Notification::new().summary("YoloForge").body(&title).appname("YoloForge").action("default", target.notification_label()).timeout(8000).show() {
-                Ok(handle) => handle.wait_for_action(|action| { if action == "default" { s.send(Event::OpenNotification(id, target.clone())); } }),
-                Err(_) => s.send(Event::Saved(Err(crate::tr!("Desktop-Benachrichtigungen nicht verfügbar; alle Meldungen bleiben in der App.").into()))),
-            }
-        });
-    }
     pub fn start_local(&self) {
         let s = self.sender();
         self.runtime.spawn(async move {
@@ -587,6 +583,53 @@ impl Backend {
         });
     }
 }
+
+fn decode_preview(
+    bytes: Vec<u8>,
+    full: bool,
+    max_texture_side: usize,
+) -> anyhow::Result<egui::ColorImage> {
+    let mut reader =
+        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    reader.limits(limits);
+    let decoded = reader.decode()?;
+    let max_texture_side = u32::try_from(max_texture_side.max(1)).unwrap_or(u32::MAX);
+    let (max_width, max_height) = if full {
+        (max_texture_side, max_texture_side)
+    } else {
+        (256.min(max_texture_side), 192.min(max_texture_side))
+    };
+    let decoded = decoded.thumbnail(max_width, max_height).into_rgba8();
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [decoded.width() as usize, decoded.height() as usize],
+        decoded.as_raw(),
+    ))
+}
+#[derive(Default)]
+struct SnapshotStatus {
+    can_retry: bool,
+}
+
+impl SnapshotStatus {
+    fn succeeded(&mut self) {
+        self.can_retry = true;
+    }
+
+    fn report_failure(&mut self, error: &ClientError) -> bool {
+        let transient = match error {
+            ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
+            ClientError::Http { status, .. } => status.is_server_error() || status.as_u16() == 429,
+            ClientError::InvalidResponse => false,
+        };
+        // Only an already established connection gets a grace attempt.
+        !std::mem::take(&mut self.can_retry) || !transient
+    }
+}
+
 fn snapshot_error(error: &ClientError) -> String {
     match error {
         ClientError::Http { status, .. } if status.as_u16() == 404 =>
@@ -602,6 +645,19 @@ fn snapshot_error(error: &ClientError) -> String {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn snapshot_failures_retry_once_only_after_success() {
+        let mut status = SnapshotStatus::default();
+        assert!(status.report_failure(&ClientError::Transport));
+        status.succeeded();
+        assert!(!status.report_failure(&ClientError::DesktopSnapshotTimeout));
+        status.succeeded();
+        assert!(!status.report_failure(&ClientError::Transport));
+        assert!(status.report_failure(&ClientError::Transport));
+        status.succeeded();
+        assert!(status.report_failure(&ClientError::InvalidResponse));
+    }
     #[tokio::test]
     async fn desktop_reconnects_and_client_clones_send_the_same_presence_identity() {
         use std::io::{Read, Write};
@@ -779,6 +835,20 @@ fn clipboard_attachment_keeps_the_screenshot_bytes() {
         else { panic!("Expected an image attachment") };
     assert_eq!(result, PromptImage::from_bytes(crate::tr!("Zwischenablage.png").into(), &bytes).unwrap());
     assert!(clipboard_attachment(crate::tr!("Zwischenablage.png"), &bytes[..8]).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn full_preview_respects_the_renderer_texture_limit() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image::RgbaImage::new(40, 21))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+
+    let preview = decode_preview(png.into_inner(), true, 20).unwrap();
+
+    assert_eq!(preview.width(), 20);
+    assert!(preview.height() <= 20);
 }
 
 fn load_attachment(path: &std::path::Path) -> Result<InputAttachment, String> {

@@ -17,12 +17,14 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::sync::RwLock;
 pub mod push;
+pub mod android_push;
 pub mod store;
 use store::{Store, StoreError};
 mod access;
 mod archive_routes;
 mod checkpoint_routes;
 mod compaction_routes;
+mod direct_routes;
 mod desktop;
 mod knowledge_routes;
 mod live;
@@ -86,6 +88,9 @@ pub fn router_with_shutdown(
         mcp_probes: Default::default(),
     };
     Router::new()
+        .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
+        .route("/v1/android-push/config", get(android_push::config))
+        .route("/v1/android-push/devices/{id}", axum::routing::put(android_push::register).delete(android_push::unregister))
         .route("/v1/instances", get(desktop::instances))
         .route("/v1/me", get(desktop::me))
         .route("/v1/desktop/snapshot", get(desktop_snapshot))
@@ -93,7 +98,9 @@ pub fn router_with_shutdown(
         .route("/v1/desktop/events", get(desktop::desktop_events))
         .route("/v1/desktop/events/stream", get(live::desktop_event_stream))
         .route("/v1/events/{id}", get(desktop::event_payload))
-        .route("/v1/tasks/{id}", get(desktop::task_payload))
+        .route("/v1/tasks/{id}", get(desktop::task_payload).delete(desktop::delete_failed_task))
+        .route("/v1/tasks/{id}/inactive", axum::routing::delete(desktop::delete_inactive_task))
+        .route("/v1/tasks/{id}/intent", axum::routing::delete(desktop::delete_task))
         .route("/v1/tasks/{id}/history", get(desktop::task_history))
         .route("/v1/tasks/{id}/models", get(model_routes::task))
         .route(
@@ -112,6 +119,10 @@ pub fn router_with_shutdown(
         .route(
             "/v1/model-settings/accesses/{access}/key",
             post(model_gateway::key_provider::connect),
+        )
+        .route(
+            "/v1/model-settings/opencode-free",
+            post(model_gateway::opencode_free::connect),
         )
         .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth",
@@ -209,6 +220,8 @@ pub fn router_with_shutdown(
         )
         .route("/v1/tasks/{id}/edit", post(desktop::begin_task_edit))
         .route("/v1/tasks/{id}/retry", post(desktop::retry_task))
+        .route("/v1/tasks/{id}/accept-solution", post(desktop::accept_intent_solution))
+        .route("/v1/tasks/{id}/return-to-draft", post(desktop::return_intent_to_draft))
         .route("/v1/runners/{id}/restart",
             get(desktop::runner_restart_status).put(desktop::hold_runner_restart).delete(desktop::release_runner_restart))
         .route("/v1/commands/{id}", get(desktop::command_payload))
@@ -227,6 +240,14 @@ pub fn router_with_shutdown(
         )
         .route("/v1/notifications", get(desktop::notifications))
         .route("/v1/notifications/read", post(desktop::mark_notifications))
+        .route("/v1/projects/{id}/directs", get(direct_routes::list))
+        .route("/v1/directs", post(direct_routes::create))
+        .route("/v1/directs/{id}/prompt", post(direct_routes::prompt))
+        .route("/v1/commands/{id}/manual", post(review_routes::set_session_manual))
+        .route("/v1/tasks/{id}/discussion", post(review_routes::set_discussion))
+        .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
+            .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
+        .route("/v1/directs/{id}/archive", post(direct_routes::archive))
         .route(
             "/v1/notifications/status",
             post(desktop::notification_states),
@@ -283,12 +304,13 @@ pub fn router_with_shutdown(
         )
         .route("/v1/projects/{id}/context", get(knowledge_routes::context))
         .route("/healthz", get(health))
+        .route("/v1/health", get(health))
         .route(
-            "/v1/enroll",
-            post(redeem).layer(axum::extract::DefaultBodyLimit::max(4096)),
+            "/v1/devices",
+            post(issue_device)
+                .layer(axum::extract::DefaultBodyLimit::max(4096))
+                .get(list_devices),
         )
-        .route("/v1/devices", get(list_devices))
-        .route("/v1/devices/enrollment", post(enrollment))
         .route("/v1/devices/{id}/revoke", post(revoke))
         .route("/v1/snapshot", get(snapshot))
         .route("/v1/projects", post(create_project))
@@ -315,6 +337,7 @@ pub fn router_with_shutdown(
         .route("/v1/commands/{id}/hosting", post(review_routes::hosted))
         .route("/v1/tickets", post(create_ticket))
         .route("/v1/tickets/{id}", patch(update_ticket))
+        .route("/v1/tickets/{id}/reconcile-publication", post(reconcile_publication))
         .route("/v1/streams", post(create_stream))
         .route("/v1/streams/{id}/control", post(set_control))
         .route("/v1/projects/setup", post(review_routes::setup))
@@ -347,13 +370,6 @@ pub fn router_with_shutdown(
         .route(
             "/v1/tickets/{id}/dependencies",
             post(scheduler_routes::dependencies),
-        )
-        .route("/v1/streams/{id}/review", post(review_routes::review))
-        .route("/v1/streams/{id}/integrate", post(review_routes::integrate))
-        .route("/v1/commands/{id}/review", get(review_routes::read))
-        .route(
-            "/v1/runners/{runner}/commands/{command}/review",
-            get(review_routes::runner_read),
         )
         .route(
             "/v1/runners/{runner}/runtime-cleanups",
@@ -396,6 +412,8 @@ pub fn router_with_shutdown(
         )
         .route("/v1/streams/{id}/commands", post(enqueue))
         .route("/v1/runners/{id}/commands", get(pending_commands))
+        .route("/v1/runners/{id}/draft-reset", get(work_routes::pending_draft_reset))
+        .route("/v1/runners/{runner}/draft-reset/{request}", post(work_routes::confirm_draft_reset))
         .route(
             "/v1/runners/{runner}/commands/{command}/ack",
             post(ack_command),
@@ -404,12 +422,35 @@ pub fn router_with_shutdown(
             "/v1/runners/{runner}/commands/{command}/result",
             post(command_result),
         )
+        .route(
+            "/v1/runners/{runner}/publication-recovery",
+            get(work_routes::pending_publication_recoveries),
+        )
+        .route(
+            "/v1/runners/{runner}/commands/{command}/publication-recovery",
+            axum::routing::put(work_routes::publication_recovery)
+                .post(work_routes::report_recovered_publication)
+                .delete(work_routes::release_publication_recovery),
+        )
+        .route(
+            "/v1/runners/{runner}/review-snapshot-recovery",
+            get(work_routes::pending_review_snapshot_recoveries),
+        )
+        .route(
+            "/v1/runners/{runner}/commands/{command}/review-snapshot-recovery",
+            axum::routing::put(work_routes::claim_review_snapshot_recovery)
+                .post(work_routes::report_recovered_review_snapshot),
+        )
         .route("/v1/events", get(events))
         .route("/v1/events/stream", get(event_stream))
         .route("/v1/runners/register", post(register))
         .route("/v1/runners/{id}/heartbeat", post(heartbeat))
         .route("/v1/runners/{id}/snapshot", get(runner_snapshot))
-        .route("/v1/commands/{root}/prompt", post(review_routes::prompt_session))
+        .route(
+            "/v1/commands/{root}/prompt",
+            post(review_routes::prompt_session)
+                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+        )
         .fallback(|| async {
             error(
                 StatusCode::NOT_FOUND,
@@ -454,21 +495,6 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
         "/healthz" | "/mcp-oauth/callback" | "/mcp-oauth/client.json"
     ) || request.uri().path().starts_with("/mcp-runtime/")
     {
-        return next.run(request).await;
-    }
-    if request.uri().path() == "/v1/enroll" {
-        if request
-            .headers()
-            .get(VERSION_HEADER)
-            .and_then(|v| v.to_str().ok())
-            != Some("1")
-        {
-            return error(
-                StatusCode::UPGRADE_REQUIRED,
-                ErrorCode::ProtocolMismatch,
-                "Factory protocol 1 required",
-            );
-        }
         return next.run(request).await;
     }
     let token = request
@@ -540,7 +566,10 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
         );
     }
     let ip = observed_ip(&request);
-    desktop::observe_client(&app, &principal, request.headers(), ip).await;
+    let trusted_proxy = std::env::var("YOLOFORGE_TRUSTED_CLIENT_PROXY").ok()
+        .and_then(|value| value.parse::<std::net::IpAddr>().ok());
+    desktop::observe_client(&app, &principal, request.headers(),
+        client_presence_ip(ip, trusted_proxy, request.headers())).await;
     request.extensions_mut().insert(ObservedIp(ip));
     request.extensions_mut().insert(principal);
     next.run(request).await
@@ -571,6 +600,50 @@ fn observed_ip(request: &Request) -> Option<std::net::IpAddr> {
         .map(|peer| peer.0.ip().to_canonical())
 }
 
+fn client_presence_ip(peer: Option<std::net::IpAddr>, trusted_proxy: Option<std::net::IpAddr>, headers: &HeaderMap) -> Option<std::net::IpAddr> {
+    if peer.is_some() && peer == trusted_proxy.map(|ip| ip.to_canonical()) {
+        // The trusted proxy must overwrite this header, not pass it through.
+        return headers.get("x-real-ip").and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse::<std::net::IpAddr>().ok()).map(|ip| ip.to_canonical());
+    }
+    peer
+}
+
+#[test]
+fn client_presence_only_uses_the_configured_proxy_header() {
+    let proxy = "192.168.64.4".parse().ok();
+    let other = "192.168.64.5".parse().ok();
+    let mut headers = HeaderMap::new();
+    assert_eq!(client_presence_ip(proxy, proxy, &headers), None);
+    headers.insert("x-real-ip", "198.51.100.12".parse().unwrap());
+    assert_eq!(client_presence_ip(proxy, proxy, &headers), "198.51.100.12".parse().ok());
+    assert_eq!(client_presence_ip(other, proxy, &headers), other);
+    assert_eq!(client_presence_ip(proxy, None, &headers), proxy);
+}
+
+fn local_project_source(
+    principal: &Principal, runner: RunnerId, location: RunnerLocation,
+    capable: bool, peer: ObservedIp,
+) -> bool {
+    // Native desktop sources are reached over HTTPS too. A device
+    // credential bound to this runner is stronger than proxy topology.
+    capable && location == RunnerLocation::Local
+        && ((principal.role == DeviceRole::Runner && principal.runner_id == Some(runner))
+            || peer.0.is_some_and(|ip| ip.is_loopback()))
+}
+
+#[cfg(test)]
+#[test]
+fn enrolled_desktop_can_supply_a_project_checkpoint_over_https() {
+    let runner = RunnerId::new();
+    let principal = Principal { role: DeviceRole::Runner, runner_id: Some(runner), device_id: None };
+    let remote = ObservedIp(Some("192.0.2.10".parse().unwrap()));
+    assert!(local_project_source(&principal, runner, RunnerLocation::Local, true, remote));
+    assert!(!local_project_source(&principal, RunnerId::new(), RunnerLocation::Local, true, remote));
+    assert!(!local_project_source(&principal, runner, RunnerLocation::Server, true, remote));
+    assert!(!local_project_source(&principal, runner, RunnerLocation::Local, false, remote));
+}
+
 async fn register(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,
@@ -594,7 +667,7 @@ async fn register(
     }
     if !valid_text(&body.name, 80)
         || !valid_text(&body.version, 80)
-        || body.capabilities.len() > 17
+        || body.capabilities.len() > 32
         || body.capabilities.iter().any(|c| !valid_text(c, 80))
     {
         return error(
@@ -641,8 +714,7 @@ async fn register(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(body.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. });
-        let local_source = local && body.location == RunnerLocation::Local
-            && peer.0.is_some_and(|ip| ip.is_loopback());
+        let local_source = local_project_source(&principal, runner, body.location, local, peer);
         let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = body.location == RunnerLocation::Server;
         let native_boot = (checkpoint && body.location == RunnerLocation::Local
@@ -681,6 +753,7 @@ async fn register(
 }
 async fn heartbeat(
     State(app): State<App>,
+    axum::Extension(principal): axum::Extension<Principal>,
     axum::Extension(peer): axum::Extension<ObservedIp>,
     Path(id): Path<String>,
     body: Result<Json<Heartbeat>, JsonRejection>,
@@ -743,8 +816,7 @@ async fn heartbeat(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(entry.input.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(entry.input.opencode, OpenCodeStatus::Ready { .. });
-        let local_source = local && entry.input.location == RunnerLocation::Local
-            && peer.0.is_some_and(|ip| ip.is_loopback());
+        let local_source = local_project_source(&principal, id, entry.input.location, local, peer);
         let checkpoint = entry.input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = entry.input.location == RunnerLocation::Server;
         if !matches!(
@@ -780,7 +852,7 @@ async fn runner_snapshot(State(app): State<App>, Path(id): Path<RunnerId>) -> Re
             || p.runner_bindings.contains_key(&id) || p.setup.as_ref().is_some_and(|setup| setup.runner_id == id));
         Ok(serde_json::json!({
             "protocol_version": PROTOCOL_VERSION, "server_version": env!("CARGO_PKG_VERSION"),
-            "server_capabilities": [TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY],
+            "server_capabilities": [DISCUSSION_CAPABILITY, MANUAL_SESSION_CAPABILITY, TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY, factory_protocol::directs::CAPABILITY, DELETE_FAILED_TASK_CAPABILITY, DELETE_INACTIVE_TASK_CAPABILITY, DELETE_TASK_CAPABILITY],
             "boot_id": boot, "revision": 0, "runners": [],
             "projects": snapshot.projects, "streams": snapshot.streams, "commands": snapshot.commands,
         }))
@@ -826,11 +898,17 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
     };
     let registry = app.registry.read().await;
     Json(Snapshot {
-        server_capabilities: vec![TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into()],
+        manual_sessions: durable.manual_sessions,
+        draft_resets: durable.draft_resets,
+        intent_problems: durable.intent_problems,
+        directs: durable.directs,
+        server_capabilities: vec![DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
+        command_failed_unix_ms: durable.command_failed_unix_ms,
         editable_tasks: durable.editable_tasks,
         session_titles: durable.session_titles,
+        intent_session_activity: durable.intent_session_activity,
         payloads_deferred: compact,
         session_closures: durable.session_closures,
         compactions: durable.compactions,
@@ -1003,6 +1081,21 @@ async fn update_ticket(
         );
     };
     db_call(body.request_id, move || app.store.update_ticket(id, body)).await
+}
+
+async fn reconcile_publication(
+    State(app): State<App>,
+    axum::Extension(principal): axum::Extension<Principal>,
+    Path(id): Path<TicketId>,
+    body: Result<Json<ReconcilePublication>, JsonRejection>,
+) -> Response {
+    if principal.role != DeviceRole::Admin {
+        return error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Admin attestation required");
+    }
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid publication attestation");
+    };
+    db_call(body.request_id, move || app.store.reconcile_publication(id, body)).await
 }
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]

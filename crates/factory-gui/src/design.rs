@@ -6,17 +6,19 @@ pub const ICON_BUTTON_SIZE: f32 = 36.0;
 pub const FOOTER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 10);
 pub const DIALOG_PADDING: i8 = 24;
 pub const DIALOG_OUTER_GAP: f32 = 32.0;
+const DIALOG_LOADING_SCRIM: Color32 = Color32::from_black_alpha(200);
 pub const LIST_ROW_HEIGHT: f32 = 44.0;
+pub const PICKER_ROW_HEIGHT: f32 = 38.0;
 pub const MAIN_MENU_ITEM_GAP: f32 = 4.0;
 pub const RUNNER_ICON: &str = egui_phosphor::regular::CPU;
 pub const HOVER_FILL: Color32 = Color32::from_rgb(54, 65, 81);
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
-pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 106.0);
+pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 124.0);
 pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
 pub const FLOW_CARD_GAP: f32 = 14.0;
-pub const FLOW_COLUMN_GAP: f32 = 48.0;
+pub const FLOW_COLUMN_GAP: f32 = 12.0;
 pub const FLOW_VISIBLE_CARDS: usize = 3;
 pub const FLOW_SUCCESS_MS: u64 = 120_000;
 pub const FLOW_TRANSITION_MS: f32 = 650.0;
@@ -26,10 +28,8 @@ pub const FLOW_HEADER_BUSY_HIGH: Color32 = Color32::from_rgb(32, 55, 83);
 // Task identity is always blue. Status colors belong to the separate status
 // pill, never to the ticket number.
 pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
-pub const FLOW_TASK_ACCENT: Color32 = Color32::from_rgb(112, 179, 255);
 pub const FLOW_ID_FILL: Color32 = Color32::from_rgb(36, 77, 121);
 pub const FLOW_ID_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
-pub const FLOW_DRAFT_COLOR: Color32 = Color32::from_rgb(190, 169, 255);
 pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
 
 /// egui 0.33 exposes interact_cursor but does not apply it to all controls.
@@ -64,11 +64,21 @@ pub fn clickable_list_row<R>(
     ui: &mut egui::Ui,
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<R> {
+    selectable_list_row(ui, false, content)
+}
+
+pub fn selectable_list_row<R>(
+    ui: &mut egui::Ui,
+    selected: bool,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
     let mut frame = task_row_frame().begin(ui);
     let inner = content(&mut frame.content_ui);
     let response = frame.allocate_space(ui).interact(egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() || response.has_focus() {
+    if selected {
+        frame.frame.fill = SELECTED_FILL;
+    } else if response.hovered() || response.has_focus() {
         frame.frame.fill = HOVER_FILL;
     }
     frame.paint(ui);
@@ -156,8 +166,36 @@ pub fn ticket_pill(ui: &mut egui::Ui, key: &str) -> egui::Response {
     .inner
 }
 
+#[derive(Clone, Copy)]
+pub enum ListEntryKind {
+    Intent,
+    Question,
+    Problem,
+    Session,
+    Memorizer,
+    Supervisor,
+}
+
+impl ListEntryKind {
+    fn show(self, ui: &mut egui::Ui) {
+        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
+        let (icon, label) = match self {
+            Self::Intent => (TARGET, crate::tr!("Intent")),
+            Self::Question => (QUESTION, crate::tr!("Frage")),
+            Self::Problem => (WARNING, crate::tr!("Problem")),
+            Self::Session => (TERMINAL_WINDOW, "Session"),
+            Self::Memorizer => (BRAIN, "Memorizer"),
+            Self::Supervisor => (EYE, "Supervisor"),
+        };
+        let response = ui.label(RichText::new(icon).size(18.0).color(crate::app::MUTED));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), label));
+        response.on_hover_text(label);
+    }
+}
+
 pub fn ticket_title(
     ui: &mut egui::Ui,
+    kind: impl Into<Option<ListEntryKind>>,
     key: &str,
     text: &str,
     font: egui::FontId,
@@ -169,6 +207,9 @@ pub fn ticket_title(
         egui::vec2(width.min(ui.available_width()), 0.0),
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
+            if let Some(kind) = kind.into() {
+                kind.show(ui);
+            }
             if !key.is_empty() {
                 ticket_pill(ui, key);
             }
@@ -210,7 +251,7 @@ pub fn compact_status_pill(
         .on_hover_text(text)
 }
 
-/// Shared search-left / tabs-right toolbar for all list views.
+/// Shared search-left / tabs-right toolbar, with an optional leading action.
 pub fn section_toolbar(
     ui: &mut egui::Ui,
     id: &str,
@@ -219,23 +260,112 @@ pub fn section_toolbar(
     tabs: &[(&str, usize)],
     selected: &mut usize,
 ) {
+    section_toolbar_with(ui, id, query, hint, tabs, selected, |_| {});
+}
+
+pub fn section_toolbar_with(
+    ui: &mut egui::Ui,
+    id: &str,
+    query: &mut String,
+    hint: &str,
+    tabs: &[(&str, usize)],
+    selected: &mut usize,
+    leading: impl FnOnce(&mut egui::Ui),
+) {
+    section_toolbar_extras(ui, id, query, hint, tabs, selected, leading, 0.0, |_| {});
+}
+
+pub(crate) const SECTION_FILTER_WIDTH: f32 = 140.0;
+
+pub(crate) fn section_filter<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: &mut T,
+    options: &[(T, &str)],
+) -> egui::Response {
+    let text = options.iter().find(|(value, _)| value == selected).map_or("", |(_, text)| *text);
+    let response = egui::ComboBox::from_id_salt("section-filter")
+        .selected_text(text)
+        .width(SECTION_FILTER_WIDTH)
+        .show_ui(ui, |ui| {
+            for &(value, text) in options {
+                let option = navigation_row(ui, text, *selected == value, None);
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-section-filter-option", label, text)), option.rect));
+                if option.clicked() {
+                    *selected = value;
+                    ui.close();
+                }
+            }
+        }).response;
+    response.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub(crate) fn section_toolbar_extras(
+    ui: &mut egui::Ui,
+    id: &str,
+    query: &mut String,
+    hint: &str,
+    tabs: &[(&str, usize)],
+    selected: &mut usize,
+    leading: impl FnOnce(&mut egui::Ui),
+    filter_width: f32,
+    filter: impl FnOnce(&mut egui::Ui),
+) {
+    section_toolbar_action(ui, id, query, hint, tabs, selected, leading, filter_width, filter, None);
+}
+
+pub fn section_toolbar_action(
+    ui: &mut egui::Ui, id: &str, query: &mut String, hint: &str,
+    tabs: &[(&str, usize)], selected: &mut usize, leading: impl FnOnce(&mut egui::Ui),
+    filter_width: f32, filter: impl FnOnce(&mut egui::Ui),
+    action: Option<(&str, bool)>,
+) -> bool {
     ui.push_id(id, |ui| {
+        let tab_width = tabs
+            .iter()
+            .map(|(title, count)| {
+                ui.painter()
+                    .layout_no_wrap(
+                        format!("{title} ({count})"),
+                        egui::FontId::proportional(16.0),
+                        Color32::WHITE,
+                    )
+                    .size()
+                    .x
+                    + 24.0
+            })
+            .fold(SECTION_TAB_WIDTH, f32::max);
+        let reserved = tabs.len() as f32 * (tab_width + ui.spacing().item_spacing.x)
+            + if filter_width > 0.0 { filter_width + ui.spacing().item_spacing.x } else { 0.0 };
+        let action_fits = action.is_some_and(|(label, _)| {
+            let width = ui
+                .painter()
+                .layout_no_wrap(
+                    label.to_owned(),
+                    egui::TextStyle::Button.resolve(ui.style()),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+            ui.available_width()
+                >= reserved + 80.0 + width + 2.0 * ui.spacing().button_padding.x
+                    + ui.spacing().item_spacing.x
+        });
+        let show_action = |ui: &mut egui::Ui| {
+            action.is_some_and(|(label, enabled)| {
+                let button = ui.add_enabled(enabled, egui::Button::new(label));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| {
+                    d.insert_temp(egui::Id::new(format!("test-{id}-action")), button.rect)
+                });
+                button.clicked()
+            })
+        };
+        let clicked_above = !action_fits && show_action(ui);
         let _row = ui.horizontal(|ui| {
-            let tab_width = tabs
-                .iter()
-                .map(|(title, count)| {
-                    ui.painter()
-                        .layout_no_wrap(
-                            format!("{title} ({count})"),
-                            egui::FontId::proportional(16.0),
-                            Color32::WHITE,
-                        )
-                        .size()
-                        .x
-                        + 24.0
-                })
-                .fold(SECTION_TAB_WIDTH, f32::max);
-            let reserved = tabs.len() as f32 * (tab_width + ui.spacing().item_spacing.x);
+            leading(ui);
+            let clicked_inline = action_fits && show_action(ui);
             let width = (ui.available_width() - reserved).clamp(80.0, 280.0)
                 - f32::from(INPUT_MARGIN.left + INPUT_MARGIN.right);
             let _search = ui.add(singleline(query).hint_text(input_hint(hint)).desired_width(width));
@@ -243,6 +373,7 @@ pub fn section_toolbar(
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new(format!("test-{id}-search")), _search.rect)
             });
+            filter(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 for (index, (title, count)) in tabs.iter().enumerate().rev() {
                     let active = *selected == index;
@@ -259,6 +390,7 @@ pub fn section_toolbar(
                     }
                 }
             });
+            clicked_inline
         });
         #[cfg(test)]
         ui.ctx().data_mut(|d| {
@@ -267,7 +399,9 @@ pub fn section_toolbar(
                 _row.response.rect,
             )
         });
-    });
+        clicked_above || _row.inner
+    })
+    .inner
 }
 
 /// Equal-sized section tabs with an explicit selected background and underline.
@@ -510,17 +644,57 @@ fn peon_prompt_hint(ui: &egui::Ui) -> &'static str {
 
 /// OpenCode-like composer. The editor grows with its content; the surrounding
 /// dialog owns scrolling, so this never creates a second scroll area.
-pub fn task_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize) -> egui::Response {
-    task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui))
+pub fn task_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize) -> (egui::Response, bool) {
+    let response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT);
+    prompt_submit(ui, response)
 }
 
-pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
-    task_prompt_buffer(ui, text, 2, crate::tr!("Antwort eingeben …"))
+pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String) -> (egui::Response, bool) {
+    let response = task_prompt_buffer(ui, text, 2, crate::tr!("Antwort eingeben …"), egui::Modifiers::SHIFT);
+    prompt_submit(ui, response)
+}
+
+fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egui::Response, bool) {
+    let ime_id = response.id.with("prompt-ime-composing");
+    let was_composing = ui.data(|data| data.get_temp::<bool>(ime_id)).unwrap_or(false);
+    if !response.enabled() || !response.has_focus() || !ui.memory(|m| m.allows_interaction(ui.layer_id())) {
+        if was_composing {
+            ui.data_mut(|data| data.remove::<bool>(ime_id));
+        }
+        return (response, false);
+    }
+    let (composing, submit) = ui.input_mut(|input| {
+        let mut composing = was_composing;
+        let mut ime_event = false;
+        for event in &input.events {
+            if let egui::Event::Ime(event) = event {
+                ime_event = true;
+                composing = matches!(event, egui::ImeEvent::Enabled | egui::ImeEvent::Preedit(_));
+            }
+        }
+        let mut submit = false;
+        if !was_composing && !ime_event {
+            input.events.retain(|event| {
+                if let egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat, modifiers, .. } = event {
+                    if *modifiers == egui::Modifiers::NONE {
+                        submit |= !repeat;
+                        return false;
+                    }
+                }
+                true
+            });
+        }
+        (composing, submit)
+    });
+    if was_composing != composing {
+        ui.data_mut(|data| data.insert_temp(ime_id, composing));
+    }
+    (response, submit)
 }
 
 pub fn task_prompt_read_only(ui: &mut egui::Ui, text: &str, rows: usize) -> egui::Response {
     let mut buffer = text;
-    task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui))
+    task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui), egui::Modifiers::NONE)
 }
 
 fn task_prompt_buffer(
@@ -528,9 +702,11 @@ fn task_prompt_buffer(
     text: &mut dyn egui::TextBuffer,
     rows: usize,
     hint: &str,
+    newline_modifiers: egui::Modifiers,
 ) -> egui::Response {
     let background = ui.painter().add(egui::epaint::Shape::Noop);
     let mut editor = None;
+    let editor_id = ui.make_persistent_id("task-prompt-editor");
     let width = ui.available_width();
     let panel = egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(12, 0))
@@ -540,11 +716,14 @@ fn task_prompt_buffer(
             ui.add_space((height - INPUT_MARGIN.top as f32).max(0.0));
             editor = Some(
                 multiline(text)
+                    .id(editor_id)
+                    .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
                     .font(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE))
                     .frame(false)
                     .hint_text(input_hint(hint))
                     .desired_rows(rows)
-                    .desired_width(f32::INFINITY)
+                     .desired_width(f32::INFINITY)
+                     .return_key(egui::KeyboardShortcut::new(newline_modifiers, egui::Key::Enter))
                     .show(ui)
                     .response,
             );
@@ -567,7 +746,10 @@ fn task_prompt_buffer(
     let response = editor.expect("Prompt editor rendered");
     #[cfg(test)]
     ui.ctx()
-        .data_mut(|data| data.insert_temp(egui::Id::new("test-task-prompt"), response.rect));
+        .data_mut(|data| {
+            data.insert_temp(egui::Id::new("test-task-prompt"), response.rect);
+            data.insert_temp(egui::Id::new("test-task-prompt-id"), response.id);
+        });
     response
 }
 
@@ -768,6 +950,11 @@ pub fn navigation_row(
     navigation_row_with_icon(ui, None, title, selected, count)
 }
 
+pub fn picker_row(ui: &mut egui::Ui, title: &str, selected: bool) -> egui::Response {
+    navigation_row_content(ui, None, title, selected, &[], None, None, PICKER_ROW_HEIGHT)
+        .on_hover_text(title)
+}
+
 pub fn navigation_row_with_icon(
     ui: &mut egui::Ui,
     icon: Option<&str>,
@@ -781,8 +968,53 @@ pub fn navigation_row_with_icon(
 pub fn navigation_row_with_badges(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool, counts: &[(usize, Color32)],
 ) -> egui::Response {
+    navigation_row_content(ui, icon, title, selected, counts, None, None, LIST_ROW_HEIGHT)
+}
+
+pub fn navigation_row_with_activity(
+    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool,
+) -> egui::Response {
+    let angle = if animate {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+        (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU
+    } else {
+        0.0
+    };
+    navigation_row_content(ui, Some(icon), title, selected, &[], Some(angle), None, LIST_ROW_HEIGHT)
+        .on_hover_text(crate::tr!("Factory arbeitet"))
+}
+
+pub fn navigation_row_with_status_icon(
+    ui: &mut egui::Ui,
+    icon: &str,
+    title: &str,
+    selected: bool,
+    status_icon: &str,
+    status_color: Color32,
+    status_label: &str,
+) -> egui::Response {
+    navigation_row_content(
+        ui,
+        Some(icon),
+        title,
+        selected,
+        &[],
+        None,
+        Some((status_icon, status_color)),
+        LIST_ROW_HEIGHT,
+    )
+    .on_hover_text(status_label)
+}
+
+fn navigation_row_content(
+    ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
+    counts: &[(usize, Color32)], activity_angle: Option<f32>,
+    status_icon: Option<(&str, Color32)>,
+    height: f32,
+) -> egui::Response {
+    const BADGE_MIN_WIDTH: f32 = 24.0;
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), LIST_ROW_HEIGHT),
+        egui::vec2(ui.available_width(), height),
         egui::Sense::click(),
     );
     response.widget_info(|| {
@@ -790,7 +1022,7 @@ pub fn navigation_row_with_badges(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             selected,
-            title,
+            activity_angle.map_or_else(|| title.to_owned(), |_| format!("{title} · {}", crate::tr!("Factory arbeitet"))),
         )
     });
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
@@ -819,10 +1051,11 @@ pub fn navigation_row_with_badges(
     };
     let badges: Vec<_> = counts.iter().copied().filter(|(n, _)| *n > 0).map(|(n, color)| {
         let text = ui.painter().layout_no_wrap(n.to_string(), egui::FontId::proportional(14.0), color);
-        let size = egui::vec2((text.size().x + 14.0).max(24.0), 22.0);
+        let size = egui::vec2((text.size().x + 14.0).max(BADGE_MIN_WIDTH), 22.0);
         (text, size, color)
     }).collect();
-    let badge_width = badges.iter().map(|(_, size, _)| size.x + 6.0).sum::<f32>();
+    let badge_width = badges.iter().map(|(_, size, _)| size.x + 6.0).sum::<f32>()
+        + activity_angle.or(status_icon.map(|_| 0.0)).map_or(0.0, |_| BADGE_MIN_WIDTH + 6.0);
     let icon_width = if icon.is_some() { 28.0 } else { 0.0 };
     if let Some(icon) = icon {
         ui.painter().text(
@@ -848,7 +1081,27 @@ pub fn navigation_row_with_badges(
         ui.painter().galley(center - text.mesh_bounds.center().to_vec2(), text, color);
         right -= size.x + 6.0;
     }
+    if let Some(angle) = activity_angle {
+        paint_gear(ui, egui::pos2(right - BADGE_MIN_WIDTH / 2.0, rect.center().y),
+            18.0, crate::app::GREEN, angle);
+    } else if let Some((icon, color)) = status_icon {
+        ui.painter().text(
+            egui::pos2(right - BADGE_MIN_WIDTH / 2.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            icon,
+            egui::FontId::proportional(20.0),
+            color,
+        );
+    }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+pub fn paint_gear(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32, angle: f32) {
+    let gear = ui.painter().layout_no_wrap(
+        egui_phosphor::regular::GEAR_SIX.into(), egui::FontId::proportional(size), color,
+    );
+    let offset = egui::emath::Rot2::from_angle(angle) * gear.mesh_bounds.center().to_vec2();
+    ui.painter().add(egui::epaint::TextShape::new(center - offset, gear, color).with_angle(angle));
 }
 
 /// Flat full-width session choice, with a wrapping title and a separate status.
@@ -968,6 +1221,47 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool) ->
     response.on_hover_text(label)
 }
 
+pub(crate) fn server_compatibility_tooltip(response: egui::Response, incompatible: bool) -> egui::Response {
+    if incompatible {
+        response.on_disabled_hover_text(crate::tr!("Funktion deaktiviert: Serverversion inkompatibel"))
+    } else {
+        response
+    }
+}
+
+/// Paint on the dialog's layer without affecting its size or position.
+pub fn dialog_loading_overlay(dialog: &egui::Response, corner_radius: egui::CornerRadius) {
+    paint_loading_overlay(&dialog.ctx, dialog.id, dialog.layer_id, dialog.rect, corner_radius);
+}
+
+/// Block the window without opening a visible intermediate dialog.
+pub(crate) fn window_loading_overlay(ctx: &egui::Context, id: egui::Id) {
+    let response = egui::Modal::new(id)
+        .frame(egui::Frame::NONE)
+        .backdrop_color(Color32::TRANSPARENT)
+        .show(ctx, |_| ());
+    // Paint independently of Area's initial invisible sizing pass.
+    paint_loading_overlay(ctx, id, response.response.layer_id, ctx.content_rect(), egui::CornerRadius::ZERO);
+}
+
+fn paint_loading_overlay(
+    ctx: &egui::Context,
+    id: egui::Id,
+    layer_id: egui::LayerId,
+    rect: egui::Rect,
+    corner_radius: egui::CornerRadius,
+) {
+    const SPINNER_SIZE: f32 = 32.0;
+    let mut ui = egui::Ui::new(
+        ctx.clone(),
+        id.with("loading-overlay"),
+        egui::UiBuilder::new().layer_id(layer_id).max_rect(rect),
+    );
+    ui.painter().rect_filled(rect, corner_radius, DIALOG_LOADING_SCRIM);
+    let spinner = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(SPINNER_SIZE));
+    ui.put(spinner, egui::Spinner::new().size(SPINNER_SIZE));
+}
+
 pub fn dialog_content_size(viewport: egui::Vec2) -> egui::Vec2 {
     (viewport - egui::Vec2::splat(2.0 * (DIALOG_OUTER_GAP + DIALOG_PADDING as f32)))
         .max(egui::vec2(80.0, 80.0))
@@ -1028,6 +1322,11 @@ pub fn settings_footer<R>(ui: &mut egui::Ui, bottom: f32, draw: impl FnOnce(&mut
     if gap > 0.0 {
         ui.add_space(gap);
     }
+    dialog_footer(ui, draw)
+}
+
+/// Draw a right-aligned action row without filling unused vertical space.
+pub fn dialog_footer<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R) -> R {
     ui.add_space(SETTINGS_FOOTER_TOP_GAP);
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), SETTINGS_FOOTER_ACTION_HEIGHT),
@@ -1046,11 +1345,28 @@ pub fn settings_save_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response 
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
+    dialog_header_with_actions(ui, title, [], None, false).0
+}
+
+/// Header actions are ordered from the close button toward the title.
+pub fn dialog_header_with_actions<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
+    status: Option<(&str, Color32)>, single_line: bool,
+) -> (egui::Response, [egui::Response; N]) {
     let width = ui.available_width();
-    let title_width = (width - ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(1.0);
-    let galley = egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
+    let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
+    let available = (width - (N + 1) as f32 * control_step).max(1.0);
+    let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
+        .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), color)
+        .size().x + 13.0).min(available * 0.45));
+    let gap = if status.is_some() { 10.0 } else { 0.0 };
+    let title_width = (available - status_width - gap).max(1.0);
+    let galley = if single_line {
+        ui.painter().layout_job(elided_text_job(title.to_owned(), egui::FontId::monospace(20.0),
+            ui.visuals().text_color(), title_width, 1))
+    } else { egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
         ui, Some(egui::TextWrapMode::Wrap), title_width, egui::TextStyle::Heading,
-    );
+    ) };
     // The visible X ends at the content edge, not at the center of an
     // inset button. Keep the larger click target independently of the glyph.
     let icon = ui.painter().layout_no_wrap(
@@ -1081,7 +1397,20 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
     let title_pos = row.left_top() + egui::vec2(0.0, title_y);
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
+        .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
+    if let Some((text, color)) = status {
+        let origin = egui::pos2(title_rect.right() + gap, row.top() + 3.0);
+        let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
+            .max_rect(egui::Rect::from_min_size(origin, egui::vec2(status_width, height))));
+        let _response = compact_status_pill(&mut pill, text, color, status_width).on_hover_text(text);
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title-pill"), _response.rect));
+    }
+    #[cfg(test)]
+    if single_line {
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title"), title_rect));
+    }
 
     let response = ui.interact(close_rect, id.with("close"), egui::Sense::click());
     let label = crate::tr!("Dialog schließen · Entwürfe behalten");
@@ -1098,13 +1427,54 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
     #[cfg(test)]
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
-    response
+    let extra = std::array::from_fn(|index| {
+        let (glyph, label) = actions[index];
+        let rect = close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0));
+        let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(rect, 4, HOVER_FILL);
+        }
+        let icon = ui.painter().layout_no_wrap(glyph.into(), egui::FontId::proportional(20.0), Color32::PLACEHOLDER);
+        ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    });
+    (response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
+        .on_hover_text(label), extra)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn list_entry_type_icon_precedes_the_reference_or_title() {
+        use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
+        let ctx = egui::Context::default();
+        for (kind, icon, reference) in [
+            (super::ListEntryKind::Intent, TARGET, "YOLO-25"),
+            (super::ListEntryKind::Question, QUESTION, "YOLO-25"),
+            (super::ListEntryKind::Problem, WARNING, "YOLO-25"),
+            (super::ListEntryKind::Session, TERMINAL_WINDOW, ""),
+            (super::ListEntryKind::Memorizer, BRAIN, ""),
+            (super::ListEntryKind::Supervisor, EYE, ""),
+        ] {
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    super::ticket_title(ui, kind, reference, "Beispiel", egui::FontId::proportional(16.0), 300.0);
+                });
+            });
+            let position = |label: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == label => Some(text.pos.x),
+                _ => None,
+            }).unwrap();
+            assert!(position(icon) < position("Beispiel"));
+            if !reference.is_empty() {
+                assert!(position(icon) < position(reference));
+                assert!(position(reference) < position("Beispiel"));
+            }
+        }
+    }
+
     #[test]
     fn settings_footer_leaves_clearance_below_the_content_divider() {
         let ctx = egui::Context::default();
@@ -1348,7 +1718,7 @@ mod tests {
                         session_choice(
                             ui,
                             title,
-                            Some(("Ergebnis vorhanden", crate::app::GREEN)),
+                            Some((crate::tr!("Fertig"), crate::app::GREEN)),
                             false,
                         );
                         session_choice(

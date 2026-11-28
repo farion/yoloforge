@@ -16,6 +16,17 @@ const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
 
+fn queued_prompt_row<'a>(
+    command: CommandId, id: String, created: u64, text: &str,
+    names: impl Iterator<Item = &'a str>,
+) -> (CommandId, std::sync::Arc<ArchivedMessage>) {
+    let parts = names.map(|name| json!({"type":"file","name":name})).collect::<Vec<_>>();
+    (command, std::sync::Arc::new(ArchivedMessage {
+        sequence: 0, sample_revision: 0, captured_unix_ms: created,
+        message: json!({"id":id,"type":"user","text":text,"parts":parts}),
+    }))
+}
+
 impl App {
     pub fn draw_shell(&mut self, ctx: &egui::Context) {
         if !self.online {
@@ -73,9 +84,19 @@ impl App {
                             let text = ui
                                 .vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
-                                    let color = if self.online { GREEN } else { AMBER };
+                                    let color = if self.online {
+                                        GREEN
+                                    } else if self.connecting {
+                                        BLUE
+                                    } else {
+                                        AMBER
+                                    };
                                     let status_text = if !self.online {
-                                        "Offline".into()
+                                        if self.connecting {
+                                            crate::connection_info::connecting_label().into()
+                                        } else {
+                                            "Offline".into()
+                                        }
                                     } else if let Some(snapshot) = &snapshot {
                                         let version = snapshot.server_version.trim();
                                         let version = if version.is_empty() {
@@ -158,7 +179,7 @@ impl App {
                         });
                     });
                 });
-                if !self.online {
+                if !self.online && !self.connecting {
                     let galley = ui.painter().layout_job(design::elided_text_job(
                         crate::offline::footer_notice().into(),
                         egui::TextStyle::Body.resolve(ui.style()), AMBER,
@@ -256,36 +277,33 @@ impl App {
                                 self.new_task();
                             }
                             ui.add_space(10.0);
-                            let project = self.settings.project;
-                            let question_count = snapshot
-                                .as_ref()
-                                .zip(project)
-                                .map_or(0, |(s, p)| question_groups(s, p, true).len());
-                             let (queue, waiting) = if self.online {
-                                 snapshot.as_ref().zip(project).map_or((0, 0), |(s,p)| task_queue_counts(s, p))
-                             } else {
-                                 (self.settings.offline_tasks.iter().filter(|t| t.draft.server == self.server && Some(t.draft.project) == project).count(), 0)
-                            };
-                            let work = self.session_counts(Page::Sessions);
-                            let controllers = self.session_counts(Page::Orchestrator);
-                            let supervisors = self.session_counts(Page::Supervisor);
-                            let memorizers = self.session_counts(Page::Memorizer);
-                            for (page, badges, hint) in [
-                                 (Page::Tasks, &[(queue, BLUE), (waiting, AMBER)][..], if self.online { crate::tr!("{queue} eingereiht · {waiting} wartend", queue = queue, waiting = waiting) } else { crate::tr!("{queue} lokal vorbereitet", queue = queue) }),
-                                (Page::Questions, &[(question_count, RED)][..], crate::tr!("{question_count} offen", question_count = question_count)),
-                                (Page::Sessions, &[(work.running, GREEN), (work.idle, BLUE), (work.failed, RED)][..],
-                                    crate::tr!("{} arbeiten · {} offen ohne bestätigte Aktivität · {} offen und fehlgeschlagen", work.running, work.idle, work.failed)),
-                                (Page::Orchestrator, &[(controllers.running, GREEN)][..], crate::tr!("{} laufend", controllers.running)),
-                                (Page::Supervisor, &[(supervisors.running, GREEN)][..], crate::tr!("{} laufend", supervisors.running)),
-                                (Page::Memorizer, &[(memorizers.running, GREEN)][..], crate::tr!("{} laufend", memorizers.running)),
-                            ] {
-                                let row = ui.add_enabled_ui(self.online || page == Page::Tasks, |ui| design::navigation_row_with_badges(
+                              for page in [
+                                  Page::Tasks, Page::Questions,
+                                  Page::Sessions, Page::ProjectActivity,
+                              ] {
+                                 let (badges, hint) = if page == Page::Tasks && !self.online {
+                                     let queue = self.settings.offline_tasks.iter().filter(|t|
+                                         t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
+                                      (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
+                                  } else if page == Page::Sessions && !self.online {
+                                      (Vec::new(), String::new())
+                                  } else {
+                                     snapshot.as_deref().zip(self.settings.project).map_or_else(
+                                         || (Vec::new(), String::new()),
+                                         |(s, project)| project_navigation_badges_with_archive(
+                                             s, project, page, &self.settings.archived_orchestrator_failures),
+                                     )
+                                 };
+                                  let row = ui.add_enabled_ui(self.online || page == Page::Tasks, |ui| design::navigation_row_with_badges(
                                     ui,
                                     Some(page.icon()),
                                     page.title(),
                                     self.page() == page,
-                                    badges,
-                                )).inner.on_hover_text(hint);
+                                     &badges,
+                                  )).inner;
+                                 let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
+                                 #[cfg(test)]
+                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect));
                                 if reveal_selected && self.page() == page {
                                     row.scroll_to_me(Some(egui::Align::Center));
                                 }
@@ -295,24 +313,54 @@ impl App {
                             }
                             ui.add_space(16.0);
                             ui.separator();
-                            ui.add_space(10.0);
-                            ui.colored_label(MUTED, "FACTORY");
-                            for page in [
+                              ui.add_space(10.0);
+                              ui.colored_label(MUTED, "FACTORY");
+                              let working = self.online && snapshot.as_deref().is_some_and(crate::overview::factory_is_working);
+                              let attention = self.online
+                                  .then(|| snapshot.as_deref().and_then(crate::overview::factory_attention))
+                                  .flatten();
+                              for page in [
                                 Page::Overview,
                                 Page::Notifications,
                                 Page::Infrastructure,
                                 Page::Diagnostics,
                             ] {
-                                let row = ui.add_enabled_ui(self.online, |ui| design::navigation_row_with_icon(
-                                    ui,
-                                    Some(page.icon()),
-                                    page.title(),
-                                    self.page() == page,
-                                    (page == Page::Notifications).then_some((
-                                        usize::try_from(self.visible_unread_notifications(&self.notification_reads_pending())).unwrap_or(usize::MAX),
-                                        AMBER,
-                                    )),
-                                )).inner;
+                                 let row = ui.add_enabled_ui(self.online, |ui| {
+                                     let selected = self.page() == page;
+                                      if page == Page::Overview && working {
+                                          design::navigation_row_with_activity(ui, page.icon(), page.title(), selected, self.factory_flow.motion)
+                                      } else if page == Page::Overview {
+                                          match attention {
+                                              Some(crate::overview::FactoryAttention::Blocked) =>
+                                                  design::navigation_row_with_status_icon(
+                                                      ui, page.icon(), page.title(), selected,
+                                                      egui_phosphor::regular::WARNING, RED,
+                                                      crate::tr!("Blockierte Intents"),
+                                                  ),
+                                              Some(crate::overview::FactoryAttention::Waiting) =>
+                                                  design::navigation_row_with_status_icon(
+                                                      ui, page.icon(), page.title(), selected,
+                                                       egui_phosphor::regular::CLOCK, status_color(crate::tr!("Wartend")),
+                                                      crate::tr!("Wartende Intents"),
+                                                  ),
+                                              Some(crate::overview::FactoryAttention::Questions) =>
+                                                  design::navigation_row_with_status_icon(
+                                                      ui, page.icon(), page.title(), selected,
+                                                      egui_phosphor::regular::QUESTION, AMBER,
+                                                      crate::tr!("Antwort erforderlich"),
+                                                  ),
+                                              None => design::navigation_row_with_icon(
+                                                  ui, Some(page.icon()), page.title(), selected, None,
+                                              ),
+                                          }
+                                      } else {
+                                         let unread = (page == Page::Notifications).then(|| (
+                                              usize::try_from(self.visible_unread_notifications(&self.notification_reads_pending())).unwrap_or(usize::MAX),
+                                              BLUE,
+                                         ));
+                                         design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, unread)
+                                     }
+                                 }).inner;
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(
@@ -330,14 +378,18 @@ impl App {
                         });
                 });
         }
-        if self.active_tab > 0 {
+        let direct_tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
+            .is_some_and(|tab| tab.direct_id.is_some());
+        if self.active_tab > 0 && !direct_tab {
             self.session_sidebar(ctx);
         }
         egui::TopBottomPanel::top("breadcrumb")
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 12)))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    let context = if self.active_tab > 0 {
+                    let context = if direct_tab {
+                         crate::tr!("OpenCode · Manuelle Session")
+                    } else if self.active_tab > 0 {
                         crate::tr!("OpenCode · schreibgeschützt")
                     } else {
                         self.page().title()
@@ -410,7 +462,7 @@ impl App {
                 match self.page() {
                     Page::Tasks => self.tasks(ui),
                     Page::Questions => self.questions(ui),
-                    Page::Sessions | Page::Orchestrator | Page::Supervisor | Page::Memorizer => {
+                    Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => {
                         self.session_list(ui, self.page())
                     }
                     Page::Diagnostics => self.diagnostics(ui),
@@ -436,7 +488,7 @@ impl App {
                     self.notice(crate::tr!("Diese Aufgabenansicht ist schreibgeschützt. Zum Anhängen einen bearbeitbaren Auftrag öffnen."));
                 } else if task.request.is_none() {
                     self.backend.load_attachments(task.id, paths);
-                    self.notice(crate::tr!("Anhänge werden geladen …"));
+                    self.project_notice(crate::app::ToastKind::Info, Some(task.draft.project), crate::tr!("Anhänge werden geladen …"));
                 } else {
                     self.notice(
                         crate::tr!("Diese Aufgabe wurde bereits gesendet. Bitte einen neuen Entwurf öffnen."),
@@ -444,7 +496,8 @@ impl App {
                 }
             } else if let Some(target) = self.clipboard_image_target() {
                 self.backend.load_attachments(target, paths);
-                self.notice(crate::tr!("Anhänge werden geladen …"));
+                let project = self.session_prompts.values().find(|task| task.id == target).map(|task| task.draft.project);
+                self.project_notice(crate::app::ToastKind::Info, project, crate::tr!("Anhänge werden geladen …"));
             } else {
                 self.notice(crate::tr!("Zum Anhängen bitte einen bearbeitbaren Aufgaben- oder Session-Prompt öffnen."));
             }
@@ -486,7 +539,7 @@ impl App {
             ui.add_enabled_ui(self.online, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-            let content_width = (self.tabs.len() as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
+             let content_width = (self.tabs.iter().filter(|tab| !tab.preview).count() as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
             let overflow = content_width > remaining;
             let viewport_width = (remaining - if overflow {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
@@ -519,7 +572,7 @@ impl App {
                     .show(ui, |ui| {
                         if delta != 0.0 { ui.scroll_with_delta(egui::vec2(delta, 0.0)); }
                         ui.horizontal(|ui| {
-                            for (index, tab) in self.tabs.iter().enumerate() {
+                            for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
                                 ui.push_id(tab.root, |ui| {
                                     let (response, closed) = design::tab_with_icon(
                                         ui, Some(TERMINAL_WINDOW), &tab.title, self.active_tab == index + 1, TAB_WIDTH, true,
@@ -564,20 +617,17 @@ impl App {
         });
     }
 
-    pub(crate) fn session_counts(&self, page: Page) -> SessionCounts {
-        let (Some(s), Some(project)) = (&self.snapshot, self.settings.project) else {
-            return SessionCounts::default();
-        };
-        sidebar_session_counts(s, project, page, self.online, &self.instances)
-    }
     pub fn new_task(&mut self) {
+        if let Some(project) = self.settings.project {
+            self.new_task_in(project);
+        }
+    }
+
+    fn new_task_in(&mut self, p: ProjectId) {
         if self.online && self.models.needs_setup() {
             self.dialog = Some(Dialog::ModelSetupRequired);
             return;
         }
-        let Some(p) = self.settings.project else {
-            return;
-        };
         let mut dialog = Dialog::task(self.server.clone(), p, None);
         if let Some(draft) = self
             .settings
@@ -710,10 +760,11 @@ impl App {
                     && (needle.is_empty()
                         || t.title.to_lowercase().contains(&needle)
                         || t.key.to_lowercase().contains(&needle)
-                        || t.description.to_lowercase().contains(&needle))
+                        || t.description.to_lowercase().contains(&needle)
+                        || t.prompt.as_deref().is_some_and(|prompt| prompt.to_lowercase().contains(&needle)))
             })
             .collect::<Vec<_>>();
-        tasks.sort_by_key(|t| std::cmp::Reverse(t.created_unix_ms));
+        tasks.sort_by_key(|t| (t.status != TicketState::ReworkQueued, std::cmp::Reverse(t.created_unix_ms)));
         if tasks.is_empty() {
             let message = if !needle.is_empty() {
                 crate::tr!("Keine passenden Aufgaben")
@@ -733,7 +784,7 @@ impl App {
             hash_of(
                 tasks
                     .iter()
-                    .map(|t| (t.id, &t.key, t.revision.0, task_status(&s, t)))
+                    .map(|t| (t.id, &t.key, t.revision.0, task_display_status(&s, t), task_tokens(&s, t), retryable_task(&s, t)))
                     .collect::<Vec<_>>(),
             ),
         );
@@ -748,48 +799,46 @@ impl App {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 4.0;
                             ui.horizontal_top(|ui| {
-                                let status = if t.draft { crate::tr!("Draft") } else { task_status(&s, t) };
+                                let status = task_display_status(&s, t);
                                 let tokens = task_tokens(&s, t);
-                                let badges_width = design::badge_width(ui, status)
+                                let pills_width = design::badge_width(ui, status)
                                     + design::badge_width(ui, &design::token_label(tokens));
-                                let width = (ui.available_width() - badges_width.max(185.0)).max(1.0);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(width, 0.0),
-                                    egui::Layout::top_down(egui::Align::LEFT),
-                                    |ui| {
-                                        let summary = task_text(t);
-                                        let _title = design::ticket_title(ui,&t.key,&summary,
-                                            egui::FontId::proportional(18.0),width)
-                                            .on_hover_text(t.prompt.as_deref().unwrap_or(&t.description));
-                                        #[cfg(test)]
-                                        ui.ctx().data_mut(|d| {
-                                            d.insert_temp(
-                                                egui::Id::new(("test-task-row-title", t.id)),
-                                                _title.rect,
-                                            )
-                                        });
-                                    },
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Min),
-                                    |ui| {
-                                        badge(ui, status, status_color(status));
-                                        design::token_pill(ui, tokens);
-                                    },
-                                );
+                                let width = (ui.available_width() - pills_width.max(185.0)).max(1.0);
+                                let summary = task_intent_text(t);
+                                let _title = design::ticket_title(ui, design::ListEntryKind::Intent, &t.key,
+                                    &summary, egui::FontId::proportional(18.0), width)
+                                    .on_hover_text(task_intent_source(t));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
+                                let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                    badge(ui, status, status_color(status));
+                                    design::token_pill(ui, tokens);
+                                });
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
-                            ui.horizontal_top(|ui| {
-                                let attachments = t.images.len() + t.files.len();
-                                let session = task_session_command(&s, t);
-                                let editable = t.draft || s.editable_tasks.contains_key(&t.id);
-                                 let mut labels = if session.is_some() {
-                                    vec![crate::tr!("Anzeigen"), crate::tr!("OpenCode anzeigen")]
-                                } else if editable {
+                                  let editable = t.draft || s.editable_tasks.contains_key(&t.id);
+                                  let mut labels = if editable {
                                     vec![crate::tr!("Anzeigen"), crate::tr!("Bearbeiten")]
                                 } else {
                                     vec![crate::tr!("Anzeigen")]
                                  };
-                                 let retryable = retryable_task(&s, t);
+                                  let retryable = retryable_task(&s, t);
+                                  let cancellable = !matches!(t.status, TicketState::Done | TicketState::Cancelled)
+                                      && server_supports(&s, CANCEL_INTENT_CAPABILITY);
+                                  let full_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_TASK_CAPABILITY);
+                                  let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
+                                  let deletable = if full_delete {
+                                      true
+                                  } else if inactive_delete {
+                                      task_command(&s, t).is_none_or(|c| matches!(c.state, CommandState::Succeeded | CommandState::Failed))
+                                  } else {
+                                      t.execution_command.is_some() && task_command(&s, t).is_some_and(|c|
+                                          c.state == CommandState::Failed && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
+                                          && matches!(t.status, TicketState::InProgress | TicketState::Blocked) && !t.draft
+                                          && s.server_capabilities.iter().any(|cap| cap == DELETE_FAILED_TASK_CAPABILITY)
+                                  };
+                                  let show_delete = deletable || retryable && task_command(&s, t).is_some_and(|c| c.state == CommandState::Failed);
                                  if retryable { labels.push(crate::tr!("Erneut einreihen")); }
                                 let reserved = labels
                                     .iter()
@@ -806,79 +855,29 @@ impl App {
                                             + 2.0
                                     })
                                     .sum::<f32>()
-                                    + labels.len() as f32 * ui.spacing().item_spacing.x;
-                                let metadata_width = (ui.available_width() - reserved).max(100.0);
-                                let _date = ui
-                                    .allocate_ui_with_layout(
-                                        egui::vec2(metadata_width, 0.0),
-                                        egui::Layout::top_down(egui::Align::LEFT),
-                                        |ui| {
-                                            ui.spacing_mut().item_spacing.y =
-                                                design::TASK_METADATA_LINE_GAP;
-                                            let _attachments = ui.colored_label(
-                                                MUTED,
-                                                format!(
-                                                    "{} {}",
-                                                    attachments,
-                                                    if attachments == 1 {
-                                                        crate::tr!("Anhang")
-                                                    } else {
-                                                        crate::tr!("Anhänge")
-                                                    }
-                                                ),
-                                            );
-                                             let _created = ui
-                                                 .colored_label(MUTED, timestamp(t.created_unix_ms));
-                                             if !t.draft && t.execution_command.is_none()
-                                                 && matches!(t.status, TicketState::Backlog | TicketState::Ready)
-                                                 && !t.routing_note.is_empty()
-                                             {
-                                                  let note = task_runner_blocker(&s, t).unwrap_or(&t.routing_note);
-                                                  design::routing_note_spacing(ui);
-                                                  let _note = ui.add(egui::Label::new(
-                                                      RichText::new(note).color(design::history_color(task_routing_level(&t.routing_note), MUTED))
-                                                  ).truncate()).on_hover_text(note);
-                                                  #[cfg(test)]
-                                                  ui.ctx().data_mut(|d| d.insert_temp(
-                                                      egui::Id::new(("test-task-row-routing-note", t.id)), _note.rect));
-                                             }
-                                            #[cfg(test)]
-                                            ui.ctx().data_mut(|d| {
-                                                d.insert_temp(
-                                                    egui::Id::new((
-                                                        "test-task-row-metadata-lines",
-                                                        t.id,
-                                                    )),
-                                                    (_attachments.rect, _created.rect),
-                                                )
-                                            });
-                                        },
-                                    )
-                                    .response;
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(ui.available_width(), _date.rect.height()),
-                                    egui::Layout::right_to_left(egui::Align::Max),
-                                     |ui| {
+                                    + labels.len() as f32 * ui.spacing().item_spacing.x
+                                     + (usize::from(show_delete) + usize::from(cancellable)) as f32
+                                         * (design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x);
+                                 let metadata = |ui: &mut egui::Ui| {
+                                     ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
+                                     let attachments = t.images.len() + t.files.len();
+                                     let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
+                                     let _attachments = ui.colored_label(MUTED, format!("{attachments} {unit}"));
+                                     let _created = ui.colored_label(MUTED, timestamp(t.created_unix_ms));
+                                     #[cfg(test)]
+                                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-metadata-lines", t.id)), (_attachments.rect, _created.rect)));
+                                };
+                                let actions = |ui: &mut egui::Ui| {
                                          if retryable {
-                                             let path = format!("/v1/tasks/{}/retry", t.id);
-                                             let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+                                              let path = format!("/v1/tasks/{}/retry", t.id);
+                                              let delete_path = format!("/v1/tasks/{}", t.id);
+                                              let pending = self.settings.pending.iter().any(|r| r.server == self.server
+                                                  && (r.path == path || (r.method == "DELETE" && r.path == delete_path)));
                                              if ui.add_enabled(self.online && !pending, egui::Button::new(crate::tr!("Erneut einreihen"))).clicked() {
                                                  self.requeue_task(t);
                                              }
                                          }
-                                         if let Some(command) = session {
-                                            let action = ui.button(crate::tr!("OpenCode anzeigen"));
-                                            #[cfg(test)]
-                                            ui.ctx().data_mut(|d| {
-                                                d.insert_temp(
-                                                    egui::Id::new(("test-task-row-action", t.id)),
-                                                    (action.rect, crate::tr!("OpenCode anzeigen")),
-                                                )
-                                            });
-                                            if action.clicked() {
-                                                self.open_session(project, command.session_root());
-                                            }
-                                        } else if editable {
+                                          if editable {
                                             let action = ui.add_enabled(
                                                 self.online,
                                                 egui::Button::new(crate::tr!("Bearbeiten")),
@@ -894,9 +893,7 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                         }
-                                        let view = ui
-                                            .button(crate::tr!("Anzeigen"))
-                                            .on_hover_text(crate::tr!("Aufgabe schreibgeschützt anzeigen"));
+                                         let view = ui.button(crate::tr!("Anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand);
                                         #[cfg(test)]
                                         ui.ctx().data_mut(|d| {
                                             d.insert_temp(
@@ -904,19 +901,64 @@ impl App {
                                                 view.rect,
                                             )
                                         });
-                                        if view.clicked() {
-                                            self.view_task(t.id);
-                                        }
-                                    },
-                                );
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| {
-                                    d.insert_temp(
-                                        egui::Id::new(("test-task-row-date", t.id)),
-                                        _date.rect,
-                                    )
-                                });
-                            });
+                                          if view.clicked() {
+                                               self.view_intent(t.id);
+                                          }
+                                          if cancellable && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
+                                              crate::tr!("Intent abbrechen"), self.online
+                                                  && !s.draft_resets.iter().any(|r| r.ticket_id == t.id)
+                                                  && !self.settings.pending.iter().any(|r| r.server == self.server
+                                                      && r.path == format!("/v1/tickets/{}", t.id))).clicked()
+                                          {
+                                              self.confirm_intent_state(t, TicketState::Cancelled);
+                                          }
+                                         if show_delete {
+                                             let retry_path = format!("/v1/tasks/{}/retry", t.id);
+                                             let path = format!("/v1/tasks/{}", t.id);
+                                             let delete_path = if full_delete { format!("{path}/intent") }
+                                                 else if inactive_delete { format!("{path}/inactive") } else { path.clone() };
+                                             let busy = self.settings.pending.iter().any(|r| r.server == self.server && (r.path == retry_path || (r.method == "DELETE" && r.path == delete_path)));
+                                              let delete = design::server_compatibility_tooltip(
+                                                  design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"), self.online && !busy && deletable)
+                                                      .on_hover_cursor(egui::CursorIcon::PointingHand),
+                                                  !deletable,
+                                              );
+                                             #[cfg(test)]
+                                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-delete", t.id)), delete.rect));
+                                             if delete.clicked() {
+                                                 let request_id = RequestId::new();
+                                                 let body = if full_delete {
+                                                     json!(DeleteTask { request_id })
+                                                 } else if inactive_delete {
+                                                     json!(DeleteInactiveTask { request_id, expected_revision: t.revision, execution_command: t.execution_command })
+                                                 } else {
+                                                     json!(DeleteFailedTask { request_id, expected_revision: t.revision, failed_command: t.execution_command.expect("Legacy delete requires execution") })
+                                                 };
+                                                 self.dialog = Some(Dialog::form(
+                                                     crate::tr!("Intent löschen"),
+                                                     &if full_delete {
+                                                         crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
+                                                     } else {
+                                                         crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", task_intent_text(t))
+                                                     },
+                                                     "DELETE", delete_path, body,
+                                                 ));
+                                             }
+                                         }
+                                };
+                                let available = ui.available_width();
+                                let width = available - reserved - ui.spacing().item_spacing.x;
+                                 if width >= 140.0 {
+                                     ui.horizontal_top(|ui| {
+                                         let metadata = ui.allocate_ui_with_layout(egui::vec2(width, 0.0),
+                                             egui::Layout::top_down(egui::Align::LEFT), metadata);
+                                         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), metadata.response.rect.height()),
+                                             egui::Layout::right_to_left(egui::Align::Max), actions);
+                                     });
+                                 } else {
+                                     metadata(ui);
+                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
+                                }
                         });
                     });
                     1
@@ -941,7 +983,7 @@ impl App {
         let t = payload.as_deref().unwrap_or(t);
         ui.horizontal(|ui| {
             if !t.key.is_empty() {design::ticket_pill(ui,&t.key);}
-            ui.heading(&t.title);
+            ui.heading(task_text(&s, t)).on_hover_text(task_preview_source(&s, t));
         });
         if !complete && self.online {
             if ui
@@ -955,7 +997,8 @@ impl App {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            badge(ui, task_status(&s, t), status_color(task_status(&s, t)));
+            let status = task_display_status(&s, t);
+            badge(ui, status, status_color(status));
             design::token_pill(ui, task_tokens(&s, t));
             if task_command(&s, t).is_none() && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
@@ -1010,12 +1053,7 @@ impl App {
                 ui.colored_label(design::history_color(task_routing_level(&t.routing_note), ui.visuals().text_color()), &t.routing_note);
                 if let Some(c) = task_command(&s, t) {
                     ui.horizontal_wrapped(|ui| {
-                        if c.kind == CommandKind::RunAgent
-                            && ui.button(crate::tr!("OpenCode anzeigen")).clicked()
-                        {
-                            self.open_session(t.project_id, c.session_root());
-                        }
-                        if ui.button(crate::tr!("Diagnose")).clicked() {
+                        if ui.button("Log").clicked() {
                             self.navigate(Target::Diagnose(Some(t.project_id)));
                         }
                         ui.menu_button(crate::tr!("Verwaltung …"), |ui| self.command_menu(ui, c));
@@ -1042,16 +1080,40 @@ impl App {
         let Some(project) = self.settings.project else {
             return;
         };
-        let current = question_task_groups(&s, project, false);
-        let archived = question_task_groups(&s, project, true);
+        let (current, archived): (Vec<_>, Vec<_>) = question_task_groups(&s, project, false)
+            .into_iter().chain(question_task_groups(&s, project, true))
+            .filter_map(|mut group| {
+                group.questions.retain(|q| !question_under_automation(q));
+                (!group.questions.is_empty()).then_some(group)
+            }).partition(|group| group.questions.iter().any(inbox_question));
         let mut selected = usize::from(self.show_answered);
-        design::section_toolbar(
+        let filter = self.inbox_filter;
+        let tabs = [
+            (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() }
+                + if filter == InboxFilter::Questions { 0 } else { inbox_problems(&s, project).count() }),
+            (crate::tr!("Archiv"), if filter == InboxFilter::Problems { 0 } else { archived.len() }
+                + if filter == InboxFilter::Questions { 0 } else { inbox_problems_for_tab(&s, project, true).count() }),
+        ];
+        design::section_toolbar_extras(
             ui,
             "question",
             &mut self.query,
-            crate::tr!("Fragen durchsuchen …"),
-            &[(crate::tr!("Offen"), current.len()), (crate::tr!("Archiv"), archived.len())],
+            match filter {
+                InboxFilter::All => crate::tr!("Inbox durchsuchen …"),
+                InboxFilter::Questions => crate::tr!("Fragen durchsuchen …"),
+                InboxFilter::Problems => crate::tr!("Probleme durchsuchen …"),
+            },
+            &tabs,
             &mut selected,
+            |_| {},
+            design::SECTION_FILTER_WIDTH,
+            |ui| {
+                let _filter = design::section_filter(ui, crate::tr!("Inbox filtern"), &mut self.inbox_filter,
+                    &[(InboxFilter::All, crate::tr!("Alle")), (InboxFilter::Questions, crate::tr!("Fragen")),
+                        (InboxFilter::Problems, crate::tr!("Probleme"))]);
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-inbox-filter"), _filter.rect));
+            },
         );
         self.show_answered = selected == 1;
         let needle = self.query.to_lowercase();
@@ -1078,7 +1140,21 @@ impl App {
                             .is_some_and(|c| session_title(&s, c).to_lowercase().contains(&needle))
                 })
         });
-        if groups.is_empty() {
+        let problems: Vec<_> = inbox_problems_for_tab(&s, project, self.show_answered).filter(|(problem, ticket)|
+            needle.is_empty() || [&ticket.key, &ticket.title, &problem.reason]
+                .into_iter().any(|text| text.to_lowercase().contains(&needle))).collect();
+        let show_problems = self.inbox_filter != InboxFilter::Questions;
+        if self.inbox_filter == InboxFilter::Problems {
+            groups.clear();
+        }
+        if groups.is_empty() && (!show_problems || problems.is_empty()) {
+            if self.inbox_filter == InboxFilter::Problems {
+                design::list_empty_state(ui, Page::Questions.icon(), if needle.is_empty() {
+                    if self.show_answered { crate::tr!("Keine archivierten Probleme") }
+                    else { crate::tr!("Keine offenen Probleme") }
+                } else { crate::tr!("Keine passenden Probleme") });
+                return;
+            }
             let message = if !needle.is_empty() {
                 crate::tr!("Keine passenden Fragen")
             } else if self.show_answered {
@@ -1086,20 +1162,25 @@ impl App {
             } else {
                 crate::tr!("Keine Fragen")
             };
-            design::list_empty_state(ui, Page::Questions.icon(), message);
+            design::list_empty_state(ui, egui_phosphor::regular::CHAT_CIRCLE_TEXT, message);
             return;
         }
         egui::ScrollArea::vertical()
-            .id_salt(("questions", project, self.show_answered))
+            .id_salt(("inbox", project, self.inbox_filter as u8, self.show_answered))
             .show(ui, |ui| {
+                if show_problems {
+                    self.intent_problems(ui, &s, problems);
+                }
                 for group in groups {
                     let command = group.command;
-                    let total: usize = group.questions.iter().map(|q| question_field_count(q).max(1)).sum();
-                    let answered: usize = group.questions.iter().filter(|q| q.state == QuestionState::Answered)
-                        .map(|q| question_field_count(q).max(1)).sum();
-                    let (status, color) = if answered == total { (crate::tr!("Beantwortet"), GREEN) }
-                        else if answered > 0 { (crate::tr!("Teilweise beantwortet"), BLUE) }
-                        else { (crate::tr!("Unbeantwortet"), AMBER) };
+                    let (total, answered) = question_group_progress(&group);
+                    let (status, color) = if group.questions.iter().any(|q| q.state == QuestionState::AnswerQueued)
+                        && !group.questions.iter().any(needs_answer)
+                    {
+                        (question_status(QuestionState::AnswerQueued), BLUE)
+                    } else {
+                        question_group_pill(total, answered)
+                    };
                     ui.push_id(command.id, |ui| {
                         let row = design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -1109,7 +1190,7 @@ impl App {
                                 let title = ui.allocate_ui_with_layout(egui::vec2(width,0.0),
                                     egui::Layout::top_down(egui::Align::LEFT), |ui| {
                                     let full = crate::tr!("Fragen zu: {}", group.task);
-                                    design::ticket_title(ui,&group.ticket_key,&full,
+                                     design::ticket_title(ui,design::ListEntryKind::Question,&group.ticket_key,&full,
                                         egui::FontId::proportional(18.0),width).on_hover_text(full);
                                 }).response;
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -1122,17 +1203,12 @@ impl App {
                             });
                             ui.colored_label(MUTED, crate::tr!("{} offen · {} beantwortet", total-answered,answered));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                if ui.button(crate::tr!("OpenCode anzeigen")).clicked() {
-                                    self.open_session(project,command.session_root());
-                                }
-                                let action = if group.questions.iter().any(needs_answer) { crate::tr!("Beantworten") } else { crate::tr!("Anzeigen") };
-                                let button = ui.button(action);
+                                let button = ui.button(crate::tr!("OpenCode anzeigen"))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-question-open",command.id)),button.rect));
                                 if button.clicked() {
-                                    self.dialog = Some(if action == crate::tr!("Beantworten") {
-                                        Dialog::questions(group.questions.clone())
-                                    } else { Dialog::QuestionView(group.questions.clone()) });
+                                    self.open_question_session(project, command.session_root());
                                 }
                             });
                         });
@@ -1144,6 +1220,127 @@ impl App {
                 }
             });
     }
+    fn intent_problems(&mut self, ui: &mut egui::Ui, s: &Snapshot,
+        problems: Vec<(&IntentProblem, &Ticket)>,
+    ) {
+        let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
+            for (problem, ticket) in problems {
+                ui.push_id((ticket.id, problem.command_id), |ui| {
+                    design::task_row_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                         design::ticket_title(ui, design::ListEntryKind::Problem, &ticket.key, &ticket.title,
+                            egui::FontId::proportional(18.0), ui.available_width())
+                            .on_hover_text(&ticket.title);
+                        ui.label(RichText::new(&problem.reason).color(MUTED));
+                        let resetting = s.draft_resets.iter().any(|reset| reset.ticket_id == ticket.id);
+                        if resetting {
+                            ui.colored_label(AMBER, crate::tr!("Wartet auf das Verwerfen von Session und Worktree"));
+                        }
+                        let work = task_command(s, ticket);
+                        let after_merger = work.is_some_and(|c| s.commands.iter().skip_while(|other| other.id != c.id)
+                            .skip(1).any(|other| other.stream_id == c.stream_id && is_merger(other)));
+                        let can_reset = server_supports(s, DRAFT_RESET_CAPABILITY)
+                            && (!after_merger || server_supports(s, MERGER_DRAFT_RESET_CAPABILITY))
+                            && task_command(s, ticket).is_some_and(|c|
+                                c.id == problem.command_id && c.kind == CommandKind::RunAgent && !c.requires_target_git()
+                                && c.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role.is_empty())
+                                && matches!(&c.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed
+                                    || (agent.phase == AgentPhase::Succeeded && command_publication_blocked(c)))
+                                && s.runners.iter().any(|r| r.id == c.runner_id
+                                    && r.capabilities.iter().any(|cap| cap == DRAFT_RESET_CAPABILITY)
+                                    && (!after_merger || r.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY))));
+                        let suggestion = problem.solution.map(|solution| match solution {
+                            IntentSolution::ContinueSession => crate::tr!("Vorschlag: In derselben Session fortsetzen"),
+                            IntentSolution::RetryWorkspace => crate::tr!("Vorschlag: Worktree erneut vorbereiten"),
+                            IntentSolution::ReassignSession => crate::tr!("Vorschlag: Andere Session wählen lassen"),
+                            IntentSolution::RetryIntegration => crate::tr!("Merge erneut starten"),
+                        });
+                        if let Some(suggestion) = suggestion { ui.label(suggestion); }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                            let path = format!("/v1/tasks/{}", ticket.id);
+                            let delete_path = format!("{path}/inactive");
+                            let retry_path = format!("{path}/retry");
+                            let accept_path = format!("{path}/accept-solution");
+                            let reset_path = format!("{path}/return-to-draft");
+                            let state_path = format!("/v1/tickets/{}", ticket.id);
+                            let busy = resetting || self.settings.pending.iter().any(|r| r.server == self.server
+                                && (r.path == delete_path || r.path == retry_path || r.path == accept_path
+                                    || r.path == reset_path || r.path == state_path));
+                            if ui.button(crate::tr!("Anzeigen")).clicked() {
+                                self.view_intent(ticket.id);
+                            }
+                            if self.show_answered {
+                                return;
+                            }
+                            if let Some(command) = task_command(s, ticket)
+                                .filter(|c| is_merger(c) && c.state == CommandState::Failed)
+                            {
+                                let stream_busy = s.commands.iter().any(|c| c.stream_id == command.stream_id
+                                    && matches!(c.state, CommandState::Pending | CommandState::Accepted));
+                                let confirm = ui.add_enabled(self.online && !busy && !stream_busy,
+                                    egui::Button::new(crate::tr!("Als umgesetzt bestätigen")));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-complete", ticket.id)), confirm.rect));
+                                if confirm.clicked() {
+                                    self.confirm_intent_state(ticket, TicketState::Done);
+                                }
+                            }
+                            if server_supports(s, CANCEL_INTENT_CAPABILITY)
+                                && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
+                                    crate::tr!("Intent abbrechen"), self.online && !busy).clicked()
+                            {
+                                self.confirm_intent_state(ticket, TicketState::Cancelled);
+                            }
+                            if let Some(suggestion) = suggestion {
+                                let accept = ui.add_enabled(self.online && !busy, egui::Button::new(crate::tr!("Lösung annehmen")));
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-accept", ticket.id)), accept.rect));
+                                if accept.clicked() {
+                                    self.dialog = Some(Dialog::form(crate::tr!("Lösung annehmen"), suggestion, "POST",
+                                        accept_path, json!(AcceptIntentSolution { request_id: RequestId::new(),
+                                            expected_revision: ticket.revision, previous_command: problem.command_id })));
+                                }
+                            } else if retryable_task(s, ticket) && ui.add_enabled(self.online && !busy,
+                                egui::Button::new(crate::tr!("Erneut einreihen"))).clicked()
+                            {
+                                self.requeue_task(ticket);
+                            }
+                            if can_reset && ui.add_enabled(self.online && !busy, egui::Button::new(crate::tr!("Zurück zum Entwurf"))).clicked() {
+                                self.dialog = Some(Dialog::form(crate::tr!("Zurück zum Entwurf"),
+                                    if after_merger {
+                                        crate::tr!("Der Runner sichert die Worktrees und verwirft die alten Sessions. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.")
+                                    } else {
+                                        crate::tr!("Session und Worktree werden endgültig verworfen. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.")
+                                    },
+                                    "POST", reset_path, json!(ReturnIntentToDraft { request_id: RequestId::new(),
+                                        expected_revision: ticket.revision, previous_command: problem.command_id })));
+                            }
+                            if inactive_delete && design::icon_button(ui, egui_phosphor::regular::TRASH,
+                                crate::tr!("Intent löschen"), self.online && !busy).clicked()
+                            {
+                                self.dialog = Some(Dialog::form(
+                                    crate::tr!("Intent löschen"),
+                                    &crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", task_text(s, ticket)),
+                                    "DELETE", delete_path, json!(DeleteInactiveTask { request_id: RequestId::new(),
+                                        expected_revision: ticket.revision, execution_command: ticket.execution_command }),
+                                ));
+                            }
+                        });
+                    });
+                });
+            }
+    }
+
+    fn confirm_intent_state(&mut self, ticket: &Ticket, status: TicketState) {
+        let (title, help) = if status == TicketState::Cancelled {
+            (crate::tr!("Intent abbrechen"), crate::tr!("Der Intent wird abgebrochen und bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert."))
+        } else {
+            (crate::tr!("Als umgesetzt bestätigen"), crate::tr!("Bestätige nur, wenn der Intent bereits umgesetzt ist. Der fehlgeschlagene Merger bleibt im Verlauf."))
+        };
+        self.dialog = Some(Dialog::form(title, help, "PATCH", format!("/v1/tickets/{}", ticket.id),
+            json!(UpdateTicket { request_id: RequestId::new(), expected_revision: ticket.revision,
+                title: None, description: None, acceptance_criteria: None, priority: None, status: Some(status) })));
+    }
     fn session_list(&mut self, ui: &mut egui::Ui, page: Page) {
         let controllers = page != Page::Sessions;
         let Some(s) = self.snapshot.clone() else {
@@ -1152,45 +1349,124 @@ impl App {
         let Some(project) = self.settings.project else {
             return;
         };
-        let mut sessions = sessions_for_page(&s, project, page);
+        let filter_id = egui::Id::new(("project-activity-role", &self.server, project));
+        let mut filter = if page == Page::ProjectActivity {
+            ui.ctx().data(|data| data.get_temp::<Page>(filter_id)).unwrap_or(page)
+        } else { page };
+        let previous_filter = filter;
+        let mut sessions = sessions_for_page(&s, project, filter);
+        let mut manual: Vec<_> = s.directs.iter()
+            .filter(|d| page == Page::Sessions && d.project_id == project)
+            .collect();
+        let manual_archived = |d: &factory_protocol::directs::Direct| d.state == factory_protocol::directs::DirectState::Archived;
+        let can_create = crate::directs::can_create(self, &s);
+        let mut create = false;
+        let mut awaiting_review = Vec::new();
         {
-            let archived = |c: &RunnerCommand| {
-                if controllers {
-                    if c.kind == CommandKind::PrepareWorkspace {
-                        c.state == CommandState::Failed && s.commands.iter().any(|later|
-                            later.stream_id == c.stream_id && later.kind == CommandKind::PrepareWorkspace
-                                && later.state == CommandState::Succeeded && later.created_unix_ms >= c.created_unix_ms)
-                    } else {
-                        controller_archived(&s, c)
-                    }
-                } else {
-                    session_closed(&s, c)
+            let now = crate::overview::now_ms();
+            let archived = |c: &RunnerCommand| session_archived_for_page(&s, c, page, now, &self.settings.archived_orchestrator_failures);
+            if page == Page::Reviewer {
+                awaiting_review.extend(s.tickets.iter().filter(|t| t.project_id == project
+                    && t.status == TicketState::Validating
+                    && !sessions.iter().any(|c| !archived(c)
+                        && c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id)))));
+                awaiting_review.sort_by_key(|t| (t.updated_unix_ms, t.id));
+            }
+            let manual_closed = manual.iter().filter(|d| manual_archived(d)).count();
+            let mut failures = Vec::new();
+            let mut next_archive = None;
+            let mut closed = 0;
+            for c in &sessions {
+                if archived(c) {
+                    closed += 1;
+                 } else if c.state == CommandState::Failed
+                     && (page == Page::Orchestrator
+                         || page == Page::Sessions && session_role_page(c) == Page::Orchestrator)
+                 {
+                     if page == Page::Orchestrator {
+                         failures.push(c.id);
+                     }
+                    let deadline = orchestrator_failure_archive_at(&s, c);
+                    next_archive = Some(next_archive.map_or(deadline, |next: u64| next.min(deadline)));
                 }
-            };
-            let closed = sessions.iter().filter(|c| archived(c)).count();
+            }
+            if let Some(deadline) = next_archive {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(deadline.saturating_sub(now)));
+            }
             let mut selected = usize::from(self.sessions_closed);
-            design::section_toolbar(
+            let archive_all = design::section_toolbar_action(
                 ui,
                 match page {
                     Page::Supervisor => "supervisor",
+                    Page::Reviewer => "reviewer",
                     Page::Orchestrator => "controller",
                     Page::Memorizer => "memorizer",
+                     Page::Merger => "merger",
+                     Page::ProjectActivity => "project-activity",
                     _ => "session",
                 },
                 &mut self.query,
                 crate::tr!("Sessions durchsuchen …"),
                 &[
-                    (crate::tr!("Offen"), sessions.len() - closed),
-                    (if controllers { crate::tr!("Archiv") } else { crate::tr!("Geschlossen") }, closed),
+                     (crate::tr!("Offen"), sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed),
+                     (if controllers { crate::tr!("Archiv") } else { crate::tr!("Geschlossen") }, closed + manual_closed),
                 ],
                 &mut selected,
+                |ui| {
+                    if page == Page::Sessions {
+                        let height = ui.text_style_height(&egui::TextStyle::Body)
+                            + f32::from(design::INPUT_MARGIN.top + design::INPUT_MARGIN.bottom);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(design::ICON_BUTTON_SIZE, height.max(design::ICON_BUTTON_SIZE)),
+                            egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                            |ui| {
+                                let add = design::server_compatibility_tooltip(
+                                    design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), can_create),
+                                    !server_supports(&s, factory_protocol::directs::CAPABILITY),
+                                );
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-session-add-manual"), (add.rect, add.enabled())));
+                                 create = add.clicked();
+                            },
+                        );
+                    }
+                },
+                 if page == Page::ProjectActivity { design::SECTION_FILTER_WIDTH } else { 0.0 },
+                 |ui| {
+                     if page == Page::ProjectActivity {
+                         let _filter = design::section_filter(ui, crate::tr!("Nach Rolle filtern"), &mut filter,
+                             &[(page, crate::tr!("Alle")), (Page::Supervisor, "Supervisor"), (Page::Memorizer, "Memorizer")]);
+                         #[cfg(test)]
+                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-project-activity-filter"), _filter.rect));
+                     }
+                 },
+                (page == Page::Orchestrator).then(|| {
+                    (crate::tr!("Alle Fehlgeschlagenen ins Archiv verschieben"), !failures.is_empty())
+                }),
             );
+            if archive_all {
+                self.settings.archived_orchestrator_failures.extend(failures);
+                self.settings_dirty = true;
+                self.notice(crate::tr!("Fehlgeschlagene Orchestrator-Läufe archiviert."));
+                ui.ctx().request_repaint();
+            }
+            if filter != previous_filter {
+                ui.ctx().data_mut(|data| data.insert_temp(filter_id, filter));
+                sessions = sessions_for_page(&s, project, filter);
+                ui.ctx().request_repaint();
+            }
             self.sessions_closed = selected == 1;
             let needle = self.query.to_lowercase();
+            awaiting_review.retain(|t| !self.sessions_closed && task_summary(&s, t).to_lowercase().contains(&needle));
             sessions.retain(|c| {
-                archived(c) == self.sessions_closed
+                session_archived_for_page(
+                    &s, c, page, now, &self.settings.archived_orchestrator_failures,
+                ) == self.sessions_closed
                     && (needle.is_empty()
                         || session_title(&s, c).to_lowercase().contains(&needle)
+                         || (matches!(page, Page::Sessions | Page::ProjectActivity)
+                             && intent_run_role(c).to_lowercase().contains(&needle))
+                        || merger_ticket(&s, c).is_some_and(|t| t.key.to_lowercase().contains(&needle))
                         || c.session_id().to_lowercase().contains(&needle)
                         || c.runner_id.to_string().contains(&needle)
                         || s.runners
@@ -1201,9 +1477,20 @@ impl App {
                             .as_ref()
                             .is_some_and(|p| p.summary.to_lowercase().contains(&needle)))
             });
+            manual.retain(|d| manual_archived(d) == self.sessions_closed
+                && (needle.is_empty()
+                    || crate::directs::title(&s, d).to_lowercase().contains(&needle)
+                    || crate::tr!("Manuelle Session").to_lowercase().contains(&needle)
+                    || d.selection.as_ref().is_some_and(|selection| s.runners.iter()
+                        .any(|r| r.id == selection.runner_id && r.name.to_lowercase().contains(&needle)))));
         }
-        if sessions.is_empty() {
-            let message = if controllers {
+        if create {
+            crate::directs::create(self, project);
+        }
+        if sessions.is_empty() && awaiting_review.is_empty() && manual.is_empty() {
+            let message = if page == Page::ProjectActivity {
+                crate::tr!("Keine passende Projektaktivität").into()
+            } else if controllers {
                 let modifier = if self.query.is_empty() { "" } else { crate::tr!("passenden ") };
                 crate::tr!("Keine {modifier}{}-Läufe", page.title(), modifier = modifier)
             } else if !self.query.is_empty() {
@@ -1216,6 +1503,17 @@ impl App {
             design::list_empty_state(ui, page.icon(), &message);
             return;
         }
+        enum Row<'a> {
+            Work(&'a RunnerCommand),
+            Manual(&'a factory_protocol::directs::Direct),
+        }
+        let mut rows: Vec<_> = sessions.iter().map(Row::Work).chain(manual.into_iter().map(Row::Manual)).collect();
+        if page == Page::Sessions {
+            rows.sort_by_key(|row| std::cmp::Reverse(match row {
+                Row::Work(c) => session_last_activity(&s, c),
+                Row::Manual(d) => crate::directs::last_activity(&s, d),
+            }));
+        }
         egui::ScrollArea::vertical()
             .id_salt((
                 "sessions",
@@ -1224,40 +1522,78 @@ impl App {
                 self.sessions_closed,
             ))
             .show(ui, |ui| {
-                for c in sessions {
+                for ticket in awaiting_review {
+                    design::task_row_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            let title = task_summary(&s, ticket);
+                            let width = (ui.available_width() - 220.0).max(1.0);
+                            let job = design::elided_text_job(title.clone(), egui::FontId::proportional(18.0), ui.visuals().text_color(), width, 1);
+                            ui.add(egui::Label::new(job)).on_hover_text(title);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.button(crate::tr!("Intent anzeigen")).clicked() {
+                                    self.navigate(Target::Task(project, ticket.id));
+                                }
+                                let status = crate::tr!("Wartend");
+                                badge(ui, status, status_color(status));
+                            });
+                        });
+                    });
+                }
+                 for row in rows {
+                     let c = match row {
+                         Row::Work(c) => c,
+                         Row::Manual(d) => {
+                             self.manual_session_row(ui, &s, d);
+                             continue;
+                         }
+                     };
                     ui.push_id(c.session_root(), |ui| {
                         let _row=design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y=4.0;
                             ui.horizontal_top(|ui| {
-                                let status=if controllers && c.state == CommandState::Failed { crate::tr!("Fehlgeschlagen") } else { session_row_status(&s,&c) };
+                                let (status, color) = session_list_pill(&s, page, &c);
                                 let tokens=s.token_totals.by_session.get(&c.session_root()).copied();
-                                let badges_width=design::badge_width(ui,status)+design::badge_width(ui,&design::token_label(tokens));
+                                 let role = (page == Page::Sessions).then(|| intent_run_role(c));
+                                 let badges_width=design::badge_width(ui,status)+design::badge_width(ui,&design::token_label(tokens))
+                                     + role.map_or(0.0, |role| design::badge_width(ui, role) + ui.spacing().item_spacing.x);
                                 let width=(ui.available_width()-badges_width.max(185.0)).max(1.0);
                                 ui.allocate_ui_with_layout(egui::vec2(width,0.0),egui::Layout::top_down(egui::Align::LEFT),|ui| {
-                                    let title=session_title(&s,&c);
-                                    let job=design::elided_text_job(title.clone(),egui::FontId::proportional(18.0),ui.visuals().text_color(),width,1);
-                                    let _title=ui.add(egui::Label::new(job)).on_hover_text(title);
+                                     let title=session_title(&s,&c);
+                                     let kind = match c.agent_spec.as_ref().map(|spec| spec.role.as_str()) {
+                                         Some("memorizer" | "orchestrator-memory") => design::ListEntryKind::Memorizer,
+                                         Some("supervisor") => design::ListEntryKind::Supervisor,
+                                         _ => design::ListEntryKind::Session,
+                                     };
+                                     let _title = design::ticket_title(ui, kind, "", &title,
+                                         egui::FontId::proportional(18.0), width).on_hover_text(title);
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-title",c.session_root())),_title.rect));
                                 });
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| {
-                                    let color=if status == crate::tr!("Fehlgeschlagen") { RED }
-                                        else if status == "Working" { GREEN }
-                                        else if status == crate::tr!("Offen") { BLUE } else { MUTED };
-                                    ui.scope(|ui|badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
-                                    design::token_pill(ui, tokens);
+                                     ui.scope(|ui|badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
+                                     design::token_pill(ui, tokens);
+                                     if let Some(role) = role {
+                                         badge(ui, role, MUTED);
+                                     }
                                 });
                             });
                             ui.horizontal_top(|ui| {
-                                let metadata_width=(ui.available_width()-230.0).max(100.0);
+                                let metadata_width=(ui.available_width()-290.0).max(100.0);
                                 let metadata=ui.allocate_ui_with_layout(egui::vec2(metadata_width,0.0),egui::Layout::top_down(egui::Align::LEFT),|ui| {
                                     ui.spacing_mut().item_spacing.y=design::TASK_METADATA_LINE_GAP;
-                                    if let Some(CommandOutput::WorkspaceError { workspace_error }) = &c.result {
-                                        ui.add(egui::Label::new(egui::RichText::new(workspace_error).color(RED)).wrap());
-                                    } else {
-                                        let task=session_last_task(&s,&c).map(task_summary).unwrap_or_else(||crate::tr!("Keine zugeordnete Aufgabe").into());
-                                        ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Letzte Aufgabe: {task}", task = task)).color(MUTED)).wrap());
+                                     if let Some(CommandOutput::WorkspaceError { workspace_error }) = &c.result {
+                                         ui.add(egui::Label::new(egui::RichText::new(workspace_error).color(RED)).wrap());
+                                     } else if page == Page::ProjectActivity {
+                                         ui.colored_label(MUTED, intent_run_role(&c));
+                                     } else {
+                                         let ticket = session_last_task(&s, &c);
+                                         let task = ticket.map(|t| task_summary(&s, t)).unwrap_or_else(||crate::tr!("Keine zugeordnete Aufgabe").into());
+                                         let label = ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Letzte Aufgabe: {task}", task = task)).color(MUTED)).wrap());
+                                         if let Some(ticket) = ticket {
+                                             label.on_hover_text(task_preview_source(&s, ticket));
+                                         }
                                     }
                                     let _activity=ui.colored_label(MUTED,crate::tr!("Zuletzt aktiv {}", timestamp(session_last_activity(&s,&c)))).on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
                                     #[cfg(test)]
@@ -1271,25 +1607,30 @@ impl App {
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-open",c.session_root())),open.rect));
                                     if open.clicked() {self.open_session(project,c.session_root());}
-                                    let menu=ui.scope(|ui| {
-                                        ui.spacing_mut().button_padding=egui::vec2(6.0,6.0);
-                                        ui.menu_button(RichText::new(egui_phosphor::regular::DOTS_THREE).size(20.0),|ui| {
-                                            ui.set_width(400.0);
-                                            if s.questions.iter().any(|q|q.session_id==c.session_id() && needs_answer(q)) && ui.button(crate::tr!("Zu den Fragen")).clicked() {
-                                                self.navigate(Target::Questions(project,c.session_id()));ui.close();
+                                    if s.questions.iter().any(|q| q.session_id == c.session_id() && needs_answer(q)) {
+                                        let questions = ui.add_enabled(self.online, egui::Button::new(crate::tr!("Zu den Fragen")));
+                                        #[cfg(test)]
+                                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-row-questions", c.session_root())), questions.rect));
+                                        if questions.clicked() {
+                                            self.navigate(Target::Questions(project, c.session_id()));
+                                        }
+                                     } else if page == Page::Sessions && session_role_page(c) == Page::Sessions
+                                         && c.state == CommandState::Succeeded
+                                        && !command_publication_blocked(c) && !session_closed(&s, c)
+                                        && s.commands.iter().rev().find(|other| other.stream_id == c.stream_id
+                                            && other.kind == CommandKind::RunAgent).is_some_and(|last| last.id == c.id)
+                                        && !s.commands.iter().any(|other| other.stream_id == c.stream_id
+                                            && matches!(other.state, CommandState::Pending | CommandState::Accepted))
+                                    {
+                                        if let Some(stream) = s.streams.iter().find(|w| w.id == c.stream_id) {
+                                            let close = ui.add_enabled(self.online, egui::Button::new(crate::tr!("Session schließen")));
+                                            #[cfg(test)]
+                                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-row-close", c.session_root())), close.rect));
+                                            if close.clicked() {
+                                                self.confirm_close_session(c, stream);
                                             }
-                                            self.command_menu(ui,&c);
-                                            ui.separator();
-                                            if ui.button(crate::tr!("Metadaten und Ausführung")).clicked() {
-                                                let value=json!({"command":c,"closure":s.session_closures.iter().find(|v|v.root_command_id==c.session_root()),"termination":s.runtime_terminations.iter().find(|v|v.command_id==c.id),"compaction":s.compactions.iter().rev().find(|v|v.command_id==c.id),"runner":s.runners.iter().find(|r|r.id==c.runner_id),"presence":self.instances.iter().find(|i|i.commands.contains(&c.id))});
-                                                self.inspect(crate::tr!("Session-Metadaten"),value);ui.close();
-                                            }
-                                        }).response
-                                    }).inner;
-                                    menu.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,true,crate::tr!("Session verwalten")));
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-menu",c.session_root())),menu.rect));
-                                    menu.on_hover_text(crate::tr!("Session verwalten"));
+                                        }
+                                    }
                                 });
                             });
                         });
@@ -1299,179 +1640,120 @@ impl App {
                 }
             });
     }
-    fn diagnostics(&mut self, ui: &mut egui::Ui) {
-        if self.error.is_some()
-            || self.instance_error.is_some()
-            || self.client_error.is_some()
-            || self.tabs.iter().any(|tab| tab.error.is_some())
-            || !self.task_errors.is_empty()
-        {
-            ui.collapsing(crate::tr!("Verbindungs- und Ladefehler"), |ui| {
-                for (source, error) in [
-                    ("Server", self.error.as_deref()),
-                    (crate::tr!("Client-Präsenz"), self.client_error.as_deref()),
-                    (crate::tr!("OpenCode-Präsenz"), self.instance_error.as_deref()),
-                ] {
-                    if let Some(error) = error {
-                        ui.label(format!("{source}: {error}"));
-                    }
-                }
-                for tab in &self.tabs {
-                    if let Some(error) = &tab.error {
-                        ui.label(crate::tr!("OpenCode-Verlauf ({}): {error}", tab.title, error = error));
-                    }
-                }
-                for (id, (_, error)) in &self.task_errors {
-                    ui.label(crate::tr!("Aufgabe {id}: {error}", error = error, id = id));
-                }
+    fn manual_session_row(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct) {
+        ui.push_id(("manual-session", direct.id), |ui| design::task_row_frame().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let (status, color) = crate::directs::status(s, direct);
+            let tokens = direct.root_command_id.and_then(|id| s.token_totals.by_session.get(&id).copied());
+            ui.horizontal_top(|ui| {
+                let role = crate::tr!("Manuell");
+                let badges = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens))
+                    + design::badge_width(ui, role) + ui.spacing().item_spacing.x;
+                let width = (ui.available_width() - badges.max(185.0)).max(1.0);
+                let title = crate::directs::title(s, direct);
+                ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    design::ticket_title(ui, design::ListEntryKind::Session, "", &title,
+                        egui::FontId::proportional(18.0), width).on_hover_text(title);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    badge(ui, status, color);
+                    design::token_pill(ui, tokens);
+                    badge(ui, role, MUTED);
+                });
             });
+            ui.horizontal_top(|ui| {
+                let width = (ui.available_width() - 230.0).max(100.0);
+                let details = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
+                    ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
+                    ui.colored_label(MUTED, crate::tr!("Zuletzt aktiv {}", timestamp(crate::directs::last_activity(s, direct))));
+                });
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), details.response.rect.height()),
+                    egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                        let open = ui.button(crate::tr!("OpenCode anzeigen"));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-manual-session-open", direct.id)), open.rect));
+                        if open.clicked() { self.open_direct(direct); }
+                    });
+            });
+        }));
+    }
+    fn diagnostics(&mut self, ui: &mut egui::Ui) {
+        self.log_contents(ui);
+    }
+
+    fn log_contents(&mut self, ui: &mut egui::Ui) {
+        let events = self.events.clone();
+        let mut runners = std::collections::BTreeMap::new();
+        if let Some(snapshot) = &self.snapshot {
+            runners.extend(snapshot.runners.iter().map(|r| (r.id, r.name.clone())));
         }
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.diagnostics_project, crate::tr!("Nur gewähltes Projekt"));
+        for event in &events {
+            if let LogSource::Runner(id) = log_event_source(event) {
+                runners.entry(id).or_insert_with(|| id.to_string());
+            }
+        }
+        for (_, id, _) in &self.runner_log {
+            runners.entry(*id).or_insert_with(|| id.to_string());
+        }
+        let source_name = |source: LogSource| match source {
+            LogSource::Gui => "GUI".into(),
+            LogSource::Factory => "Factory".into(),
+            LogSource::Runner(id) => format!("Runner · {}", runners.get(&id).cloned().unwrap_or_else(|| id.to_string())),
+        };
+        ui.horizontal(|ui| {
             if !self.settings.pending.is_empty() && ui.button(crate::tr!("Zustellungen prüfen")).clicked() {
                 self.dialog = Some(Dialog::Pending);
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                design::singleline(&mut self.query)
-                    .hint_text(design::input_hint(crate::tr!("Ereignis, Auftrag, Rolle oder Inhalt …")))
-                    .desired_width((ui.available_width() - 260.0).clamp(140.0, 380.0)),
-            );
-            if ui
-                .add_enabled(
-                    !self.events_loading && self.event_before.is_some(),
-                    egui::Button::new(crate::tr!("Ältere Ereignisse laden")),
-                )
-                .clicked()
+            if self.log_source != Some(LogSource::Gui) && self.event_before.is_some()
+                && ui.add_enabled(self.online && !self.events_loading, egui::Button::new(crate::tr!("Ältere Einträge laden"))).clicked()
             {
                 self.events_loading = true;
                 self.backend.history(self.event_before);
             }
-            if self.events_loading {
-                ui.spinner();
-            }
-        });
-        ui.colored_label(MUTED, crate::tr!("{} Ereignisse geladen", self.events.len()))
-            .on_hover_text(crate::tr!("Dauerhafter Ereigniscursor: {}. Ältere Ereignisse bleiben über die Historie erreichbar.", self.event_cursor));
-        let events = self.events.clone();
-        let s = self.snapshot.clone();
-        let needle = self.query.to_lowercase();
-        egui::ScrollArea::vertical()
-            .id_salt("diagnostics-scroll")
-            .show(ui, |ui| {
-                if !self.action_errors.is_empty() {
-                    egui::CollapsingHeader::new(crate::tr!("Fehlgeschlagene Aktionen"))
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            for (time, error) in self.action_errors.iter().rev() {
-                                if !needle.is_empty() && !error.to_lowercase().contains(&needle)
-                                    && !crate::tr!("fehlgeschlagene aktionen").contains(&needle) { continue; }
-                                design::task_row_frame().show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.strong(crate::tr!("Aktion fehlgeschlagen"));
-                                    ui.colored_label(MUTED, timestamp(*time));
-                                    ui.add(egui::Label::new(error).wrap().selectable(true));
-                                });
-                            }
-                        });
-                }
-                let selected_project = self.settings.project;
-                let project_only = self.diagnostics_project;
-                for e in events.iter().rev().filter(|e| {
-                    let project_matches = !project_only
-                        || s.as_ref()
-                            .is_some_and(|s| event_project(s, e) == selected_project);
-                    project_matches
-                        && (needle.is_empty()
-                            || e.kind.to_lowercase().contains(&needle)
-                            || e.aggregate_id.contains(&needle)
-                            || e.payload.to_string().to_lowercase().contains(&needle))
-                }) {
-                    ui.push_id(e.sequence, |ui| {
-                        let row = design::task_row_frame().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
-                            ui.horizontal_top(|ui| {
-                                let width = (ui.available_width() - 160.0).max(80.0);
-                                let title = ui.allocate_ui_with_layout(
-                                    egui::vec2(width, 0.0),
-                                    egui::Layout::top_down(egui::Align::LEFT),
-                                    |ui| {
-                                        ui.add(egui::Label::new(design::elided_text_job(
-                                            e.kind.clone(), egui::FontId::proportional(18.0),
-                                            ui.visuals().text_color(), width, 1,
-                                        ))).on_hover_text(&e.kind);
-                                    },
-                                ).response;
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    let category = match e.kind.split('.').next().unwrap_or("") {
-                                        "command" => crate::tr!("Auftrag"),
-                                        "question" => crate::tr!("Frage"),
-                                        "ticket" | "task" => crate::tr!("Aufgabe"),
-                                        "runner" => "Runner",
-                                        "project" => crate::tr!("Projekt"),
-                                        "knowledge" | "memory" => crate::tr!("Wissen"),
-                                        "supervisor" => "Supervisor",
-                                        "memorizer" | "orchestrator-memory" => "Memorizer",
-                                        "orchestrator" | "scheduler" => crate::tr!("Verteilung"),
-                                        "session" => "Session",
-                                        "stream" => crate::tr!("Arbeitsbereich"),
-                                        _ => "System",
-                                    };
-                                    let pill = ui.scope(|ui| badge(ui, category, BLUE)).response;
-                                    pill.clone().on_hover_text(crate::tr!("Ereigniskategorie, kein Live-Status"));
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| d.insert_temp(
-                                        egui::Id::new(("test-diagnostic-heading", e.sequence)), (title.rect, pill.rect),
-                                    ));
-                                    #[cfg(not(test))]
-                                    let _ = (title, pill);
-                                });
-                            });
-                            ui.horizontal_top(|ui| {
-                                let width = (ui.available_width() - 165.0).max(80.0);
-                                let metadata = ui.allocate_ui_with_layout(
-                                    egui::vec2(width, 0.0),
-                                    egui::Layout::top_down(egui::Align::LEFT),
-                                    |ui| {
-                                        ui.colored_label(MUTED, timestamp(e.created_unix_ms));
-                                        ui.add(egui::Label::new(design::elided_text_job(
-                                            e.aggregate_id.clone(), egui::FontId::proportional(14.0),
-                                            MUTED, width, 1,
-                                        ))).on_hover_text(&e.aggregate_id);
-                                    },
-                                ).response;
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(ui.available_width(), metadata.rect.height()),
-                                    egui::Layout::right_to_left(egui::Align::Max),
-                                    |ui| {
-                                    let button = ui.button(crate::tr!("Anzeigen"));
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| d.insert_temp(
-                                        egui::Id::new(("test-diagnostic-open", e.sequence)), button.rect,
-                                    ));
-                                    if button.clicked() {
-                                        self.inspect(crate::tr!("Ereignisdaten"), json!(e));
-                                    }
-                                    ui.menu_button(egui_phosphor::regular::DOTS_THREE, |ui| {
-                                        if ui.button(crate::tr!("Vollständiges Originalereignis laden")).clicked() {
-                                            self.read(crate::tr!("Originalereignis"), format!("/v1/events/{}", e.sequence));
-                                            ui.close();
-                                        }
-                                    }).response.on_hover_text(crate::tr!("Weitere Ereignisaktionen"));
-                                });
-                            });
-                        });
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(
-                            egui::Id::new(("test-diagnostic-row", e.sequence)), row.response.rect,
-                        ));
-                        #[cfg(not(test))]
-                        let _ = row;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("log-source")
+                    .selected_text(self.log_source.map_or_else(|| crate::tr!("Alle Komponenten").into(), source_name))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.log_source, None, crate::tr!("Alle Komponenten"));
+                        for source in [LogSource::Gui, LogSource::Factory].into_iter()
+                            .chain(runners.keys().copied().map(LogSource::Runner))
+                        {
+                            ui.selectable_value(&mut self.log_source, Some(source), source_name(source));
+                        }
                     });
-                }
             });
+        });
+        let mut rows: Vec<_> = self.action_errors.iter().chain(&self.connection_log)
+            .map(|(time, message)| (*time, LogSource::Gui, message.clone())).collect();
+        rows.extend(self.runner_log.iter().map(|(time, id, message)| (*time, LogSource::Runner(*id), message.clone())));
+        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| (0, LogSource::Gui, error.clone())));
+        rows.extend(self.tabs.iter().filter_map(|tab| tab.error.as_ref().map(|error|
+            (0, LogSource::Gui, format!("OpenCode · {}: {error}", tab.title)))));
+        rows.extend(self.task_errors.iter().map(|(id, (_, error))| (0, LogSource::Gui, format!("{id}: {error}"))));
+        rows.extend(events.iter().map(|e| (e.created_unix_ms, log_event_source(e), log_event_message(e))));
+        rows.sort_by_key(|row| std::cmp::Reverse(row.0));
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-log-area"), ui.available_rect_before_wrap()));
+        egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(10).show(ui, |ui| {
+            ui.style_mut().override_font_id = Some(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
+            egui::ScrollArea::vertical()
+                .id_salt(("component-log", self.log_source))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    let mut visible = false;
+                    for (time, source, message) in rows.into_iter().filter(|r| self.log_source.is_none_or(|source| source == r.1)) {
+                        visible = true;
+                        let time = if time == 0 { "—".into() } else { timestamp(time) };
+                        let line = format!("{time}  [{}]  {message}", source_name(source));
+                        ui.add(egui::Label::new(line).wrap().selectable(true));
+                    }
+                    if !visible {
+                        ui.colored_label(MUTED, crate::tr!("Keine Logeinträge für diese Auswahl."));
+                    }
+                });
+        });
     }
     fn notifications_view(&mut self, ui: &mut egui::Ui) {
         if let Some(e) = &self.notification_error {
@@ -1520,10 +1802,29 @@ impl App {
                         ui.horizontal_top(|ui| {
                             let width = (ui.available_width() - if read { 0.0 } else { 70.0 }).max(1.0);
                             ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                                let level = if n.kind == "scheduler.blocked" { TaskHistoryLevel::Error } else { task_routing_level(&n.title) };
+                                let publication = self.publication_notification_status(&n);
+                                let title = publication.unwrap_or(&n.title);
+                                let level = if n.kind == "scheduler.blocked" || publication == Some(crate::tr!("Übernahme blockiert")) {
+                                    TaskHistoryLevel::Error
+                                } else if publication.is_some() {
+                                    TaskHistoryLevel::Warning
+                                } else {
+                                    task_routing_level(title)
+                                };
                                 ui.visuals_mut().override_text_color = Some(design::history_color(level, ui.visuals().text_color()));
-                                design::ticket_title(ui, key, &n.title, egui::FontId::proportional(18.0), width)
-                                    .on_hover_text(&n.title);
+                                 let kind = if n.question_id.is_some() {
+                                     Some(design::ListEntryKind::Question)
+                                 } else if n.kind == INTENT_ATTENTION_EVENT || n.kind == "scheduler.blocked"
+                                     || publication == Some(crate::tr!("Übernahme blockiert"))
+                                 {
+                                     Some(design::ListEntryKind::Problem)
+                                 } else if n.ticket_id.is_some() || !key.is_empty() {
+                                     Some(design::ListEntryKind::Intent)
+                                 } else {
+                                     None
+                                 };
+                                 design::ticket_title(ui, kind, key, title, egui::FontId::proportional(18.0), width)
+                                    .on_hover_text(title);
                             });
                             if !read {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -1577,10 +1878,10 @@ impl App {
         });
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(self.active_tab - 1) else { return };
+        let index = self.active_tab - 1;
+        let Some(tab) = self.tabs.get(index) else { return };
         let root = tab.root;
-        let Some(snapshot) = self.snapshot.clone() else { return };
-        let activities = session_activity(&snapshot, root);
+        let project = tab.project;
         let max_width = (ctx.content_rect().width() * 0.8).max(1.0);
         let _panel = egui::SidePanel::left("session-activity-sidebar")
             .default_width(500.0_f32.min(max_width))
@@ -1590,6 +1891,12 @@ impl App {
                 .fill(egui::Color32::from_rgb(19, 22, 28))
                 .inner_margin(18))
             .show(ctx, |ui| {
+                if self.tabs[index].intent.is_some() {
+                    self.intent_list(ui, index);
+                    return;
+                }
+                let Some(snapshot) = self.snapshot.clone() else { return };
+                let activities = session_activity(&snapshot, root);
                 ui.strong(crate::tr!("Aufgaben und Fragen"));
                 ui.add_space(10.0);
                 egui::ScrollArea::vertical().id_salt(("session-activities", root))
@@ -1601,8 +1908,8 @@ impl App {
                         for activity in &activities {
                             let (id, kind, title, status, action) = match activity {
                                 SessionActivity::Task(task) => (
-                                    task.id.to_string(), crate::tr!("Aufgabe").to_string(), task_text(task),
-                                    task_status(&snapshot, task), crate::tr!("Anzeigen"),
+                                     task.id.to_string(), crate::tr!("Aufgabe").to_string(), task_text(&snapshot, task),
+                                    task_display_status(&snapshot, task), crate::tr!("Anzeigen"),
                                 ),
                                 SessionActivity::Question(question) => (
                                     question.id.to_string(),
@@ -1616,7 +1923,7 @@ impl App {
                                         QuestionState::Unknown => crate::tr!("Ungeklärt"),
                                         _ => question_status(question.state),
                                     },
-                                    if needs_answer(question) { crate::tr!("Beantworten") } else { crate::tr!("Anzeigen") },
+                                    crate::tr!("OpenCode anzeigen"),
                                 ),
                             };
                             ui.push_id(&id, |ui| {
@@ -1642,8 +1949,16 @@ impl App {
                                         });
                                     });
                                     let width=ui.available_width();
-                                    design::ticket_title(ui,ticket_key,&title,
-                                        egui::FontId::proportional(16.0),width).on_hover_text(&title);
+                                    let full_title = match activity {
+                                        SessionActivity::Task(task) => task_preview_source(&snapshot, task),
+                                        SessionActivity::Question(_) => &title,
+                                    };
+                                     let entry_kind = match activity {
+                                         SessionActivity::Task(_) => design::ListEntryKind::Intent,
+                                         SessionActivity::Question(_) => design::ListEntryKind::Question,
+                                     };
+                                     design::ticket_title(ui,entry_kind,ticket_key,&title,
+                                        egui::FontId::proportional(16.0),width).on_hover_text(full_title);
                                 });
                                 let row = row.response.on_hover_text(action);
                                 row.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,
@@ -1655,11 +1970,8 @@ impl App {
                                 if row.clicked() {
                                     match activity {
                                         SessionActivity::Task(task) => self.view_task(task.id),
-                                        SessionActivity::Question(q) if needs_answer(q) => {
-                                            self.dialog = Some(Dialog::questions(vec![(**q).clone()]));
-                                        }
-                                        SessionActivity::Question(q) => {
-                                            self.dialog = Some(Dialog::QuestionView(vec![(**q).clone()]));
+                                        SessionActivity::Question(_) => {
+                                            self.open_question_session(project, root);
                                         }
                                     }
                                 }
@@ -1686,30 +1998,208 @@ impl App {
             self.active_tab = 0;
             return;
         }
+        self.session_content(ui, index);
+    }
+
+    pub(crate) fn intent_preview(&mut self, ui: &mut egui::Ui, index: usize, height: f32, sidebar_visible: bool) {
+        let width = ui.available_width();
+        let (_, bounds) = ui.allocate_space(egui::vec2(width, height));
+        let session_bounds = if sidebar_visible {
+            let sidebar_width = (width * 0.34).min(360.0);
+            let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
+            let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
+                .max_rect(left.with_max_x(left.right() - 12.0)));
+            sidebar.shrink_clip_rect(left);
+            self.intent_list(&mut sidebar, index);
+            right
+        } else {
+            bounds
+        };
+        let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(session_bounds));
+        session.shrink_clip_rect(session_bounds);
+        self.session_content(&mut session, index);
+    }
+
+    fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
+        let tab = &self.tabs[index];
+        let selected = tab.intent;
+        let root = tab.root;
+        let Some(snapshot) = self.snapshot.clone() else { return };
+        let mut tickets: Vec<_> = session_activity(&snapshot, root).into_iter()
+            .filter_map(|activity| match activity {
+                SessionActivity::Task(ticket) => Some(ticket),
+                SessionActivity::Question(_) => None,
+            }).collect();
+        if let Some(id) = selected.filter(|id| !tickets.iter().any(|ticket| ticket.id == *id)) {
+            tickets.extend(snapshot.tickets.iter().find(|ticket| ticket.id == id));
+        }
+        egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for ticket in tickets {
+                let id = ticket.id;
+                let is_selected = selected == Some(id);
+                let result = snapshot.task_result_summary(ticket).and_then(|summary| {
+                    // Publication receipts are not conversation previews.
+                    let preview = if summary.starts_with("[yoloforge:") {
+                        summary.split_once("\nAgentenergebnis:\n")?.1.trim()
+                    } else {
+                        summary
+                    };
+                    (!preview.is_empty() && !preview.starts_with("[yoloforge:")).then_some(preview)
+                });
+                let title = result.map_or_else(|| task_intent_text(ticket), |text| design::elide_first_line(text, 80));
+                let status = task_display_status(&snapshot, ticket);
+                let row = ui.push_id(id, |ui| {
+                    design::selectable_list_row(ui, is_selected, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            ui.small(crate::tr!("Intent"));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                design::compact_status_pill(ui, status, status_color(status), ui.available_width());
+                            });
+                        });
+                        design::ticket_title(ui, design::ListEntryKind::Intent, &ticket.key, &title,
+                            egui::FontId::proportional(16.0), ui.available_width())
+                            .on_hover_text(result.unwrap_or_else(|| task_intent_source(ticket)));
+                    }).response
+                }).inner;
+                row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(), is_selected, format!("{} {title} – {status}", ticket.key)));
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-intent-preview-row", id)), row.rect));
+                if row.clicked() && !is_selected {
+                    let execution = task_session_command(&snapshot, ticket)
+                        .filter(|command| command.session_root() == root).map(|command| command.id);
+                    self.tabs[index].select_intent(id, execution);
+                }
+            }
+        });
+    }
+
+    pub(crate) fn session_history_button(&mut self, ui: &mut egui::Ui, history: Option<(TicketId, Option<CommandId>)>) {
+        if let Some((intent, parent)) = history {
+            let button = ui.button(crate::tr!("Verlauf")).on_hover_cursor(egui::CursorIcon::PointingHand);
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-button"), button.rect));
+            if button.clicked() { self.view_intent_history(intent, parent); }
+        }
+    }
+
+    fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let title = self.tabs[index].title.clone();
         let root = self.tabs[index].root;
+        let history = self.tabs[index].intent.map(|intent| (intent, self.tabs[index].preview.then_some(root)));
+        let project = self.tabs[index].project;
+        if let Some(target) = self.tabs[index].intent.and_then(|id| {
+            let s = self.snapshot.as_ref()?;
+            let ticket = s.tickets.iter().find(|t| t.id == id && t.routing_note == DISCUSSION_OPEN_NOTE)?;
+            let cmd = task_session_command(s, ticket)?;
+            (cmd.session_root() != root && cmd.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
+                .then_some(cmd.session_root())
+        }) {
+            if ui.button(crate::tr!("Aktuelle Diskussion öffnen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.open_question_session(project, target);
+                self.dialog = None;
+                return;
+            }
+        }
+        let direct = self.tabs[index].direct_id.and_then(|id|
+            self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
+        let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
+            question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
+        ).cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let prompt_blocked = !active_questions.is_empty();
+        let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
+        let resume_discussion = self.discussion_ticket(root, false).is_some();
+        let finishing_factory_turn = manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+            c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
+                && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
+        let can_prompt = manual && !prompt_blocked && !finishing_factory_turn && !self.tabs[index].awaiting_session;
+        let takeover = direct.is_none() && !manual && self.snapshot.as_ref().is_some_and(|s|
+            can_prompt_session(s, project, root) && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
+                s.commands.iter().rev().find(|c| c.stream_id == first.stream_id).is_some_and(|latest|
+                    latest.session_root() == root && implementer_needs_review_snapshot(latest)
+                    && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
+                        && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)
+                        && t.routing_note != INTEGRATION_RETRY_NOTE))));
+        if (history.is_some() || takeover || manual || resume_discussion) && !can_prompt {
+            egui::TopBottomPanel::bottom(egui::Id::new(("intent-view-footer", root)))
+                .show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { top: 8, ..egui::Margin::ZERO }))
+                .show_inside(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        self.session_history_button(ui, history);
+                        if takeover || manual || resume_discussion {
+                            self.manual_session_action(ui, root, manual);
+                        }
+                        if finishing_factory_turn {
+                            ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
+                        }
+                    });
+                });
+        }
+        if self.tabs[index].awaiting_session {
+            ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
+            return;
+        }
+        if !self.tabs[index].preview {
         let _title = ui.add(egui::Label::new(design::elided_text_job(
             title.clone(),egui::FontId::monospace(20.0),ui.visuals().text_color(),
             ui.available_width(),1,
         ))).on_hover_text(&title);
         #[cfg(test)]
         ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-opencode-title"),_title.rect));
+        }
+        let selected = self.tabs[index].selected_execution;
+        let (execution, published) = self.snapshot.as_ref().map_or((None, false), |s| {
+            let execution = viewed_execution(s, root, selected);
+            (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
+        });
+        let outcome = execution.and_then(|command| {
+            let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
+                .filter_map(|t| t.execution_command)
+                .filter_map(|id| s.commands.iter().find(|c| c.id == id))
+                .find(|c| c.id != command.id && command_publication_blocked(c)
+                    && publication_session_source(s, c).is_some_and(|source| source.id == command.id)));
+            let shown = delivery.unwrap_or(command);
+            conversation::execution_outcome(shown,
+                self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
+        });
+        let retry = execution.and_then(|command| {
+            let snapshot = self.snapshot.as_ref()?;
+            snapshot.tickets.iter().find(|ticket| ticket.execution_command == Some(command.id)
+                && retryable_task(snapshot, ticket)).cloned()
+        });
+        let mut new_prompt = None;
+        if can_prompt {
+            let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
+                .show_separator_line(false)
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
+                .show_inside(ui, |ui| {
+                    let mut composer = self.session_prompts.remove(&root)
+                        .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
+                     new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, history)).inner;
+                    self.session_prompts.insert(root, composer);
+                });
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
+        }
         let jump_to_start = self.tabs[index].scroll_to_start;
         self.tabs[index].scroll_to_start = false;
+        let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let tab = &self.tabs[index];
-        let working = self.online && self.snapshot.as_ref()
-            .and_then(|s| working_session_command(s, root, tab.selected_execution))
-            .is_some_and(|id| tab.archives.get(&id)
-                .is_none_or(|entries| !conversation::current_turn_ended(entries)));
+        let working = self.online && self.snapshot.as_ref().is_some_and(|s| {
+            let preparing = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
+                .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
+            preparing || working_session_command(s, root, tab.selected_execution)
+                .is_some_and(|id| !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
+                    && tab.archives.get(&id)
+                    .is_none_or(|entries| !conversation::current_turn_ended(entries)))
+        });
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.remove::<egui::Rect>(egui::Id::new("test-opencode-working")));
         let mut entries = tab
             .archives
             .iter()
-            .filter(|(id, _)| {
-                tab.selected_execution
-                    .is_none_or(|selected| selected == **id)
-            })
             .flat_map(|(id, values)| values.iter().map(move |v| (*id, v)))
             .collect::<Vec<_>>();
         entries.sort_by_key(|(_, e)| e.sequence);
@@ -1750,32 +2240,42 @@ impl App {
             });
         }
         // Clone references' backing values only for this view's interaction, not the snapshot.
-        let entries = entries
+        let mut entries = entries
             .iter()
             .map(|(id, e)| (*id, (*e).clone()))
             .collect::<Vec<_>>();
+        if !tab.show_versions {
+            conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
+        }
+        if let Some((command, ticket)) = self.snapshot.as_ref().and_then(|s| {
+            let command = viewed_execution(s, root, tab.selected_execution)?;
+            let ticket = s.tickets.iter().find(|t| t.execution_command == Some(command.id)
+                || tab.intent == Some(t.id))?;
+            Some((command, ticket))
+        }).filter(|(c, _)| c.state == CommandState::Failed) {
+            let id = agent_message_id(command.id);
+            if !entries.iter().any(|(cmd, entry)| *cmd == command.id
+                && (entry.message["id"] == id || entry.message["type"] == "user" || entry.message["role"] == "user"))
+            {
+                entries.push(queued_prompt_row(command.id, id, command.created_unix_ms,
+                    task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
+                        .chain(ticket.files.iter().map(|f| f.name.as_str()))));
+            }
+        }
         let follow = tab.follow;
         let show_versions = tab.show_versions;
-        let project = tab.project;
-        let can_prompt = self.snapshot.as_ref().is_some_and(|s|
-            can_prompt_session(s, project, root));
-        let rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, tab.selected_execution);
-        if can_prompt {
-            let panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
-                .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
-                .show_inside(ui, |ui| {
-                    let mut composer = self.session_prompts.remove(&root)
-                        .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
-                    ui.push_id(root, |ui| composer.show_session_prompt(ui, self));
-                    self.session_prompts.insert(root, composer);
-                });
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), panel.response.rect));
-            #[cfg(not(test))]
-            let _ = panel;
+        let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
+        rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
+        if let Some(direct) = direct.as_ref() {
+            crate::directs::tab_controls(ui, self, index, direct, prompt_blocked);
         }
-        if self.online && rows.is_empty() && !working {
+        let submitted = self.submitted_session_prompts(index);
+        let restored = if submitted.is_empty() {
+            self.queued_session_entries(index)
+        } else {
+            vec![]
+        };
+        if self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none() && outcome.is_none() && submitted.is_empty() && restored.is_empty() {
             ui.label(crate::tr!("Noch keine archivierten Nachrichten verfügbar."));
         }
         let list_key = format!("archive/{root}");
@@ -1790,13 +2290,23 @@ impl App {
         );
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("session-archive", root))
+            // egui applies the stored offset even on a disabled scroll axis.
+            .horizontal_scroll_offset(0.0)
+            .auto_shrink([false, false])
             .stick_to_bottom(follow);
         if jump_to_start {
             scroll = scroll.vertical_scroll_offset(0.0);
         }
         let display_rows = conversation::display_rows(&rows, show_versions);
         let mut toggled_activity = false;
-        let scroll = scroll.show(ui, |ui| {
+        let transcript_right = ui.available_rect_before_wrap().right();
+        let background = ui.painter().add(egui::Shape::Noop);
+        let scroll = scroll.show_viewport(ui, |ui, viewport| {
+            // Cut content at the black viewport on both axes, without egui's
+            // extra clip margin leaking scrolling text into the header.
+            let visible = viewport.translate(ui.max_rect().min.to_vec2());
+            ui.set_clip_rect(ui.clip_rect().intersect(visible));
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
             conversation::transcript_style(ui);
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 use conversation::{DisplayRow, TranscriptRow};
@@ -1813,7 +2323,7 @@ impl App {
                     }
                     DisplayRow::Original(TranscriptRow::Question(question)) => {
                         ui.push_id(("question", question.id), |ui| {
-                            conversation::question(ui, question);
+                            conversation::question(ui, question, Some(self));
                         });
                     }
                     DisplayRow::MessageSlice(command, entry, range, tail) => {
@@ -1827,10 +2337,52 @@ impl App {
                 ui.add_space(height);
                 1
             });
-            if working {
+            let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
+            if working && !prompt_blocked {
                 conversation::working_indicator(ui);
+            } else if let Some(outcome) = outcome.filter(|_| !prompt_blocked) {
+                outcome.show(ui, self, retry.as_ref());
             }
+            for (id, (prompt, status, color)) in submitted {
+                let height = conversation::line_height(ui);
+                ui.add_space(height);
+                let response = prompt.show(ui, status, color);
+                if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
+            }
+            for (command, entry) in restored {
+                let height = conversation::line_height(ui);
+                ui.add_space(height);
+                conversation::message(ui, self, command, &entry, false);
+            }
+            for question in &active_questions {
+                let height = conversation::line_height(ui);
+                ui.add_space(height);
+                ui.push_id(("active-question", question.id), |ui| {
+                    if let Some(intent) = factory_protocol::directs::DirectIntent::from_permission(&question.external)
+                        .filter(|_| needs_answer(question)) {
+                        crate::directs::intent_approval(ui, self, question, &intent);
+                    } else {
+                        conversation::question(ui, question, Some(self));
+                    }
+                });
+            }
+            // Virtual rows already end with a blank line. The content after them
+            // needs the same clearance, inside the scroll area so it follows the end.
+            if has_tail || prompt_blocked {
+                let height = conversation::line_height(ui);
+                ui.add_space(height);
+            }
+            if new_prompt.is_some() || jump_to_end {
+                ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+            }
+            });
         });
+        // Paint behind the scrollbar gutter too, up to the prompt's edge.
+        let mut background_rect = scroll.inner_rect;
+        background_rect.max.x = transcript_right;
+        ui.painter().set(background, egui::Shape::rect_filled(background_rect, 0, egui::Color32::BLACK));
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-scroll"), (scroll.id, scroll.inner_rect)));
         if toggled_activity {
             // Keep the clicked group in view instead of following a new bottom.
             self.tabs[index].follow = false;
@@ -1857,6 +2409,127 @@ impl App {
         }
         self.put_list(list_key, list);
     }
+
+    pub(crate) fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
+        if let Some(ticket) = self.discussion_ticket(root, manual) {
+            let path = format!("/v1/tasks/{}/discussion", ticket);
+            let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+            let ready = !manual || (self.manual_session_idle(root) && self.snapshot.as_ref()
+                .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
+                .is_some_and(|c| c.state == CommandState::Succeeded));
+            let actions = if manual {
+                vec![(crate::tr!("Diskussion abschließen"), DiscussionAction::Close),
+                    (crate::tr!("Umsetzung starten"), DiscussionAction::Implement)]
+            } else {
+                vec![(crate::tr!("Diskussion fortsetzen"), DiscussionAction::Resume)]
+            };
+            for (label, action) in actions {
+                if ui.add_enabled(self.online && ready && !pending, egui::Button::new(label))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                {
+                    if matches!(action, DiscussionAction::Resume) {
+                        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
+                            tab.intent = Some(ticket);
+                        }
+                    }
+                    self.write(label, "POST", path.clone(), json!(SetDiscussion { request_id: RequestId::new(), action }));
+                }
+            }
+            return;
+        }
+        let path = format!("/v1/commands/{root}/manual");
+        let supported = self.snapshot.as_ref().is_some_and(|s| server_supports(s, MANUAL_SESSION_CAPABILITY));
+        let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+        let has_snapshot = self.snapshot.as_ref().and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
+            .is_some_and(|c| c.state == CommandState::Succeeded
+                && matches!(&c.result, Some(CommandOutput::Agent { agent })
+                    if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX)));
+        let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
+        let button = design::server_compatibility_tooltip(ui.add_enabled(
+            self.online && supported && !pending && (!manual || (has_snapshot && self.manual_session_idle(root))),
+            egui::Button::new(label),
+        ).on_hover_cursor(egui::CursorIcon::PointingHand), !supported);
+        let button = if manual && supported && !has_snapshot {
+            button.on_disabled_hover_text(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein."))
+        } else { button };
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),
+            (button.rect, button.enabled())));
+        if button.clicked() {
+            self.write(label, "POST", path, json!(SetSessionManual { request_id: RequestId::new(), manual: !manual }));
+        }
+    }
+
+    fn discussion_ticket(&self, root: CommandId, manual: bool) -> Option<TicketId> {
+        let s = self.snapshot.as_ref()?;
+        if !server_supports(s, DISCUSSION_CAPABILITY) { return None; }
+        s.tickets.iter().filter(|ticket| if manual {
+            ticket.routing_note == DISCUSSION_OPEN_NOTE
+        } else {
+            ticket.status == TicketState::Done
+        }).find(|ticket| task_session_command(s, ticket).is_some_and(|c| c.session_root() == root))
+            .map(|ticket| ticket.id)
+    }
+
+    pub(crate) fn queued_session_entries(&self, index: usize) -> Vec<(CommandId, std::sync::Arc<ArchivedMessage>)> {
+        let tab = &self.tabs[index];
+        let root = tab.root;
+        let archived: std::collections::BTreeSet<_> = tab.archives.values().flatten()
+            .filter_map(|entry| entry.message["id"].as_str()).collect();
+        let mut rows = BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::new();
+        let mut add_ticket = |request, ticket: &Ticket| {
+            if ticket.requested_session != Some(root) || ticket.draft || !seen.insert(request) {
+                return;
+            }
+            let id = ticket.execution_command.map(agent_message_id).unwrap_or_else(|| format!("queued/{request}"));
+            if !archived.contains(id.as_str()) {
+                let names = ticket.images.iter().map(|image| image.name.as_str())
+                    .chain(ticket.files.iter().map(|file| file.name.as_str()));
+                rows.insert(request, queued_prompt_row(ticket.execution_command.unwrap_or(root),
+                    id, ticket.created_unix_ms, ticket.prompt.as_deref().unwrap_or_default(), names));
+            }
+        };
+        if let Some(snapshot) = &self.snapshot {
+            for ticket in &snapshot.tickets {
+                if let Some(request) = ticket.session_prompt_request {
+                    add_ticket(request, ticket);
+                }
+            }
+        }
+        for (&request, ticket) in &self.confirmed_session_prompts {
+            add_ticket(request, ticket);
+        }
+        let path = format!("/v1/commands/{root}/prompt");
+        for pending in &self.settings.pending {
+            if pending.server != self.server || pending.path != path { continue; }
+            let Ok(request) = serde_json::from_value::<RequestId>(pending.body["request_id"].clone()) else { continue; };
+            if seen.insert(request) {
+                let names = ["images", "files"].into_iter().flat_map(|key| {
+                    pending.body[key].as_array().into_iter().flatten().filter_map(|v| v["name"].as_str())
+                });
+                rows.insert(request, queued_prompt_row(root, format!("queued/{request}"),
+                    u64::MAX, pending.body["prompt"].as_str().unwrap_or_default(), names));
+            }
+        }
+        let mut result = rows.into_values().collect::<Vec<_>>();
+        if let Some(snapshot) = &self.snapshot {
+            for cmd in snapshot.commands.iter().filter(|cmd| cmd.session_root() == root
+                && matches!(cmd.state, CommandState::Pending | CommandState::Accepted)) {
+                let Some(spec) = cmd.agent_spec.as_ref().filter(|spec| spec.manual_turn) else { continue; };
+                let id = agent_message_id(cmd.id);
+                if !archived.contains(id.as_str()) {
+                    result.push(queued_prompt_row(cmd.id, id, cmd.created_unix_ms, &spec.prompt,
+                        spec.images.iter().map(|i| i.name.as_str()).chain(spec.files.iter().map(|f| f.name.as_str()))));
+                }
+            }
+        }
+        result
+    }
+    fn confirm_close_session(&mut self, c: &RunnerCommand, w: &Workstream) {
+        self.dialog = Some(Dialog::form(crate::tr!("Session schließen"), crate::tr!("Eine geschlossene Session steht nicht mehr für neue Folgeaufgaben zur Verfügung. Vorher laufende Arbeit und Fragen prüfen."), "POST", format!("/v1/commands/{}/closure", c.id), json!(CloseSession { request_id: RequestId::new(), expected_stream_revision: w.revision, reason: String::new() })));
+    }
+
     pub(super) fn command_menu(&mut self, ui: &mut egui::Ui, c: &RunnerCommand) {
         let Some(s) = self.snapshot.clone() else {
             return;
@@ -1930,7 +2603,7 @@ impl App {
             }
         }
         if ui.button(crate::tr!("Session schließen …")).clicked() {
-            self.dialog = Some(Dialog::form(crate::tr!("Session schließen"), crate::tr!("Eine geschlossene Session steht nicht mehr für neue Folgeaufgaben zur Verfügung. Vorher laufende Arbeit und Fragen prüfen."), "POST", format!("/v1/commands/{}/closure", c.id), json!(CloseSession { request_id: RequestId::new(), expected_stream_revision: w.revision, reason: String::new() })));
+            self.confirm_close_session(c, w);
             ui.close();
         }
         if ui.button(crate::tr!("Compaction anfordern …")).clicked() {
@@ -1993,47 +2666,171 @@ impl App {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn project_navigation_badges(
+    s: &Snapshot, project: ProjectId, page: Page,
+) -> (Vec<(usize, egui::Color32)>, String) {
+    project_navigation_badges_with_archive(s, project, page, &Default::default())
+}
+
+fn project_navigation_badges_with_archive(
+    s: &Snapshot, project: ProjectId, page: Page,
+    manually_archived: &std::collections::BTreeSet<CommandId>,
+) -> (Vec<(usize, egui::Color32)>, String) {
+    let now = crate::overview::now_ms();
+    let mut badges = [GREEN, BLUE, AMBER, RED, MUTED].map(|color| (0, color));
+    let mut statuses = BTreeMap::new();
+    let mut count = |(status, color)| {
+        if let Some((n, _)) = badges.iter_mut().find(|(_, badge_color)| *badge_color == color) {
+            *n += 1;
+        }
+        *statuses.entry(status).or_insert(0) += 1;
+    };
+    match page {
+        Page::Tasks => s.tickets.iter()
+            .filter(|t| t.project_id == project && task_bucket(s, t) == TaskBucket::Current)
+            .map(|t| {
+                let status = task_display_status(s, t);
+                (status, status_color(status))
+            }).for_each(&mut count),
+        Page::Questions => {
+            for _ in question_task_groups(s, project, false).iter()
+                .filter(|group| group.questions.iter().any(inbox_question)) {
+                count((crate::tr!("Fragen"), AMBER));
+            }
+            for _ in inbox_problems(s, project) {
+                count((crate::tr!("Probleme"), AMBER));
+            }
+        }
+        Page::Sessions => {
+            let working = |c: &RunnerCommand| {
+                working_session_command(s, c.session_root(), Some(c.id)).is_some()
+            };
+            for _ in sessions_for_page(s, project, page).iter()
+                .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived) && working(c))
+            {
+                count((crate::tr!("Arbeitende Sessions"), GREEN));
+            }
+            for _ in s.directs.iter()
+                .filter(|d| d.project_id == project && d.state != factory_protocol::directs::DirectState::Archived)
+                .filter(|d| d.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
+                    .is_some_and(working))
+            {
+                count((crate::tr!("Arbeitende Sessions"), GREEN));
+            }
+        }
+        Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
+            sessions_for_page(s, project, page).iter()
+                .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))
+                .map(|c| session_list_pill(s, page, c))
+                .for_each(&mut count);
+        }
+        _ => {}
+    }
+    let hint = statuses.into_iter().map(|(status, n)| format!("{n} × {status}"))
+        .collect::<Vec<_>>().join("\n");
+    (badges.into_iter().filter(|(n, _)| *n > 0).collect(), hint)
+}
+
+fn question_group_progress(group: &QuestionTaskGroup<'_>) -> (usize, usize) {
+    group.questions.iter().fold((0, 0), |(total, answered), q| {
+        let fields = question_field_count(q).max(1);
+        (total + fields, answered + if q.state == QuestionState::Answered { fields } else { 0 })
+    })
+}
+
+fn question_group_pill(total: usize, answered: usize) -> (&'static str, egui::Color32) {
+    if answered == total { (crate::tr!("Beantwortet"), GREEN) }
+    else if answered > 0 { (crate::tr!("Teilweise beantwortet"), BLUE) }
+    else { (crate::tr!("Unbeantwortet"), AMBER) }
+}
+
+fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static str, egui::Color32) {
+    let page = if page == Page::Sessions { session_role_page(c) } else { page };
+    if page == Page::Sessions && !session_closed(s, c) {
+        if let Some(ticket) = session_last_task(s, c) {
+            let status = task_display_status(s, ticket);
+            return (status, status_color(status));
+        }
+    }
+    if let Some(status) = merger_pending_status(s, c) {
+        return (status, status_color(status));
+    }
+    if page == Page::Merger && command_publication_blocked(c) {
+        return (crate::tr!("Übernahme blockiert"), RED);
+    }
+    let phase = c.agent_progress.as_ref().map(|p| p.phase);
+    if (page != Page::Sessions && c.state == CommandState::Failed)
+        || (page == Page::Sessions && !session_closed(s, c)
+            && (phase == Some(AgentPhase::Failed)
+                || c.state == CommandState::Failed && phase != Some(AgentPhase::Interrupted)))
+    {
+        return (crate::tr!("Fehlgeschlagen"), RED);
+    }
+    let status = session_row_status(s, c);
+    let color = if status == "Working" { GREEN }
+        else if status == crate::tr!("Offen") { BLUE } else { MUTED };
+    (status, color)
+}
+
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
-    if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen")].contains(&status) { RED }
+    if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
         crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Zustand ungeklärt"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
         crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"), crate::tr!("Zustellung ungeklärt"),
-        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
+        crate::tr!("Runner unterstützt Merger nicht"),
+        crate::tr!("Übernahme nicht bestätigt"),
         crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),
     ].contains(&status) { AMBER }
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
-        crate::tr!("Ergebnis vorhanden"), crate::tr!("Beantwortet"),
+        crate::tr!("Fertig"), crate::tr!("Beantwortet"),
+        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"),
     ].contains(&status) { GREEN }
     else if [
-        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Wartet auf Start"),
+        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
-        crate::tr!("Wird fortgesetzt"),
+        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }
-fn event_project(s: &Snapshot, e: &FactoryEvent) -> Option<ProjectId> {
-    e.payload
-        .get("project_id")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .or_else(|| {
-            s.commands
-                .iter()
-                .find(|c| {
-                    c.id.to_string() == e.aggregate_id
-                        || e.payload["command_id"] == c.id.to_string()
-                })
-                .and_then(|c| command_project(s, c))
-        })
-        .or_else(|| {
-            s.tickets
-                .iter()
-                .find(|t| t.id.to_string() == e.aggregate_id)
-                .map(|t| t.project_id)
-        })
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum LogSource {
+    Gui,
+    Factory,
+    Runner(RunnerId),
+}
+
+fn log_event_source(event: &FactoryEvent) -> LogSource {
+    let payload = &event.payload;
+    // Pending/created commands show Factory scheduling, not runner activity.
+    if event.kind == "command.updated" && matches!(payload["state"].as_str(), Some("accepted" | "succeeded" | "failed")) {
+        if let Some(id) = payload.get("runner_id").and_then(|value| serde_json::from_value(value.clone()).ok()) {
+            return LogSource::Runner(id);
+        }
+    }
+    LogSource::Factory
+}
+
+fn log_event_message(event: &FactoryEvent) -> String {
+    let payload = &event.payload;
+    let description = match (event.kind.as_str(), payload["state"].as_str()) {
+        ("command.created", _) => crate::tr!("Auftrag eingeplant"),
+        ("command.updated", Some("accepted")) => crate::tr!("Auftrag angenommen"),
+        ("command.updated", Some("succeeded")) => crate::tr!("Auftrag abgeschlossen"),
+        ("command.updated", Some("failed")) => crate::tr!("Auftrag fehlgeschlagen"),
+        _ => event.kind.as_str(),
+    };
+    let kind = payload["kind"].as_str().filter(|_| event.kind.starts_with("command."));
+    let phase = payload["agent_progress"]["phase"].as_str();
+    let detail = kind.into_iter().chain(phase).collect::<Vec<_>>().join(" · ");
+    if detail.is_empty() { format!("{description} · {}", event.aggregate_id) }
+    else { format!("{description} · {detail} · {}", event.aggregate_id) }
 }
 
 #[cfg(test)]

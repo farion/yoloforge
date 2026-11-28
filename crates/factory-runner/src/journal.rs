@@ -32,7 +32,7 @@ pub struct Record {
     #[serde(default)]
     pub repository: Option<crate::managed::Plan>,
     #[serde(default)]
-    pub review: Option<crate::review::Plan>,
+    pub review: Option<crate::hosting::ReviewEvidence>,
     #[serde(default)]
     pub checkpoint: Option<crate::checkpoint::Plan>,
     #[serde(default)]
@@ -45,7 +45,11 @@ pub struct Record {
     pub ack_request: RequestId,
     pub result_request: RequestId,
     pub result: Option<CommandOutput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication_notice: Option<PublicationNotice>,
     pub reported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_reset_verified: Option<RequestId>,
     #[serde(default)]
     pub agent: Option<crate::agent::Execution>,
     #[serde(default)]
@@ -162,7 +166,9 @@ impl Journal {
             ack_request: RequestId::new(),
             result_request: RequestId::new(),
             result: None,
+            publication_notice: None,
             reported: false,
+            draft_reset_verified: None,
             agent: None,
             question_snapshot: None,
             replies: Default::default(),
@@ -211,7 +217,7 @@ impl Journal {
                  AND json_extract(data,'$.archive.finished')=1
                  AND COALESCE(json_extract(data,'$.archive.native_archived'),0)=0
                  AND json_extract(data,'$.command.agent_spec.read_only')=1
-                 AND json_extract(data,'$.command.agent_spec.role') IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer')
+                 AND json_extract(data,'$.command.agent_spec.role') IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer','reviewer')
                  AND COALESCE(json_extract(data,'$.archive.retry_after_ms'),0)<=?1
                  ORDER BY COALESCE(json_extract(data,'$.archive.retry_after_ms'),0),rowid LIMIT 1",
                 [now.min(i64::MAX as u64)],

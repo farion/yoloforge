@@ -46,7 +46,8 @@ impl Store {
             )
             .optional()?;
         let command: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
-        if command.kind != CommandKind::RunAgent || command.state != CommandState::Succeeded {
+        if command.kind != CommandKind::RunAgent || command.state != CommandState::Succeeded
+            || command_publication_blocked(&command) {
             return Err(StoreError::WorkConflict);
         }
         let mut owner = super::work::stream(tx, command.stream_id)?;
@@ -54,10 +55,17 @@ impl Store {
             return Err(StoreError::RevisionConflict(owner.revision));
         }
         let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
-        let latest:String=tx.query_row("SELECT id FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent' ORDER BY rowid DESC LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
+        let latest:String=tx.query_row(
+            "SELECT id FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent'
+             AND NOT ((COALESCE(json_extract(data,'$.agent_spec.role'),'')=?2
+                 OR COALESCE(instr(json_extract(data,'$.agent_spec.prompt'),?4),0)=1) AND state='succeeded'
+                 AND COALESCE(instr(json_extract(data,'$.result.agent.summary'),?3),0)=1)
+             ORDER BY rowid DESC LIMIT 1",
+             params![owner.id.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX], |r|r.get(0))?;
         let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",[id.to_string()],|r|r.get(0))?;
         if latest != id.to_string()
             || busy
+            || super::validation::awaiting(tx, owner.id)?
             || !archived
             || closed(tx, command.session_root())?
             || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)

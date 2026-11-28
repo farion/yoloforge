@@ -14,6 +14,7 @@ pub struct FactoryClient {
 #[derive(Debug)]
 pub enum ClientError {
     Transport,
+    DesktopSnapshotTimeout,
     Http {
         status: StatusCode,
         code: Option<ErrorCode>,
@@ -25,6 +26,7 @@ impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transport => write!(f, "Factory nicht erreichbar"),
+            Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
             Self::Http {
                 status,
                 code,
@@ -109,12 +111,28 @@ impl FactoryClient {
     ) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
         let response = self.http
             .get(format!("{}/v1/desktop/snapshot", self.base))
+            .timeout(Duration::from_secs(15))
             .send()
             .await;
+        if response.as_ref().is_err_and(reqwest::Error::is_timeout) {
+            return Err(ClientError::DesktopSnapshotTimeout);
+        }
         let peer = response.as_ref().ok()
             .and_then(reqwest::Response::remote_addr)
             .map(|addr| addr.ip());
-        Ok((Self::decode(response).await?, peer))
+        let snapshot = match response {
+            Ok(response) if response.status().is_success() => response.json().await.map_err(|error| {
+                if error.is_timeout() {
+                    ClientError::DesktopSnapshotTimeout
+                } else if error.is_body() {
+                    ClientError::Transport
+                } else {
+                    ClientError::InvalidResponse
+                }
+            })?,
+            other => Self::decode(other).await?,
+        };
+        Ok((snapshot, peer))
     }
     pub async fn task_payload(&self, id: TicketId) -> Result<Ticket, ClientError> {
         Self::decode(
@@ -1012,20 +1030,10 @@ impl FactoryClient {
         }
         Self::decode(request.send().await).await
     }
-    pub async fn enrollment(&self, body: &CreateEnrollment) -> Result<Enrollment, ClientError> {
+    pub async fn create_device(&self, body: &CreateDevice) -> Result<DeviceCredential, ClientError> {
         Self::decode(
             self.http
-                .post(format!("{}/v1/devices/enrollment", self.base))
-                .json(body)
-                .send()
-                .await,
-        )
-        .await
-    }
-    pub async fn redeem(&self, body: &RedeemEnrollment) -> Result<DeviceCredential, ClientError> {
-        Self::decode(
-            self.http
-                .post(format!("{}/v1/enroll", self.base))
+                .post(format!("{}/v1/devices", self.base))
                 .json(body)
                 .send()
                 .await,
@@ -1337,6 +1345,67 @@ impl FactoryClient {
         )
         .await
     }
+    pub async fn pending_publication_recoveries(
+        &self, runner: RunnerId, registration: RegistrationId,
+    ) -> Result<Vec<CommandId>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/publication-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+    }
+
+    pub async fn publication_recovery(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId, grant_id: RequestId,
+    ) -> Result<bool, ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/publication-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(&PublicationRecoveryClaim { grant_id }).send().await).await
+    }
+
+    pub async fn pending_review_snapshot_recoveries(
+        &self, runner: RunnerId, registration: RegistrationId,
+    ) -> Result<Vec<CommandId>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/review-snapshot-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+    }
+
+    pub async fn review_snapshot_recovery(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId, grant_id: RequestId,
+    ) -> Result<bool, ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/commands/{id}/review-snapshot-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(&PublicationRecoveryClaim { grant_id }).send().await).await
+    }
+
+    pub async fn report_recovered_review_snapshot(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &ReportRecoveredReviewSnapshot,
+    ) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/review-snapshot-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    }
+
+    pub async fn pending_draft_reset(&self, runner: RunnerId, registration: RegistrationId) -> Result<Option<DraftReset>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/draft-reset", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+    }
+
+    pub async fn confirm_draft_reset(&self, runner: RunnerId, registration: RegistrationId, request: RequestId) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/draft-reset/{request}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+    }
+
+    pub async fn release_publication_recovery(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId, grant_id: RequestId,
+    ) -> Result<(), ClientError> {
+        Self::decode(self.http.delete(format!("{}/v1/runners/{runner}/commands/{id}/publication-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(&PublicationRecoveryClaim { grant_id }).send().await).await
+    }
+
+    pub async fn report_recovered_publication(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &ReportRecoveredPublication,
+    ) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/commands/{id}/publication-recovery", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    }
+
     pub fn from_env(url: &str) -> Result<Self> {
         let token = match (env::var("FACTORY_TOKEN"), env::var_os("FACTORY_TOKEN_FILE")) {
             (Ok(_), Some(_)) => anyhow::bail!("Set only FACTORY_TOKEN or FACTORY_TOKEN_FILE"),

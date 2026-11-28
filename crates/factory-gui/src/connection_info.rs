@@ -5,7 +5,7 @@ use crate::{
 };
 use std::net::IpAddr;
 
-fn public_peer(ip: IpAddr) -> bool {
+pub(crate) fn public_peer(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => !matches!(ip.octets(),
             [0 | 10 | 127 | 224..=255, ..]
@@ -39,6 +39,10 @@ pub(crate) fn internet_tooltip() -> &'static str {
     crate::tr!("Verbindung zur Factory übers Internet")
 }
 
+pub(crate) fn connecting_label() -> &'static str {
+    crate::tr!("Verbindung wird aufgebaut...")
+}
+
 pub(crate) fn internet_link_badge(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -57,7 +61,7 @@ pub(crate) fn internet_link_badge(
 }
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
-    graph(ui, app.online, via_internet(app));
+    graph(ui, app.online, app.connecting, via_internet(app));
     ui.separator();
     egui::Grid::new("connection-info-details")
         .num_columns(2)
@@ -69,6 +73,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     crate::tr!("Verbindung"),
                     if app.online {
                         crate::tr!("Verbunden").into()
+                    } else if app.connecting {
+                        connecting_label().into()
                     } else {
                         "Offline".into()
                     },
@@ -127,7 +133,7 @@ pub fn actions(ui: &mut egui::Ui, app: &mut App) {
     });
 }
 
-fn graph(ui: &mut egui::Ui, connected: bool, internet: bool) {
+fn graph(ui: &mut egui::Ui, connected: bool, connecting: bool, internet: bool) {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), 160.0),
         egui::Sense::hover(),
@@ -145,10 +151,12 @@ fn graph(ui: &mut egui::Ui, connected: bool, internet: bool) {
             crate::tr!("Factory-Server"),
             if connected {
                 crate::tr!("Verbunden").into()
+            } else if connecting {
+                connecting_label().into()
             } else {
                 crate::tr!("Nicht verbunden").into()
             },
-            if connected { GREEN } else { AMBER },
+            if connected { GREEN } else if connecting { BLUE } else { AMBER },
         ),
     ];
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));

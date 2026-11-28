@@ -51,6 +51,42 @@ pub(super) async fn retry_task(
     db_call(body.request_id, move || app.store.retry_task(id, body)).await
 }
 
+pub(super) async fn accept_intent_solution(
+    State(app): State<App>, Path(id): Path<TicketId>,
+    Json(body): Json<AcceptIntentSolution>,
+) -> Response {
+    db_call(body.request_id, move || app.store.accept_intent_solution(id, body)).await
+}
+
+pub(super) async fn return_intent_to_draft(
+    State(app): State<App>, Path(id): Path<TicketId>,
+    Json(body): Json<ReturnIntentToDraft>,
+) -> Response {
+    let supported: Vec<_> = app.registry.read().await.entries.iter().filter(|(_, entry)|
+        entry.input.capabilities.iter().any(|cap| cap == MERGER_DRAFT_RESET_CAPABILITY)
+            && entry.input.capabilities.iter().any(|cap| cap == DRAFT_RESET_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.return_intent_to_draft_with_mergers(id, body, &supported)).await
+}
+
+pub(super) async fn delete_failed_task(
+    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<DeleteFailedTask>,
+) -> Response {
+    db_call(body.request_id, move || app.store.delete_failed_task(id, body)).await
+}
+
+pub(super) async fn delete_inactive_task(
+    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<DeleteInactiveTask>,
+) -> Response {
+    db_call(body.request_id, move || app.store.delete_inactive_task(id, body)).await
+}
+
+pub(super) async fn delete_task(
+    State(app): State<App>, Path(id): Path<TicketId>, Json(body): Json<DeleteTask>,
+) -> Response {
+    db_call(body.request_id, move || app.store.delete_task(id, body)).await
+}
+
 pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &HeaderMap, ip: Option<std::net::IpAddr>) {
     if principal.role == DeviceRole::Runner {
         return;
@@ -71,6 +107,7 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
     }
     let name = match kind {
         "desktop" => "Desktop",
+        "android" => "Android",
         "tui" => "CLI / TUI",
         _ => "API-Client",
     };

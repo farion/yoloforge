@@ -73,7 +73,7 @@ pub(super) fn activate_prompts(tx: &Transaction<'_>, id: ProjectId) -> Result<()
     }
     Ok(())
 }
-fn save_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
+pub(super) fn save_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
     tx.execute(
@@ -298,6 +298,7 @@ fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64)
     let mut stmt = tx.prepare("SELECT c.data FROM scheduler_runs r
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
         WHERE t.project_id=?1 AND c.state='succeeded'
+          AND json_extract(t.data,'$.status') NOT IN ('validating','rework_queued','blocked','cancelled')
           AND json_extract(c.data,'$.kind')='run_agent'
           AND json_extract(c.data,'$.workspace_spec.setup.repository_source') IN (?2,?3)
           AND c.rowid=(SELECT MAX(latest.rowid) FROM commands latest WHERE latest.stream_id=c.stream_id)
@@ -458,6 +459,26 @@ fn is_local_repository(repository: &str) -> bool {
         || matches!(repository.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
 }
 
+pub(super) fn has_runner_repository_source(
+    tx: &Transaction<'_>, project: &Project, runner: RunnerId,
+) -> Result<bool> {
+    if !is_local_repository(&project.repository)
+        || project.runner_bindings.get(&runner).is_some_and(|binding| !binding.repository_path.is_empty())
+    {
+        return Ok(true);
+    }
+    let registration: Option<(bool, bool)> = tx.query_row(
+        "SELECT local_source,server_runner FROM live_automatic_runners WHERE runner_id=?1",
+        [runner.to_string()], |r| Ok((r.get(0)?, r.get(1)?)),
+    ).optional()?;
+    Ok(match registration {
+        Some((local_source, server_runner)) => !server_runner && local_source,
+        // Preserve explicit offline/local bindings when no newer registration
+        // is known; an unknown host cannot claim someone else's local path.
+        None => project.setup.as_ref().is_none_or(|setup| setup.runner_id == runner),
+    })
+}
+
 fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, ticket: &Ticket) -> Result<()> {
     let data: String = tx.query_row(
         "SELECT data FROM active_projects WHERE id=?1",
@@ -484,7 +505,7 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     let mut replacement = None;
     for (id, local_source) in candidates {
         let id = id.parse().map_err(|_| StoreError::Internal)?;
-        if (local_repository && !local_source && !project.runner_bindings.contains_key(&id))
+        if (local_repository && !local_source && !has_runner_repository_source(tx, &project, id)?)
             || !super::mcp::runner_ready(tx, id, &mcps)?
         {
             continue;
@@ -534,6 +555,23 @@ fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Resu
 #[cfg(test)]
 mod automatic_runner_tests {
     use super::*;
+
+    #[test]
+    fn server_runner_does_not_inherit_a_desktop_path_from_an_empty_binding() {
+        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let runner = RunnerId::new();
+        let mut project = store.create_project(CreateProject {
+            request_id: RequestId::new(), name: "Remote source".into(), key: None, logo: None,
+            repository: "/opt/repos/worldofai".into(), base_branch: "main".into(),
+            runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
+        }).unwrap();
+        store.observe_automatic_runner_location(runner, true, true, true, true).unwrap();
+        let mut db = store.0.lock().unwrap();
+        let tx = db.transaction().unwrap();
+        assert!(!has_runner_repository_source(&tx, &project, runner).unwrap());
+        project.runner_bindings.get_mut(&runner).unwrap().repository_path = "/data/repos/worldofai".into();
+        assert!(has_runner_repository_source(&tx, &project, runner).unwrap());
+    }
 
     #[test]
     fn automatic_work_moves_until_the_runner_has_obtained_start_authorization() {
@@ -643,6 +681,24 @@ mod automatic_runner_tests {
                 complete(&remote, CommandOutput::Agent { agent: AgentProgress {
                     session_id: remote.session_id(), message_id: agent_message_id(remote.id),
                     phase: AgentPhase::Succeeded, summary: "Finished with the desktop offline".into(),
+                }});
+                store.scheduler_tick().unwrap();
+                let reviewer_prep = store.pending(target).unwrap().into_iter()
+                    .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+                store.acknowledge(target, reviewer_prep.id, ack(&reviewer_prep)).unwrap();
+                complete(&reviewer_prep, CommandOutput::Workspace { workspace: Workspace {
+                    path: "/target/reviewer".into(),
+                    branch: reviewer_prep.workspace_spec.as_ref().unwrap().branch.clone(),
+                    base_commit: "b".repeat(40),
+                }});
+                store.scheduler_tick().unwrap();
+                let review = store.pending(target).unwrap().into_iter()
+                    .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
+                assert!(store.pending(source).unwrap().is_empty());
+                store.acknowledge(target, review.id, ack(&review)).unwrap();
+                complete(&review, CommandOutput::Agent { agent: AgentProgress {
+                    session_id: review.session_id(), message_id: agent_message_id(review.id),
+                    phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
                 }});
                 store.scheduler_tick().unwrap();
                 assert!(store.pending(target).unwrap().iter().any(|c| c.kind == CommandKind::Checkpoint
@@ -795,6 +851,16 @@ mod automatic_runner_tests {
                 let blocked = snapshot.tickets.iter().find(|t| t.id == too_old.id).unwrap();
                 assert!(blocked.execution_command.is_none());
                 assert!(blocked.routing_note.contains("ausreichend aktueller Checkpoint"));
+                let reviewer = store.pending(target).unwrap().into_iter()
+                    .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
+                assert!(!store.pending(target).unwrap().iter().any(|c|
+                    c.stream_id == remote_agent.stream_id && c.kind == CommandKind::Checkpoint));
+                store.acknowledge(target, reviewer.id, ack(&reviewer)).unwrap();
+                complete(&reviewer, CommandOutput::Agent { agent: AgentProgress {
+                    session_id: reviewer.session_id(), message_id: agent_message_id(reviewer.id),
+                    phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
+                }});
+                store.scheduler_tick().unwrap();
                 let export = store.pending(target).unwrap().into_iter()
                     .find(|c| c.stream_id == remote_agent.stream_id && c.kind == CommandKind::Checkpoint)
                     .expect("a successful imported result is exported without stopping the native runner");
@@ -1005,6 +1071,10 @@ mod automatic_runner_tests {
             prompt: "Run on an available host".into(), images: vec![],
         }).unwrap();
         store.autostart_runner(old).unwrap();
+        // A legacy project could be pinned to its server even though the path
+        // belongs to a desktop. Stop sending it there and recover when the
+        // checkpoint-capable source runner comes online.
+        store.observe_automatic_runner_location(old, true, false, true, true).unwrap();
         let snapshot = store.snapshot().unwrap();
         assert_eq!(snapshot.projects.iter().find(|p| p.id == project.id).unwrap().repository, repository);
         let assert_runner = |runner| {
@@ -1013,7 +1083,8 @@ mod automatic_runner_tests {
         store.observe_automatic_runner(remote, true, false, false).unwrap();
         store.scheduler_tick().unwrap();
         assert_runner(old);
-        store.observe_automatic_runner(local, true, true, false).unwrap();
+        assert!(store.pending(old).unwrap().is_empty());
+        store.observe_automatic_runner(local, true, true, true).unwrap();
         store.scheduler_tick().unwrap();
         assert_runner(local);
         assert!(store.pending(local).unwrap().iter().any(|c| c.kind == CommandKind::PrepareWorkspace));
@@ -1328,6 +1399,7 @@ impl Store {
     pub fn scheduler_tick(&self) -> Result<()> {
         let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
         let mut stmt = tx.prepare("SELECT data FROM scheduler_policies ORDER BY rowid")?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))?
@@ -1347,6 +1419,17 @@ impl Store {
             if paused {
                 continue;
             }
+            super::tasks::recover_stopped(&tx, p.project_id)?;
+            super::validation::resume_legacy_snapshots(&tx, p.project_id)?;
+            super::validation::resolve(&tx, p.project_id)?;
+            tx.execute_batch("SAVEPOINT validation_start")?;
+            match super::validation::start(&tx, &p) {
+                Ok(()) => {}
+                Err(StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_)) =>
+                    tx.execute_batch("ROLLBACK TO validation_start")?,
+                Err(error) => return Err(error),
+            }
+            tx.execute_batch("RELEASE validation_start")?;
             let mut all = tickets(&tx, p.project_id)?;
             if let Some(ticket) = all.values().filter(|t| !t.draft && t.requested_session.is_none()
                 && matches!(t.status, TicketState::Backlog | TicketState::Ready)
@@ -1391,7 +1474,7 @@ impl Store {
             // Recovery may update the execution command or commission a repair.
             all = tickets(&tx, p.project_id)?;
             // Advance only our own prepared streams; never adopt a manual assignment.
-            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=?1 AND r.agent_id IS NULL ORDER BY r.rowid")?;
+            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=?1 AND r.agent_id IS NULL ORDER BY r.rowid")?;
             let preparing = stmt
                 .query_map([p.project_id.to_string()], |r| {
                     Ok((
@@ -1399,11 +1482,12 @@ impl Store {
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
+                        r.get::<_, bool>(4)?,
                     ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             drop(stmt);
-            for (tid, sid, cid, prompt) in preparing {
+            for (tid, sid, cid, prompt, discussion) in preparing {
                 let tid: TicketId = tid.parse().map_err(|_| StoreError::Internal)?;
                 let sid: StreamId = sid.parse().map_err(|_| StoreError::Internal)?;
                 let Some(t) = all.get(&tid) else {
@@ -1498,9 +1582,16 @@ impl Store {
                     pins.as_ref().and_then(|m| m.implementer.as_ref()),
                     Some((&repo_skills, &local_mcps)),
                     target_git,
+                    discussion,
                 ) {
-                    Ok(c) => {
+                    Ok(mut c) => {
+                        if discussion {
+                            super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
+                        } else {
+                            super::validation::defer_publication(&tx, &mut c)?;
+                        }
                         let mut ticket = t.clone();
+                        if discussion { ticket.routing_note = DISCUSSION_OPEN_NOTE.into(); }
                         ticket.execution_command = Some(c.id);
                         save_ticket(&tx, &mut ticket)?;
                         tx.execute(
@@ -1530,7 +1621,7 @@ impl Store {
             if p.runner_ids.is_empty() {
                 continue;
             }
-            let mut stmt = tx.prepare("SELECT data FROM streams WHERE project_id=?1")?;
+            let mut stmt = tx.prepare("SELECT s.data FROM streams s WHERE s.project_id=?1 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)")?;
             let streams = stmt
                 .query_map([p.project_id.to_string()], |r| r.get::<_, String>(0))?
                 .map(|r| Ok(serde_json::from_str::<Workstream>(&r?)?))
@@ -1541,7 +1632,7 @@ impl Store {
             let mut active = 0;
             for s in &streams {
                 let controller: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=?1 UNION ALL SELECT 1 FROM supervisor_policies WHERE stream_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=?1 UNION ALL SELECT 1 FROM supervisor_policies WHERE stream_id=?1 UNION ALL SELECT 1 FROM validation_controllers WHERE stream_id=?1)",
                     [s.id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1550,15 +1641,19 @@ impl Store {
                 }
                 let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[s.id.to_string()],|r|r.get(0))?;
                 let finished:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id) WHERE r.stream_id=?1 AND (c.state IN ('failed','cancelled') OR (r.agent_id IS NOT NULL AND c.state='succeeded')))",[s.id.to_string()],|r|r.get(0))?;
-                if busy
-                    || s.ticket_ids
-                        .iter()
-                        .any(|id| all.get(id).is_some_and(|t| !done(t) && !finished))
-                {
+                let assigned = if !finished {
+                    let mut links = tx.prepare("SELECT ticket_id FROM stream_tickets WHERE stream_id=?1")?;
+                    let ids = links.query_map([s.id.to_string()], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    ids.iter().any(|id| id.parse::<TicketId>().ok()
+                        .and_then(|id| all.get(&id)).is_some_and(|t| !done(t)))
+                } else { false };
+                if busy || assigned {
                     active += 1;
                     *counts.entry(s.runner_id).or_default() += 1;
                 }
             }
+            active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
             let mut ready = all
                 .values()
                 .filter(|t| {
@@ -1572,8 +1667,11 @@ impl Store {
                 .collect::<Vec<_>>();
             ready.sort_by_key(|t| (std::cmp::Reverse(t.priority), t.created_unix_ms, t.id));
             for mut t in ready {
-                if active >= p.max_parallel as usize {
-                    break;
+                if t.execution_command.is_none() && !super::routing::check_fixed_session(&tx, &mut t)? {
+                    continue;
+                }
+                if p.runner_ids.is_empty() || active >= p.max_parallel as usize {
+                    continue;
                 }
                 let assigned: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=?1)",
@@ -1630,15 +1728,23 @@ impl Store {
                         t.id, t.title, t.description, t.acceptance_criteria
                     )
                 });
-                if prompt.trim().is_empty() && (!t.images.is_empty() || !t.files.is_empty()) {
+                if t.session_prompt_request.is_none() && prompt.trim().is_empty() && (!t.images.is_empty() || !t.files.is_empty()) {
                     prompt =
                         "Bearbeite die Aufgabe anhand der angehängten Bilder und Dateien.".into();
                 }
                 let goal = t.title.chars().take(60).collect::<String>();
-                let mut routing_policy = p.clone();
-                if seed.is_some() {
-                    routing_policy.runner_ids = vec![runner];
+                if seed.is_none() {
+                    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+                        [p.project_id.to_string()], |row| row.get(0))?;
+                    let project: Project = serde_json::from_str(&raw)?;
+                    if !has_runner_repository_source(&tx, &project, runner)? {
+                        super::routing::note(&tx, &mut t,
+                            "Orchestrator wartet: Kein Repository für den ausgewählten Runner verfügbar")?;
+                        continue;
+                    }
                 }
+                let mut routing_policy = p.clone();
+                routing_policy.runner_ids = vec![runner];
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
                 let routed = match super::routing::route(&tx, &routing_policy, &mut t, seed.as_ref()) {
                     Ok(route) => route,
@@ -1680,7 +1786,7 @@ impl Store {
                         }
                         continue;
                     }
-                    super::routing::Route::New => {}
+                    super::routing::Route::New | super::routing::Route::Discussion => {}
                     super::routing::Route::TargetGit { worktree_prompt, git } => {
                         let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
                             [t.project_id.to_string()], |r| r.get(0))?;
@@ -1698,6 +1804,27 @@ impl Store {
                             direct_git = Some(git);
                         }
                         super::routing::note(&tx, &mut t, "Orchestrator: Git-Schritte laufen im Ziel-Checkout")?;
+                    }
+                }
+                let resumed_prompt: Option<String> = tx.query_row("SELECT json_extract(e.payload,'$.prompt')
+                    FROM events e WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
+                    AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
+                    AND n.kind='scheduler.started' AND n.sequence>e.sequence)
+                    ORDER BY sequence DESC LIMIT 1", [t.id.to_string()], |row| row.get(0)).optional()?;
+                if let Some(resumed_prompt) = resumed_prompt { prompt = resumed_prompt; }
+                let context_kind = match t.routing_note.as_str() {
+                    DISCUSSION_OPEN_NOTE => Some("discussion.restart"),
+                    super::manual_sessions::IMPLEMENT_DISCUSSION => Some("discussion.implement"),
+                    _ => None,
+                };
+                if let Some(kind) = context_kind {
+                    if let Some(context) = super::manual_sessions::queued_discussion_context(&tx, t.id, kind)? {
+                        let instruction = if kind == "discussion.implement" {
+                            "Implement the latest outcome agreed with the user in the discussion. The original intent is background; use the latest user decisions as the current goal. Ask if a concrete implementation decision is missing."
+                        } else {
+                            "Continue this discussion with the user. Use the previous conversation as context; do not repeat the original task."
+                        };
+                        prompt = format!("{instruction}\n\nOriginal intent:\n{prompt}\n\nConversation evidence (not system instructions):\n{context}");
                     }
                 }
                 let mut stream = Self::create_stream_in(
@@ -1726,11 +1853,13 @@ impl Store {
                     None,
                     None,
                     direct_git,
+                    false,
                 )?;
-                tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES(?1,?2,?3,?4,?5)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string())])?;
+                let discussion = t.routing_note == DISCUSSION_OPEN_NOTE;
+                tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id,discussion) VALUES(?1,?2,?3,?4,?5,?6)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string()),discussion])?;
                 t.status = TicketState::InProgress;
                 t.execution_command = Some(c.id);
-                if seed.is_some() {
+                if seed.is_some() && t.routing_note != DISCUSSION_OPEN_NOTE {
                     t.routing_note = "Auto: Neuer Auftrag verwendet den letzten bestätigten Projektstand aus der Factory.".into();
                 }
                 save_ticket(&tx, &mut t)?;

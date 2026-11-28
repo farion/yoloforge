@@ -1,5 +1,40 @@
 //! Factory v1 wire contract, separate from the OpenCode API contract.
 use factory_core::*;
+pub mod directs;
+
+pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteTask {
+    pub request_id: RequestId,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicationRecoveryClaim {
+    pub grant_id: RequestId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportRecoveredPublication {
+    pub request_id: RequestId,
+    pub grant_id: RequestId,
+    pub ownership_epoch: u64,
+    pub base_branch: String,
+    pub snapshot_commit: String,
+    pub target_commit: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReportRecoveredReviewSnapshot {
+    pub request_id: RequestId,
+    pub grant_id: RequestId,
+    pub ownership_epoch: u64,
+    pub snapshot_commit: String,
+    pub unchanged_tree: bool,
+}
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u16 = 1;
@@ -97,23 +132,12 @@ pub struct RetireKnowledge {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CreateEnrollment {
+pub struct CreateDevice {
+    pub name: String,
     pub role: DeviceRole,
     pub runner_id: Option<RunnerId>,
-    pub ttl_seconds: u32,
 }
 // Secret-bearing DTOs deliberately do not implement Debug.
-#[derive(Serialize, Deserialize)]
-pub struct Enrollment {
-    pub code: String,
-    pub expires_unix_ms: u64,
-}
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RedeemEnrollment {
-    pub code: String,
-    pub name: String,
-}
 #[derive(Serialize, Deserialize)]
 pub struct DeviceCredential {
     pub device: Device,
@@ -196,8 +220,68 @@ pub struct RunnerRestartStatus {
     pub ready: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentProblem {
+    pub ticket_id: TicketId,
+    pub command_id: CommandId,
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solution: Option<IntentSolution>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentSolution {
+    RetryIntegration,
+    ContinueSession,
+    RetryWorkspace,
+    ReassignSession,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptIntentSolution {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub previous_command: CommandId,
+}
+
+pub const DRAFT_RESET_CAPABILITY: &str = "intent-draft-reset-v1";
+pub const MERGER_DRAFT_RESET_CAPABILITY: &str = "intent-merger-draft-reset-v1";
+pub const DISCARDED_SESSION_REASON: &str = "intent returned to draft";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnIntentToDraft {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub previous_command: CommandId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftReset {
+    pub request_id: RequestId,
+    pub ticket_id: TicketId,
+    pub command_id: CommandId,
+    pub root_id: CommandId,
+    pub stream_id: StreamId,
+    pub ownership_epoch: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merger_commands: Vec<CommandId>,
+}
+
+pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_sessions: Vec<CommandId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft_resets: Vec<DraftReset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub intent_problems: Vec<IntentProblem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directs: Vec<directs::Direct>,
     /// Optional feature metadata; an older server may omit this entirely.
     #[serde(default)]
     pub server_capabilities: Vec<String>,
@@ -207,10 +291,17 @@ pub struct Snapshot {
     /// Last durable activity per OpenCode session, excluding presence heartbeats.
     #[serde(default)]
     pub session_activity_unix_ms: std::collections::BTreeMap<String, u64>,
+    /// Durable failure time per command; absent from older servers.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub command_failed_unix_ms: std::collections::BTreeMap<CommandId, u64>,
     #[serde(default)]
     pub editable_tasks: std::collections::BTreeMap<TicketId, Revision>,
     #[serde(default)]
     pub session_titles: std::collections::BTreeMap<String, String>,
+    /// Latest bounded OpenCode text for each displayed intent. An empty value
+    /// means that a session was observed but has not reported displayable activity.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
     /// Desktop metadata transport; binary prompt inputs are fetched on demand.
     #[serde(default)]
     pub payloads_deferred: bool,
@@ -256,6 +347,57 @@ pub struct RetryTask {
     pub previous_command: CommandId,
 }
 
+pub const DELETE_FAILED_TASK_CAPABILITY: &str = "delete-failed-intent-v1";
+pub const CANCEL_INTENT_CAPABILITY: &str = "cancel-intent-v1";
+pub const DELETE_INACTIVE_TASK_CAPABILITY: &str = "delete-inactive-intent-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteInactiveTask {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub execution_command: Option<CommandId>,
+}
+
+/// Operator attestation after reconciling an old result in Git.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReconcilePublication {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub command_id: CommandId,
+    pub base_branch: String,
+    pub integrated_snapshot: String,
+    pub target_commit: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteFailedTask {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub failed_command: CommandId,
+}
+
+impl Snapshot {
+    /// Use only the intent's own execution, not the latest run in a shared session.
+    pub fn task_result_summary(&self, ticket: &Ticket) -> Option<&str> {
+        let id = ticket.execution_command.filter(|_| !ticket.draft)?;
+        let command = self.commands.iter().find(|command| command.id == id)?;
+        if command.kind != CommandKind::RunAgent
+            || command.state != CommandState::Succeeded
+            || command.agent_spec.as_ref().is_some_and(|spec| spec.read_only)
+        {
+            return None;
+        }
+        let Some(CommandOutput::Agent { agent }) = &command.result else {
+            return None;
+        };
+        let summary = agent.summary.trim();
+        (agent.phase == AgentPhase::Succeeded && !summary.is_empty()).then_some(summary)
+    }
+}
+
 /// A user-directed follow-up. All execution settings come from the target session.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -266,6 +408,28 @@ pub struct PromptSession {
     pub images: Vec<PromptImage>,
     #[serde(default)]
     pub files: Vec<PromptFile>,
+}
+
+pub const MANUAL_SESSION_CAPABILITY: &str = "manual-session-v1";
+pub const DISCUSSION_CAPABILITY: &str = "intent-discussion-v1";
+pub const DISCUSSION_OPEN_NOTE: &str = "Diskussion offen";
+pub const DISCUSSION_CLOSED_NOTE: &str = "Diskussion abgeschlossen";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscussionAction { Close, Resume, Implement }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SetDiscussion {
+    pub request_id: RequestId,
+    pub action: DiscussionAction,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetSessionManual {
+    pub request_id: RequestId,
+    pub manual: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

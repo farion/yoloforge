@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 42;
+pub const SCHEMA_VERSION: u32 = 52;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -33,13 +33,19 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>);
+pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
+    pub manual_sessions: Vec<CommandId>,
+    pub draft_resets: Vec<DraftReset>,
+    pub intent_problems: Vec<IntentProblem>,
+    pub directs: Vec<factory_protocol::directs::Direct>,
     pub token_totals: ObservedTokenTotals,
     pub session_activity_unix_ms: std::collections::BTreeMap<String, u64>,
+    pub command_failed_unix_ms: std::collections::BTreeMap<CommandId, u64>,
     pub editable_tasks: std::collections::BTreeMap<TicketId, Revision>,
     pub session_titles: std::collections::BTreeMap<String, String>,
+    pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
     pub session_closures: Vec<SessionClosure>,
     pub compactions: Vec<Compaction>,
     pub runtime_terminations: Vec<RuntimeTermination>,
@@ -211,6 +217,43 @@ impl Store {
         if version < 42 {
             tx.execute_batch(include_str!("../migrations/042_runner_restart.sql"))?;
         }
+        if version < 43 {
+            tx.execute_batch(include_str!("../migrations/043_directs.sql"))?;
+        }
+        if version < 44 {
+            tx.execute_batch(include_str!("../migrations/044_deleted_intents.sql"))?;
+        }
+        if version < 45 {
+            tx.execute_batch(include_str!("../migrations/045_validation.sql"))?;
+        }
+        if version < 46 {
+            tx.execute_batch(include_str!("../migrations/046_publication_recovery.sql"))?;
+        }
+        if version < 47 {
+            tx.execute_batch(include_str!("../migrations/047_draft_resets.sql"))?;
+        }
+        if version < 48 {
+            tx.execute_batch(include_str!("../migrations/048_remove_enrollment.sql"))?;
+        }
+        if version < 49 {
+            tx.execute_batch(include_str!("../migrations/049_android_push.sql"))?;
+        }
+        if version < 50 {
+            tx.execute_batch(include_str!("../migrations/050_delivery_retries.sql"))?;
+        }
+        if version < 51 {
+            tx.execute_batch(include_str!("../migrations/051_manual_sessions.sql"))?;
+        }
+        if version < 52 {
+            let has_discussion = tx.prepare("PRAGMA table_info(scheduler_runs)")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|column| column == "discussion");
+            if has_discussion {
+                tx.execute_batch("PRAGMA user_version=52;")?;
+            } else {
+                tx.execute_batch(include_str!("../migrations/052_discussion.sql"))?;
+            }
+        }
         tx.commit()?;
         // Connection-local view centralizes fencing of removed projects without
         // changing or discarding the historical rows or the database schema version.
@@ -219,7 +262,9 @@ impl Store {
         db.execute_batch("CREATE TEMP TABLE live_automatic_runners(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL, local_source INTEGER NOT NULL, checkpoint INTEGER NOT NULL, server_runner INTEGER NOT NULL);")?;
         db.execute_batch("CREATE TEMP TABLE automatic_runner_contacts(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL);")?;
         db.execute_batch("CREATE TEMP TABLE native_runner_boots(runner_id TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
-        Ok(Self(Arc::new(Mutex::new(db)), Arc::new(tokio::sync::Notify::new())))
+        let mut push_path = path.as_os_str().to_os_string();
+        push_path.push(".android-push.json");
+        Ok(Self(Arc::new(Mutex::new(db)), Arc::new(tokio::sync::Notify::new()), Arc::new(push_path.into())))
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(
@@ -322,6 +367,7 @@ impl Store {
                 files: vec![],
                 execution_command: None,
                 requested_session: None,
+                session_prompt_request: None,
                 routing_note: String::new(),
                 prompt: None,
                 images: vec![],
@@ -357,6 +403,7 @@ impl Store {
             &format!("project.update/{id}"),
             &body,
             |tx| {
+                tasks::require_no_publication_recovery(tx, id)?;
                 let data: Option<String> = tx
                     .query_row(
                         "SELECT data FROM active_projects WHERE id=?1",
@@ -439,6 +486,7 @@ impl Store {
     }
     pub fn set_project_mirror(&self, id: ProjectId, body: SetProjectMirror) -> Result<Project> {
         self.mutate(body.request_id, &format!("project.mirror/{id}"), &body, |tx| {
+            tasks::require_no_publication_recovery(tx, id)?;
             let data: Option<String> = tx.query_row(
                 "SELECT data FROM active_projects WHERE id=?1",
                 [id.to_string()],
@@ -467,7 +515,7 @@ impl Store {
             |tx| {
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM tickets WHERE id=?1",
+                        "SELECT t.data FROM tickets t WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -475,6 +523,36 @@ impl Store {
                 let mut ticket: Ticket = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
                 if ticket.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(ticket.revision));
+                }
+                let cancelling = body.status == Some(TicketState::Cancelled) && ticket.status != TicketState::Cancelled;
+                if cancelling {
+                    tasks::require_no_publication_recovery(tx, ticket.project_id)?;
+                    draft_resets::require_not_resetting(tx, id)?;
+                    if ticket.status == TicketState::Done {
+                        return Err(StoreError::WorkConflict);
+                    }
+                    ticket.draft = false;
+                    ticket.routing_note = "Vom Benutzer abgebrochen".into();
+                    tasks::stop_deleted_intent(tx, &ticket)?;
+                }
+                if body.status == Some(TicketState::Done) && ticket.status == TicketState::Blocked {
+                    draft_resets::require_not_resetting(tx, id)?;
+                    tasks::require_no_publication_recovery(tx, ticket.project_id)?;
+                    if let Some(command) = ticket.execution_command {
+                        let busy: bool = tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM commands active JOIN commands old ON old.stream_id=active.stream_id
+                              WHERE old.id=?1 AND active.state IN ('pending','accepted'))",
+                            [command.to_string()], |row| row.get(0),
+                        )?;
+                        if busy { return Err(StoreError::WorkConflict); }
+                    }
+                    ticket.routing_note = "Vom Benutzer als bereits umgesetzt bestätigt".into();
+                }
+                if matches!(body.status, Some(TicketState::Validating | TicketState::ReworkQueued))
+                    || (matches!(ticket.status, TicketState::Validating | TicketState::ReworkQueued)
+                        && body.status != Some(TicketState::Cancelled))
+                {
+                    return Err(StoreError::Invalid("Ticket validation is managed by the Reviewer"));
                 }
                 ticket.revision.0 = ticket
                     .revision
@@ -544,7 +622,9 @@ impl Store {
             r.get(0)
         })?;
         let projects = records(&tx, "SELECT data FROM active_projects ORDER BY rowid")?;
-        let tickets: Vec<Ticket> = records(&tx, "SELECT data FROM tickets ORDER BY rowid")?;
+        let tickets: Vec<Ticket> = records(&tx, "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid")?;
+        let intent_problems = desktop::intent_problems(&tx)?;
+        let draft_resets = records(&tx, "SELECT data FROM draft_resets WHERE completed=0 ORDER BY rowid")?;
         let mut editable_tasks = std::collections::BTreeMap::new();
         for ticket in &tickets {
             if tasks::editable(&tx, ticket)? {
@@ -607,17 +687,45 @@ impl Store {
             }
             activity
         };
+        let command_failed_unix_ms = {
+            let mut stmt = tx.prepare(
+                "SELECT c.id,MIN(e.created_unix_ms) FROM commands c
+                 JOIN events e ON e.aggregate_id=c.id AND e.kind='command.updated'
+                 WHERE c.state='failed' AND json_extract(e.payload,'$.state')='failed'
+                 GROUP BY c.id",
+            )?;
+            let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
+            let mut failed = std::collections::BTreeMap::new();
+            for row in rows {
+                let (id, time) = row?;
+                failed.insert(id.parse().map_err(|_| StoreError::Internal)?, time);
+            }
+            failed
+        };
         let token_totals = if include_usage {
             usage::observed_token_totals(&tx, &commands)?
         } else {
             ObservedTokenTotals::default()
         };
+        let intent_session_activity = if include_usage {
+            excerpts::intent_activity(&tx)?
+        } else {
+            Default::default()
+        };
+        let directs = directs::list(&tx, None)?;
+        let manual_sessions = manual_sessions::list(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            manual_sessions,
+            draft_resets,
+            intent_problems,
+            directs,
             token_totals,
             session_activity_unix_ms,
+            command_failed_unix_ms,
             editable_tasks,
             session_titles,
+            intent_session_activity,
             session_closures,
             compactions,
             runtime_terminations,
@@ -678,18 +786,25 @@ mod checkpoints;
 mod compaction;
 mod controls;
 mod desktop;
+mod draft_resets;
 mod devices;
 mod excerpts;
 mod knowledge;
 mod memory;
 mod push;
+mod android_push;
+mod delivery;
 mod question_orchestrator;
 mod questions;
 mod reviews;
 mod routing;
 mod runner_restart;
 mod scheduler;
+mod validation;
 mod sessions;
+mod directs;
+mod manual_sessions;
+mod merger;
 mod setup;
 mod supervisor;
 mod tasks;
@@ -710,16 +825,20 @@ fn records<T: DeserializeOwned>(tx: &Transaction<'_>, sql: &str) -> Result<Vec<T
     }
     Ok(result)
 }
-fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
+fn append_event(tx: &Transaction<'_>, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {
     tx.execute(
         "INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES(?1,?2,?3,?4)",
         params![kind, id, super::unix_ms(), serde_json::to_string(payload)?],
     )?;
+    Ok(tx.last_insert_rowid() as u64)
+}
+fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
+    let sequence = append_event(tx, kind, &id, payload)?;
     if matches!(
         kind,
-        "question.created" | "question.updated" | "command.updated" | "scheduler.blocked"
+        "question.created" | "question.updated" | "scheduler.blocked" | INTENT_ATTENTION_EVENT
     ) {
-        desktop::record_notification(tx, kind, &id, &serde_json::to_value(payload)?)?;
+        desktop::record_notification(tx, sequence, kind, &id, &serde_json::to_value(payload)?)?;
     }
     Ok(())
 }

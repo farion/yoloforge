@@ -1,7 +1,7 @@
 //! Live topology and explicit management of desktop-owned runners.
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, RED},
-    model::{command_project, session_title, timestamp},
+    model::{command_project, server_supports, session_title, timestamp},
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use factory_core::*;
@@ -52,7 +52,9 @@ struct Node {
 struct Graph {
     columns: Vec<(&'static str, Vec<Node>)>,
     edges: Vec<(String, String, Color32)>,
+    internet: bool,
     internet_client: Option<String>,
+    public_clients: std::collections::BTreeSet<String>,
     internet_runners: std::collections::BTreeSet<String>,
 }
 
@@ -140,9 +142,9 @@ fn activity_details(snapshot: &Snapshot, commands: &[&RunnerCommand]) -> String 
 
 fn infrastructure(app: &App, now: u64) -> Graph {
     use egui_phosphor::regular as icons;
-    // The server sees the reverse proxy's private address. Only this desktop's
-    // outbound HTTP peer tells us whether its connection crosses the internet.
-    let internet_client = if !crate::connection_info::via_internet(app) {
+    // This desktop can additionally classify its outbound connection itself.
+    let internet = crate::connection_info::via_internet(app);
+    let internet_client = if !internet {
         None
     } else if app.clients.is_empty() {
         Some("this-desktop".into())
@@ -160,7 +162,11 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         let fresh=app.online && now.saturating_sub(client.observed_unix_ms)<30_000;
         Node {version:version_text(client.version.as_deref(),client.protocol_version),
             compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,fresh)),
-            service:None,address:Some(client.ip.map_or_else(||crate::tr!("IP unbekannt").into(),|ip|ip.to_string())),id:format!("client:{}",client.id),icon:if client.name=="Desktop" {icons::DESKTOP} else {icons::TERMINAL_WINDOW},
+            service:None,address:Some(client.ip.map_or_else(||crate::tr!("IP unbekannt").into(),|ip|ip.to_string())),id:format!("client:{}",client.id),icon:match client.name.as_str() {
+                "Desktop"=>icons::DESKTOP,
+                "Android"=>icons::DEVICE_MOBILE,
+                _=>icons::TERMINAL_WINDOW,
+            },
             title:client.name.clone(),status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
             activity:crate::tr!("Kontakt vor {} s", now.saturating_sub(client.observed_unix_ms)/1000),
             detail:crate::tr!("Client: {}\nGerät: {}\nLetzter authentifizierter Kontakt: {}\nKeine dauerhafte Verbindungsgarantie. Clients ohne Präsenzheader sind nicht einzeln erkennbar.", client.id,client.device_id.map_or_else(||crate::tr!("Gemeinsamer Serverzugang").into(),|id|id.to_string()),timestamp(client.observed_unix_ms)),
@@ -201,7 +207,12 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             (crate::tr!("Remote"), vec![]),
         ],
         edges,
+        internet,
         internet_client,
+        public_clients: app.clients.iter().filter(|client| app.online
+            && now.saturating_sub(client.observed_unix_ms)<30_000
+            && client.ip.is_some_and(crate::connection_info::public_peer))
+            .map(|client| format!("client:{}",client.id)).collect(),
         internet_runners: Default::default(),
     }
 }
@@ -354,7 +365,9 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
     Graph {
         columns: vec![("Runner", runners), (crate::tr!("OpenCode-Instanzen"), nodes)],
         edges,
+        internet: false,
         internet_client: None,
+        public_clients: Default::default(),
         internet_runners: Default::default(),
     }
 }
@@ -374,7 +387,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         if start.clicked() {
             app.manage_local_runners(crate::local_runners::Action::Add);
         }
-        if app.local_runners_busy { ui.spinner(); }
+        if start_action_loading(app) { ui.spinner(); }
     });
         });
     ui.add_space(12.0);
@@ -439,7 +452,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let removable = if !app.local_runners_busy {
                 managed.iter().map(|r| (runner_key(r.id), r.id)).collect()
             } else { vec![] };
-            if let Some(action) = graph(ui, "all", &infra, &removable) {
+            let restarting = app.restarting_runner
+                .filter(|id| managed.iter().any(|runner| runner.id == *id))
+                .map(runner_key);
+            let restart_incompatible = app.snapshot.as_deref()
+                .is_some_and(|s| !server_supports(s, RUNNER_RESTART_CAPABILITY));
+            if let Some(action) = graph(ui, "all", &infra, &removable, restarting.as_deref(), restart_incompatible) {
                 let id = match action { RunnerNodeAction::Remove(id) | RunnerNodeAction::Restart(id) => id };
                 if let Some(runner) = managed.iter().find(|r| r.id == id) {
                     app.dialog = Some(match action {
@@ -451,6 +469,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         });
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
+}
+
+fn start_action_loading(app: &App) -> bool {
+    app.local_runners_busy && app.restarting_runner.is_none()
 }
 
 #[derive(Clone, Copy)]
@@ -487,14 +509,13 @@ fn local_runner_route(server: Rect, runner: Rect, row: usize, rows: usize) -> [P
     let depth = row as f32 / rows.saturating_sub(1).max(1) as f32;
     let end = runner.right_center();
     let gap = server.left() - end.x;
-    // Stay inside the remote bends and descend to the runner's port height,
-    // so the return can run directly left without another bend at the runner.
+    // Clear the server card, then return directly into the runner's right port.
     let start = server.right_bottom() - Vec2::new(0.0, 10.0 + 10.0 * depth);
     let right = start.x + gap * (0.34 + 0.10 * depth);
     [start, Pos2::new(right, start.y), Pos2::new(right, end.y), end]
 }
 
-fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)]) -> Option<RunnerNodeAction> {
+fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, RunnerId)], restarting: Option<&str>, restart_incompatible: bool) -> Option<RunnerNodeAction> {
     let mut remove = None;
     if graph.columns.iter().all(|(_, nodes)| nodes.is_empty()) {
         ui.colored_label(
@@ -544,6 +565,8 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
     }
     let mut internet_badges = Vec::new();
     for (from, to, color) in &graph.edges {
+        let restarting_edge = restarting.is_some_and(|key| key == from || key == to);
+        let color = if restarting_edge { BLUE } else { *color };
         let a = placements.iter().find(|(node, ..)| node.id == *from);
         let b = placements.iter().find(|(node, ..)| node.id == *to);
         if let (Some((source, a, _, source_row)), Some((destination, b, dest_col, dest_row))) = (a, b) {
@@ -573,8 +596,8 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 route,
                 Stroke::new(2.0_f32, color.gamma_multiply(0.55)),
             ));
-            ui.painter().circle_filled(target, 5.0, *color);
-            let internet = (to == "server" && graph.internet_client.as_ref() == Some(from))
+            ui.painter().circle_filled(target, 5.0, color);
+            let internet = (to == "server" && (graph.internet_client.as_ref() == Some(from) || graph.public_clients.contains(from)))
                 || (from_server && graph.internet_runners.contains(to));
             if internet {
                 internet_badges.push((center, ui.id().with(("internet-link", from, to))));
@@ -584,7 +607,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 ));
             }
             let compatibility = if from_server { destination.compatibility.as_ref() } else { source.compatibility.as_ref() };
-            if let Some(compatibility) = compatibility.filter(|_| !internet) {
+            if let Some(compatibility) = compatibility.filter(|_| !internet && !restarting_edge) {
                 ui.painter().circle_filled(center, 13.0, Color32::from_rgb(21, 25, 32));
                 ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
                     FontId::proportional(19.0), compatibility.color());
@@ -601,9 +624,12 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
     for (center, id) in internet_badges {
         crate::connection_info::internet_link_badge(ui, ui.painter(), center, id);
     }
-    for (node, rect, ..) in placements {
+    for (node, rect, column, ..) in placements {
+        let is_restarting = restarting == Some(node.id.as_str());
+        let cloud = column == 2 || node.id == "server" && graph.internet;
         let response = ui.interact(rect, ui.id().with((id, &node.id)), Sense::hover());
-        let hovered = response.hovered();
+        let hovered = response.hovered() && !is_restarting;
+        let border = if is_restarting { BLUE } else { node.color };
         ui.painter().rect_filled(
             rect,
             10,
@@ -618,10 +644,28 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             10,
             Stroke::new(
                 if hovered { 1.5_f32 } else { 1.0_f32 },
-                node.color.gamma_multiply(if hovered { 1.0 } else { 0.5 }),
+                border.gamma_multiply(if hovered { 1.0 } else { 0.5 }),
             ),
             egui::StrokeKind::Inside,
         );
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new(("test-overview-node", id, &node.id)), rect));
+        if is_restarting {
+            let label = crate::tr!("Neustart läuft …");
+            response.widget_info(|| egui::WidgetInfo::labeled(
+                egui::WidgetType::Label, true, format!("{}: {label}", node.title),
+            ));
+            if ui.is_rect_visible(rect) {
+                let center = rect.center();
+                egui::Spinner::new().color(BLUE).paint_at(ui, Rect::from_center_size(
+                    center - Vec2::new(0.0, 12.0), Vec2::splat(32.0),
+                ));
+                ui.painter().text(center + Vec2::new(0.0, 20.0), egui::Align2::CENTER_CENTER,
+                    label, FontId::proportional(14.0), ui.visuals().text_color());
+            }
+            continue;
+        }
         ui.painter().text(
             rect.left_top() + Vec2::new(14.0, 23.0),
             egui::Align2::LEFT_CENTER,
@@ -633,7 +677,9 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             node.title.clone(),
             FontId::proportional(16.0),
             ui.visuals().text_color(),
-            rect.width() - 60.0 - if removable.iter().any(|(key, _)| key == &node.id) { 34.0 } else { 0.0 },
+            rect.width() - 60.0
+                - if removable.iter().any(|(key, _)| key == &node.id) { 34.0 } else { 0.0 }
+                - if cloud { 30.0 } else { 0.0 },
             1,
         );
         let title = ui.painter().layout_job(title_job);
@@ -647,6 +693,21 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 title,
                 ui.visuals().text_color(),
             );
+        if cloud {
+            let center = rect.right_top() + Vec2::new(-16.0, 18.0);
+            ui.painter().text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                egui_phosphor::regular::CLOUD,
+                FontId::proportional(20.0),
+                MUTED,
+            );
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(
+                egui::Id::new(("test-infrastructure-cloud", &node.id)),
+                Rect::from_center_size(center, Vec2::splat(24.0)),
+            ));
+        }
         for (text, size, color, y) in node
             .address
             .as_ref()
@@ -737,21 +798,28 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-remove", *runner)), button.rect));
             if button.clicked() { remove = Some(RunnerNodeAction::Remove(*runner)); }
             let restart_rect = Rect::from_center_size(rect.right_top() - Vec2::new(34.0, 0.0), Vec2::splat(26.0));
-            let restart = ui.interact(restart_rect, ui.id().with(("restart-local-runner", runner)), Sense::click())
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(crate::tr!("Lokalen Runner neu starten"));
+             let restart_id = ui.id().with(("restart-local-runner", runner));
+             let restart = if restart_incompatible {
+                 ui.new_child(egui::UiBuilder::new().id_salt(restart_id).max_rect(restart_rect).disabled())
+                     .interact(restart_rect, restart_id, Sense::click())
+             } else {
+                 ui.interact(restart_rect, restart_id, Sense::click())
+             };
+             let restart = crate::design::server_compatibility_tooltip(
+                 restart.on_hover_cursor(egui::CursorIcon::PointingHand)
+                     .on_hover_text(crate::tr!("Lokalen Runner neu starten")),
+                 restart_incompatible,
+             );
             ui.painter().circle_filled(restart_rect.center(), 13.0,
                 if restart.hovered() { crate::design::HOVER_FILL } else { Color32::from_rgb(29, 34, 43) });
             ui.painter().text(restart_rect.center(), egui::Align2::CENTER_CENTER,
-                egui_phosphor::regular::ARROWS_CLOCKWISE, FontId::proportional(14.0), ui.visuals().text_color());
-            restart.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, crate::tr!("Lokalen Runner neu starten")));
+                 egui_phosphor::regular::ARROWS_CLOCKWISE, FontId::proportional(14.0),
+                 if restart_incompatible { MUTED } else { ui.visuals().text_color() });
+             restart.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, restart.enabled(), crate::tr!("Lokalen Runner neu starten")));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-restart", *runner)), restart.rect));
             if restart.clicked() { remove = Some(RunnerNodeAction::Restart(*runner)); }
         }
-        #[cfg(test)]
-        ui.ctx()
-            .data_mut(|d| d.insert_temp(egui::Id::new(("test-overview-node", id, &node.id)), rect));
     }
     remove
 }
@@ -893,18 +961,24 @@ mod tests {
         assert!(local.right() < server.left());
         assert!(server.right() < card(&remote_key).left());
         assert_eq!(card(&remote_key).center().x, card(&hosted_key).center().x);
+        let cloud = |key: &String| ctx.data_mut(|d| d.get_temp::<Rect>(
+            egui::Id::new(("test-infrastructure-cloud", key)),
+        ));
+        assert!(cloud(&remote_key).is_some());
+        assert!(cloud(&hosted_key).is_some());
+        assert!(cloud(&desktop_key).is_none());
+        assert!(ctx.data_mut(|d| d.get_temp::<Rect>(
+            egui::Id::new(("test-infrastructure-cloud", "server")),
+        )).is_some());
         let direct = route(&hosted_key);
         let remote = route(&remote_key);
         let local_route = route(&desktop_key);
         assert!(direct.iter().all(|point| point.y == direct[0].y));
         assert_eq!(remote[0].x, server.right());
         assert_eq!(remote[3], card(&remote_key).left_center());
-        assert_eq!(local_route.len(), 4, "No extra bends near the runner");
         assert_eq!(local_route[0].x, server.right());
         assert!(local_route[0].y > remote[0].y);
-        assert!(local_route[1].x - server.right() >= 24.0 && local_route[1].x < remote[1].x);
-        assert_eq!(local_route[1].y, local_route[0].y);
-        assert_eq!(local_route[2].x, local_route[1].x);
+        assert!(local_route[1].x > server.right() && local_route[1].x < remote[1].x);
         assert!(local_route[2].y > server.bottom());
         assert_eq!(local_route[2].y, local.right_center().y);
         assert_eq!(local_route[3], local.right_center());
@@ -950,6 +1024,11 @@ mod tests {
             egui::Id::new(("test-infrastructure-edge-route", "server", &local_key)),
         )).unwrap();
         assert_eq!(route[0].x, server.right());
+        assert_eq!(route.len(), 4);
+        assert!(route[1].x > route[0].x);
+        assert_eq!(route[1].y, route[0].y);
+        assert_eq!(route[1].x, route[2].x);
+        assert_eq!(route[2].y, local_card.center().y);
         assert_eq!(route.last(), Some(&local_card.right_center()));
         assert!(ctx.data_mut(|d| d.get_temp::<Rect>(
             egui::Id::new(("test-local-runner-remove", local)),
@@ -976,9 +1055,11 @@ mod tests {
             let a = local_runner_route(server, card(0.0, row + 2), row, 6);
             let b = local_runner_route(server, card(0.0, row + 3), row + 1, 6);
             assert!(b[0].y < a[0].y && b[1].x > a[1].x && b[2].y > a[2].y);
-            assert!(a[2].y > card(0.0, 1).bottom());
             assert!(a[1].x - server.right() >= 24.0);
             assert!(b[1].x < nearest_remote[1].x);
+            assert_eq!(a[2].y, a[3].y);
+            assert_eq!(b[2].y, b[3].y);
+            assert!(b[3].y > a[3].y);
         }
     }
 
@@ -1141,10 +1222,88 @@ mod tests {
         let restart: Rect = ctx.data_mut(|d| d.get_temp(key)).unwrap();
         let remove: Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-local-runner-remove", id)))).unwrap();
         assert!(!restart.intersects(remove), "Restart and removal must have separate hit targets");
+        crate::tests::assert_server_compatibility_tooltip(&ctx, restart.center(), |events| render(&mut app, events));
+        let _ = render(&mut app, crate::tests::click_events(restart.center()));
+        assert!(app.dialog.is_none());
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(RUNNER_RESTART_CAPABILITY.into());
+        let _ = render(&mut app, vec![]);
         let _ = render(&mut app, crate::tests::click_events(restart.center()));
         assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RestartLocalRunner { id: selected, .. }) if selected == id));
         assert!(!app.local_runners_busy);
         assert!(app.settings.pending.is_empty());
+    }
+
+    #[test]
+    fn restart_replaces_only_the_target_card_until_the_local_runner_report() {
+        let mut app = live_fixture();
+        app.settings.page = crate::model::Page::Infrastructure;
+        let id = app.snapshot.as_ref().unwrap().runners[0].id;
+        let mut target = crate::local_runners::fixture(id, &app.server);
+        let mut other = crate::local_runners::fixture(RunnerId::new(), &app.server);
+        other.name = "Anderer Runner".into();
+        app.local_runners = vec![target.clone(), other.clone()];
+
+        let ctx = app.backend.context().clone();
+        let mut time = 0.5;
+        let mut draw = |app: &mut App| {
+            time += 0.03;
+            let frame = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-overview-node", "all", runner_key(id))))).unwrap();
+            let mut labels = Vec::new();
+            let mut spinner = None;
+            for shape in frame.shapes {
+                match &shape.shape {
+                    egui::Shape::Text(text) => labels.push(text.galley.job.text.clone()),
+                    egui::Shape::Path(path) if card.contains_rect(shape.shape.visual_bounding_rect()) => {
+                        spinner = Some(path.points.clone());
+                    }
+                    _ => {}
+                }
+            }
+            (card, labels, spinner)
+        };
+
+        let _ = draw(&mut app);
+        let (idle_card, labels, spinner) = draw(&mut app);
+        assert!(labels.iter().any(|label| label == "Test-Runner"));
+        assert!(spinner.is_none());
+        let assert_same_card = |card: Rect| {
+            assert!((card.center() - idle_card.center()).length() < 1.0);
+            // The scroll area's animated gutter can change the available width
+            // between frames even though the restart uses the same card layout.
+            assert!((card.width() - idle_card.width()).abs() < 1.0);
+            assert_eq!(card.height(), idle_card.height());
+        };
+
+        for result in [Ok(None), Err("restart timed out".into())] {
+            app.local_runners_busy = true;
+            app.restarting_runner = Some(id);
+            assert!(!start_action_loading(&app));
+            let (card, labels, spinner) = draw(&mut app);
+            assert_same_card(card);
+            assert!(labels.iter().any(|label| label == "Neustart läuft …"));
+            assert!(labels.iter().any(|label| label == &other.name));
+            assert!(!labels.iter().any(|label| label == "Test-Runner"));
+            assert_ne!(draw(&mut app).2.unwrap(), spinner.unwrap(), "The spinner should animate");
+
+            // An unsuccessful attempt can still have a durable restart intent.
+            target.restarting = result.is_err().then(RequestId::new);
+            app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
+                runners: Some(vec![target.clone(), other.clone()]),
+                result,
+                user_error: None,
+            }));
+            app.receive();
+            let (card, labels, spinner) = draw(&mut app);
+            assert_same_card(card);
+            assert!(labels.iter().any(|label| label == "Test-Runner"));
+            assert!(!labels.iter().any(|label| label == "Neustart läuft …"));
+            assert!(spinner.is_none());
+        }
     }
 
     #[test]
@@ -1153,18 +1312,24 @@ mod tests {
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
         app.access = Some(factory_protocol::AccessView { role: DeviceRole::Admin, device_id: None, runner_id: None });
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(RUNNER_RESTART_CAPABILITY.into());
         snapshot.commands[0].state = CommandState::Pending;
         snapshot.commands[0].agent_progress = None;
         snapshot.streams[0].status = StreamState::Queued;
         let mut dialog = crate::dialogs::Dialog::RestartLocalRunner { id, name: "Local".into() };
         let ctx = app.backend.context().clone();
-        for (online, admin, running, enabled) in [
-            (true, true, false, true), (true, true, true, false),
-            (false, true, false, false), (true, false, false, false),
+        for (online, admin, runner_connection, running, enabled) in [
+            (true, true, ConnectionState::Online, false, true),
+            (true, true, ConnectionState::Online, true, false),
+            (true, true, ConnectionState::Unreachable, true, true),
+            (false, true, ConnectionState::Unreachable, true, false),
+            (true, false, ConnectionState::Unreachable, true, false),
         ] {
             app.online = online;
             app.access.as_mut().unwrap().role = if admin { DeviceRole::Admin } else { DeviceRole::Operator };
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state =
+            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.runners[0].connection = runner_connection;
+            snapshot.commands[0].state =
                 if running { CommandState::Accepted } else { CommandState::Pending };
             for _ in 0..3 {
                 let _ = ctx.run(egui::RawInput {
@@ -1174,6 +1339,10 @@ mod tests {
             }
             assert_eq!(ctx.data_mut(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(enabled));
         }
+        app.access.as_mut().unwrap().role = DeviceRole::Admin;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.clear();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { assert!(!dialog.show(ctx, &mut app)); });
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(false));
         assert!(app.settings.pending.is_empty());
         assert!(!app.local_runners_busy);
     }

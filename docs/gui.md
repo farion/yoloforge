@@ -77,9 +77,11 @@ merkt sich nur deren Pfad. Der nächste Start kann diese Verbindung wiederverwen
 
 ### Lokale Factory
 
-Das GUI-Releasepaket enthält Server, Runner und die passende OpenCode-Version
-für Linux, macOS und Windows. Das Paket vollständig entpacken bzw. die ganze
-`YoloForge.app` übernehmen und **Lokale Factory** wählen. Dafür sind weder
+Eine frische GUI startet ohne Factory-Verbindung. **Lokale Factory** startet
+Server, Runner und die passende OpenCode-Version aus dem Desktop-Binary.
+Unter macOS steckt das Binary in `YoloForge.app`; unter Windows und Linux
+sind keine weiteren ausführbaren Dateien neben der GUI nötig. Die GUI
+entpackt die eingebettete Laufzeit in einen privaten Cache. Dafür sind weder
 Docker noch eine separate Installation oder ein OpenCode-Download nötig.
 Modellzugänge, externe Repositories und projektspezifische Tools werden bei
 Bedarf weiter separat eingerichtet.
@@ -92,9 +94,14 @@ Benutzerdatenverzeichnis (`$XDG_DATA_HOME/yoloforge/local` bzw.
 - Token, Runner-ID, SQLite-Daten und Journal bleiben erhalten.
 - `factoryd.log` im lokalen Datenverzeichnis und `factory-runner.log` im jeweiligen
   Runner-Verzeichnis erklären Startfehler.
-- Bereits laufende, authentifizierbare lokale Dienste werden wiederverwendet.
+- Wenn das OpenCode des Runners beim Start beendet wird, nennt `factory-runner.log`
+  den Exit-Status, den Loopback-Port und den Pfad zur privaten `opencode-startup.log`.
+  Vor dem Teilen der Logs Zugangsdaten und vertrauliche Inhalte entfernen.
+- Nur eine von derselben GUI gestartete lokale Factory wird wiederverwendet.
 - Fremde Portbelegungen oder unpassende Zugangsdaten werden nicht übernommen.
-- GUI- oder Tab-Schließen beendet keine Dienste, Sessions oder Aufgaben.
+- Beim Schließen der GUI enden die lokale Factory, ihre lokalen Runner und
+  deren OpenCode-Dienste. Daten und Journale bleiben für den nächsten Start
+  erhalten. Tab-Schließen und externe Factorys sind davon nicht betroffen.
 
 ### Lokale Runner verwalten
 
@@ -106,7 +113,7 @@ Runner-Zugang; der Admin-Token wird nicht an den Runner weitergegeben.
 Auch **Lokale Factory** startet automatisch einen solchen Runner.
 
 Die Runner richten ihren eigenen verwalteten OpenCode-Server automatisch ein.
-Sie verwenden die OpenCode-Version aus dem GUI-Paket. Bei einem
+Sie verwenden die im GUI-Binary enthaltene OpenCode-Version. Bei einem
 Workspace-Build ohne gebündelte Laufzeit wird sie bei Bedarf heruntergeladen.
 Sie verwenden einen dauerhaft gespeicherten Loopback-Port und beziehen den
 Modellkatalog von der Factory. Anbieter und Standardmodelle werden zentral in der Factory
@@ -126,10 +133,13 @@ Mit Admin-Zugang wird die installierte `factory-runner`-Version neben der GUI
 gestartet; nach einem Paket-Update wird so der alte Hintergrundprozess ersetzt.
 ID, Zugang, Journal und Arbeitsdaten bleiben erhalten. Eingereihte Aufträge
 dürfen warten, laufende oder ungeklärte Aufträge blockieren den Neustart.
-Die Factory sperrt während des Wechsels neue Auftragsannahmen. Erfolg wird erst
-nach Anmeldung der neu gestarteten Instanz bestätigt. Ein gespeicherter
-Neustartauftrag kann nach einem GUI-Abbruch beim nächsten Verbinden fortgesetzt
-werden; die temporäre Annahmesperre läuft nach drei Minuten aus.
+Die Factory sperrt während des Wechsels neue Auftragsannahmen. Nach der
+Bestätigung im Dialog zeigt nur die betroffene Runner-Kachel statt ihrer Details
+eine animierte Ladeanzeige. Die Details kehren nach der Rückmeldung zurück, auch
+bei einem Fehler. Erfolg wird erst nach Anmeldung der neu gestarteten Instanz
+bestätigt. Ein gespeicherter Neustartauftrag kann nach einem GUI-Abbruch beim
+nächsten Verbinden fortgesetzt werden; die temporäre Annahmesperre läuft nach
+drei Minuten aus.
 
 Nur GUI-verwaltete lokale Runner haben einen runden X-Button auf der rechten
 oberen Kachelecke. Er öffnet eine Bestätigung; Entfernen stoppt den identifizierten
@@ -288,9 +298,15 @@ Die Desktop-Version steht neben dem Zahnrad unten rechts.
 Der Zähler zeigt ungelesene Meldungen; der bisherige Meldungsbutton im Kopfbereich entfällt.
 
 **Overview** ist der erste Eintrag unter FACTORY und zeigt den lebenden Aufgabenfluss:
-Eingang, Verteilung, Ausführung und Ergebnis. Die Ausführung verzweigt nach den
-tatsächlich zugeordneten Runnern und Sessions. Standardmäßig werden alle Projekte
+Orchestrator, Implementer, Validierung und Erledigt. Beim Orchestrator zeigt
+der Kartenstatus, ob ein Intent eingereiht ist, vorbereitet wird oder auf eine
+Session wartet. Unter Validierung unterscheidet der Status zwischen Prüfung und
+Übernahme, ohne Reviewer und Merger im Ablauf zusammenzulegen.
+Standardmäßig werden alle Projekte
 angezeigt; ein Filter beschränkt die Ansicht auf das aktuell ausgewählte Projekt.
+Rechts im Menüeintrag zeigt ein Ladeindikator aktive Arbeit in der gesamten Factory,
+auch wenn eine andere Seite oder ein anderes Projekt ausgewählt ist. Bloßes Warten
+in der Queue oder auf eine Rückfrage sowie der Offline-Modus lösen ihn nicht aus.
 Aufgabenkarten heben sich mit blauer Fläche und einem blauen Seitenakzent von
 den neutralen Stationsköpfen ab. Sie tragen Phosphor-Icon, blaue Ticket-ID-Pill,
 Titel und farbig gefüllte Status-Pill. Das Projekt ergibt sich aus der Ticket-ID;
@@ -305,14 +321,14 @@ Rückfragen bleiben an ihrer Ausführungsstation mit gelbem Rückfrage-Icon und
 pulsierendem Rand; Fehler bleiben sichtbar. Bestätigt erfolgreiche Aufgaben
 verschwinden nach zwei Minuten aus der Grafik, nicht aus der Factory. Bereits
 alte Archivaufgaben werden beim Öffnen nicht erneut eingeblendet. Der
-Erfolgszähler bezieht sich auf alle erfolgreichen Aufgaben im gewählten Filter.
+Erledigt-Zähler zeigt nur die noch sichtbaren Abschlüsse im gewählten Filter.
 Ein Kartenklick öffnet die Aufgabe schreibgeschützt; der Kopf einer
 Ausführungsstation öffnet die zugehörige Session.
 
 Lichtimpulse auf aktiven Verbindungen, ein Heartbeat an aktiven Stationen und
 kurze Kartenbewegungen zeigen beobachtete Aktivität, keinen geschätzten
 Fortschritt. Animation lässt sich abschalten. Offline zeigt die Ansicht
-ausdrücklich den letzten Stand und hält Bewegung und Ausblendung an.
+den letzten Stand und hält die Bewegung an. Erledigte Karten laufen auch offline ab.
 
 ### Infrastructure
 
@@ -359,6 +375,25 @@ JSON, vollständige Metadaten und Exportaktionen gehören nicht in diese Fenster
 Listen, lange Dialoge und Archive scrollen unabhängig. Technische Originaldaten
 bleiben in den jeweiligen Details zugänglich.
 
+### Directs
+
+**Directs** steht im Menü direkt unter **Fragen** und zeigt die offenen Directs
+des ausgewählten Projekts.
+`+` links neben der Suche legt ein Direct an und öffnet seinen Tab. Bis zum
+ersten Prompt sind Runner, Modell und MCPs wählbar. Der Runner braucht eine
+Projektzuordnung und eine aktualisierte, verwaltete OpenCode-Installation.
+
+Ein Direct benutzt einen eigenen Arbeitsbereich und erzeugt für seine Prompts
+keine Intents. Berechtigungen werden direkt im Tab entschieden. Das Tool
+`factory_save_intent` kann einen Entwurf anlegen oder einen formatierten
+Intent zur Bestätigung vorlegen: Erst **Intent einreihen** gibt den Auftrag an
+die Factory weiter. Orchestrator und Supervisor werten das Direct selbst nicht aus.
+
+Das Tab-X schließt nur die Ansicht. **Direct archivieren** lässt einen bereits
+angenommenen Prompt fertiglaufen, einschließlich ausstehender Freigaben.
+Im Archiv lässt sich das Direct mit demselben Verlauf, Runner, Modell und
+denselben MCPs wieder reaktivieren.
+
 ### Projekte
 
 **Neues Projekt …** und **Projekteinstellungen → Allgemein** zeigen Name,
@@ -397,9 +432,14 @@ Schlägt die Orchestrator-Vorbereitung fehl, zeigt **Orchestrator → Offen**
 den fehlgeschlagenen Versuch mit Ursache; der erste Fehler eines Arbeitsbereichs
 erscheint zusätzlich als Benachrichtigung und Toast. Die Aufgabe bleibt
 eingereiht. Die Factory versucht die Vorbereitung nach einer Minute erneut,
-auch nach einem Neustart. Nach erfolgreicher Vorbereitung wandert der Fehler
-ins Archiv. Fehlgeschlagene Modell-Auswertungen werden mit längeren Abständen
-weiter versucht. Es muss kein neuer Auftrag angelegt werden.
+auch nach einem Neustart. Fehlgeschlagene Modell-Auswertungen werden mit längeren
+Abständen weiter versucht. Es muss kein neuer Auftrag angelegt werden.
+
+Fehlgeschlagene Orchestrator-Läufe (Vorbereitungen und Auswertungen) wechseln
+eine Stunde nach dem Fehlschlag von **Offen** ins **Archiv**. Der Button
+**Alle Fehlgeschlagenen ins Archiv verschieben** neben der Suche archiviert sie
+auf diesem Desktop sofort für das gewählte Projekt, unabhängig vom Suchfilter.
+Das Archivieren löst keine Wiederholung aus und beendet keine laufende Ausführung.
 
 **Eingereiht** heißt, dass der Orchestrator diesen Auftrag noch nicht prüft.
 Danach zeigt die Aufgabenliste den aktuellen Schritt oder dass die Aufgabe
@@ -434,8 +474,11 @@ Funktion müssen Server und GUI aktualisiert werden; ältere Server liefern
 keine Ticketnummern.
 
 Die Aufgabenliste besteht aus flachen, rahmenlosen Zeilen mit dezenter Fläche
-und nur 2 pt Rundung. Sie zeigt die Prompt-Zusammenfassung in normaler Schrift,
-den Status rechts oben als Pill und darunter die Anzahl der Anhänge
+und nur 2 pt Rundung. Sobald für den Intent ein erfolgreiches Agenten-Ergebnis
+vorliegt, ersetzt dessen Vorschau den bisherigen Prompt-Titel in der Liste,
+der Overview und den Session-Bezügen. Der vollständige Ergebnistext ist im
+schreibgeschützten Intent-Dialog neben dem unveränderten Originalprompt verfügbar.
+Die Liste zeigt den Status rechts oben als Pill und darunter die Anzahl der Anhänge
 (Bilder und Dateien) sowie in einer eigenen Zeile das Erstellungsdatum.
 Entwürfe tragen die Pill **Draft**. Rechts unten erscheint **OpenCode anzeigen**,
 sobald eine Session nachgewiesen ist; andernfalls **Bearbeiten**, solange die
@@ -534,6 +577,11 @@ Vorrang. Details und festgelegte Quellversion: `vendor/sdl3-sys/YOLOFORGE-PATCH.
 
 - **Entwurf auf Server speichern** startet keine Arbeit.
 - **Einreihen** gibt die Aufgabe ausdrücklich zur Bearbeitung frei.
+- Im Prompt löst Enter die aktuelle Hauptaktion aus, Shift+Enter fügt eine
+  neue Zeile ein. Strg+V hängt kopierte Dateien an und setzt den Fokus zurück
+  in den Prompt. Das gilt auch für den Prompt in der OpenCode-Ansicht.
+- Direkt in der OpenCode-Ansicht gesendete Prompts erscheinen sofort im Verlauf
+  und werden ohne zusätzlichen Text in genau diese Session eingereiht.
 - Automatische Verteilung oder eine konkrete bestehende Arbeitssession auswählen.
 - Bilder und Dateien über Dateiauswahl oder Drag-and-drop hinzufügen; Bilder auch
   aus der Zwischenablage. Anhänge können vor dem Senden entfernt werden.

@@ -177,12 +177,15 @@ pub struct Device {
 pub struct SessionExcerpt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     pub session_id: String,
     pub revision: Revision,
     pub captured_unix_ms: u64,
     pub older_omitted: bool,
     pub messages: Vec<ExcerptMessage>,
 }
+pub const SESSION_ACTIVITY_MAX_CHARS: usize = 600;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ExcerptMessage {
     pub id: String,
@@ -300,6 +303,8 @@ pub enum QuestionKind {
     Permission,
 }
 
+pub const QUESTION_AUTOMATION_PENDING: &str = "automation pending";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum QuestionState {
@@ -410,6 +415,111 @@ pub const REVIEW_CAPABILITY: &str = "git-review-v1";
 /// Runner-generated status prefix; preserves a blocked publication in the
 /// supervisor's bounded evidence rather than burying it after the model summary.
 pub const PUBLICATION_CONFLICT_PREFIX: &str = "[yoloforge:publication-conflict]";
+pub const PUBLICATION_BLOCKED_PREFIX: &str = "[yoloforge:publication-blocked]";
+pub const MERGER_UNCOMMITTED_RESULT: &str = "Merger changes must be committed before publication";
+pub const INTENT_RECOVERY_PROMPT: &str = "Resume this failed intent from its last safe point. Inspect and preserve existing work. Do not repeat writes or external actions with an uncertain outcome, change permissions or credentials, or discard work. Verify what already happened, then complete only the remaining work or ask for the missing input.";
+pub const INTENT_RECOVERY_CAPABILITY: &str = "intent-recovery-v1";
+pub const PUBLICATION_CONFIRMED_PREFIX: &str = "[yoloforge:publication-confirmed]";
+pub const PUBLICATION_PREPARED_PREFIX: &str = "[yoloforge:publication-prepared]";
+pub const APPROVED_PUBLICATION_ROLE: &str = "approved-publication";
+pub const REVIEWED_PUBLICATION_CAPABILITY: &str = "reviewed-publication-v1";
+
+pub fn requires_reviewed_publication(command: &RunnerCommand) -> bool {
+    direct_merge_source(command).is_some()
+        || command.agent_spec.as_ref().is_some_and(|s| s.defer_publication || s.role == APPROVED_PUBLICATION_ROLE)
+}
+pub const NO_GIT_CHANGES_MARKER: &str = "[yoloforge:no-git-changes]";
+pub const SESSION_STOPPED_PREFIX: &str = "[yoloforge:session-stopped]";
+
+pub fn is_intent_recovery(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some() && spec.prompt == INTENT_RECOVERY_PROMPT)
+}
+
+pub fn session_stopped_without_result(result: &Option<CommandOutput>) -> bool {
+    matches!(result, Some(CommandOutput::Agent { agent })
+        if agent.phase == AgentPhase::Failed && agent.summary.starts_with(SESSION_STOPPED_PREFIX))
+}
+pub const MERGER_ROLE: &str = "merger";
+pub const MERGER_CAPABILITY: &str = "merger-v1";
+pub const MERGE_PARENT_PREFIX: &str = "factory_merge_parent=";
+pub const MERGER_RECOVERY_CAPABILITY: &str = "merger-recovery-v1";
+pub const REVIEWED_MERGER_CAPABILITY: &str = "reviewed-merger-v4";
+pub const REVIEWED_MERGER_POLICY: &str = "factory_merge_policy=reviewed-delivery-v3";
+pub const DIRECT_MERGE_PREFIX: &str = "factory_direct_merge=";
+pub fn direct_merge_source(command: &RunnerCommand) -> Option<CommandId> {
+    command.agent_spec.as_ref().filter(|spec| spec.role == MERGER_ROLE)?
+        .prompt.strip_prefix(DIRECT_MERGE_PREFIX)?.parse().ok()
+}
+pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut gesichert.";
+pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
+pub fn delivery_retry_pending(ticket: &Ticket) -> bool {
+    ticket.status == TicketState::InProgress
+        && matches!(ticket.routing_note.as_str(), SNAPSHOT_RETRY_NOTE | INTEGRATION_RETRY_NOTE)
+}
+
+pub fn reviewed_merger(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE
+        && spec.prompt.lines().nth(2) == Some(REVIEWED_MERGER_POLICY))
+}
+
+pub fn is_implementer(command: &RunnerCommand) -> bool {
+    command.kind == CommandKind::RunAgent
+        && command.agent_spec.as_ref().is_some_and(|spec| matches!(spec.role.as_str(), "" | "implementer"))
+}
+
+pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
+    is_implementer(command) && !command.requires_target_git()
+        && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && (spec.defer_publication
+            || command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref()).is_some_and(|setup|
+                setup.repository_path.is_empty() && (setup.repository_source == "factory:managed"
+                    || setup.repository_source.starts_with('/') || setup.repository_source.starts_with("\\\\")
+                    || (setup.repository_source.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                        && matches!(setup.repository_source.as_bytes().get(1..3), Some(b":\\" | b":/")))))))
+}
+pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
+pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
+pub const LOCAL_PUBLICATION_OVERLAP: &str = "Lokale Änderungen überschneiden sich mit dem Ergebnis";
+pub const INTEGRATION_CHECKOUT_BLOCKED_NOTE: &str = "Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
+pub const INTEGRATION_CHECKOUT_RESUME_NOTE: &str = "Merge erneut angefordert.";
+
+pub fn retired_worktree_after_publication(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded
+        && command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent }) if publication_was_confirmed(&agent.summary))
+}
+
+pub fn is_merger_recovery(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE
+        && spec.prompt.lines().nth(1) == Some(MERGER_RECOVERY_PROMPT_MARKER))
+}
+
+/// Legacy runners appended the publication error to an otherwise successful
+/// agent result. It still means the Intent did not land on its target branch.
+pub fn publication_was_blocked(summary: &str) -> bool {
+    summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
+        || summary.starts_with(PUBLICATION_BLOCKED_PREFIX)
+        || summary.lines().any(|line| line.starts_with(
+            "Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:",
+        ))
+}
+
+pub fn publication_was_confirmed(summary: &str) -> bool {
+    summary.starts_with(PUBLICATION_CONFIRMED_PREFIX)
+        || summary.rsplit_once("\n\n").is_some_and(|(_, tail)|
+            tail.starts_with("Ergebnis automatisch im Projektordner bereitgestellt: "))
+}
+
+pub fn command_publication_blocked(command: &RunnerCommand) -> bool {
+    matches!(&command.result, Some(CommandOutput::Agent { agent }) if publication_was_blocked(&agent.summary))
+}
+
+pub fn command_publication_unconfirmed(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Succeeded
+        && command.workspace_spec.as_ref().is_some_and(|spec| spec.setup.is_some())
+        && !command.requires_target_git()
+        && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role != "direct")
+        && matches!(&command.result, Some(CommandOutput::Agent { agent }) if !publication_was_confirmed(&agent.summary))
+}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewJob {
@@ -551,6 +661,12 @@ pub struct ContextTokenCount {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentSpec {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub discussion: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub manual_turn: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub defer_publication: bool,
     /// An explicit allowlist for native repository skills. None is a legacy run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repo_skills: Option<Vec<String>>,
@@ -564,6 +680,9 @@ pub struct AgentSpec {
     pub files: Vec<PromptFile>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub role: String,
+    /// Intent evaluated by a standalone text Reviewer session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_of: Option<TicketId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<PromptImage>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -767,6 +886,23 @@ pub struct AgentProgress {
     pub summary: String,
 }
 
+pub const PUBLICATION_ARCHIVE_TYPE: &str = "factory_publication";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublicationOutcome {
+    Local,
+    Managed,
+    Blocked,
+    NotPublished,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PublicationNotice {
+    pub unix_ms: u64,
+    pub outcome: PublicationOutcome,
+}
+
 pub fn agent_session_id(id: CommandId) -> String {
     format!("ses_factory_{}", id.0.simple())
 }
@@ -926,6 +1062,9 @@ pub struct Ticket {
     pub execution_command: Option<CommandId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub requested_session: Option<CommandId>,
+    /// Request that queued this prompt directly from the session composer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_prompt_request: Option<RequestId>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub routing_note: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1009,6 +1148,8 @@ pub enum TicketState {
     InProgress,
     Blocked,
     Review,
+    Validating,
+    ReworkQueued,
     Done,
     Cancelled,
 }

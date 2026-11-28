@@ -11,6 +11,12 @@ use std::{
     time::Duration,
 };
 
+fn check_loopback_port(port: u16) -> Result<()> {
+    std::net::TcpListener::bind(("127.0.0.1", port))
+        .with_context(|| format!("Factory-OpenCode kann 127.0.0.1:{port} nicht öffnen (Port belegt oder reserviert)"))?;
+    Ok(())
+}
+
 const CONFIGS: &[&str] = &[
     "opencode.json",
     "opencode.jsonc",
@@ -110,6 +116,7 @@ pub(crate) async fn start(
         port != 0,
         "Verwaltetes OpenCode braucht einen festen Loopback-Port"
     );
+    check_loopback_port(port)?;
     ensure!(
         !exists(Path::new("/etc/opencode"))?,
         "System-Konfiguration /etc/opencode ist sichtbar; Runner isoliert starten"
@@ -176,6 +183,10 @@ pub(crate) async fn start(
             && std::str::from_utf8(&reported.stdout)?.trim() == format!("opencode v{VERSION}"),
         "Managed OpenCode requires version {VERSION}"
     );
+    let stderr_path = root.join("opencode-startup.log");
+    let stderr = tempfile::NamedTempFile::new_in(&root)?;
+    factory_platform::private_file(stderr.path())?;
+    let stderr = stderr.persist(&stderr_path)?;
     let mut child = command()
         .args([
             "serve",
@@ -184,6 +195,7 @@ pub(crate) async fn start(
             "--port",
             &port.to_string(),
         ])
+        .stderr(Stdio::from(stderr))
         .spawn()
         .context("Factory-OpenCode konnte nicht gestartet werden")?;
     let probe = tempfile::NamedTempFile::new_in(&root)?;
@@ -191,10 +203,9 @@ pub(crate) async fn start(
     fs::write(probe.path(), &descriptor)?;
     let client = factory_opencode::OpenCodeClient::from_registration(probe.path())?;
     for _ in 0..60 {
-        ensure!(
-            child.try_wait()?.is_none(),
-            "Factory-OpenCode wurde beim Start beendet"
-        );
+        if let Some(status) = child.try_wait()? {
+            bail!("Factory-OpenCode wurde beim Start beendet ({status}, 127.0.0.1:{port}). Diagnose: {}", stderr_path.display());
+        }
         if let OpenCodeStatus::Ready { version } = client.status().await {
             ensure!(version == VERSION, "Unerwartete Factory-OpenCode-Version");
             replace_private(registration, &descriptor)?;
@@ -202,7 +213,7 @@ pub(crate) async fn start(
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    bail!("Factory-OpenCode ist nicht erreichbar")
+    bail!("Factory-OpenCode ist auf 127.0.0.1:{port} nicht erreichbar. Diagnose: {}", stderr_path.display())
 }
 
 pub(crate) async fn refresh(settings: &Path, registration: &Path, factory_url: &str) -> Result<()> {
@@ -234,12 +245,24 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> 
         .unwrap_or_else(|| b"{}".to_vec());
     let mut content = parse_jsonc(&raw).context("Ungültige Runner-OpenCode-Konfiguration")?;
     if let Some(key_file) = &settings.model_key_file {
-        ensure!(
-            key_file.is_absolute(),
-            "Model key file path must be absolute"
-        );
+        ensure!(key_file.is_absolute(), "Model key file path must be absolute");
         add_gateway_config(factory_url, key_file, &mut content).await?;
     }
+    let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
+    for (name, bytes) in [
+        ("package.json", br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#.as_slice()),
+        ("index.js", include_bytes!("direct_intent_tool.js").as_slice()),
+    ] {
+        let file = plugin.join(name);
+        if !fs::read(&file).is_ok_and(|content| content == bytes) {
+            replace_private(&file, bytes)?;
+        }
+    }
+    if content["plugins"].is_null() {
+        content["plugins"] = serde_json::json!([]);
+    }
+    content["plugins"].as_array_mut().context("Managed OpenCode plugins must be an array")?
+        .push(serde_json::json!(plugin));
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
         return Ok(());
@@ -248,7 +271,7 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> 
 }
 
 async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {
-    use factory_protocol::models::ModelAccess;
+    use factory_protocol::models::{ModelAccess, OPENCODE_FREE_ACCESS};
     let url = reqwest::Url::parse(factory_url)?;
     ensure!(
         url.username().is_empty()
@@ -299,6 +322,16 @@ async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Val
     rules_list.push(serde_json::json!({"action":"provider.use","resource":"*","effect":"deny"}));
     let mut providers = serde_json::Map::new();
     for access in accesses {
+        if access.id == OPENCODE_FREE_ACCESS {
+            // Free chat is only supported through OpenCode's signed-out native
+            // integration. Do not configure a proxy or a credential for it.
+            rules_list.extend([
+                serde_json::json!({"action":"provider.use","resource":OPENCODE_FREE_ACCESS,"effect":"allow"}),
+                serde_json::json!({"action":"integration.connect","resource":OPENCODE_FREE_ACCESS,"effect":"deny"}),
+                serde_json::json!({"action":"integration.use","resource":"opencode#*","effect":"deny"}),
+            ]);
+            continue;
+        }
         ensure!(
             access.id.starts_with("factory-")
                 && access
@@ -594,6 +627,14 @@ fn cargo_build_env(target: Option<std::ffi::OsString>) -> Vec<(std::ffi::OsStrin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn occupied_opencode_port_reports_the_address() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let error = super::check_loopback_port(port).unwrap_err().to_string();
+        assert!(error.contains(&format!("127.0.0.1:{port}")), "{error}");
+    }
+
     use super::*;
     #[test]
     fn runner_builds_disable_debug_symbols_and_incremental_state() {
@@ -739,6 +780,8 @@ mod tests {
         use factory_protocol::models::KeyModelProvider;
         let providers = KeyModelProvider::ALL.map(|p| (p, p.new_access_id()));
         let mut catalog = vec![serde_json::json!({"id":"factory-test","name":"Factory Test","models":["sample"]})];
+        catalog.push(serde_json::json!({"id":factory_protocol::models::OPENCODE_FREE_ACCESS,
+            "name":"OpenCode Free","models":["big-pickle"]}));
         catalog.extend(providers.iter().map(|(provider, id)| {
             serde_json::json!({"id":id,"name":provider.label(),"models":["sample"]})
         }));
@@ -785,6 +828,14 @@ mod tests {
                 .unwrap();
             if resource == "config" {
                 let entries = result.as_array().unwrap();
+                assert!(entries.iter().any(|entry| {
+                    let info = &entry["info"];
+                    info["providers"]["opencode"].is_null()
+                        && info["policies"].as_array().is_some_and(|rules| {
+                            rules.contains(&serde_json::json!({"action":"provider.use","resource":"opencode","effect":"allow"}))
+                                && rules.contains(&serde_json::json!({"action":"integration.use","resource":"opencode#*","effect":"deny"}))
+                        })
+                }));
                 assert!(result
                     .as_array()
                     .unwrap()

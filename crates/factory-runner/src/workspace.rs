@@ -1,4 +1,4 @@
-//! Local Git worktrees with a durable pre-operation plan. Never reset, clean or delete.
+//! Local Git worktrees with a durable pre-operation plan. Preparation never resets, cleans or deletes.
 use crate::journal::Journal;
 use anyhow::{bail, ensure, Context, Result};
 use factory_core::*;
@@ -123,12 +123,13 @@ fn git_status(
     allow_conflict: bool,
 ) -> Result<(bool, String)> {
     let out = tempfile::tempfile()?;
+    #[cfg(test)]
+    let mut err = tempfile::tempfile()?;
     let mut command = Command::new("git");
-    // Managed checkpoint repositories are nested under project, checkpoint,
-    // and command IDs. Git's worktree metadata can exceed MAX_PATH even when
-    // the checkout itself is short. Passing that directory to CreateProcess
-    // fails before Git can apply core.longpaths. Git also processes -C before
-    // long-path repository setup, so address bare repositories directly.
+    // Git for Windows rejects a long explicit GIT_DIR before core.longpaths
+    // applies, and passes that value to helpers such as pack-objects. Address
+    // bare repositories by their short name relative to the direct parent.
+    // This also avoids using the repository itself as CreateProcess.current_dir.
     // Do not modify the user's Git config.
     #[cfg(windows)]
     let bare_init = args.first() == Some(&"init") && args.contains(&"--bare");
@@ -140,7 +141,16 @@ fn git_status(
             && repository.join("HEAD").is_file()
             && repository.join("objects").is_dir()
         {
-            command.arg(format!("--git-dir={}", git_path(repository)?));
+            let parent = repository
+                .parent()
+                .context("Bare repository parent missing")?;
+            let name = repository
+                .file_name()
+                .context("Bare repository name missing")?;
+            command
+                .current_dir(parent)
+                .arg("--git-dir")
+                .arg(name);
         } else if !bare_init {
             command.arg("-C").arg(git_path(repository)?.as_ref());
         }
@@ -171,8 +181,11 @@ fn git_status(
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(env.iter().copied())
         .stdin(Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(Stdio::null());
+        .stdout(out.try_clone()?);
+    #[cfg(test)]
+    command.stderr(err.try_clone()?);
+    #[cfg(not(test))]
+    command.stderr(Stdio::null());
     // `git init <path>` loads command configuration before creating the target,
     // unlike both CreateProcess.current_dir and Git's startup-level -C option.
     #[cfg(windows)]
@@ -183,10 +196,22 @@ fn git_status(
     let deadline = Instant::now() + timeout;
     let success = loop {
         if let Some(status) = child.try_wait()? {
-            ensure!(
-                status.success() || (allow_conflict && status.code() == Some(1)),
-                "Git operation failed; inspect repository/worktree before retrying"
-            );
+            if !status.success() && !(allow_conflict && status.code() == Some(1)) {
+                #[cfg(test)]
+                {
+                    use std::io::{Read, Seek, SeekFrom};
+                    err.seek(SeekFrom::Start(0))?;
+                    let mut diagnostic = String::new();
+                    err.take(8_193).read_to_string(&mut diagnostic)?;
+                    ensure!(
+                        diagnostic.len() <= 8_192,
+                        "Git test diagnostic exceeds inspection limit"
+                    );
+                    bail!("Git fixture operation failed: {}", diagnostic.trim());
+                }
+                #[cfg(not(test))]
+                bail!("Git operation failed; inspect repository/worktree before retrying");
+            }
             break status.success();
         }
         if Instant::now() >= deadline {
@@ -205,10 +230,10 @@ fn git_status(
         text.len() <= 1_048_576,
         "Git output exceeds inspection limit"
     );
-    Ok((success, text.trim().to_string()))
+    Ok((success, if args.contains(&"-z") { text } else { text.trim().to_string() }))
 }
 
-fn common_dir(repository: &Path) -> Result<PathBuf> {
+pub(crate) fn common_dir(repository: &Path) -> Result<PathBuf> {
     Ok(fs::canonicalize(git(
         repository,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -226,10 +251,62 @@ fn key(command: &RunnerCommand) -> String {
         format!("{}-epoch-{}", command.stream_id, command.ownership_epoch)
     }
 }
+fn path_key(command: &RunnerCommand) -> String {
+    let stream = command.stream_id.to_string().replace('-', "");
+    if command.ownership_epoch == 1 {
+        stream
+    } else {
+        format!("{stream}e{}", command.ownership_epoch)
+    }
+}
 
 pub(crate) fn has_plan(journal: &Journal, command: &RunnerCommand) -> Result<bool> {
     Ok(journal.db.query_row("SELECT EXISTS(SELECT 1 FROM workspaces WHERE stream_id=?1)",
         [key(command)], |row| row.get(0))?)
+}
+
+/// Only an explicit draft reset reaches here. Bind the removal to the recorded
+/// linked worktree, never the user's checkout, a reused path or a symlink.
+pub(crate) fn discard(
+    journal: &Journal, command: &RunnerCommand, workspace: &Workspace,
+    root: &Path, verified: bool, remove: bool,
+) -> Result<()> {
+    let raw: String = journal.db.query_row("SELECT data FROM workspaces WHERE stream_id=?1",
+        [key(command)], |row| row.get(0)).context("No journaled worktree")?;
+    let plan: Plan = serde_json::from_str(&raw)?;
+    let root = fs::canonicalize(root)?;
+    ensure!(plan.ready && plan.path.parent() == Some(root.as_path())
+        && (plan.path == root.join(path_key(command)) || plan.path == root.join(key(command)))
+        && git_path(&plan.path)? == git_path(Path::new(&workspace.path))?
+        && plan.spec.branch == workspace.branch && plan.path != plan.repository,
+        "Draft reset worktree binding changed");
+    ensure!(fs::canonicalize(&plan.repository)? == plan.repository
+        && common_dir(&plan.repository)? == plan.common_dir, "Draft reset repository changed");
+    let path = git_path(&plan.path)?;
+    let listed = || -> Result<bool> {
+        let output = git(&plan.repository, &["worktree", "list", "--porcelain", "-z"])?;
+        Ok(output.split('\0').any(|line| line.strip_prefix("worktree ") == Some(path.as_ref())))
+    };
+    match fs::symlink_metadata(&plan.path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            ensure!(verified && !listed()?, "No verified removal of the worktree");
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+        Ok(meta) => ensure!(meta.file_type().is_dir(), "Draft reset path is not an ordinary directory"),
+    }
+    ensure!(fs::canonicalize(&plan.path)? == plan.path
+        && fs::symlink_metadata(plan.path.join(".git"))?.file_type().is_file()
+        && common_dir(&plan.path)? == plan.common_dir
+        && git(&plan.path, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{}", workspace.branch)
+        && listed()?, "Draft reset worktree identity changed");
+    if remove {
+        ensure!(verified, "Missing local draft reset confirmation");
+        git(&plan.repository, &["worktree", "remove", "--force", "--", &path])?;
+        ensure!(!listed()? && matches!(fs::symlink_metadata(&plan.path), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+            "Worktree removal not confirmed");
+    }
+    Ok(())
 }
 
 pub fn prepare(
@@ -238,12 +315,18 @@ pub fn prepare(
     mapping: Option<&Path>,
     root: &Path,
 ) -> CommandOutput {
-    match prepare_inner(journal, command, mapping, root) {
+    match prepare_inner(journal, command, mapping, root, false) {
         Ok(workspace) => CommandOutput::Workspace { workspace },
         // Errors here are ours, never Git stderr (which could contain credentials).
-        Err(error) => CommandOutput::WorkspaceError {
-            workspace_error: error.to_string().chars().take(240).collect(),
-        },
+        Err(error) => {
+            #[cfg(test)]
+            let message = format!("{error:#}");
+            #[cfg(not(test))]
+            let message = error.to_string();
+            CommandOutput::WorkspaceError {
+                workspace_error: message.chars().take(240).collect(),
+            }
+        }
     }
 }
 
@@ -252,6 +335,7 @@ fn prepare_inner(
     command: &RunnerCommand,
     mapping: Option<&Path>,
     root: &Path,
+    snapshot_only: bool,
 ) -> Result<Workspace> {
     let mut spec = command
         .workspace_spec
@@ -276,7 +360,6 @@ fn prepare_inner(
     let common = common_dir(&repository).context("Mapped path is not a Git repository")?;
     fs::create_dir_all(root).context("Cannot create workspace root")?;
     let root = fs::canonicalize(root)?;
-    let path = root.join(key(command));
     let previous: Option<String> = journal
         .db
         .query_row(
@@ -285,17 +368,28 @@ fn prepare_inner(
             |r| r.get(0),
         )
         .optional()?;
+    let previous: Option<Plan> = previous
+        .map(|value| serde_json::from_str(&value))
+        .transpose()?;
+    if snapshot_only {
+        ensure!(previous.as_ref().is_some_and(|plan| plan.ready), "Workspace preparation is not confirmed");
+    }
+    let new_path = root.join(path_key(command));
+    let legacy_path = root.join(key(command));
+    let path = previous
+        .as_ref()
+        .map(|plan| plan.path.clone())
+        .unwrap_or_else(|| new_path.clone());
     let reference = format!("refs/heads/{}", spec.branch);
     let mut plan: Plan = if let Some(previous) = previous {
-        let plan: Plan = serde_json::from_str(&previous)?;
         ensure!(
-            plan.spec == *spec
-                && plan.repository == repository
-                && plan.common_dir == common
-                && plan.path == path,
+            previous.spec == *spec
+                && previous.repository == repository
+                && previous.common_dir == common
+                && (previous.path == new_path || previous.path == legacy_path),
             "Workspace mapping changed; restore original configuration before retrying"
         );
-        plan
+        previous
     } else {
         ensure!(
             !path.try_exists()? && fs::symlink_metadata(&path).is_err(),
@@ -348,15 +442,25 @@ fn prepare_inner(
             "Workspace path is a symlink"
         );
         ensure!(
-            path.join(".git").is_file(),
+            fs::symlink_metadata(path.join(".git")).is_ok_and(|meta| meta.file_type().is_file()),
             "Existing path is not the planned worktree; inspect manually"
         );
         ensure!(
             fs::canonicalize(git(&path, &["rev-parse", "--show-toplevel"])?)? == path
-                && common_dir(&path)? == plan.common_dir
-                && git(&path, &["symbolic-ref", "HEAD"])? == reference,
+                && common_dir(&path)? == plan.common_dir,
             "Existing worktree identity differs from plan"
         );
+        let head = git(&path, &["rev-parse", "--symbolic-full-name", "HEAD"])?;
+        if snapshot_only && head == "HEAD" {
+            let registered = git(&repository, &["worktree", "list", "--porcelain", "-z"])?;
+            let path = git_path(&path)?;
+            ensure!(registered.split('\0').any(|line| line.strip_prefix("worktree ") == Some(path.as_ref())),
+                "Detached snapshot worktree is not registered in the planned repository");
+            git(&plan.path, &["merge-base", "--is-ancestor", &plan.commit, "HEAD"])
+                .context("Detached snapshot HEAD does not descend from the prepared commit")?;
+        } else {
+            ensure!(head == reference, "Existing worktree branch differs from plan");
+        }
         if !plan.ready {
             ensure!(
                 git(&path, &["rev-parse", "HEAD"])? == plan.commit
@@ -402,8 +506,10 @@ fn prepare_inner(
         )
         .context("Cannot create the linked Git worktree")?;
     }
-    plan.ready = true;
-    save(journal, key(command), &plan)?;
+    if !snapshot_only {
+        plan.ready = true;
+        save(journal, key(command), &plan)?;
+    }
     Ok(Workspace {
         path: path.to_str().context("Non-UTF8 workspace path")?.into(),
         branch: spec.branch.clone(),
@@ -452,7 +558,13 @@ pub fn existing(
     let plan: Plan =
         serde_json::from_str(&data.context("Prepare workspace on this runner first")?)?;
     ensure!(plan.ready, "Workspace preparation is not confirmed");
-    prepare_inner(journal, command, mapping, root)
+    prepare_inner(journal, command, mapping, root, false)
+}
+
+pub(crate) fn existing_for_snapshot(
+    journal: &Journal, command: &RunnerCommand, mapping: Option<&Path>, root: &Path,
+) -> Result<Workspace> {
+    prepare_inner(journal, command, mapping, root, true)
 }
 
 #[cfg(test)]
@@ -543,7 +655,7 @@ mod tests {
             }
         }
         fn prepare(&self, command: &RunnerCommand) -> Result<Workspace> {
-            prepare_inner(&self.journal, command, Some(&self.mapping), &self.root)
+            prepare_inner(&self.journal, command, Some(&self.mapping), &self.root, false)
         }
         fn plan(&self, command: &RunnerCommand) -> Plan {
             let data: String = self
@@ -558,6 +670,30 @@ mod tests {
             serde_json::from_str(&data).unwrap()
         }
     }
+    #[test]
+    fn draft_discard_removes_only_the_verified_linked_worktree_and_is_replayable() {
+        let f = Fixture::new();
+        let a = f.command();
+        let b = f.command();
+        let first = f.prepare(&a).unwrap();
+        let second = f.prepare(&b).unwrap();
+        fs::write(Path::new(&first.path).join("unpublished"), "discard me").unwrap();
+        fs::write(Path::new(&second.path).join("unpublished"), "other intent").unwrap();
+        fs::write(f.repository.join("file.txt"), "user change").unwrap();
+        assert!(discard(&f.journal, &a, &second, &f.root, true, true).is_err());
+        assert!(discard(&f.journal, &a, &first, &f.root, false, true).is_err());
+        discard(&f.journal, &a, &first, &f.root, false, false).unwrap();
+        discard(&f.journal, &a, &first, &f.root, true, true).unwrap();
+        assert!(!Path::new(&first.path).exists());
+        discard(&f.journal, &a, &first, &f.root, true, true).unwrap();
+        assert_eq!(fs::read_to_string(Path::new(&second.path).join("unpublished")).unwrap(), "other intent");
+        assert_eq!(fs::read_to_string(f.repository.join("file.txt")).unwrap(), "user change");
+        fs::create_dir(&first.path).unwrap();
+        fs::write(Path::new(&first.path).join("keep"), "replacement").unwrap();
+        assert!(discard(&f.journal, &a, &first, &f.root, true, true).is_err());
+        assert_eq!(fs::read_to_string(Path::new(&first.path).join("keep")).unwrap(), "replacement");
+    }
+
     #[test]
     fn two_streams_are_isolated_and_replay_preserves_dirty_source_and_worktrees() {
         let fixture = Fixture::new();
@@ -586,7 +722,7 @@ mod tests {
     fn occupied_path_and_unjournaled_branch_are_never_overwritten() {
         let fixture = Fixture::new();
         let command = fixture.command();
-        let path = fixture.root.join(command.stream_id.to_string());
+        let path = fixture.root.join(path_key(&command));
         fs::create_dir_all(&path).unwrap();
         fs::write(path.join("keep"), "user data").unwrap();
         assert!(fixture.prepare(&command).is_err());
@@ -598,7 +734,7 @@ mod tests {
         )
         .unwrap();
         assert!(fixture.prepare(&other).is_err());
-        assert!(!fixture.root.join(other.stream_id.to_string()).exists());
+        assert!(!fixture.root.join(path_key(&other)).exists());
     }
     #[test]
     fn restart_reconciles_completed_git_operation_but_refuses_ambiguous_dirty_checkout() {

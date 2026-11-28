@@ -1,7 +1,21 @@
 use factory_core::*;
-use factory_protocol::{OpenCodeInstance, Snapshot};
+use factory_protocol::{IntentProblem, IntentSolution, Snapshot, TaskHistoryEntry, TaskHistoryLevel, DISCARDED_SESSION_REASON};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InboxFilter {
+    #[default]
+    All,
+    Questions,
+    Problems,
+}
+
+pub(crate) fn server_supports(snapshot: &Snapshot, capability: &str) -> bool {
+    snapshot.protocol_version == factory_protocol::PROTOCOL_VERSION
+        && snapshot.server_capabilities.iter().any(|cap| cap == capability)
+}
+
 pub fn hash_of(value: impl std::hash::Hash) -> u64 {
     use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -26,10 +40,14 @@ pub enum Page {
     #[default]
     Tasks,
     Questions,
+    #[serde(alias = "Directs")]
     Sessions,
+    ProjectActivity,
+    Reviewer,
     Orchestrator,
     Supervisor,
     Memorizer,
+    Merger,
     Diagnostics,
     Notifications,
     Settings,
@@ -44,11 +62,14 @@ impl Page {
         use egui_phosphor::regular as icons;
         match self {
             Self::Tasks => icons::LIST_CHECKS,
-            Self::Questions => icons::CHAT_CIRCLE_TEXT,
+            Self::Questions => icons::TRAY,
             Self::Sessions => icons::TERMINAL_WINDOW,
+            Self::ProjectActivity => icons::PULSE,
+            Self::Reviewer => icons::CLIPBOARD_TEXT,
             Self::Orchestrator => icons::FLOW_ARROW,
             Self::Supervisor => icons::EYE,
             Self::Memorizer => icons::BRAIN,
+            Self::Merger => icons::GIT_MERGE,
             Self::Diagnostics => icons::CHART_LINE,
             Self::Notifications => icons::BELL,
             Self::Settings => icons::GEAR,
@@ -58,13 +79,16 @@ impl Page {
     }
     pub fn title(self) -> &'static str {
         match self {
-            Self::Tasks => crate::tr!("Aufgaben"),
-            Self::Questions => crate::tr!("Fragen"),
-            Self::Sessions => "Implementer",
+            Self::Tasks => crate::tr!("Intents"),
+            Self::Questions => crate::tr!("Inbox"),
+            Self::Sessions => crate::tr!("Sessions"),
+            Self::ProjectActivity => crate::tr!("Projektaktivität"),
+            Self::Reviewer => "Reviewer",
             Self::Orchestrator => "Orchestrator",
             Self::Supervisor => "Supervisor",
             Self::Memorizer => "Memorizer",
-            Self::Diagnostics => crate::tr!("Diagnose"),
+            Self::Merger => "Merger",
+            Self::Diagnostics => "Log",
             Self::Notifications => crate::tr!("Benachrichtigungen"),
             Self::Settings => crate::tr!("Einstellungen"),
             Self::Overview => "Overview",
@@ -87,9 +111,10 @@ impl Page {
 pub enum Target {
     Task(ProjectId, TicketId),
     Questions(ProjectId, String),
+    IntentProblem(ProjectId, TicketId),
     Session(ProjectId, CommandId),
+    RunDetails(CommandId),
     Diagnose(Option<ProjectId>),
-    Orchestrator(ProjectId),
 }
 
 impl Target {
@@ -97,9 +122,10 @@ impl Target {
         match self {
             Self::Task(..) => crate::tr!("Zur Aufgabe"),
             Self::Questions(..) => crate::tr!("Zur Rückfrage"),
+            Self::IntentProblem(..) => crate::tr!("Zur Inbox"),
             Self::Session(..) => crate::tr!("Zur Session"),
-            Self::Diagnose(..) => crate::tr!("Zur Diagnose"),
-            Self::Orchestrator(..) => crate::tr!("Zum Orchestrator"),
+            Self::RunDetails(..) => crate::tr!("Laufdetails …"),
+            Self::Diagnose(..) => crate::tr!("Zum Log"),
         }
     }
 }
@@ -149,13 +175,44 @@ pub fn task_tokens(s: &Snapshot, t: &Ticket) -> Option<u64> {
 }
 
 pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
-    task_command(s, t).filter(|c| {
+    let command = task_command(s, t)?;
+    let command = publication_session_source(s, command).unwrap_or(command);
+    Some(command).filter(|c| {
         !t.draft && c.kind == CommandKind::RunAgent
             && (c.agent_progress.is_some() || matches!(&c.result, Some(CommandOutput::Agent { .. })))
     })
 }
 
+/// Delivery can repoint a ticket at a separate Git or Merger run. Follow its
+/// explicit ancestry, not the latest Implementer (which may belong to another intent).
+pub(crate) fn publication_session_source<'a>(s: &'a Snapshot, mut command: &'a RunnerCommand) -> Option<&'a RunnerCommand> {
+    let stream = command.stream_id;
+    for _ in 0..s.commands.len() {
+        let spec = command.agent_spec.as_ref()?;
+        let parent = match spec.role.as_str() {
+            MERGER_ROLE => direct_merge_source(command).or_else(||
+                spec.prompt.lines().next()?.strip_prefix(MERGE_PARENT_PREFIX)?.parse().ok()),
+            APPROVED_PUBLICATION_ROLE => spec.prompt.parse().ok(),
+            _ => return is_implementer(command).then_some(command),
+        }?;
+        command = s.commands.iter().find(|c| c.id == parent && c.stream_id == stream)?;
+    }
+    None
+}
+
+pub fn execution_was_published(s: &Snapshot, command: &RunnerCommand) -> bool {
+    s.tickets.iter().filter(|t| t.status == TicketState::Done).any(|t| {
+        let Some(delivery) = t.execution_command.filter(|id| *id != command.id)
+            .and_then(|id| s.commands.iter().find(|c| c.id == id && c.stream_id == command.stream_id)) else { return false; };
+        delivery.state == CommandState::Succeeded
+            && matches!(&delivery.result, Some(CommandOutput::Agent { agent }) if publication_was_confirmed(&agent.summary))
+            && publication_session_source(s, delivery).is_some_and(|source| source.id == command.id)
+    })
+}
+
 pub fn command_status(c: &RunnerCommand) -> &'static str {
+    if command_publication_blocked(c) { return crate::tr!("Übernahme blockiert"); }
+    if command_publication_unconfirmed(c) { return crate::tr!("Übernahme nicht bestätigt"); }
     if let Some(p) = &c.agent_progress {
         return match p.phase {
             AgentPhase::Starting => crate::tr!("Wird gestartet"),
@@ -163,7 +220,7 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
             AgentPhase::WaitingInput => crate::tr!("Braucht Antwort"),
             AgentPhase::Finalizing => crate::tr!("Wird abgeschlossen"),
             AgentPhase::Unknown => crate::tr!("Zustand ungeklärt"),
-            AgentPhase::Succeeded => crate::tr!("Ergebnis vorhanden"),
+            AgentPhase::Succeeded => crate::tr!("Fertig"),
             AgentPhase::Failed => crate::tr!("Fehlgeschlagen"),
             AgentPhase::Interrupted => crate::tr!("Unterbrochen"),
         };
@@ -180,10 +237,27 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if t.status == TicketState::Cancelled {
         return crate::tr!("Abgebrochen");
     }
+    if t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        return crate::tr!("Merge blockiert: lokale Änderungen");
+    }
     if t.draft {
         return crate::tr!("Entwurf");
     }
+    if t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
+        return crate::tr!("Diskussion offen");
+    }
+    match t.status {
+        TicketState::Validating => return crate::tr!("In Validierung"),
+        TicketState::ReworkQueued => return crate::tr!("Nacharbeit hat Vorrang"),
+        TicketState::Blocked if validation_blocked(t) => return crate::tr!("Validierung blockiert"),
+        _ => {}
+    }
     let paused = s.projects.iter().any(|p| p.id == t.project_id && p.paused);
+    if delivery_retry_pending(t) {
+        return if paused { crate::tr!("Projekt pausiert") }
+            else if t.routing_note == SNAPSHOT_RETRY_NOTE { crate::tr!("Review-Snapshot wird erneut gesichert") }
+            else { crate::tr!("Integration wird erneut versucht") };
+    }
     if let Some(c) = task_command(s, t) {
         if c.state == CommandState::Pending && paused {
             return crate::tr!("Projekt pausiert");
@@ -229,9 +303,63 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
         }
         TicketState::InProgress => crate::tr!("In Bearbeitung"),
         TicketState::Blocked => crate::tr!("Blockiert"),
-        TicketState::Review => crate::tr!("Ergebnis vorhanden"),
+        TicketState::Review => crate::tr!("Fertig"),
         TicketState::Done => crate::tr!("Abgeschlossen"),
         TicketState::Cancelled => crate::tr!("Abgebrochen"),
+        TicketState::Validating | TicketState::ReworkQueued => unreachable!(),
+    }
+}
+
+/// Canonical user-facing Intent status shared by lists, Overview and sessions.
+pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
+    if t.status == TicketState::Blocked && t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        return task_status(s, t);
+    }
+    if manually_completed_merger(s, t) {
+        return crate::tr!("Abgeschlossen");
+    }
+    if t.status == TicketState::Cancelled {
+        return crate::tr!("Abgebrochen");
+    }
+    if delivery_retry_pending(t) {
+        return task_status(s, t);
+    }
+    let command = task_command(s, t);
+    if let Some(status) = command.and_then(|c| merger_pending_status(s, c)) {
+        return status;
+    }
+    if command.is_some_and(|c| command_waits_for_answer(s, c)) {
+        return crate::tr!("Braucht Antwort");
+    }
+    let retry_wait =
+        command.is_none() && task_status(s, t) == crate::tr!("Wartet auf Wiederholung");
+    let failed = !retry_wait
+        && (command.is_some_and(|c| {
+            c.state == CommandState::Failed
+                || command_publication_blocked(c)
+                || c.agent_progress.as_ref().is_some_and(|p| {
+                    matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted)
+                })
+        }) || t.status == TicketState::Blocked
+            || (command.is_none()
+                && (t.routing_note
+                    .starts_with("Orchestrator-Vorbereitung fehlgeschlagen")
+                    || t.routing_note.starts_with("Orchestrator: Lauf fehlgeschlagen"))));
+    if failed {
+        let status = task_status(s, t);
+        if status == crate::tr!("Wartet auf Wiederholung") {
+            status
+        } else if command.is_some_and(command_publication_blocked) {
+            crate::tr!("Übernahme blockiert")
+        } else if command.is_some_and(|c| c.state == CommandState::Failed) {
+            crate::tr!("Fehlgeschlagen")
+        } else if validation_blocked(t) {
+            crate::tr!("Validierung blockiert")
+        } else {
+            crate::tr!("Blockiert")
+        }
+    } else {
+        task_status(s, t)
     }
 }
 
@@ -253,6 +381,13 @@ pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {
     })
 }
 
+pub(crate) fn routing_waits_for_session(note: &str) -> bool {
+    note.starts_with("Wartet auf erfolgreichen Abschluss")
+        || note.starts_with("Session wartet")
+        || note.starts_with("Fortsetzung wartet")
+        || note.starts_with("Orchestrator: vorhandene Session")
+}
+
 /// The existing server protocol records the orchestration stage in routing_note.
 /// Keep older servers and already queued tickets readable without a migration.
 fn task_routing_status(note: &str) -> Option<&'static str> {
@@ -271,26 +406,43 @@ fn task_routing_status(note: &str) -> Option<&'static str> {
         || note.starts_with("Ausgewaehlte Session nicht mehr")
     {
         Some(crate::tr!("Blockiert"))
+    } else if note == "Orchestrator wartet: Kein Repository für den ausgewählten Runner verfügbar" {
+        Some(crate::tr!("Projektquelle für diesen Runner fehlt"))
+    } else if note == "Orchestrator wartet: Runner hat keinen Zugriff auf den Projektpfad" {
+        Some(crate::tr!("Runner hat keinen Zugriff auf den Projektpfad"))
     } else if note.starts_with("Orchestrator wartet:") {
         Some(crate::tr!("Orchestrator wartet"))
-    } else if note.starts_with("Wartet auf erfolgreichen Abschluss")
-        || note.starts_with("Session wartet")
-        || note.starts_with("Fortsetzung wartet")
-        || note.starts_with("Orchestrator: vorhandene Session")
-    {
+    } else if routing_waits_for_session(note) {
         Some(crate::tr!("Wartet auf Session"))
     } else {
         None
     }
 }
 
-pub fn task_summary(ticket: &Ticket) -> String {
-    let text=task_text(ticket);
-    if ticket.key.is_empty() {text}else{format!("{} {text}",ticket.key)}
+pub fn task_summary(snapshot: &Snapshot, ticket: &Ticket) -> String {
+    let text = task_text(snapshot, ticket);
+    if ticket.key.is_empty() {
+        text
+    } else {
+        format!("{} {text}", ticket.key)
+    }
 }
 
-pub fn task_text(ticket: &Ticket) -> String {
-    let source = ticket.prompt.as_deref().unwrap_or(&ticket.description);
+pub fn task_preview_source<'a>(snapshot: &'a Snapshot, ticket: &'a Ticket) -> &'a str {
+    snapshot
+        .task_result_summary(ticket)
+        .unwrap_or_else(|| ticket.prompt.as_deref().unwrap_or(&ticket.description))
+}
+
+pub fn task_text(snapshot: &Snapshot, ticket: &Ticket) -> String {
+    if let Some(summary) = snapshot.task_result_summary(ticket) {
+        return crate::design::elide_first_line(summary, 80);
+    }
+    task_intent_text(ticket)
+}
+
+pub fn task_intent_text(ticket: &Ticket) -> String {
+    let source = task_intent_source(ticket);
     if ticket.title.trim().is_empty() {
         return crate::design::elide_first_line(source, 80);
     }
@@ -303,6 +455,10 @@ pub fn task_text(ticket: &Ticket) -> String {
         summary.push('…');
     }
     summary
+}
+
+pub fn task_intent_source(ticket: &Ticket) -> &str {
+    ticket.prompt.as_deref().filter(|prompt| !prompt.trim().is_empty()).unwrap_or(&ticket.description)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -334,7 +490,10 @@ pub fn task_bucket(snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
     if ticket.draft {
         return TaskBucket::Draft;
     }
-    if ticket.status == TicketState::Blocked {
+    if manually_completed_merger(snapshot, ticket) {
+        return TaskBucket::Archive;
+    }
+    if matches!(ticket.status, TicketState::Blocked | TicketState::Validating | TicketState::ReworkQueued) {
         return TaskBucket::Current;
     }
     let Some(command) = task_command(snapshot, ticket) else {
@@ -344,6 +503,9 @@ pub fn task_bucket(snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
             TaskBucket::Current
         };
     };
+    if command_publication_blocked(command) || command_publication_unconfirmed(command) {
+        return TaskBucket::Current;
+    }
     let progress = command.agent_progress.as_ref().or(match &command.result {
         Some(CommandOutput::Agent { agent }) => Some(agent),
         _ => None,
@@ -368,14 +530,56 @@ pub fn task_bucket(snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
     }
 }
 
+fn manually_completed_merger(s: &Snapshot, ticket: &Ticket) -> bool {
+    ticket.status == TicketState::Done && task_command(s, ticket).is_some_and(|c|
+        is_merger(c) && c.state == CommandState::Failed)
+}
+
 pub fn needs_answer(q: &Question) -> bool {
     matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
 }
 
+pub fn question_under_automation(q: &Question) -> bool {
+    q.state == QuestionState::Pending && q.orchestration_note == QUESTION_AUTOMATION_PENDING
+}
+
+pub fn inbox_question(q: &Question) -> bool {
+    (needs_answer(q) || q.state == QuestionState::AnswerQueued) && !question_under_automation(q)
+}
+
+pub fn question_blocks_prompt(q: &Question) -> bool {
+    needs_answer(q) || q.state == QuestionState::AnswerQueued
+}
+
+pub fn inbox_problems(s: &Snapshot, project: ProjectId) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
+    inbox_problems_for_tab(s, project, false)
+}
+
+pub fn inbox_problems_for_tab(s: &Snapshot, project: ProjectId, archived: bool) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
+    s.intent_problems.iter().filter_map(move |problem| {
+        let ticket = s.tickets.iter().find(|t| t.id == problem.ticket_id && t.project_id == project)?;
+        let active = !ticket.draft && !delivery_retry_pending(ticket)
+            && !s.draft_resets.iter().any(|r| r.ticket_id == ticket.id && r.command_id == problem.command_id)
+            && (matches!(ticket.status, TicketState::Blocked | TicketState::InProgress)
+                && ticket.execution_command == Some(problem.command_id)
+                || problem.solution == Some(IntentSolution::ReassignSession)
+                    && matches!(ticket.status, TicketState::Backlog | TicketState::Ready)
+                    && ticket.execution_command.is_none() && ticket.requested_session == Some(problem.command_id));
+        (active != archived).then_some((problem, ticket))
+    })
+}
+
 pub fn retryable_task(snapshot: &Snapshot, ticket: &Ticket) -> bool {
     !ticket.draft && matches!(ticket.status, TicketState::InProgress | TicketState::Blocked)
-        && task_command(snapshot, ticket).is_some_and(|c| c.state == CommandState::Failed
-            && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
+        && task_command(snapshot, ticket).is_some_and(|c| !is_merger(c) && (
+            (c.state == CommandState::Failed
+                && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
+            || (c.kind == CommandKind::RunAgent && c.state == CommandState::Succeeded
+                && validation_blocked(ticket))))
+}
+
+pub fn validation_blocked(ticket: &Ticket) -> bool {
+    ticket.status == TicketState::Blocked && ticket.routing_note == "Reviewer: Validierung blockiert"
 }
 
 pub fn generic_question_title(title: &str) -> bool {
@@ -475,15 +679,16 @@ pub fn session_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
 }
 
 pub fn working_session_command(s: &Snapshot, root: CommandId, selected: Option<CommandId>) -> Option<CommandId> {
-    let latest = s.commands.iter().rev().find(|c| c.kind == CommandKind::RunAgent && c.session_root() == root);
+    let latest = s.commands.iter().rev().find(|c| c.kind == CommandKind::RunAgent
+        && c.session_root() == root && selected.is_none_or(|id| id == c.id));
     latest.filter(|c| {
-        selected.is_none_or(|id| id == c.id)
-            && c.state == CommandState::Accepted
+        c.state == CommandState::Accepted
             && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running))
             && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung")].contains(&session_status(s, c))
     }).map(|c| c.id)
 }
 
+#[cfg(test)]
 pub fn question_groups(
     s: &Snapshot,
     project: ProjectId,
@@ -496,7 +701,7 @@ pub fn question_groups(
         }
         if s.commands
             .iter()
-            .any(|c| c.id == q.command_id && command_project(s, c) == Some(project))
+            .any(|c| c.id == q.command_id && !is_direct(c) && command_project(s, c) == Some(project))
         {
             groups
                 .entry(q.session_id.clone())
@@ -510,7 +715,7 @@ pub fn question_groups(
 pub fn sessions(s: &Snapshot, project: ProjectId, controller: bool) -> Vec<RunnerCommand> {
     let mut latest = BTreeMap::new();
     for c in &s.commands {
-        if c.kind != CommandKind::RunAgent || command_project(s, c) != Some(project) {
+        if c.kind != CommandKind::RunAgent || is_direct(c) || is_merger(c) || command_project(s, c) != Some(project) {
             continue;
         }
         if c.agent_spec.as_ref().is_some_and(|a| a.read_only) != controller {
@@ -526,21 +731,72 @@ pub fn sessions(s: &Snapshot, project: ProjectId, controller: bool) -> Vec<Runne
     v
 }
 
+pub fn is_direct(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|a| a.role == factory_protocol::directs::ROLE)
+}
+
+pub fn is_merger(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|a| a.role == MERGER_ROLE)
+}
+
+pub(crate) fn merger_pending_status(s: &Snapshot, c: &RunnerCommand) -> Option<&'static str> {
+    if !is_merger(c) || c.state != CommandState::Pending {
+        return None;
+    }
+    Some(match s.runners.iter().find(|r| r.id == c.runner_id) {
+        Some(r) if r.connection == ConnectionState::Online => {
+            if is_merger_recovery(c) && !r.capabilities.iter().any(|capability| capability == MERGER_RECOVERY_CAPABILITY) {
+                crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner")
+            } else if r.capabilities.iter().any(|capability| capability == MERGER_CAPABILITY) {
+                crate::tr!("Merger eingereiht")
+            } else {
+                crate::tr!("Runner unterstützt Merger nicht")
+            }
+        }
+        _ => crate::tr!("Merger wartet auf Runner"),
+    })
+}
+
+pub(crate) fn merger_ticket<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'a Ticket> {
+    is_merger(c).then(|| s.tickets.iter().find(|t| t.execution_command == Some(c.id))).flatten()
+}
+
+pub(crate) fn session_role_page(c: &RunnerCommand) -> Page {
+    if is_merger(c) {
+        return Page::Merger;
+    }
+    match c.agent_spec.as_ref().filter(|a| a.read_only).map(|a| a.role.as_str()) {
+        Some("supervisor") => Page::Supervisor,
+        Some("reviewer") => Page::Reviewer,
+        Some("memorizer" | "orchestrator-memory") => Page::Memorizer,
+        Some(_) => Page::Orchestrator,
+        None => Page::Sessions,
+    }
+}
+
 pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<RunnerCommand> {
-    let controllers = page != Page::Sessions;
-    let mut commands: Vec<_> = sessions(s, project, controllers)
+    if page == Page::Sessions {
+        let mut commands = sessions(s, project, false);
+        commands.extend(sessions(s, project, true));
+        commands.extend(sessions_for_page(s, project, Page::Merger)
+            .into_iter().filter(|c| c.kind == CommandKind::RunAgent));
+        commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
+        let mut seen = std::collections::BTreeSet::new();
+        commands.retain(|c| seen.insert(c.session_root()));
+        return commands;
+    }
+    if page == Page::ProjectActivity {
+        let mut commands = sessions_for_page(s, project, Page::Supervisor);
+        commands.extend(sessions_for_page(s, project, Page::Memorizer));
+        commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
+        return commands;
+    }
+    if page == Page::Merger {
+        return s.commands.iter().rev().filter(|c| is_merger(c) && command_project(s, c) == Some(project)).cloned().collect();
+    }
+    let mut commands: Vec<_> = sessions(s, project, true)
         .into_iter()
-        .filter(|c| {
-            !controllers
-                || c.agent_spec.as_ref().is_some_and(|a| {
-                    let owner = match a.role.as_str() {
-                        "supervisor" => Page::Supervisor,
-                        "memorizer" | "orchestrator-memory" => Page::Memorizer,
-                        _ => Page::Orchestrator,
-                    };
-                    owner == page
-                })
-        })
+        .filter(|c| session_role_page(c) == page)
         .collect();
     if page == Page::Orchestrator {
         commands.extend(s.commands.iter().filter(|c| {
@@ -553,77 +809,91 @@ pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<Ru
     commands
 }
 
-pub fn task_queue_counts(s: &Snapshot, project: ProjectId) -> (usize, usize) {
-    let queued = s.tickets.iter().filter(|t| {
-        if t.project_id != project || t.draft {
-            return false;
-        }
-        match t.status {
-            TicketState::Backlog | TicketState::Ready => true,
-            TicketState::InProgress => task_command(s, t).is_some_and(|c|
-                c.state == CommandState::Pending || c.kind == CommandKind::PrepareWorkspace
-                    && matches!(c.state, CommandState::Accepted | CommandState::Succeeded)),
-            _ => false,
-        }
-    });
-    queued.fold((0, 0), |(ready, waiting), ticket| {
-        let status = task_status(s, ticket);
-        if [
-            crate::tr!("Wartend"), crate::tr!("Wartet auf Session"),
-            crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"),
-            crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),
-            crate::tr!("Blockiert"),
-        ].contains(&status) {
-            (ready, waiting + 1)
-        } else {
-            (ready + 1, waiting)
-        }
-    })
+pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
+    match c.agent_spec.as_ref().map(|a| a.role.as_str()) {
+        Some("orchestrator" | "orchestrator-question") => "Orchestrator",
+        Some("reviewer") => "Reviewer",
+        Some(MERGER_ROLE) => "Merger",
+        Some(APPROVED_PUBLICATION_ROLE) => "Git",
+        Some("supervisor") => "Supervisor",
+        Some("memorizer" | "orchestrator-memory") => "Memorizer",
+        _ if c.kind == CommandKind::RunAgent => "Implementer",
+        _ if c.kind == CommandKind::TargetGit => "Git",
+        _ => crate::tr!("Arbeitsbereich"),
+    }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct SessionCounts {
-    pub running: usize,
-    pub idle: usize,
-    pub failed: usize,
-}
-
-pub fn sidebar_session_counts(
-    s: &Snapshot,
-    project: ProjectId,
-    page: Page,
-    online: bool,
-    instances: &[OpenCodeInstance],
-) -> SessionCounts {
-    let mut counts = SessionCounts::default();
-    for command in sessions_for_page(s, project, page) {
-        if command.kind != CommandKind::RunAgent || session_closed(s, &command) {
-            continue;
+pub(crate) fn intent_run_summary(
+    command: &RunnerCommand,
+    entry: Option<&TaskHistoryEntry>,
+) -> (String, Option<TaskHistoryLevel>) {
+    use TaskHistoryLevel::*;
+    let status = || (command_status(command).into(), None);
+    if is_implementer(command) && command_publication_blocked(command) {
+        return (crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen").into(), Some(Warning));
+    }
+    if is_implementer(command) && matches!(&command.result, Some(CommandOutput::Agent { agent })
+        if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX))
+    {
+        return (crate::tr!("Review-Snapshot gesichert").into(), Some(Success));
+    }
+    if command_publication_blocked(command) || command_publication_unconfirmed(command) {
+        return status();
+    }
+    let role = intent_run_role(command);
+    let result = match &command.result {
+        Some(CommandOutput::Agent { agent })
+            if command.state == CommandState::Succeeded && agent.phase == AgentPhase::Succeeded => {
+            Some(agent.summary.trim())
         }
-        let phase = command.agent_progress.as_ref().map(|p| p.phase);
-        let active = command.state == CommandState::Accepted
-            && matches!(phase, Some(AgentPhase::Starting | AgentPhase::Running))
-            && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung")].contains(&session_status(s, &command));
-        let runner_online = online && s.runners.iter().any(|runner|
-            runner.id == command.runner_id && runner.connection == ConnectionState::Online);
-        if page != Page::Sessions {
-            counts.running += usize::from(active && runner_online);
-            continue;
+        _ => None,
+    };
+    if role == "Memorizer" {
+        // A successful model response alone doesn't prove the notes were saved.
+        let Some(entry) = entry else { return status() };
+        return match entry.message.as_str() {
+            "Memorizer hat Wissen für den Branch gespeichert" => {
+                let observation = result
+                    .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+                    .and_then(|value| {
+                        ["summary", "memory"].iter().find_map(|field| {
+                            value[*field].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+                        })
+                    })
+                    .unwrap_or_else(|| crate::tr!("Branch-Wissen gespeichert.").into());
+                (observation, Some(Success))
+            }
+            "Memorizer-Auswertung abgeschlossen" => (crate::tr!("Auswertung abgeschlossen.").into(), Some(Info)),
+            "Memorizer prüft den abgeschlossenen Lauf" => (crate::tr!("Prüft den Lauf.").into(), Some(Info)),
+            _ => status(),
+        };
+    }
+    if let Some(result) = result {
+        if role == "Merger" && publication_was_confirmed(result) {
+            return (crate::tr!("Merge erfolgreich durchgeführt.").into(), Some(Success));
         }
-        let present = instances.iter().any(|instance|
-            instance.runner_id == command.runner_id && instance.commands.contains(&command.id));
-        if phase == Some(AgentPhase::Failed)
-            || command.state == CommandState::Failed && phase != Some(AgentPhase::Interrupted) {
-            counts.failed += 1;
-        } else if active && phase == Some(AgentPhase::Running) && runner_online && present {
-            counts.running += 1;
-        } else if present || phase.is_some() || command.state == CommandState::Succeeded
-            || command.session_root() != command.id {
-            // A reusable session stays open between runs, even when a follow-up is queued.
-            counts.idle += 1;
+        if role == "Implementer" {
+            let detail = result.split_once("\nAgentenergebnis:\n").map(|(_, text)| text.trim())
+                .unwrap_or(result);
+            if !detail.is_empty() && !detail.starts_with("[yoloforge:") {
+                return (detail.into(), Some(Success));
+            }
         }
     }
-    counts
+    if let Some(entry) = entry {
+        let summary = match (role, entry.message.as_str()) {
+            ("Supervisor", "Supervisor-Auswertung abgeschlossen") => crate::tr!("Auswertung abgeschlossen."),
+            ("Supervisor", "Supervisor prüft die Session") => crate::tr!("Prüft den Lauf."),
+            ("Reviewer", "Reviewer hat die Erfüllung anhand des Textes bestätigt") => crate::tr!("Ergebnis per Textprüfung bestätigt."),
+            ("Reviewer", "Reviewer hat Nacharbeit mit Vorrang eingereiht") => crate::tr!("Nacharbeit eingereiht."),
+            ("Reviewer", "Reviewer konnte die Erfüllung anhand des Textes nicht beurteilen") => crate::tr!("Ergebnis nicht beurteilbar."),
+            ("Reviewer", "Reviewer konnte kein gültiges Urteil abgeben") => crate::tr!("Kein gültiges Urteil."),
+            ("Reviewer", "Limit für automatische Nacharbeit erreicht") => crate::tr!("Limit für automatische Nacharbeit erreicht"),
+            _ => return status(),
+        };
+        return (summary.into(), Some(entry.level));
+    }
+    status()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -640,6 +910,15 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
         .collect();
     commands.sort_by_key(|c| c.created_unix_ms);
     let project = commands.first().and_then(|c| command_project(s, c));
+    // Publication moves an Intent's execution pointer to the Merger. Use
+    // its explicit source chain to put the Intent back in the original session.
+    let executions: BTreeMap<_, _> = s.tickets.iter().filter_map(|ticket| {
+        let id = ticket.execution_command?;
+        let source = s.commands.iter().find(|c| c.id == id)
+            .and_then(|c| publication_session_source(s, c))
+            .map_or(id, |c| c.id);
+        Some((ticket.id, source))
+    }).collect();
     let mut result = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for c in commands {
@@ -647,7 +926,7 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
         let mut tasks: Vec<_> = s.tickets.iter().filter(|t| {
             !t.draft
                 && stream.is_some_and(|w| w.project_id == t.project_id)
-                && (t.execution_command == Some(c.id)
+                && (t.execution_command == Some(c.id) || executions.get(&t.id) == Some(&c.id)
                     || (t.execution_command.is_none() && c.id == root
                         && stream.is_some_and(|w| w.ticket_ids.contains(&t.id))))
         }).collect();
@@ -672,6 +951,7 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
     result
 }
 
+#[cfg(test)]
 pub fn question_groups_for_tab(
     s: &Snapshot,
     project: ProjectId,
@@ -703,7 +983,7 @@ pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) ->
         } else {
             let ticket=s.tickets.iter().find(|t| t.execution_command == Some(command.id));
             let task = ticket
-                .map(|t| t.prompt.as_deref().unwrap_or(&t.description).to_string())
+                .map(|t| task_preview_source(s, t).to_string())
                 .filter(|text| !text.trim().is_empty())
                 .or_else(|| command.agent_spec.as_ref().map(|spec| spec.prompt.clone()))
                 .unwrap_or_else(|| session_title(s, command));
@@ -732,6 +1012,38 @@ pub fn controller_archived(s: &Snapshot, command: &RunnerCommand) -> bool {
         || matches!(command.state, CommandState::Succeeded | CommandState::Failed)
 }
 
+const ORCHESTRATOR_FAILURE_ARCHIVE_DELAY_MS: u64 = 60 * 60 * 1000;
+
+pub fn orchestrator_failure_archive_at(s: &Snapshot, command: &RunnerCommand) -> u64 {
+    // Older servers provide activity for agent runs, but no timestamp for preparation failures.
+    s.command_failed_unix_ms
+        .get(&command.id)
+        .copied()
+        .or_else(|| s.session_activity_unix_ms.get(&command.session_id()).copied())
+        .unwrap_or(command.created_unix_ms)
+        .max(command.created_unix_ms)
+        .saturating_add(ORCHESTRATOR_FAILURE_ARCHIVE_DELAY_MS)
+}
+
+pub fn session_archived_for_page(
+    s: &Snapshot,
+    command: &RunnerCommand,
+    page: Page,
+    now_ms: u64,
+    manually_archived: &std::collections::BTreeSet<CommandId>,
+) -> bool {
+    let page = if page == Page::Sessions { session_role_page(command) } else { page };
+    match page {
+        Page::Sessions => session_closed(s, command),
+        Page::Orchestrator if command.state == CommandState::Failed => {
+            manually_archived.contains(&command.id)
+                || now_ms >= orchestrator_failure_archive_at(s, command)
+        }
+        Page::Orchestrator if command.kind == CommandKind::PrepareWorkspace => false,
+        _ => controller_archived(s, command),
+    }
+}
+
 pub fn assignable_sessions(s: &Snapshot, project: ProjectId) -> Vec<RunnerCommand> {
     sessions(s, project, false)
         .into_iter()
@@ -740,6 +1052,7 @@ pub fn assignable_sessions(s: &Snapshot, project: ProjectId) -> Vec<RunnerComman
                 .iter()
                 .any(|v| v.root_command_id == c.session_root())
                 && !s.runtime_terminations.iter().any(|v| v.command_id == c.id)
+                && !s.commands.iter().any(|v| v.stream_id == c.stream_id && is_merger(v))
         })
         .collect()
 }
@@ -747,16 +1060,37 @@ pub fn assignable_sessions(s: &Snapshot, project: ProjectId) -> Vec<RunnerComman
 /// A normal closure retires scheduling but can be reopened by a user prompt.
 /// An explicitly terminated runtime must not be restarted through this editor.
 pub fn can_prompt_session(s: &Snapshot, project: ProjectId, root: CommandId) -> bool {
-    s.commands.iter().any(|c| c.kind == CommandKind::RunAgent && c.session_root() == root
+    !s.draft_resets.iter().any(|reset| reset.root_id == root)
+        && !s.session_closures.iter().any(|closure| closure.root_command_id == root
+        && closure.reason == DISCARDED_SESSION_REASON)
+        && s.commands.iter().any(|c| c.kind == CommandKind::RunAgent && !is_direct(c) && !is_merger(c) && c.session_root() == root
         && command_project(s, c) == Some(project)
+        && !session_requires_new_worktree(s, root)
         && c.agent_spec.as_ref().is_some_and(|agent| !agent.read_only))
         && !s.runtime_terminations.iter().any(|termination| s.commands.iter().any(|c|
             c.id == termination.command_id && c.session_root() == root))
 }
 
+/// Publication can remove the old worktree, even when the Merger ran only Git.
+pub fn session_requires_new_worktree(s: &Snapshot, root: CommandId) -> bool {
+    s.commands.iter().find(|c| c.id == root).is_some_and(|source| {
+        s.commands.iter().any(|c| c.stream_id == source.stream_id && is_merger(c)
+            && (retired_worktree_after_publication(c)
+                || c.agent_spec.as_ref().is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX))))
+    })
+}
+
 pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
+    if let Some(ticket) = merger_ticket(s, c) {
+        return if ticket.key.is_empty() { ticket.title.clone() }
+            else { format!("{} · {}", ticket.key, ticket.title) };
+    }
     if c.kind == CommandKind::PrepareWorkspace {
         return crate::tr!("Orchestrator-Vorbereitung").into();
+    }
+    if let Some(ticket) = c.agent_spec.as_ref().and_then(|a| a.review_of)
+        .and_then(|id| s.tickets.iter().find(|t| t.id == id)) {
+        return task_summary(s, ticket);
     }
     s.session_titles
         .get(&c.session_id())
@@ -772,6 +1106,7 @@ pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
                     "orchestrator" => Some(crate::tr!("Orchestrator-Auswertung")),
                     "orchestrator-question" => Some(crate::tr!("Orchestrator-Rückfragenauswertung")),
                     "memorizer" | "orchestrator-memory" => Some(crate::tr!("Memorizer-Wissensauswertung")),
+                    "reviewer" => Some(crate::tr!("Reviewer-Validierung")),
                     _ => None,
                 }
             })
@@ -788,6 +1123,9 @@ pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
 }
 
 pub fn session_last_task<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'a Ticket> {
+    if let Some(id) = c.agent_spec.as_ref().and_then(|a| a.review_of) {
+        return s.tickets.iter().find(|t| t.id == id);
+    }
     s.tickets
         .iter()
         .filter_map(|ticket| {

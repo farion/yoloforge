@@ -1,0 +1,404 @@
+use super::*;
+use factory_protocol::models::ModelSelection;
+
+const HELD_NOTE: &str = "OpenCode-Session wird manuell geführt";
+pub(super) const IMPLEMENT_DISCUSSION: &str = "Umsetzung aus Diskussion angefordert";
+
+fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
+    let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+    spec.discussion = true;
+    spec.read_only = true;
+    spec.defer_publication = false;
+    spec.factory_skills.clear();
+    spec.repo_skills = None;
+    spec.local_mcps.clear();
+    spec.remote_mcps.clear();
+    spec.prompt = format!("Discuss the user's intent collaboratively. Do not implement or change files. For an interview, ask the user one concrete question at a time and wait for their answer. Do not answer on the user's behalf.\n\n{}", spec.prompt);
+    Ok(())
+}
+
+pub(super) fn start_discussion(
+    tx: &Transaction<'_>,
+    cmd: &mut RunnerCommand,
+    ticket: TicketId,
+) -> Result<()> {
+    discussion_spec(cmd)?;
+    super::work::save_command(tx, cmd, "pending")?;
+    tx.execute(
+        "INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held) VALUES(?1,?2,?3,1)",
+        params![
+            cmd.id.to_string(),
+            cmd.stream_id.to_string(),
+            ticket.to_string()
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn list(db: &Connection) -> Result<Vec<CommandId>> {
+    let mut query = db.prepare(
+        "SELECT m.root_id FROM manual_sessions m
+        JOIN streams s ON s.id=m.stream_id JOIN active_projects p ON p.id=s.project_id
+        JOIN tickets t ON t.id=m.ticket_id WHERE m.held=1
+        AND json_extract(t.data,'$.status') NOT IN ('cancelled','done')
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+    )?;
+    let rows = query.query_map([], |r| r.get::<_, String>(0))?;
+    rows.map(|row| row?.parse().map_err(|_| StoreError::Internal))
+        .collect()
+}
+
+pub(super) fn held(tx: &Connection, stream: StreamId) -> Result<bool> {
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM manual_sessions WHERE stream_id=?1 AND held=1)",
+        [stream.to_string()],
+        |r| r.get(0),
+    )?)
+}
+
+fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream, Ticket)> {
+    let first: RunnerCommand = serde_json::from_str(
+        &tx.query_row(
+            "SELECT data FROM commands WHERE id=?1",
+            [root.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?,
+    )?;
+    let owner = super::work::stream(tx, first.stream_id)?;
+    let latest: RunnerCommand = serde_json::from_str(&tx.query_row(
+        "SELECT data FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+        [owner.id.to_string()],
+        |r| r.get::<_, String>(0),
+    )?)?;
+    if first.session_root() != root
+        || latest.session_root() != root
+        || !is_implementer(&latest)
+        || latest.runner_id != owner.runner_id
+        || latest.ownership_epoch != owner.ownership_epoch
+        || !(implementer_needs_review_snapshot(&latest)
+            || latest.agent_spec.as_ref().is_some_and(|s| s.discussion))
+        || super::sessions::closed(tx, root)?
+        || super::draft_resets::retired(tx, owner.id)?
+        || super::termination::load(tx, latest.id)?.is_some()
+        || super::tasks::deletion_stop_requested(tx, latest.id)?
+    {
+        return Err(StoreError::WorkConflict);
+    }
+    let ticket = tx
+        .query_row(
+            "SELECT t.data FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
+        JOIN active_projects p ON p.id=t.project_id
+        WHERE r.stream_id=?1 AND r.agent_id=?2 AND json_extract(t.data,'$.execution_command')=?2
+        AND json_extract(t.data,'$.status') NOT IN ('cancelled','done')
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            params![owner.id.to_string(), latest.id.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or(StoreError::WorkConflict)?;
+    Ok((latest, owner, serde_json::from_str(&ticket)?))
+}
+
+fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
+    Ok(
+        !matches!(cmd.state, CommandState::Pending | CommandState::Accepted)
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1
+            AND json_extract(data,'$.final_scan_complete')=1)
+            AND NOT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
+            AND json_extract(data,'$.state') IN ('pending','answer_queued','rejected'))",
+                [cmd.id.to_string()],
+                |r| r.get::<_, bool>(0),
+            )?,
+    )
+}
+
+impl Store {
+    pub fn set_discussion(&self, id: TicketId, body: SetDiscussion) -> Result<Ticket> {
+        let result = self.mutate(body.request_id, &format!("intent.discussion/{id}"), &body, |tx| {
+            let raw: String = tx.query_row("SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
+                WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                [id.to_string()], |r| r.get(0)).optional()?.ok_or(StoreError::NotFound)?;
+            let mut ticket: Ticket = serde_json::from_str(&raw)?;
+            let assignment: Option<(String, String)> = tx.query_row("SELECT c.data,r.stream_id FROM scheduler_runs r
+                JOIN commands c ON c.id=r.agent_id WHERE r.ticket_id=?1", [id.to_string()],
+                |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+            let (raw, stream) = assignment.ok_or(StoreError::WorkConflict)?;
+            let current: RunnerCommand = serde_json::from_str(&raw)?;
+            let discussion = current.agent_spec.as_ref().is_some_and(|s| s.discussion);
+            let mut kind = "discussion.state";
+            let mut evidence = serde_json::Value::Null;
+            match body.action {
+                DiscussionAction::Resume if ticket.status == TicketState::Done => {
+                    if discussion && !super::sessions::closed(tx, current.session_root())? {
+                        tx.execute("UPDATE manual_sessions SET held=1 WHERE root_id=?1 AND ticket_id=?2",
+                            params![current.session_root().to_string(), id.to_string()])?;
+                        ticket.status = TicketState::InProgress;
+                    } else {
+                        kind = "discussion.restart";
+                        evidence = discussion_history(tx, &stream, &current)?;
+                        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [id.to_string()])?;
+                        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [id.to_string()])?;
+                        ticket.status = TicketState::Backlog;
+                        ticket.execution_command = None;
+                        ticket.requested_session = None;
+                    }
+                    ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+                }
+                DiscussionAction::Close | DiscussionAction::Implement if discussion
+                    && ticket.routing_note == DISCUSSION_OPEN_NOTE && ticket.status == TicketState::InProgress
+                    && current.state == CommandState::Succeeded && idle(tx, &current)? =>
+                {
+                    tx.execute("UPDATE manual_sessions SET held=0 WHERE root_id=?1 AND ticket_id=?2",
+                        params![current.session_root().to_string(), id.to_string()])?;
+                    if matches!(body.action, DiscussionAction::Implement) {
+                        kind = "discussion.implement";
+                        evidence = discussion_history(tx, &stream, &current)?;
+                        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [id.to_string()])?;
+                        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [id.to_string()])?;
+                        ticket.status = TicketState::Backlog;
+                        ticket.execution_command = None;
+                        ticket.requested_session = None;
+                        ticket.routing_note = IMPLEMENT_DISCUSSION.into();
+                    } else {
+                        ticket.status = TicketState::Done;
+                        ticket.routing_note = DISCUSSION_CLOSED_NOTE.into();
+                    }
+                }
+                _ => return Err(StoreError::WorkConflict),
+            }
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            event(tx, kind, id.to_string(), &evidence)?;
+            Ok(ticket)
+        });
+        if result.is_ok() {
+            self.wake_scheduler();
+        }
+        result
+    }
+
+    pub fn set_session_manual(&self, root: CommandId, body: SetSessionManual) -> Result<bool> {
+        let result = self.mutate(body.request_id, &format!("session.manual/{root}"), &body, |tx| {
+            let (latest, owner, mut ticket) = context(tx, root)?;
+            if ticket.routing_note == DISCUSSION_OPEN_NOTE {
+                return Err(StoreError::WorkConflict);
+            }
+            let manual = held(tx, owner.id)?;
+            if body.manual == manual {
+                return Ok(manual);
+            }
+            if body.manual {
+                if !matches!(ticket.status, TicketState::InProgress | TicketState::Validating
+                    | TicketState::ReworkQueued | TicketState::Blocked)
+                    || matches!(ticket.routing_note.as_str(), INTEGRATION_RETRY_NOTE)
+                {
+                    return Err(StoreError::WorkConflict);
+                }
+                tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held)
+                    VALUES(?1,?2,?3,1) ON CONFLICT(root_id) DO UPDATE SET ticket_id=excluded.ticket_id,held=1,review_source=NULL",
+                    params![root.to_string(), owner.id.to_string(), ticket.id.to_string()])?;
+                let reviewer: Option<String> = tx.query_row("SELECT reviewer_id FROM validations
+                    WHERE source_id=?1 AND retired=0", [latest.id.to_string()], |r| r.get(0)).optional()?;
+                tx.execute("UPDATE validations SET retired=1 WHERE source_id=?1 AND retired=0",
+                    [latest.id.to_string()])?;
+                if let Some(reviewer) = reviewer {
+                    super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+                }
+                ticket.status = TicketState::InProgress;
+                ticket.routing_note = HELD_NOTE.into();
+            } else {
+                if !idle(tx, &latest)? || latest.state != CommandState::Succeeded
+                    || !matches!(&latest.result, Some(CommandOutput::Agent { agent })
+                        if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX))
+                {
+                    return Err(StoreError::Invalid("Wait for a completed OpenCode turn with a review snapshot"));
+                }
+                tx.execute("UPDATE manual_sessions SET held=0,review_source=?1 WHERE root_id=?2",
+                    params![latest.id.to_string(), root.to_string()])?;
+                ticket.status = TicketState::Validating;
+                ticket.routing_note.clear();
+            }
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            event(tx, "session.manual", root.to_string(), &body.manual)?;
+            Ok(body.manual)
+        });
+        if result.is_ok() {
+            self.wake_scheduler();
+        }
+        result
+    }
+
+    pub fn prompt_manual_session(
+        &self,
+        root: CommandId,
+        body: PromptSession,
+    ) -> Result<RunnerCommand> {
+        self.mutate(
+            body.request_id,
+            &format!("session.manual_prompt/{root}"),
+            &body,
+            |tx| {
+                let (previous, owner, mut ticket) = context(tx, root)?;
+                if !held(tx, owner.id)? || !idle(tx, &previous)? {
+                    return Err(StoreError::WorkConflict);
+                }
+                if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty()
+                {
+                    return Err(StoreError::Invalid("Prompt braucht Text oder Anhänge"));
+                }
+                validate_images(&body.images).map_err(StoreError::Invalid)?;
+                validate_files(&body.files).map_err(StoreError::Invalid)?;
+                let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
+                let model = ModelSelection {
+                    access_id: spec.profile.provider_id.clone(),
+                    model_id: spec.profile.model_id.clone(),
+                };
+                let skills = super::skills::selected(tx, owner.project_id)?
+                    .for_session_prompt(spec)
+                    .ok_or(StoreError::Invalid(
+                        "Previous session skills are no longer available",
+                    ))?;
+                let mcps = McpProfile {
+                    local: spec.local_mcps.clone(),
+                    remote: spec.remote_mcps.clone(),
+                };
+                let mut command = Store::enqueue_manual_turn(
+                    tx,
+                    owner.id,
+                    &EnqueueCommand {
+                        request_id: body.request_id,
+                        expected_revision: owner.revision,
+                        kind: CommandKind::RunAgent,
+                        prompt: Some(body.prompt.clone()),
+                    },
+                    previous.id,
+                    &model,
+                    (&skills, &mcps),
+                )?;
+                let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+                spec.images = body.images.clone();
+                spec.files = body.files.clone();
+                let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
+                if discussion {
+                    discussion_spec(&mut command)?;
+                }
+                super::work::save_command(tx, &command, "pending")?;
+                tx.execute(
+                    "INSERT INTO manual_session_turns(command_id,root_id) VALUES(?1,?2)",
+                    params![command.id.to_string(), root.to_string()],
+                )?;
+                tx.execute(
+                    "UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2",
+                    params![command.id.to_string(), ticket.id.to_string()],
+                )?;
+                ticket.execution_command = Some(command.id);
+                ticket.status = TicketState::InProgress;
+                if !discussion {
+                    ticket.routing_note = HELD_NOTE.into();
+                }
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+                event(tx, "session.manual_prompt", root.to_string(), &command.id)?;
+                Ok(command)
+            },
+        )
+    }
+}
+
+fn discussion_history(
+    tx: &Connection,
+    stream: &str,
+    current: &RunnerCommand,
+) -> Result<serde_json::Value> {
+    let mut query = tx.prepare("SELECT substr(json_extract(data,'$.agent_spec.prompt'),1,2500),
+        substr(json_extract(data,'$.result.agent.summary'),1,2500),id FROM commands WHERE stream_id=?1
+        AND json_extract(data,'$.kind')='run_agent'
+        AND COALESCE(json_extract(data,'$.agent_spec.role'),'') IN ('','implementer')
+        ORDER BY rowid DESC LIMIT 8")?;
+    let mut rows = query.query([stream])?;
+    let mut turns = Vec::new();
+    while let Some(row) = rows.next()? {
+        let command: String = row.get(2)?;
+        let mut q = tx.prepare("SELECT substr(json_object('form',json_extract(data,'$.external.payload'),
+            'answer',json_extract(data,'$.answer')),1,1500) FROM questions
+            WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid DESC LIMIT 4")?;
+        let answers = q
+            .query_map([command], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        turns.push(serde_json::json!({"user":row.get::<_, Option<String>>(0)?,
+            "assistant":row.get::<_, Option<String>>(1)?, "answers":answers}));
+    }
+    turns.reverse();
+    Ok(
+        serde_json::json!({"previous_root":current.session_root(), "previous_command":current.id, "turns":turns}),
+    )
+}
+
+pub(super) fn queued_discussion_context(
+    tx: &Connection,
+    id: TicketId,
+    kind: &str,
+) -> Result<Option<String>> {
+    Ok(tx.query_row("SELECT payload FROM events WHERE aggregate_id=?1 AND kind=?2 ORDER BY sequence DESC LIMIT 1",
+        params![id.to_string(), kind], |r| r.get(0)).optional()?)
+}
+
+pub(super) fn pending_discussion_action(tx: &Connection, id: TicketId) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT kind FROM events WHERE aggregate_id=?1
+        AND kind IN ('discussion.restart','discussion.implement','scheduler.started')
+        ORDER BY sequence DESC LIMIT 1",
+            [id.to_string()],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
+/// Keep the original intent immutable. Review the latest direction expressed in
+/// the manual turns rather than blindly applying old acceptance criteria.
+pub(super) fn review_context(
+    tx: &Connection,
+    source: &RunnerCommand,
+    ticket: TicketId,
+) -> Result<Option<serde_json::Value>> {
+    let root = source.session_root().to_string();
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM manual_sessions
+        WHERE root_id=?1 AND ticket_id=?2 AND held=0 AND review_source IS NOT NULL)",
+        params![root, ticket.to_string()],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
+    let mut statement = tx.prepare(
+        "SELECT substr(json_extract(c.data,'$.agent_spec.prompt'),1,3000),
+        json_extract(c.data,'$.result.agent.summary'), c.id FROM manual_session_turns m
+        JOIN commands c ON c.id=m.command_id WHERE m.root_id=?1 ORDER BY c.rowid DESC LIMIT 6",
+    )?;
+    let mut rows = statement.query([root])?;
+    let mut turns = Vec::new();
+    while let Some(row) = rows.next()? {
+        let command: String = row.get(2)?;
+        let mut questions = tx.prepare("SELECT substr(json_object(
+            'question',COALESCE(json_extract(data,'$.external.payload.description'),json_extract(data,'$.external.payload.title')),
+            'answer',json_extract(data,'$.answer')),1,1500) FROM questions
+            WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid DESC LIMIT 4")?;
+        let answers = questions
+            .query_map([command], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let report: Option<String> = row.get(1)?;
+        let assistant = report.as_deref().map(|text| {
+            let text = text
+                .split_once("\n\nAgentenergebnis:\n")
+                .map_or(text, |(_, reply)| reply);
+            text.chars().take(1800).collect::<String>()
+        });
+        turns.push(serde_json::json!({"user": row.get::<_, Option<String>>(0)?,
+            "assistant_report":assistant, "answered_questions":answers}));
+    }
+    turns.reverse();
+    Ok(Some(serde_json::json!({"recent_turns": turns})))
+}

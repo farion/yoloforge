@@ -14,6 +14,33 @@ pub(crate) fn click_events(pos: egui::Pos2) -> Vec<egui::Event> {
     vec![egui::Event::PointerMoved(pos), button(true), button(false)]
 }
 
+pub(crate) fn assert_server_compatibility_tooltip(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    mut draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
+) {
+    ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let mut output = draw(vec![egui::Event::PointerMoved(pos)]);
+    for _ in 0..7 {
+        output = draw(vec![]);
+    }
+    let mut text = vec![];
+    for shape in output.shapes {
+        shape_text(&shape.shape, &mut text);
+    }
+    assert!(text.iter().any(|line| line == crate::tr!("Funktion deaktiviert: Serverversion inkompatibel")), "{text:?}");
+}
+
+fn enter_events(modifiers: egui::Modifiers) -> Vec<egui::Event> {
+    [true, false].into_iter().map(|pressed| egui::Event::Key {
+        key: egui::Key::Enter,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers,
+    }).collect()
+}
+
 pub(crate) fn fixture() -> App {
     let ctx = egui::Context::default();
     let mut app = App::new(&ctx, "http://127.0.0.1:1".into(), None, None);
@@ -38,6 +65,151 @@ pub(crate) fn fixture() -> App {
     app.dialog = None;
     app.settings_dirty = false;
     app
+}
+
+#[test]
+fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected() {
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.clear();
+    let command = &mut s.commands[0];
+    command.state = CommandState::Succeeded;
+    let agent = command.agent_progress.as_mut().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = "Agent fertig\n\nErgebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert: Projektordner enthaelt eigene Aenderungen".into();
+    command.result = Some(CommandOutput::Agent { agent: agent.clone() });
+    let ticket = &mut s.tickets[0];
+    ticket.execution_command = Some(command.id);
+    ticket.key = "YOLO-7".into();
+    ticket.status = TicketState::Done;
+    let n = Notification {
+        id: 1, project_id: Some(ticket.project_id), command_id: Some(command.id),
+        ticket_id: Some(ticket.id), question_id: None, title: "Aufgabe abgeschlossen".into(),
+        kind: "command.updated".into(), created_unix_ms: 1, read: false,
+    };
+    assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
+    let label = task_status(s, &s.tickets[0]);
+    assert_eq!(label, crate::tr!("Übernahme blockiert"));
+    assert_eq!(crate::views::status_color(label), crate::app::RED);
+    assert_eq!(app.notification_label(&n), "YOLO-7: Übernahme blockiert");
+}
+
+#[test]
+fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let command = &mut snapshot.commands[0];
+    command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    command.state = CommandState::Failed;
+    let ticket = &mut snapshot.tickets[0];
+    ticket.status = TicketState::Blocked;
+    let project = ticket.project_id;
+    snapshot.intent_problems.push(IntentProblem {
+        ticket_id: ticket.id, command_id: command.id, reason: "Merge fehlgeschlagen".into(), solution: None,
+    });
+    assert_eq!(task_bucket(snapshot, &snapshot.tickets[0]), TaskBucket::Current);
+    assert_eq!(inbox_problems(snapshot, project).count(), 1);
+    snapshot.tickets[0].status = TicketState::Done;
+    assert_eq!(task_bucket(snapshot, &snapshot.tickets[0]), TaskBucket::Archive);
+    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Abgeschlossen"));
+    assert_eq!(inbox_problems(snapshot, project).count(), 0);
+    assert_eq!(inbox_problems_for_tab(snapshot, project, true).count(), 1);
+    assert_eq!(snapshot.commands[0].state, CommandState::Failed);
+
+    snapshot.tickets[0].status = TicketState::Blocked;
+    let ticket = snapshot.tickets[0].id;
+    let revision = snapshot.tickets[0].revision;
+    app.navigate(Target::IntentProblem(project, ticket));
+    assert!(app.dialog.is_none(), "The intent dialog must not hide the Inbox actions");
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| {
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
+    };
+    draw(&mut app, vec![]);
+    let action: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-inbox-complete", ticket)))).unwrap();
+    draw(&mut app, click_events(action.center()));
+    assert!(app.settings.pending.is_empty());
+    for _ in 0..3 { draw(&mut app, vec![]); }
+    let confirm: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-intent-complete-confirm"))).unwrap();
+    draw(&mut app, click_events(confirm.center()));
+    let [pending] = app.settings.pending.as_slice() else { panic!("Expected exactly one pending confirmation") };
+    assert_eq!(pending.path, format!("/v1/tickets/{ticket}"));
+    assert_eq!(pending.body["status"], "done");
+    assert_eq!(pending.body["expected_revision"], json!(revision));
+}
+
+#[test]
+fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut merger = s.commands[0].clone();
+    merger.id = CommandId::new();
+    merger.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    merger.state = CommandState::Failed;
+    let work = &mut s.commands[0];
+    work.state = CommandState::Succeeded;
+    let mut result = work.agent_progress.clone().unwrap();
+    result.phase = AgentPhase::Succeeded;
+    result.summary = PUBLICATION_CONFLICT_PREFIX.into();
+    work.result = Some(CommandOutput::Agent { agent: result });
+    let ticket = &s.tickets[0];
+    let (project, ticket) = (ticket.project_id, ticket.id);
+    s.intent_problems.push(IntentProblem {
+        ticket_id: ticket, command_id: work.id, reason: "Übernahme blockiert".into(), solution: None,
+    });
+    s.commands.push(merger);
+    s.server_capabilities.extend([DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into()]);
+    s.runners[0].capabilities.push(DRAFT_RESET_CAPABILITY.into());
+    app.navigate(Target::IntentProblem(project, ticket));
+    let ctx = app.backend.context().clone();
+    let has_reset = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut labels = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
+        labels.iter().any(|label| label == crate::tr!("Zurück zum Entwurf"))
+    };
+    assert!(!has_reset(&mut app));
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
+    assert!(has_reset(&mut app));
+}
+
+#[test]
+fn completion_notifications_use_the_ticket_key_instead_of_the_project_name() {
+    use crate::i18n::{set_language, Language};
+
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.projects[0].name = "YoloForge".into();
+    let ticket = &mut snapshot.tickets[0];
+    ticket.key = "YOLO-5".into();
+    let mut notification = Notification {
+        id: 1,
+        project_id: Some(ticket.project_id),
+        command_id: ticket.execution_command,
+        question_id: None,
+        ticket_id: None,
+        title: "Aufgabe abgeschlossen".into(),
+        kind: "command.updated".into(),
+        created_unix_ms: 0,
+        read: false,
+    };
+
+    set_language(Language::German);
+    assert_eq!(app.notification_label(&notification), "YOLO-5 abgeschlossen");
+    set_language(Language::English);
+    assert_eq!(app.notification_label(&notification), "YOLO-5 completed");
+
+    set_language(Language::German);
+    notification.command_id = Some(CommandId::new());
+    assert_eq!(app.notification_label(&notification), "YoloForge: Intent abgeschlossen");
+    notification.title = "Aufgabe fehlgeschlagen".into();
+    assert_eq!(app.notification_label(&notification), "YoloForge: Aufgabe fehlgeschlagen");
 }
 
 #[test]
@@ -152,8 +324,7 @@ fn task_action_checkboxes_persist_and_offline_has_one_action_without_mcps() {
     assert!(text.iter().any(|t| t == "Nicht schließen"));
     assert!(text.iter().any(|t| t == "Vorbereiten & neu"));
     assert!(!text.iter().any(|t| t == "Entwurf" || t == "MCPs" || t == "Lokal vorbereiten"));
-    let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-action", offline_id, false)))).unwrap();
-    let _ = render(&mut offline, &mut restored, click_events(submit.center()));
+    let _ = render(&mut offline, &mut restored, enter_events(egui::Modifiers::NONE));
     let _ = render(&mut offline, &mut restored, vec![]);
     assert!(matches!(&offline, Dialog::Task(task) if task.id != offline_id && task.draft.prompt.is_empty()));
     assert_eq!(restored.settings.offline_tasks.len(), 1);
@@ -273,7 +444,6 @@ fn offline_task_editor_prepares_locally_with_attachments_and_keeps_closed_edits(
     app.online = false;
     app.new_task();
     let Some(Dialog::Task(task)) = &mut app.dialog else { panic!("Expected local task editor") };
-    let task_id = task.id;
     task.draft.prompt = "Offline vorbereiten".into();
     let file = PromptFile::from_bytes("notizen.txt".into(), b"offline notes").unwrap();
     task.draft.files = vec![file.clone()];
@@ -292,8 +462,9 @@ fn offline_task_editor_prepares_locally_with_attachments_and_keeps_closed_edits(
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(!text.iter().any(|t| t == "Entwurf" || t == "Entwurf & neu" || t == egui_phosphor::regular::FLOPPY_DISK));
-    let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-task-action", task_id, false)))).unwrap();
-    let _ = render(&mut app, click_events(submit.center()));
+    let _ = render(&mut app, vec![egui::Event::Key {
+        key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
+    }]);
     let _ = render(&mut app, vec![]);
     assert!(app.dialog.is_none());
     assert!(app.settings.pending.is_empty());
@@ -400,13 +571,16 @@ fn offline_tasks_keep_missing_projects_and_definite_rejections_locally() {
     app.sync_offline_tasks(false);
     assert!(app.settings.pending.is_empty(), "Definite rejections must not loop");
     assert!(app.action_errors.iter().any(|(_, e)| e.contains("Forbidden HTTP details")));
-    assert!(!app.notices.iter().any(|(message, _)| message.contains("Forbidden HTTP")));
+    assert!(!app.notices.iter().any(|toast| toast.0.contains("Forbidden HTTP")));
 }
 
 #[test]
 fn native_image_drop_and_clipboard_target_work_in_an_open_session() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
     let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).manual_sessions.push(root);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
     let project = app.settings.project.unwrap();
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
@@ -433,6 +607,166 @@ fn native_image_drop_and_clipboard_target_work_in_an_open_session() {
     let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
     let restored = crate::dialogs::TaskDialog::session(&app, project, root);
     assert_eq!(restored.draft.images.len(), 1);
+}
+
+#[test]
+fn toasts_use_pill_colors_and_the_originating_project_logo() {
+    use crate::app::{ToastKind, AMBER, BLUE, GREEN, RED};
+    fn has_stroke(shape: &egui::Shape, color: egui::Color32) -> bool {
+        match shape {
+            egui::Shape::Rect(rect) => rect.stroke.color == color,
+            egui::Shape::Vec(shapes) => shapes.iter().any(|shape| has_stroke(shape, color)),
+            _ => false,
+        }
+    }
+    let mut app = fixture();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgba8(128, 128).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let logo = ProjectLogo::from_png(png.get_ref()).unwrap();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other_project = snapshot.projects[0].clone();
+    other_project.id = ProjectId::new();
+    other_project.logo = Some(logo.clone());
+    let project = other_project.id;
+    snapshot.projects.push(other_project);
+    let ctx = app.backend.context().clone();
+    for (index, (title, kind, color)) in [
+        ("Hinweis", ToastKind::Info, BLUE),
+        ("Antwort erforderlich", ToastKind::Warning, AMBER),
+        ("Aufgabe abgeschlossen", ToastKind::Success, GREEN),
+        ("Aufgabe fehlgeschlagen", ToastKind::Error, RED),
+    ].into_iter().enumerate() {
+        app.notices.clear();
+        app.project_notice(kind, Some(project), title);
+        assert_eq!(app.notices[0].2, kind);
+        assert_eq!(app.notices[0].3.as_ref(), Some(&logo));
+        let time = (index * 2) as f64;
+        let _ = ctx.run(egui::RawInput { time: Some(time), ..Default::default() }, |ctx| app.draw_toasts(ctx));
+        let output = ctx.run(egui::RawInput { time: Some(time + 1.0), ..Default::default() }, |ctx| app.draw_toasts(ctx));
+        assert!(output.shapes.iter().any(|shape| has_stroke(&shape.shape, color)), "{kind:?}: missing status color");
+    }
+    app.notice("Global notice");
+    assert!(app.notices.last().unwrap().3.is_none());
+}
+
+#[test]
+fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
+    use crate::app::{ToastKind, AMBER};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let (ticket, command, question) = {
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let ticket = snapshot.tickets[0].id;
+        let command = snapshot.commands[0].id;
+        snapshot.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
+        snapshot.questions[1].state = QuestionState::AnswerQueued;
+        snapshot.intent_problems = vec![
+            IntentProblem { ticket_id: ticket, command_id: command, reason: "Entscheidung zur Zielversion erforderlich".into(), solution: Some(IntentSolution::ContinueSession) },
+            IntentProblem { ticket_id: ticket, command_id: CommandId::new(), reason: "Alter Lauf".into(), solution: None },
+        ];
+        (ticket, command, snapshot.questions[0].id)
+    };
+    let snapshot = app.snapshot.as_ref().unwrap();
+    assert_eq!(crate::views::project_navigation_badges(snapshot, project, Page::Questions).0, vec![(2, AMBER)]);
+    assert_eq!(inbox_problems(snapshot, project).count(), 1);
+    let event = |id, kind: &str, question_id| Notification {
+        id, kind: kind.into(), title: "Test".into(), project_id: Some(project), command_id: Some(command),
+        question_id, ticket_id: Some(ticket), created_unix_ms: 0, read: false,
+    };
+    let problem = event(3, INTENT_ATTENTION_EVENT, None);
+    assert!(matches!(app.notification_target(&problem), Some(Target::IntentProblem(p, t)) if p == project && t == ticket));
+    let entries = vec![problem, event(2, "question.created", Some(question)), event(1, "command.updated", None)];
+    app.notifications_initialized = true;
+    for _ in 0..2 {
+        app.backend.emit_for_test(crate::backend::Event::Notifications(
+            Ok(NotificationPage { entries: entries.clone(), unread: 3, next_before: None }), false));
+        app.receive();
+    }
+    assert_eq!(app.notices.len(), 1);
+    assert_eq!(app.notices[0].2, ToastKind::Warning);
+    let ctx = app.backend.context().clone();
+    app.navigate(Target::IntentProblem(project, ticket));
+    app.dialog = None;
+    let output = ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let mut labels = vec![];
+    for shape in &output.shapes {
+        shape_text(&shape.shape, &mut labels);
+    }
+    assert!(labels.iter().any(|label| label.contains("Entscheidung zur Zielversion erforderlich")));
+    assert!(!labels.iter().any(|label| label.contains("Alter Lauf")));
+    let rect: egui::Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-inbox-accept", ticket)))).unwrap();
+    let _ = ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events: click_events(rect.center()), ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    assert!(app.dialog.is_some());
+    assert!(app.settings.pending.is_empty(), "Opening the confirmation must not submit the solution");
+    let draw_dialog = |app: &mut App, events| {
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
+    };
+    for _ in 0..3 { draw_dialog(&mut app, vec![]); }
+    let confirm: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-inbox-solution-confirm"))).unwrap();
+    draw_dialog(&mut app, click_events(confirm.center()));
+    assert_eq!(app.settings.pending.len(), 1);
+    let pending = &app.settings.pending[0];
+    assert_eq!(pending.path, format!("/v1/tasks/{ticket}/accept-solution"));
+    assert_eq!(pending.body["previous_command"], json!(command));
+    assert!(pending.body.get("solution").is_none(), "The server selects the recorded action");
+}
+
+#[test]
+fn accepted_attachments_return_keyboard_focus_to_the_intent_and_session_prompts() {
+    use crate::backend::{Event, InputAttachment};
+
+    for session in [false, true] {
+        let mut app = fixture();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+        let project = app.settings.project.unwrap();
+        let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).manual_sessions.push(root);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        if session { app.open_session(project, root); } else { app.new_task(); }
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+                events, ..Default::default()
+            }, |ctx| {
+                app.draw_shell(ctx);
+                app.draw_dialog(ctx);
+            });
+        };
+        for _ in 0..4 { draw(&mut app, vec![]); }
+        let target = app.clipboard_image_target().unwrap();
+        let editor_id = || ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+        let original_id = editor_id();
+
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(2, 2).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let image = PromptImage::from_bytes("screenshot.png".into(), png.get_ref()).unwrap();
+        let file = PromptFile::from_bytes("notes.txt".into(), b"Anhang").unwrap();
+        for (attachment, text) in [(InputAttachment::Image(image), "a"), (InputAttachment::File(file), "b")] {
+            ctx.memory_mut(|m| m.surrender_focus(original_id));
+            app.backend.emit_for_test(Event::Attachment(target, Ok(attachment)));
+            app.receive();
+            draw(&mut app, vec![]);
+            assert_eq!(editor_id(), original_id, "Attachments must not change the editor ID");
+            assert!(ctx.memory(|m| m.has_focus(original_id)), "The prompt must regain focus without a click");
+            draw(&mut app, vec![egui::Event::Text(text.into())]);
+        }
+        let draft = if session { &app.session_prompts[&root].draft } else {
+            let Some(Dialog::Task(task)) = &app.dialog else { unreachable!() };
+            &task.draft
+        };
+        assert_eq!(draft.prompt, "ab");
+        assert_eq!((draft.images.len(), draft.files.len()), (1, 1));
+    }
 }
 
 #[test]
@@ -479,11 +813,119 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
 }
 
 #[test]
-fn open_session_prompt_uses_the_task_editor_and_submits_a_durable_fixed_followup() {
+fn new_intent_sdl_shift_enter_inserts_newline_and_enter_queues_the_full_prompt() {
+    use sdl3::keyboard::{Keycode, Mod};
     let mut app = fixture();
     app.online = true;
-    let snapshot = app.snapshot.clone().unwrap();
+    app.new_task();
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| {
+        app.draw_shell(ctx);
+        if let Some(mut dialog) = app.dialog.take() {
+            if !dialog.show(ctx, app) { app.dialog = Some(dialog); }
+        }
+    });
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let target = app.clipboard_image_target().unwrap();
+    let prompt = format!("{}Letzte Anforderung.", "Details: ä, ö, ü.\n".repeat(3_000));
+    let _ = render(&mut app, crate::native::clipboard_text_events(target, prompt.clone()));
+    let enter = |mods, repeat| crate::native::enter_key_events(Keycode::Return, mods, repeat);
+    let _ = render(&mut app, enter(Mod::LSHIFTMOD, false));
+    let prompt = format!("{prompt}\n");
+    assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if task.draft.prompt == prompt));
+    let _ = render(&mut app, enter(Mod::NOMOD, true));
+    assert!(app.settings.pending.is_empty(), "Shift+Enter and orphaned auto-repeat must not submit");
+    let _ = render(&mut app, enter(Mod::NOMOD, false));
+    let [request] = app.settings.pending.as_slice() else { panic!("Expected one queued intent") };
+    let body = match request.path.as_str() {
+        "/v1/tasks/submit" => &request.body,
+        "/v1/tasks/submit-with-model" => &request.body["submission"],
+        path => panic!("Unexpected intent endpoint {path}"),
+    };
+    assert_eq!(body["task"]["prompt"].as_str(), Some(prompt.as_str()));
+    assert_eq!(body["draft"], false);
+}
+
+fn manual_command_receipt(previous: &RunnerCommand, prompt: &str) -> RunnerCommand {
+    let mut command = previous.clone();
+    command.id = CommandId::new();
+    command.state = CommandState::Pending;
+    let spec = command.agent_spec.as_mut().unwrap();
+    spec.manual_turn = true;
+    spec.continuation = Some(SessionContinuation { root_command_id: previous.session_root(), previous_command_id: previous.id });
+    spec.prompt = prompt.into();
+    command
+}
+
+#[test]
+fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(MANUAL_SESSION_CAPABILITY.into());
+    snapshot.questions.clear();
+    let cmd = &mut snapshot.commands[0];
+    let root = cmd.id;
+    cmd.state = CommandState::Accepted;
+    cmd.agent_spec.as_mut().unwrap().defer_publication = true;
+    snapshot.tickets[0].execution_command = Some(root);
+    snapshot.tickets[0].status = TicketState::InProgress;
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let action_id = egui::Id::new(("test-manual-session-action", root));
+    let draw = |app: &mut App, events| {
+        let _ = ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 750.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+    };
+    let action = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(action_id)).unwrap();
+    for _ in 0..3 { draw(&mut app, vec![]); }
+    assert!(!app.session_prompts.contains_key(&root));
+    assert!(action().1);
+    draw(&mut app, click_events(action().0.center()));
+    let pending = app.settings.pending[0].clone();
+    assert_eq!(pending.path, format!("/v1/commands/{root}/manual"));
+    assert_eq!(pending.body["manual"], true);
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(true))));
+    app.receive();
+    draw(&mut app, vec![]);
+    assert!(!action().1);
+    assert!(!app.session_prompts.contains_key(&root));
+
+    let cmd = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    cmd.state = CommandState::Succeeded;
+    let mut agent = cmd.agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nWorktree snapshot ready.");
+    cmd.result = Some(CommandOutput::Agent { agent });
+    for _ in 0..3 { draw(&mut app, vec![]); }
+    assert!(app.session_prompts.contains_key(&root));
+    assert!(action().1);
+    draw(&mut app, click_events(action().0.center()));
+    let pending = app.settings.pending[0].clone();
+    assert_eq!(pending.body["manual"], false);
+    assert!(app.dialog.is_none(), "Handoff sends directly, without a confirmation dialog");
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(false))));
+    app.receive();
+    draw(&mut app, vec![]);
+    assert!(!app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
+}
+
+#[test]
+fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
+    use sdl3::keyboard::{Keycode, Mod};
+    let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+    app.online = true;
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let root = snapshot.commands[0].session_root();
+    snapshot.manual_sessions.push(root);
+    snapshot.commands[0].state = CommandState::Succeeded;
+    let snapshot = app.snapshot.clone().unwrap();
     let project = app.settings.project.unwrap();
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
@@ -502,12 +944,15 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_durable_fixed_followup
     }
     let target = app.clipboard_image_target().unwrap();
     assert_eq!(target, app.session_prompts[&root].id);
+    let editor_id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+    let tab_index = app.active_tab - 1;
     let prompt = format!("Bitte direkt hier fortsetzen\n{}Letzte Anforderung.", "Details: ä, ö, ü.\n".repeat(3_000));
     app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.clone();
     let file = PromptFile::from_bytes("notes.txt".into(), b"Session attachment").unwrap();
     app.backend.emit_for_test(crate::backend::Event::Attachment(target, Ok(crate::backend::InputAttachment::File(file.clone()))));
     app.receive();
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    assert!(ctx.memory(|m| m.has_focus(editor_id)));
     assert_eq!(app.session_prompts[&root].draft.files, vec![file.clone()]);
     assert_eq!(app.settings.session_prompts.len(), 1);
     let restored = crate::dialogs::TaskDialog::session(&app, project, root);
@@ -519,19 +964,26 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_durable_fixed_followup
     assert!(panel.contains_rect(submit));
     assert!(panel.bottom() <= footer.top());
     assert!(footer.top() - panel.bottom() < 32.0);
-    let pos = submit.center();
-    let _ = render(&mut app, vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
-        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
-    ]);
-    assert_eq!(app.settings.pending.len(), 1);
+    let editor: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
+    let mut visible_editor = editor.intersect(panel);
+    visible_editor.max.y = visible_editor.max.y.min(submit.top());
+    assert!(visible_editor.is_positive());
+    let _ = render(&mut app, click_events(visible_editor.center()));
+    let _ = render(&mut app, enter_events(egui::Modifiers::SHIFT));
+    assert!(app.settings.pending.is_empty());
+    let prompt_with_newline = app.session_prompts[&root].draft.prompt.clone();
+    assert_eq!(prompt_with_newline.len(), prompt.len() + 1);
+    assert_eq!(prompt_with_newline.matches('\n').count(), prompt.matches('\n').count() + 1);
+    let _ = render(&mut app, crate::native::enter_key_events(Keycode::KpEnter, Mod::NUMMOD, false));
+    assert_eq!(app.settings.pending.len(), 1, "One Enter press must submit the prompt");
+    let _ = render(&mut app, enter_events(egui::Modifiers::NONE));
+    assert_eq!(app.settings.pending.len(), 1, "Enter must not submit again while waiting");
     let pending = app.settings.pending[0].clone();
-    assert_eq!(pending.path, format!("/v1/commands/{root}/prompt"));
+    assert_eq!(pending.path, format!("/v1/commands/{root}/manual-prompt"));
     let body: PromptSession = serde_json::from_value(pending.body.clone()).unwrap();
     assert_eq!(body.request_id, target);
     assert_eq!(body.files, vec![file]);
-    assert_eq!(body.prompt, prompt);
+    assert_eq!(body.prompt, prompt_with_newline);
     assert_eq!(app.clipboard_image_target(), None);
     // A restored outbox entry has no live request after restarting the GUI.
     app.in_flight.clear();
@@ -549,12 +1001,12 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_durable_fixed_followup
     assert_eq!(app.settings.pending.len(), 1);
     assert_eq!(app.session_prompts[&root].id, target);
     assert_eq!(app.session_prompts[&root].draft.prompt, body.prompt);
-    let mut ticket = snapshot.tickets[0].clone();
-    ticket.id = TicketId::new();
-    ticket.requested_session = Some(root);
-    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(ticket))));
+    let turn = manual_command_receipt(&snapshot.commands[0], &body.prompt);
+    let execution = turn.id;
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(turn))));
     app.receive();
     assert!(app.settings.pending.is_empty());
+    assert_eq!(app.queued_session_entries(tab_index).len(), 1, "Keep the row while waiting for the next snapshot");
     let composer = app.session_prompts.remove(&root).unwrap();
     composer.persist(&mut app);
     assert!(app.settings.session_prompts.is_empty(), "Closing before the next render must not restore an acknowledged draft");
@@ -565,15 +1017,118 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_durable_fixed_followup
     assert_ne!(app.session_prompts[&root].id, target);
     assert!(app.settings.session_prompts.is_empty());
     assert_eq!(app.notices.last().unwrap().0, "Prompt in die Session eingereiht.");
+    assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), snapshot.tickets.len());
+    app.tabs[tab_index].archives.insert(execution, vec![std::sync::Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id": agent_message_id(execution), "type":"user", "text":prompt}),
+    })]);
+    assert!(app.queued_session_entries(tab_index).is_empty(), "The OpenCode message replaces the queued copy");
 }
 
 #[test]
-fn closed_work_sessions_offer_a_prompt_target_but_read_only_sessions_do_not() {
+fn queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives() {
+    let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+    app.online = true;
+    let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+    let project = app.settings.project.unwrap();
+    app.open_session(project, root);
+    let prompt = "Direkter Eintrag im Verlauf";
+    app.write("Session prompten", "POST", format!("/v1/commands/{root}/prompt"), json!(PromptSession {
+        request_id: RequestId::new(), prompt: prompt.into(), images: vec![], files: vec![],
+    }));
+    let ctx = app.backend.context().clone();
+    let mut drawn = Vec::new();
+    for _ in 0..3 {
+        let out = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        drawn.clear();
+        for shape in out.shapes { shape_text(&shape.shape, &mut drawn); }
+    }
+    assert_eq!(drawn.iter().filter(|text| text.as_str() == prompt).count(), 1);
+}
+
+#[test]
+fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
+    use crate::backend::{ArchiveRead, Event};
+    let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let root = snapshot.commands[0].session_root();
+    snapshot.manual_sessions.push(root);
+    snapshot.commands[0].state = CommandState::Succeeded;
+    let snapshot = app.snapshot.clone().unwrap();
+    let project = app.settings.project.unwrap();
+    app.open_intent_execution(project, root, root);
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let _ = render(&mut app, vec![]);
+    let prompt = "Bitte sofort im Verlauf anzeigen.";
+    app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let editor_id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+    ctx.memory_mut(|m| m.request_focus(editor_id));
+    let text = render(&mut app, enter_events(egui::Modifiers::NONE));
+    assert_eq!(app.settings.pending.len(), 1);
+    assert!(text.iter().any(|line| line == crate::tr!("Wird gesendet …")), "{text:?}");
+    assert!(text.iter().any(|line| line == prompt), "{text:?}");
+    assert!(app.tabs[0].selected_execution.is_none());
+
+    let turn = manual_command_receipt(&snapshot.commands[0], prompt);
+    let command = turn.id;
+    let request = app.settings.pending[0].id;
+    app.backend.emit_for_test(Event::Request(request, Ok(json!(turn))));
+    app.receive();
+    let text = render(&mut app, vec![]);
+    assert!(text.iter().any(|line| line == prompt), "{text:?}");
+    assert!(app.session_prompts[&root].draft.prompt.is_empty());
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
+        .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
+    app.tabs[0].loading.insert(command, 999);
+    app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
+        entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":agent_message_id(command),"type":"user","text":prompt}),
+        }],
+    }))));
+    app.receive();
+    let text = render(&mut app, vec![]);
+    assert_eq!(text.iter().filter(|line| line.as_str() == prompt).count(), 1, "{text:?}");
+    assert!(app.queued_session_prompts.is_empty());
+
+    app.session_prompts.get_mut(&root).unwrap().draft.prompt = "Nicht angenommener Prompt".into();
+    let _ = render(&mut app, vec![]);
+    let button: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+    let _ = render(&mut app, click_events(button.center()));
+    let request = app.settings.pending[0].id;
+    app.backend.emit_for_test(Event::Request(request, Err(crate::backend::Failure {
+        message: "Request rejected".into(), uncertain: false,
+    })));
+    app.receive();
+    let _ = render(&mut app, vec![]);
+    assert!(app.submitted_session_prompts(0).is_empty());
+    assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
+}
+
+#[test]
+fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
     for read_only in [true, false] {
         let mut app = fixture();
         let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
         let project = app.settings.project.unwrap();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
         if read_only {
             snapshot.commands[0].agent_spec.as_mut().unwrap().read_only = true;
         } else {
@@ -585,8 +1140,8 @@ fn closed_work_sessions_offer_a_prompt_target_but_read_only_sessions_do_not() {
         app.open_session(project, root);
         let ctx = app.backend.context().clone();
         for _ in 0..3 { let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx)); }
-        assert_eq!(app.session_prompts.contains_key(&root), !read_only);
-        assert_eq!(app.clipboard_image_target().is_some(), !read_only);
+        assert!(!app.session_prompts.contains_key(&root));
+        assert!(app.clipboard_image_target().is_none());
         assert!(app.settings.pending.is_empty(), "Opening the editor must not reactivate a session");
         assert_eq!(app.snapshot.as_ref().unwrap().session_closures.len(), usize::from(!read_only));
     }
@@ -597,9 +1152,10 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
     let mut app = fixture();
     let snapshot = app.snapshot.as_ref().unwrap().as_ref().clone();
     let error = "Lokaler Test-Runner wurde beendet.\nProtokoll: /private/factory-runner.log\n\nError: Konfiguration ungültig";
+    let user_error = "Runner kann nicht gestartet werden: Serverversion inkompatibel.";
     app.local_runners_busy = true;
     app.backend.emit_for_test(crate::backend::Event::LocalRunners(crate::local_runners::Report {
-        runners: None, result: Err(error.into()),
+        runners: None, result: Err(error.into()), user_error: Some(user_error.into()),
     }));
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
     app.receive();
@@ -607,15 +1163,15 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
     assert!(app.error.is_none());
     assert_eq!(app.action_errors.len(), 1);
     assert_eq!(app.action_errors[0].1, error);
+    assert_eq!(app.notices.last().unwrap().0, user_error);
     assert!(!app.notices.last().unwrap().0.contains("Konfiguration ungültig"));
     app.settings.page = Page::Diagnostics;
     app.query.clear();
-    app.diagnostics_project = true;
     let ctx = app.backend.context().clone();
     let mut output = None;
     for _ in 0..4 {
         output = Some(ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 1000.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx)));
     }
@@ -755,10 +1311,11 @@ fn connection_changes_toast_once_and_preserve_cached_data() {
 
     app.updated = Some(Instant::now() - Duration::from_secs(11));
     let _ = ctx.run(input(), |ctx| app.update(ctx));
-    assert!(!app.online);
+    assert!(app.online, "A slow snapshot must not force the GUI offline");
     app.backend.emit_for_test(Event::Snapshot(Err("Verbindungsversuch fehlgeschlagen".into())));
     app.receive();
-    assert_eq!(app.notices.len(), 3, "A timeout and later poll error are one outage");
+    assert!(!app.online);
+    assert_eq!(app.notices.len(), 3, "Only the backend reports an outage");
 }
 
 #[test]
@@ -766,6 +1323,7 @@ fn task_history_dialog_opens_the_associated_opencode_tab() {
     let mut app = fixture();
     let snapshot = app.snapshot.as_ref().unwrap();
     let root = snapshot.commands[0].session_root();
+    let execution = snapshot.commands[0].id;
     let ticket = snapshot.tickets[0].id;
     app.view_task(ticket);
     let mut dialog = app.dialog.take().unwrap();
@@ -789,12 +1347,131 @@ fn task_history_dialog_opens_the_associated_opencode_tab() {
     ]);
     assert!(closed);
     assert_eq!(app.tabs[app.active_tab - 1].root, root);
+    assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(execution));
+}
+
+#[test]
+fn intent_history_opens_the_exact_routing_run() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.tickets[0].prompt = Some("Kurzer Test-Intent".into());
+    let ticket = snapshot.tickets[0].id;
+    let execution = snapshot.commands[0].id;
+    let execution_created = 1795510043691;
+    snapshot.commands[0].created_unix_ms = execution_created;
+    let mut routing = snapshot.commands[0].clone();
+    routing.id = CommandId::new();
+    let spec = routing.agent_spec.as_mut().unwrap();
+    spec.role = "orchestrator".into();
+    spec.read_only = true;
+    let run = routing.id;
+    let root = routing.session_root();
+    snapshot.commands.push(routing);
+    let mut memory = snapshot.commands[0].clone();
+    memory.id = CommandId::new();
+    memory.agent_spec.as_mut().unwrap().role = "memorizer".into();
+    memory.state = CommandState::Succeeded;
+    let mut result = memory.agent_progress.clone().unwrap();
+    result.phase = AgentPhase::Succeeded;
+    let takeaway = "GUI-Lokalisierung über Übersetzungsschlüssel gemerkt.";
+    result.summary = json!({"memory":"Ausführliche Beobachtung", "summary":takeaway}).to_string();
+    memory.result = Some(CommandOutput::Agent { agent: result });
+    let memory_run = memory.id;
+    snapshot.commands.push(memory);
+    app.view_task(ticket);
+    let mut dialog = app.dialog.take().unwrap();
+    let Dialog::Task(task) = &mut dialog else { panic!("expected intent dialog"); };
+    task.receive_history(None, Ok(TaskHistoryPage {
+        next_before: None,
+        entries: vec![TaskHistoryEntry {
+            sequence: 2,
+            created_unix_ms: execution_created + 2000,
+            message: "Memorizer hat Wissen für den Branch gespeichert".into(),
+            level: TaskHistoryLevel::Success,
+            command_id: Some(memory_run),
+        }, TaskHistoryEntry {
+            sequence: 1,
+            created_unix_ms: execution_created + 1000,
+            message: "Orchestrator-Lauf abgeschlossen".into(),
+            level: TaskHistoryLevel::Success,
+            command_id: Some(run),
+        }],
+    }));
+    let ctx = app.backend.context().clone();
+    let mut closed = false;
+    let mut render = |events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 900.0))),
+        events,
+        ..Default::default()
+    }, |ctx| { closed = dialog.show(ctx, &mut app); });
+    for _ in 0..2 { let _ = render(vec![]); }
+    let output = render(vec![]);
+    let texts: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+        egui::epaint::Shape::Text(text) => Some(&text.galley.job),
+        _ => None,
+    }).collect();
+    assert!(texts.iter().any(|job| job.text == takeaway
+        && job.sections[0].format.color == crate::app::GREEN));
+    assert!(!texts.iter().any(|job| job.text == crate::tr!("Verwaltung …")
+        || job.text == "Ausführliche Beobachtung"));
+    for (id, at) in [(execution, execution_created), (memory_run, execution_created + 2000),
+                     (run, execution_created + 1000)] {
+        let link = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-run-open", id)),
+        )).unwrap();
+        assert!(output.shapes.iter().any(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text) => text.galley.job.text == timestamp(at)
+                && text.pos.x < link.left() && (text.pos.y - link.top()).abs() < 4.0
+                && text.galley.job.sections[0].format.color == crate::app::MUTED,
+            _ => false,
+        }), "Missing log timestamp before link for {id}");
+    }
+    let button_id = egui::Id::new(("test-intent-run-open", run));
+    let pos = ctx.data_mut(|d| d.get_temp::<egui::Rect>(button_id)).unwrap().center();
+    let _ = render(vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+    ]);
+    let _ = render(vec![
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+    ]);
+    assert!(closed);
+    assert_eq!(app.tabs[app.active_tab - 1].root, root);
+    assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(run));
+}
+
+#[test]
+fn intent_history_only_calls_a_confirmed_merge_successful() {
+    let app = fixture();
+    let mut command = app.snapshot.as_ref().unwrap().commands[0].clone();
+    command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    command.state = CommandState::Succeeded;
+    let mut agent = command.agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = format!("{PUBLICATION_CONFIRMED_PREFIX}\nGit: private technical details");
+    command.result = Some(CommandOutput::Agent { agent: agent.clone() });
+    assert_eq!(intent_run_summary(&command, None), (
+        crate::tr!("Merge erfolgreich durchgeführt.").into(), Some(TaskHistoryLevel::Success),
+    ));
+    agent.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nGit: conflict");
+    command.result = Some(CommandOutput::Agent { agent });
+    assert_eq!(intent_run_summary(&command, None).0, crate::tr!("Übernahme blockiert"));
+    command.agent_spec.as_mut().unwrap().role.clear();
+    assert_eq!(intent_run_summary(&command, None), (
+        crate::tr!("Arbeitsstand erhalten · Git-Schritt nicht abgeschlossen").into(), Some(TaskHistoryLevel::Warning),
+    ));
 }
 
 #[test]
 fn task_history_is_colored_and_rendered_below_the_prompt() {
     let mut app = fixture();
-    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let runner = snapshot.runners.iter_mut().find(|runner| runner.id == snapshot.commands[0].runner_id).unwrap();
+    runner.name = format!("{} {}", "Test Runner", "mit langem Namen ".repeat(20));
+    let profile = &mut snapshot.commands[0].agent_spec.as_mut().unwrap().profile;
+    profile.model_id = "test-model".into();
+    profile.provider_id = "test-provider".into();
+    let ticket = &mut snapshot.tickets[0];
     ticket.prompt = Some("Kurze Aufgabe".into());
     let ticket = ticket.id;
     app.view_task(ticket);
@@ -808,6 +1485,7 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
             created_unix_ms: 1795510043691,
             message: message.into(),
             level: task_routing_level(message),
+            command_id: None,
         }],
     })));
     app.receive();
@@ -821,59 +1499,435 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
         }, |ctx| { dialog.show(ctx, &mut app); }));
     }
     let output = output.unwrap();
+    let message = crate::i18n::label(message);
     let text = |wanted: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
         egui::epaint::Shape::Text(text) if text.galley.job.text == wanted => Some(text),
         _ => None,
     }).unwrap_or_else(|| panic!("Missing text: {wanted}"));
     let prompt = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-task-prompt"))).unwrap();
-    assert!(prompt.bottom() <= text("Verlauf").pos.y);
+    let model = text(&crate::tr!("Modell: {}", "test-model / test-provider"));
+    let runner = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::epaint::Shape::Text(text) if text.galley.job.text.starts_with("Zuordnung: Test Runner") => Some(text),
+        _ => None,
+    }).expect("runner assignment below prompt");
+    assert!(runner.galley.elided);
+    assert!(prompt.bottom() <= model.pos.y && model.pos.y < runner.pos.y);
+    assert!(runner.pos.y < text("Verlauf").pos.y);
     assert!(text("Verlauf").pos.y < text(message).pos.y);
     assert_eq!(text(message).galley.job.sections[0].format.color, crate::app::RED);
     assert!((text(&timestamp(1795510043691)).pos.y - text(message).pos.y).abs() < 2.0);
 }
 
 #[test]
-fn sidebar_session_count_excludes_preparation_and_distinguishes_open_states() {
+fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
+    use crate::app::{AMBER, BLUE};
+
     let mut app = fixture();
-    app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    let c = &mut snapshot.commands[0];
-    let agent = c.agent_spec.take();
-    c.kind = CommandKind::PrepareWorkspace;
-    assert_eq!(app.session_counts(Page::Sessions), SessionCounts::default());
-    let c = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
-    c.kind = CommandKind::RunAgent;
-    c.agent_spec = agent;
-    assert_eq!(app.session_counts(Page::Sessions).idle, 1);
-    assert_eq!(app.session_counts(Page::Orchestrator).running, 0);
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
-    let c = &mut snapshot.commands[0];
-    c.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    let presence = OpenCodeInstance {
-        id: "test-instance".into(),
-        runner_id: c.runner_id,
-        commands: vec![c.id],
-        observed_unix_ms: 1,
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let ticket = s.tickets[0].id;
+    s.tickets[0].prompt = Some("Kurzer Test-Intent".into());
+    let command = &mut s.commands[0];
+    command.state = CommandState::Pending;
+    command.agent_progress = None;
+    command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    let command_id = command.id;
+    let runner = command.runner_id;
+    s.tickets[0].execution_command = Some(command_id);
+
+    app.view_task(ticket);
+    let mut dialog = app.dialog.take().unwrap();
+    let Dialog::Task(task) = &mut dialog else { unreachable!() };
+    task.receive_history(None, Ok(TaskHistoryPage {
+        next_before: None,
+        entries: vec![TaskHistoryEntry {
+            sequence: 1,
+            created_unix_ms: 1795510043691,
+            message: "Merger eingereiht".into(),
+            level: TaskHistoryLevel::Info,
+            command_id: Some(command_id),
+        }],
+    }));
+
+    let ctx = app.backend.context().clone();
+    let mut check_color = |app: &mut App, label: &str, expected| {
+        let mut render = || ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| { dialog.show(ctx, app); });
+        render();
+        let output = render();
+        let color = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                Some(text.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        });
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(color, Some(expected), "{label}: {text:?}");
     };
-    assert_eq!(app.session_counts(Page::Sessions), SessionCounts { idle: 1, ..Default::default() });
-    app.instances = vec![presence.clone(), presence];
-    assert_eq!(app.session_counts(Page::Sessions).running, 1);
-    app.online = false;
-    assert_eq!(app.session_counts(Page::Sessions), SessionCounts { idle: 1, ..Default::default() });
-    app.online = true;
-    for phase in [AgentPhase::Starting, AgentPhase::WaitingInput, AgentPhase::Succeeded] {
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.as_mut().unwrap().phase = phase;
-        assert_eq!(app.session_counts(Page::Sessions), SessionCounts { idle: 1, ..Default::default() });
-    }
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.commands[0].state = CommandState::Failed;
-    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Failed;
-    assert_eq!(app.session_counts(Page::Sessions).failed, 1);
+
+    check_color(&mut app, crate::tr!("Runner unterstützt Merger nicht"), AMBER);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.iter_mut()
+        .find(|r| r.id == runner).unwrap().capabilities.push(MERGER_CAPABILITY.into());
+    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+
+    // The history event still uses the queue color after its command is gone.
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
+    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
 }
 
 #[test]
-fn task_and_session_lists_show_neutral_observed_token_badges() {
+fn overview_navigation_gear_rotates_only_during_factory_activity() {
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, time| {
+        let output = ctx.run(egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 1000.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
+            egui::Id::new(("test-factory-navigation", Page::Overview)),
+        )).unwrap();
+        let gear = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
+                && row.contains(t.pos) => {
+                let center = t.pos + egui::emath::Rot2::from_angle(t.angle) * t.galley.mesh_bounds.center().to_vec2();
+                assert!((center.x - (row.right() - 26.0)).abs() < 0.1);
+                assert!((center.y - row.center().y).abs() < 0.1);
+                Some(t.angle)
+            }
+            _ => None,
+        });
+        (row, gear)
+    };
+    let _ = draw(&mut app, 0.0);
+    let (idle_row, idle) = draw(&mut app, 0.1);
+    assert_eq!(idle, None); // Waiting for answers is not work.
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other_project = s.projects[0].clone();
+    other_project.id = ProjectId::new();
+    s.streams[0].project_id = other_project.id;
+    s.projects.push(other_project);
+    s.questions.clear();
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    app.factory_flow.project_only = true;
+
+    let (working_row, first_angle) = draw(&mut app, 0.2);
+    let (_, second_angle) = draw(&mut app, 0.4);
+    assert_eq!(working_row, idle_row);
+    assert!(second_angle.unwrap() > first_angle.unwrap());
+    app.factory_flow.motion = false;
+    assert_eq!(draw(&mut app, 0.6).1, Some(0.0));
+    app.factory_flow.motion = true;
+    app.online = false;
+    assert_eq!(draw(&mut app, 0.8).1, None);
+    app.online = true;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Pending;
+    assert_eq!(draw(&mut app, 1.0).1, None);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+    assert_eq!(draw(&mut app, 1.2).1, None);
+}
+
+#[test]
+fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
+    use crate::app::{AMBER, GREEN, RED};
+    use egui_phosphor::regular::{CLOCK, QUESTION, WARNING};
+
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let status_icons = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1360.0, 1000.0),
+            )),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
+            egui::Id::new(("test-factory-navigation", Page::Overview)),
+        )).unwrap();
+        output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(text)
+                if matches!(text.galley.job.text.as_str(), CLOCK | QUESTION | WARNING)
+                    && row.contains(text.pos) =>
+            {
+                Some((text.galley.job.text.clone(), text.galley.job.sections[0].format.color))
+            }
+            _ => None,
+        }).collect::<Vec<_>>()
+    };
+
+    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other = s.tickets[0].clone();
+    other.id = TicketId::new();
+    other.execution_command = None;
+    other.status = TicketState::Backlog;
+    s.tickets.push(other);
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), RED)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets.pop();
+    for question in &mut s.questions {
+        question.state = QuestionState::Answered;
+    }
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+}
+
+#[test]
+fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
+    use crate::app::{AMBER, BLUE, GREEN};
+
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let project = s.projects[0].id;
+    let worker = s.commands[0].clone();
+    let mut add_run = |role: &str, state, phase| {
+        let mut command = worker.clone();
+        command.id = CommandId::new();
+        command.state = state;
+        command.agent_progress.as_mut().unwrap().phase = phase;
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.read_only = !role.is_empty();
+        spec.role = role.into();
+        let id = command.id;
+        s.commands.push(command);
+        id
+    };
+    let running = add_run("", CommandState::Accepted, AgentPhase::Running);
+    add_run("", CommandState::Failed, AgentPhase::Failed);
+    let answered = add_run("", CommandState::Succeeded, AgentPhase::Succeeded);
+    for role in ["orchestrator", "supervisor", "memorizer"] {
+        add_run(role, CommandState::Accepted, AgentPhase::Running);
+        add_run(role, CommandState::Pending, AgentPhase::Starting);
+        add_run(role, CommandState::Failed, AgentPhase::Failed); // archived
+    }
+    let mut preparation = worker.clone();
+    preparation.id = CommandId::new();
+    preparation.kind = CommandKind::PrepareWorkspace;
+    preparation.state = CommandState::Failed;
+    preparation.agent_progress = None;
+    preparation.agent_spec = None;
+    s.command_failed_unix_ms.insert(preparation.id, crate::overview::now_ms());
+    s.streams[0].goal = "Orchestrator".into();
+    s.commands.push(preparation);
+
+    let mut question = s.questions[0].clone();
+    question.id = QuestionId::new();
+    question.state = QuestionState::Answered;
+    s.questions.push(question.clone()); // partially answered group
+    question.id = QuestionId::new();
+    question.command_id = answered;
+    s.questions.push(question.clone()); // archived group
+    question.id = QuestionId::new();
+    question.command_id = s.commands.iter().find(|c|
+        c.agent_spec.as_ref().is_some_and(|spec| spec.role == "supervisor")
+            && c.state == CommandState::Pending).unwrap().id;
+    question.state = QuestionState::AnswerQueued; // open, even though no action is needed
+    s.questions.push(question);
+
+    s.tickets[0].execution_command = Some(running);
+    let mut waiting = s.tickets[0].clone();
+    waiting.id = TicketId::new();
+    waiting.status = TicketState::Backlog;
+    waiting.execution_command = None;
+    waiting.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session".into();
+    s.tickets.push(waiting.clone());
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Validating, ..waiting.clone() });
+    for (draft, status, project_id) in [
+        (true, TicketState::Backlog, project),
+        (false, TicketState::Cancelled, project),
+        (false, TicketState::Validating, ProjectId::new()),
+    ] {
+        s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
+    }
+
+    app.task_filter = TaskBucket::Archive.index();
+    app.query = "does not match any current item".into();
+    let ctx = app.backend.context().clone();
+    let mut output = None;
+    for _ in 0..4 {
+        output = Some(ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 1200.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx)));
+    }
+    let output = output.unwrap();
+    let mut width = None;
+    for (page, expected) in [
+        (Page::Tasks, &[(2, GREEN), (1, BLUE), (1, AMBER)][..]),
+        (Page::Questions, &[(2, AMBER)][..]),
+        (Page::Sessions, &[(4, GREEN)][..]),
+        (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
+    ] {
+        let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
+        assert_eq!(*width.get_or_insert(rect.width()), rect.width());
+        let mut badges: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(t) if rect.contains(t.pos) => t.galley.job.text.parse::<usize>().ok()
+                .map(|n| (t.pos.x, (n, t.galley.job.sections[0].format.color))),
+            _ => None,
+        }).collect();
+        badges.sort_by(|(x, _), (other, _)| x.total_cmp(other));
+        assert_eq!(badges.into_iter().map(|(_, badge)| badge).collect::<Vec<_>>(), expected, "{page:?}");
+    }
+    let project_rows = [Page::Tasks, Page::Questions, Page::Sessions, Page::ProjectActivity].map(|page| {
+        ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-project-navigation", page)),
+        )).unwrap()
+    });
+    assert!(project_rows.windows(2).all(|rows| rows[0].bottom() < rows[1].top()));
+    for page in [
+        Page::Orchestrator,
+        Page::Reviewer,
+        Page::Merger,
+        Page::Supervisor,
+        Page::Memorizer,
+    ] {
+        assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-project-navigation", page)),
+        )).is_none(), "{page:?} must not appear in the sidebar");
+    }
+}
+
+#[test]
+fn project_activity_filter_only_shows_the_selected_background_role() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut add = |role: &str| {
+        let mut run = snapshot.commands[0].clone();
+        run.id = CommandId::new();
+        run.state = CommandState::Pending;
+        let spec = run.agent_spec.as_mut().unwrap();
+        spec.read_only = true;
+        spec.role = role.into();
+        snapshot.commands.push(run);
+    };
+    for role in ["supervisor", "memorizer", "reviewer", "orchestrator"] {
+        add(role);
+    }
+    app.set_page(Page::ProjectActivity);
+    let ctx = app.backend.context().clone();
+    let mut render = |events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let count = |output: &egui::FullOutput, label: &str| output.shapes.iter().filter(|s|
+        matches!(&s.shape, egui::epaint::Shape::Text(t) if t.galley.job.text == label)).count();
+    let _ = render(vec![]);
+    let initial = render(vec![]);
+    assert_eq!(count(&initial, "OpenCode anzeigen"), 2);
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+    let search = rect("test-project-activity-search");
+    let filter = rect("test-project-activity-filter");
+    assert!(filter.left() >= search.right() && (filter.center().y - search.center().y).abs() < 2.0);
+    let _ = render(click_events(filter.center()));
+    let _ = render(vec![]);
+    let pos = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+        egui::Id::new(("test-section-filter-option", "Nach Rolle filtern", "Memorizer")),
+    )).unwrap().center();
+    let _ = render(vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+    ]);
+    let _ = render(vec![
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+    ]);
+    let filtered = render(vec![]);
+    assert_eq!(count(&filtered, "OpenCode anzeigen"), 1);
+    assert_eq!(count(&filtered, "Supervisor"), 0, "Supervisor must not appear after the popup closes");
+}
+
+#[test]
+fn inbox_filter_is_to_the_right_of_search_and_switches_to_problems() {
+    let mut app = fixture();
+    app.set_page(Page::Questions);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    let search = rect(egui::Id::new("test-question-search"));
+    let filter = rect(egui::Id::new("test-inbox-filter"));
+    assert!(filter.left() >= search.right() && (filter.center().y - search.center().y).abs() < 2.0);
+    let _ = draw(&mut app, click_events(filter.center()));
+    let _ = draw(&mut app, vec![]);
+    let option = rect(egui::Id::new(("test-section-filter-option", "Inbox filtern", "Probleme")));
+    let _ = draw(&mut app, click_events(option.center()));
+    assert_eq!(app.inbox_filter, InboxFilter::Problems);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(filter.center()));
+    let _ = draw(&mut app, vec![]);
+    let all = rect(egui::Id::new(("test-section-filter-option", "Inbox filtern", "Alle")));
+    let pos = all.center();
+    for pressed in [true, false] {
+        let _ = draw(&mut app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+            pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+    assert_eq!(app.inbox_filter, InboxFilter::All);
+}
+
+#[test]
+fn return_to_draft_confirmation_stays_compact() {
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    app.dialog = Some(Dialog::form(
+        crate::tr!("Zurück zum Entwurf"),
+        crate::tr!("Session und Worktree werden endgültig verworfen. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet."),
+        "POST", format!("/v1/tasks/{}/return-to-draft", TicketId::new()), json!({}),
+    ));
+    let mut output = None;
+    for _ in 0..4 {
+        output = Some(ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(875.0, 1044.0))),
+            ..Default::default()
+        }, |ctx| app.draw_dialog(ctx)));
+    }
+    let confirm: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-inbox-draft-confirm"))).unwrap();
+    let title = output.unwrap().shapes.into_iter().find_map(|s| match s.shape {
+        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Zurück zum Entwurf") => Some(text.pos),
+        _ => None,
+    }).unwrap();
+    assert!(confirm.bottom() - title.y < 235.0, "confirmation footer is too far from the title");
+    assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation() {
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let project = s.projects[0].id;
+    let ticket = s.tickets[0].id;
+    let command = &s.commands[0];
+    s.intent_problems.push(IntentProblem {
+        ticket_id: ticket, command_id: command.id, reason: "Unpublished changes".into(), solution: None,
+    });
+    assert_eq!(inbox_problems(s, project).count(), 1);
+    s.draft_resets.push(DraftReset {
+        request_id: RequestId::new(), ticket_id: ticket, command_id: command.id, root_id: command.session_root(),
+        stream_id: command.stream_id, ownership_epoch: command.ownership_epoch, merger_commands: vec![],
+    });
+    assert_eq!(inbox_problems(s, project).count(), 0);
+    assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
+    s.draft_resets.clear();
+    s.tickets[0].draft = true;
+    s.tickets[0].execution_command = None;
+    assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
+}
+
+#[test]
+fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let worker = snapshot.commands[0].clone();
@@ -899,27 +1953,23 @@ fn task_and_session_lists_show_neutral_observed_token_badges() {
     ] {
         app.settings.page = page;
         let frame = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 900.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
         assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::epaint::Shape::Text(text) if text.galley.job.text == label
                 && text.galley.job.sections[0].format.color == crate::app::MUTED)),
-            "{page:?} must show {label} in a neutral color");
+             "Missing neutral {label} on {page:?}");
+        if page == Page::Sessions {
+            for role in ["Implementer", "Orchestrator", "Supervisor", "Memorizer"] {
+                assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::epaint::Shape::Text(text) if text.galley.job.text == role
+                        && text.galley.job.sections[0].format.color == crate::app::MUTED)),
+                    "Missing neutral role pill: {role}");
+            }
+        }
     }
     assert_eq!(crate::design::token_label(None), "— Tks");
-}
-
-#[test]
-fn sidebar_queue_excludes_drafts_and_tasks_already_working() {
-    let app = fixture();
-    let mut snapshot = app.snapshot.as_deref().unwrap().clone();
-    let project = app.settings.project.unwrap();
-    assert_eq!(task_queue_counts(&snapshot, project), (0, 0));
-    snapshot.commands[0].state = CommandState::Pending;
-    assert_eq!(task_queue_counts(&snapshot, project), (1, 0));
-    snapshot.tickets[0].draft = true;
-    assert_eq!(task_queue_counts(&snapshot, project), (0, 0));
 }
 
 #[test]
@@ -972,6 +2022,83 @@ fn orchestrator_preparation_failure_is_listed_without_a_native_session() {
     assert_eq!(session_title(s, &command), "Orchestrator-Vorbereitung");
     assert!(sessions_for_page(s, project, Page::Sessions).is_empty());
     assert!(sessions_for_page(s, project, Page::Supervisor).is_empty());
+}
+
+#[test]
+fn orchestrator_failures_archive_one_hour_after_failure_not_creation() {
+    let app = fixture();
+    let mut snapshot = (*app.snapshot.unwrap()).clone();
+    let mut command = snapshot.commands[0].clone();
+    command.state = CommandState::Failed;
+    command.created_unix_ms = 1;
+    snapshot.command_failed_unix_ms.insert(command.id, 7_200_000);
+    let manual = Default::default();
+    for kind in [CommandKind::RunAgent, CommandKind::PrepareWorkspace] {
+        command.kind = kind;
+        assert!(!session_archived_for_page(&snapshot, &command, Page::Orchestrator, 10_799_999, &manual));
+        assert!(session_archived_for_page(&snapshot, &command, Page::Orchestrator, 10_800_000, &manual));
+    }
+    assert!(session_archived_for_page(&snapshot, &command, Page::Supervisor, 7_200_000, &manual));
+}
+
+#[test]
+fn orchestrator_archive_button_moves_only_project_failures_independent_of_search() {
+    let mut app = fixture();
+    app.set_page(Page::Orchestrator);
+    app.sessions_closed = false;
+    app.query = "absichtlich kein Treffer".into();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.streams[0].goal = "Orchestrator".into();
+    let now = crate::overview::now_ms();
+    let mut running = s.commands[0].clone();
+    running.id = CommandId::new();
+    running.agent_spec.as_mut().unwrap().read_only = true;
+    running.agent_spec.as_mut().unwrap().role = "orchestrator".into();
+    let mut failed = running.clone();
+    failed.id = CommandId::new();
+    failed.state = CommandState::Failed;
+    let mut prep = failed.clone();
+    prep.id = CommandId::new();
+    prep.kind = CommandKind::PrepareWorkspace;
+    prep.agent_spec = None;
+    let mut other = failed.clone();
+    other.id = CommandId::new();
+    let mut other_stream = s.streams[0].clone();
+    other_stream.id = StreamId::new();
+    other_stream.project_id = ProjectId::new();
+    other.stream_id = other_stream.id;
+    s.streams.push(other_stream);
+    for c in [&failed, &prep, &other] {
+        s.command_failed_unix_ms.insert(c.id, now);
+    }
+    let expected = [failed.id, prep.id].into_iter().collect();
+    s.commands.extend([running, failed, prep, other]);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, size, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let rect = |name| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+    let count = |index| ctx.data_mut(|d| {
+        d.get_temp::<(egui::Rect, bool, usize)>(egui::Id::new(("test-controller-bucket-tab", index)))
+    }).unwrap().2;
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        for _ in 0..4 { let _ = draw(&mut app, size, vec![]); }
+        let action = rect("test-controller-action");
+        let search = rect("test-controller-search");
+        assert!(action.right() <= search.left() || action.bottom() <= search.top());
+        assert_eq!([count(0_usize), count(1_usize)], [3, 0]);
+    }
+    let size = egui::vec2(1360.0, 900.0);
+    let _ = draw(&mut app, size, click_events(rect("test-controller-action").center()));
+    assert_eq!(app.settings.archived_orchestrator_failures, expected);
+    assert!(app.settings_dirty);
+    assert!(app.settings.pending.is_empty());
+    let _ = draw(&mut app, size, vec![]);
+    assert_eq!([count(0_usize), count(1_usize)], [1, 2]);
+    let restored: crate::persistence::Settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+    assert_eq!(restored.archived_orchestrator_failures, expected);
 }
 
 #[test]
@@ -1030,8 +2157,8 @@ fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
     snapshot.projects[0].key="WOAI".into();
     snapshot.tickets[0].key="WOAI-7".into();
     let original=snapshot.tickets[0].clone();
-    assert!(task_summary(&original).starts_with("WOAI-7 "));
-    assert!(!task_text(&original).contains("WOAI-7"));
+    assert!(task_summary(snapshot, &original).starts_with("WOAI-7 "));
+    assert!(!task_text(snapshot, &original).contains("WOAI-7"));
     app.query="woai-7".into();
     let ctx=app.backend.context().clone();
     let draw=|app:&mut App|ctx.run(egui::RawInput {
@@ -1054,17 +2181,12 @@ fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
         }).expect("Expected a visible pill background")
     };
     let ticket_rect = pill_rect(egui::Color32::from_rgb(42, 47, 56));
-    let status = task_status(app.snapshot.as_ref().unwrap(), &original);
-    let status_rect = pill_rect(crate::views::status_color(status).gamma_multiply(0.15));
-    assert!(
-        (ticket_rect.height() - status_rect.height()).abs() <= 1.0,
-        "Ticket and status pills should match in height: {ticket_rect:?} vs {status_rect:?}"
-    );
+    assert!(ticket_rect.contains(number.pos));
     let title=ctx.data_mut(|d|d.get_temp::<egui::Rect>(
         egui::Id::new(("test-task-row-title",original.id)),
     )).unwrap();
     assert!(number.pos.x<title.left(),"Ticket pill must precede task text");
-    let summary = task_text(&original);
+    let summary = task_text(app.snapshot.as_ref().unwrap(), &original);
     let title_center = output.shapes.iter().find_map(|shape| match &shape.shape {
         egui::epaint::Shape::Text(text) if text.galley.job.text == summary => {
             Some(text.pos.y + text.galley.size().y / 2.0)
@@ -1072,9 +2194,8 @@ fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
         _ => None,
     }).expect("Expected a visible task title");
     assert!(
-        (title_center - ticket_rect.center().y).abs() <= 1.0
-            && (title_center - status_rect.center().y).abs() <= 1.0,
-        "Title and both pills must be vertically centered: {title_center}, {ticket_rect:?}, {status_rect:?}"
+        (title_center - ticket_rect.center().y).abs() <= 1.0,
+        "Title and reference must be vertically centered: {title_center}, {ticket_rect:?}"
     );
     assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].prompt,original.prompt);
     app.view_task(original.id);
@@ -1109,246 +2230,6 @@ fn generic_question_cards_use_concrete_titles_and_count_real_subquestions() {
     assert_eq!(question_summary(&q), "Umfang der Mausbedienung · Neustart per Maus?");
     q.external.payload["title"] = json!("Bedienung festlegen");
     assert_eq!(question_summary(&q), "Bedienung festlegen");
-}
-
-#[test]
-fn question_options_group_labels_with_descriptions_and_use_one_submit_button() {
-    let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions.truncate(1);
-    s.questions[0].external.payload = json!({"title":"Questions","fields":[{
-        "key":"restart","title":"Runner-Neustart","description":"Welche Variante?",
-        "type":"string","required":true,"custom":true,
-        "options":[
-            {"value":"local","label":"In Infrastructure","description":"Runner auf diesem Rechner starten."},
-            {"value":"external","label":"Extern","description":"Nur die Verbindung beobachten."}
-        ]
-    }]});
-    let question = s.questions[0].clone();
-    let mut dialog = Dialog::questions(vec![question.clone()]);
-    let ctx = app.backend.context().clone();
-    let frame = |dialog: &mut Dialog, app: &mut App, events| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 650.0))),
-        events, ..Default::default()
-    }, |ctx| { dialog.show(ctx, app); });
-    for _ in 0..4 { let _ = frame(&mut dialog, &mut app, vec![]); }
-    let output = frame(&mut dialog, &mut app, vec![]);
-    let mut text = vec![];
-    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-    assert_eq!(text.iter().filter(|t| t.as_str() == crate::tr!("Antwort abgeben")).count(), 1);
-    assert!(!text.iter().any(|t| t.contains("Antwortentwürfe behalten") || t.contains("Alle vorbereiteten")));
-    let option = |label| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-question-option", label)))).unwrap();
-    let first = option("In Infrastructure");
-    let second = option("Extern");
-    assert!((first.width() - second.width()).abs() < 1.0);
-    assert!(second.top() - first.bottom() >= 6.0);
-    let editor = egui::Id::new("test-question-text-editor");
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(editor)).is_none());
-    let find_description = |shape: &egui::epaint::ClippedShape| match &shape.shape {
-        egui::Shape::Text(t) if t.galley.job.text == "Nur die Verbindung beobachten." => Some(t.visual_bounding_rect().center()),
-        _ => None,
-    };
-    let click = output.shapes.iter().find_map(find_description).unwrap();
-    assert!(second.contains(click));
-    let _ = frame(&mut dialog, &mut app, click_events(click));
-    assert_eq!(app.settings.question_drafts[0].values["restart"], "external");
-    let own = option(crate::tr!("Eigene Antwort"));
-    let _ = frame(&mut dialog, &mut app, click_events(own.left_center() + egui::vec2(6.0, 0.0)));
-    let _ = frame(&mut dialog, &mut app, vec![]);
-    let input: egui::Rect = ctx.data_mut(|d| d.get_temp(editor)).unwrap();
-    let _ = frame(&mut dialog, &mut app, click_events(input.center()));
-    let _ = frame(&mut dialog, &mut app, vec![egui::Event::Text("Meine Variante".into())]);
-    assert_eq!(app.settings.question_drafts[0].values["restart"], "Meine Variante");
-    let updated = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).questions[0];
-    updated.update_seq.0 += 1;
-    updated.orchestration_note = "human: explicit interview".into();
-    let update_seq = updated.update_seq;
-    let _ = frame(&mut dialog, &mut app, vec![]);
-    let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-question-submit"))).unwrap();
-    assert!(submit.top() > second.bottom());
-    let _ = frame(&mut dialog, &mut app, click_events(submit.center()));
-    assert_eq!(app.settings.pending.len(), 1);
-    assert_eq!(app.settings.pending[0].body["answer"]["restart"], "Meine Variante");
-    assert!(app.settings.pending[0].body.get("expected_revision").is_none());
-    let pending = app.settings.pending[0].clone();
-    let mut closed = false;
-    let mut render = |app: &mut App| {
-        let _ = ctx.run(egui::RawInput::default(), |ctx| { closed = dialog.show(ctx, app); });
-        closed
-    };
-    assert!(!render(&mut app), "Keep the dialog open until the server confirms");
-    let mut confirmed = question;
-    confirmed.state = QuestionState::AnswerQueued;
-    confirmed.update_seq.0 = update_seq.0 + 1;
-    confirmed.answer_request = serde_json::from_value(pending.body["request_id"].clone()).ok();
-    confirmed.answer = Some(pending.body["answer"].clone());
-    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(confirmed))));
-    app.receive();
-    assert!(render(&mut app), "Close immediately after confirmation");
-}
-
-#[test]
-fn question_links_to_its_original_intent_and_returns_to_the_draft() {
-    let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.tickets[0].key = "DKER-7".into();
-    let ticket_id = s.tickets[0].id;
-    let question = s.questions[0].clone();
-    app.dialog = Some(Dialog::questions(vec![question.clone()]));
-    let ctx = app.backend.context().clone();
-    let frame = |app: &mut App, events| ctx.run(egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 760.0))),
-        events, ..Default::default()
-    }, |ctx| app.draw_dialog(ctx));
-    for _ in 0..3 { let _ = frame(&mut app, vec![]); }
-    let button: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-question-intent", ticket_id)))).unwrap();
-    let mut text = vec![];
-    for shape in frame(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == "Intent DKER-7 anzeigen"));
-    let _ = frame(&mut app, click_events(button.center()));
-    assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if task.read_only && task.draft.ticket == Some(ticket_id)));
-    for _ in 0..3 { let _ = frame(&mut app, vec![]); }
-    let close: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-dialog-close-rect"))).unwrap();
-    let _ = frame(&mut app, click_events(close.center()));
-    assert!(matches!(&app.dialog, Some(Dialog::Questions(group)) if group.questions[0].question.id == question.id));
-    assert!(app.settings.question_drafts.iter().any(|draft| draft.question == question.id));
-    assert!(app.settings.pending.is_empty());
-}
-
-#[test]
-fn unanswered_question_windows_keep_inputs_but_hide_raw_data_and_export() {
-    let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    s.questions[0].external.payload["fields"].as_array_mut().unwrap().extend([
-        json!({"key":"comment","title":"Weitere Hinweise?","type":"string"}),
-        json!({"key":"secret","title":"Verstecktes Feld","type":"string","hidden":true}),
-    ]);
-    s.questions[1].external.kind = QuestionKind::Permission;
-    s.questions[1].external.payload = json!({
-        "title":"Test ausführen?",
-        "action":"shell",
-        "resource":"cargo test",
-        "metadata":{"private":"NICHT_ANZEIGEN"},
-    });
-    let mut answered = s.questions[0].clone();
-    answered.id = QuestionId::new();
-    answered.state = QuestionState::Answered;
-    answered.external.payload["title"] = json!("Bereits beantwortete Frage");
-    s.questions.insert(0, answered);
-    let mut dialog = Dialog::questions(s.questions.clone());
-    let ctx = app.backend.context().clone();
-    let render = |app: &mut App, dialog: &mut Dialog, events| ctx.run(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO, egui::vec2(1360.0, 1000.0),
-            )),
-            events, ..Default::default()
-        },
-        |ctx| { dialog.show(ctx, app); },
-    );
-    let mut output = None;
-    for _ in 0..4 {
-        output = Some(render(&mut app, &mut dialog, vec![]));
-    }
-    let mut text = vec![];
-    for shape in &output.unwrap().shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == "Frage 1 von 3"));
-    assert!(text.iter().any(|t| t == "Blau"));
-    assert!(!text.iter().any(|t| t == "Einmal erlauben" || t == "Bereits beantwortete Frage" || t == "Weitere Hinweise?"));
-    let next = || ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-submit"))).unwrap().center();
-    let _ = render(&mut app, &mut dialog, click_events(next()));
-    text.clear();
-    for shape in render(&mut app, &mut dialog, vec![]).shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == "Frage 2 von 3"));
-    assert!(text.iter().any(|t| t == "Weitere Hinweise?"));
-    assert!(!text.iter().any(|t| t == "Blau" || t == "Verstecktes Feld"));
-    let _ = render(&mut app, &mut dialog, click_events(next()));
-    text.clear();
-    for shape in render(&mut app, &mut dialog, vec![]).shapes { shape_text(&shape.shape, &mut text); }
-    for expected in ["Frage 3 von 3", "Einmal erlauben", "Aktion: shell", "Ziel: cargo test", "Antwort abgeben", "Zurück"] {
-        assert!(text.iter().any(|t| t == expected), "{expected}: {text:?}");
-    }
-    assert!(!text.iter().any(|t| t == "Blau"));
-    let back: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-question-back"))).unwrap();
-    let _ = render(&mut app, &mut dialog, click_events(back.center()));
-    text.clear();
-    for shape in render(&mut app, &mut dialog, vec![]).shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == "Weitere Hinweise?"));
-    for forbidden in ["Exportieren", "Originaldaten", "Vollständige Daten", "Metadaten", "NICHT_ANZEIGEN"] {
-        assert!(!text.iter().any(|t| t.contains(forbidden)), "{forbidden}: {text:?}");
-    }
-    assert!(app.settings.pending.is_empty());
-}
-
-#[test]
-fn question_windows_show_readable_pairs_separators_and_no_raw_data_or_export() {
-    let mut app = fixture();
-    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    let mut color = s.questions[0].clone();
-    color.external.payload["title"] = json!("Welche Farbe?");
-    color.external.payload["metadata"] = json!({"internal":"DARF_NICHT_SICHTBAR_SEIN"});
-    color.state = QuestionState::Answered;
-    color.answer = Some(json!({"color":"blue"}));
-    let mut note = color.clone();
-    note.id = QuestionId::new();
-    note.external.payload = json!({
-        "title":"Questions",
-        "fields":[{"key":"note","title":"Weitere Hinweise?","type":"string"},
-                  {"key":"enabled","title":"Aktivieren?","type":"boolean"}],
-    });
-    note.answer = Some(json!({"note":"Bitte morgen starten.","enabled":true}));
-    let mut permission = color.clone();
-    permission.id = QuestionId::new();
-    permission.external.kind = QuestionKind::Permission;
-    permission.external.payload = json!({"title":"Befehl ausführen?"});
-    permission.answer = Some(json!({"decision":"once"}));
-    let questions = vec![color, note, permission];
-    let ctx = app.backend.context().clone();
-    for mut dialog in [
-        Dialog::QuestionView(questions.clone()),
-        Dialog::questions(questions),
-    ] {
-        let mut output = None;
-        for _ in 0..4 {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-question-pair-separators"), 0usize));
-            output = Some(ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO, egui::vec2(1360.0, 1000.0),
-                    )),
-                    ..Default::default()
-                },
-                |ctx| { dialog.show(ctx, &mut app); },
-            ));
-        }
-        let mut text = vec![];
-        let output = output.unwrap();
-        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-        for expected in ["Frage", "Antwort", "Welche Farbe?", "Blau", "Weitere Hinweise?",
-            "Bitte morgen starten.", "Ja", "Befehl ausführen?", "Einmal erlaubt"] {
-            assert!(text.iter().any(|t| t == expected), "{expected}: {text:?}");
-        }
-        assert_eq!(text.iter().filter(|t| t.as_str() == "Frage").count(), 4);
-        assert_eq!(text.iter().filter(|t| t.as_str() == "Antwort").count(), 4);
-        let headings = output.shapes.iter().filter_map(|shape| {
-            if let egui::epaint::Shape::Text(text) = &shape.shape {
-                matches!(text.galley.job.text.as_str(), "Frage" | "Antwort").then_some(text)
-            } else { None }
-        }).collect::<Vec<_>>();
-        assert_eq!(headings.len(), 8);
-        assert!(headings.iter().all(|text| text.galley.job.sections.iter().all(|section| {
-            section.format.font_id.family == egui::FontFamily::Name("factory-bold".into())
-        })), "Question and answer headings must use a real bold font");
-        assert_eq!(ctx.data_mut(|d| d.get_temp::<usize>(
-            egui::Id::new("test-question-pair-separators"),
-        )), Some(3));
-        for forbidden in ["Exportieren", "Originaldaten", "Vollständige Daten", "Metadaten",
-            "DARF_NICHT_SICHTBAR_SEIN", "\"color\"", "\"decision\"", "Antworten senden", "Questions"] {
-            assert!(!text.iter().any(|t| t.contains(forbidden)), "{forbidden}: {text:?}");
-        }
-    }
-    assert!(app.settings.pending.is_empty());
-    assert!(app.settings.question_drafts.is_empty(), "Viewing answers must not create drafts");
 }
 
 #[test]
@@ -1472,8 +2353,8 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     }
     for (id, label, kind) in [
         (task_id.to_string(), "Anzeigen", 0),
-        (answered_id.to_string(), "Anzeigen", 1),
-        (pending_id.to_string(), "Beantworten", 2),
+        (answered_id.to_string(), "OpenCode anzeigen", 1),
+        (pending_id.to_string(), "OpenCode anzeigen", 2),
     ] {
         let (rect, action) = ctx.data_mut(|d| d.get_temp::<(egui::Rect, String)>(
             egui::Id::new(("test-session-activity-action", &id)),
@@ -1485,15 +2366,10 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
             egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:true,modifiers:egui::Modifiers::NONE},
             egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:false,modifiers:egui::Modifiers::NONE},
         ]);
-        match (kind, app.dialog.take().unwrap()) {
-            (0, Dialog::Task(task)) => assert!(task.read_only),
-            (1, Dialog::QuestionView(questions)) => {
-                assert_eq!(questions.len(), 1);
-                assert_eq!(questions[0].id, answered_id);
-                assert_eq!(questions[0].answer.as_ref().unwrap()["color"], "blue");
-            }
-            (2, Dialog::Questions(_)) => {}
-            _ => panic!("Wrong dialog for sidebar action"),
+        if kind == 0 {
+            assert!(matches!(app.dialog.take(), Some(Dialog::Task(task)) if task.read_only));
+        } else {
+            assert!(app.dialog.is_none());
         }
         assert_eq!(app.active_tab, 1, "Sidebar actions must keep the session open");
     }
@@ -1610,7 +2486,9 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
 }
 
 #[test]
-fn footer_shows_live_server_version_runner_count_and_gui_version() {
+fn footer_shows_connection_attempts_and_live_server_details() {
+    use crate::backend::Event;
+
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| ctx.run(
@@ -1641,10 +2519,48 @@ fn footer_shows_live_server_version_runner_count_and_gui_version() {
     snapshot.runners.pop();
     let output = draw(&mut app);
     assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
-    app.online = false;
+    let snapshot = app.snapshot.as_deref().unwrap().clone();
+    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
+    app.receive();
     let output = draw(&mut app);
     assert!(has_footer_label(&output, "Offline"));
     assert!(!has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+
+    let connecting = "Verbindung wird aufgebaut...";
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.receive();
+    let output = draw(&mut app);
+    assert!(has_footer_label(&output, connecting));
+    assert!(!has_footer_label(&output, "Offline"));
+    assert!(!has_footer_label(&output, crate::offline::footer_notice()));
+    crate::i18n::set_language(crate::i18n::Language::English);
+    assert!(has_footer_label(&draw(&mut app), "Connecting..."));
+    crate::i18n::set_language(crate::i18n::Language::German);
+
+    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
+    app.receive();
+    let output = draw(&mut app);
+    assert!(has_footer_label(&output, "Offline"));
+    assert!(!has_footer_label(&output, connecting));
+
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+    app.receive();
+    let output = draw(&mut app);
+    assert!(!app.connecting);
+    assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+
+    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.receive();
+    assert!(app.connecting);
+    // An attempt queued before disconnect must not change the footer afterward.
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.disconnect();
+    app.receive();
+    let output = draw(&mut app);
+    assert!(has_footer_label(&output, "Offline"));
+    assert!(!has_footer_label(&output, connecting));
 }
 
 #[test]
@@ -1811,7 +2727,56 @@ fn memorizer_lists_old_and_new_extractions_without_counting_them_as_orchestratio
     assert_eq!(commands.iter().filter(|c| controller_archived(s, c)).count(), 1);
     assert!(sessions_for_page(s, project, Page::Orchestrator).is_empty());
     assert!(sessions_for_page(s, project, Page::Supervisor).is_empty());
-    assert_eq!(app.session_counts(Page::Memorizer).running, 1);
+    assert_eq!(crate::views::project_navigation_badges(s, project, Page::Memorizer).0,
+        [(1, crate::app::GREEN)]);
+}
+
+#[test]
+fn reviewer_has_its_own_open_list_and_archive() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let ticket = s.tickets[0].clone();
+    for state in [CommandState::Pending, CommandState::Succeeded, CommandState::Failed] {
+        let mut command = s.commands[0].clone();
+        command.id = CommandId::new();
+        command.state = state;
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.read_only = true;
+        spec.role = "reviewer".into();
+        spec.review_of = Some(ticket.id);
+        s.commands.push(command);
+    }
+    let reviews = sessions_for_page(s, project, Page::Reviewer);
+    assert_eq!(reviews.len(), 3);
+    assert_eq!(reviews.iter().filter(|c| controller_archived(s, c)).count(), 2);
+    assert!(reviews.iter().all(|c| session_title(s, c) == task_summary(s, &ticket)));
+    assert!(sessions_for_page(s, project, Page::Orchestrator).is_empty());
+    assert_eq!(sessions_for_page(s, project, Page::Sessions).len(), 4);
+    for review in &reviews {
+        assert_eq!(intent_run_role(review), "Reviewer");
+        assert_eq!(
+            session_archived_for_page(s, review, Page::Sessions, 0, &Default::default()),
+            controller_archived(s, review),
+        );
+    }
+    for (role, label, read_only) in [
+        ("orchestrator-question", "Orchestrator", true),
+        ("supervisor", "Supervisor", true),
+        ("orchestrator-memory", "Memorizer", true),
+        (MERGER_ROLE, "Merger", false),
+    ] {
+        let mut command = s.commands[0].clone();
+        command.id = CommandId::new();
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.role = role.into();
+        spec.read_only = read_only;
+        s.commands.push(command.clone());
+        let listed = sessions_for_page(s, project, Page::Sessions);
+        assert!(listed.iter().any(|c| c.id == command.id && intent_run_role(c) == label));
+    }
+    assert_eq!(sessions_for_page(s, project, Page::Sessions).len(), 8);
+    assert!(sessions_for_page(s, ProjectId::new(), Page::Sessions).is_empty());
 }
 
 #[test]
@@ -2089,42 +3054,76 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         }
         let button_id = egui::Id::new(("test-task-action", task_id, false));
         let button_rect = ctx.data_mut(|d| d.get_temp::<egui::Rect>(button_id)).unwrap();
+        let modal_id = egui::Id::new(("factory-task", task_id));
         assert!((button_rect.width() - 200.0).abs() < 1.0, "{action}: {button_rect:?}");
-        let pos = button_rect.center();
-        for pressed in [true, false] {
-            assert!(!draw(&mut dialog, &mut app, vec![
-                egui::Event::PointerMoved(pos),
-                egui::Event::PointerButton {
-                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                },
-            ]).0);
-        }
+        assert!(!draw(&mut dialog, &mut app, enter_events(egui::Modifiers::SHIFT)).0);
+        assert!(app.settings.pending.is_empty());
+        let Dialog::Task(task) = &dialog else { unreachable!() };
+        assert_eq!(task.draft.prompt, "Erste Aufgabe\n");
+        assert!(!draw(&mut dialog, &mut app, vec![]).0);
+        let dialog_rect = ctx.memory(|m| m.area_rect(modal_id)).unwrap();
+        let close_rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-dialog-close-rect"))).unwrap();
+        let advanced_rect = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-advanced", task_id)))).unwrap();
+        assert!(!draw(&mut dialog, &mut app, enter_events(egui::Modifiers::NONE)).0);
         assert_eq!(app.settings.pending.len(), 1, "{action}");
         assert!(app.notices.is_empty());
         let request = &app.settings.pending[0];
         assert_eq!(request.body["draft"], draft);
-        assert_eq!(request.body["task"]["prompt"], "Erste Aufgabe");
+        assert_eq!(request.body["task"]["prompt"], "Erste Aufgabe\n");
         let request_id = request.id;
         for _ in 0..2 {
             assert!(!draw(&mut dialog, &mut app, vec![]).0);
         }
+        let (closed, output) = draw(&mut dialog, &mut app, vec![]);
+        assert!(!closed);
+        assert_eq!(ctx.memory(|m| m.area_rect(modal_id)), Some(dialog_rect));
+        let cover = output.shapes.iter().position(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.rect == dialog_rect && rect.fill == egui::Color32::from_black_alpha(200)
+        )).expect("the entire dialog is dimmed");
+        assert!(output.shapes[cover + 1..].iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Path(path) if !path.points.is_empty() && path.points.iter().all(|point|
+                (point.distance(dialog_rect.center()) - 14.0).abs() < 0.1)
+        )), "spinner must be centered over the dimmed dialog");
+        let mut text = vec![];
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(!text.iter().any(|t| t == crate::tr!("Wird übertragen …")));
+        assert!(!draw(&mut dialog, &mut app, click_events(close_rect.center())).0);
+        assert!(!draw(&mut dialog, &mut app, click_events(advanced_rect.center())).0);
+        assert!(matches!(&dialog, Dialog::Task(task) if !task.advanced));
+        assert!(!draw(&mut dialog, &mut app, vec![egui::Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]).0);
         if stays_open {
             app.backend.emit_for_test(crate::backend::Event::Request(
                 request_id,
                 Err(crate::backend::Failure { message: "Keine Bestätigung".into(), uncertain: true }),
             ));
             app.receive();
-            assert!(!draw(&mut dialog, &mut app, vec![]).0);
+            let (closed, output) = draw(&mut dialog, &mut app, vec![]);
+            assert!(!closed);
+            let mut text = vec![];
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|t| t == crate::tr!("Identische Anfrage abgleichen")));
             assert!(app.notices.is_empty());
-            assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe"));
+            assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
-        app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(json!({}))));
+        let (response, queued_notice) = if action == "queue" {
+            (json!({}), crate::tr!("Aufgabe eingereiht."))
+        } else {
+            let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
+            ticket.id = TicketId::new();
+            ticket.key = "YOLO-8".into();
+            ticket.draft = draft;
+            (json!(ticket), "Intent YOLO-8 eingereiht.")
+        };
+        app.backend.emit_for_test(crate::backend::Event::Request(request_id, Ok(response)));
         app.receive();
         let (closed, output) = draw(&mut dialog, &mut app, vec![]);
         assert_eq!(closed, !stays_open);
         assert!(app.settings.pending.is_empty());
         assert_eq!(app.notices.len(), 1);
-        assert_eq!(app.notices[0].0, if draft { crate::tr!("Entwurf gespeichert.") } else { crate::tr!("Aufgabe eingereiht.") });
+        assert_eq!(app.notices[0].0, if draft { crate::tr!("Entwurf gespeichert.") } else { queued_notice });
         let mut text = vec![];
         for shape in &output.shapes {
             shape_text(&shape.shape, &mut text);
@@ -2246,7 +3245,13 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
 }
 
 #[test]
-fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
+fn task_list_restores_three_lines_and_top_right_pills_without_an_opencode_button() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        check_task_list_layout(size);
+    }
+}
+
+fn check_task_list_layout(size: egui::Vec2) {
     let mut app = fixture();
     app.online = true;
     let ctx = app.backend.context().clone();
@@ -2255,7 +3260,7 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(1360.0, 900.0),
+                    size,
                 )),
                 ..Default::default()
             },
@@ -2271,8 +3276,10 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
-    assert!(text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(text.iter().any(|s| s == "0 Anhänge"));
+    assert!(text.iter().any(|s| s == "— Tks"));
+    assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
+    assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     for removed in [
         "Details",
         "Zur Frage",
@@ -2287,39 +3294,25 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    let (action, label) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
-        })
+    assert!(text.contains(&timestamp(s.tickets[0].created_unix_ms)));
+    assert!(text.iter().any(|s| s == "Braucht Antwort"));
+    let action = ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
         .unwrap();
-    let date = ctx
-        .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-date", id))))
-        .unwrap();
-    let (attachments, created) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new((
-                "test-task-row-metadata-lines",
-                id,
-            )))
-        })
-        .unwrap();
-    assert!(
-        (created.top() - attachments.bottom() - crate::design::TASK_METADATA_LINE_GAP).abs() < 1.0
-    );
-    assert_eq!(label, "OpenCode anzeigen");
-    assert!(action.left() > date.right() && action.right() > 1300.0);
-    assert!(
-        (date.bottom() - action.bottom()).abs() < 1.0,
-        "Task action must align with the bottom of the metadata: {date:?} {action:?}"
-    );
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
-    assert!(
-        date.top() - title.bottom() <= 12.0,
-        "Date must sit close below the prompt summary: {title:?} {date:?}"
-    );
-    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"OpenCode action must be a real button, not a text link");
+    let pills: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-pills", id)))).unwrap();
+    let metadata = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
+        egui::Id::new(("test-task-row-metadata-lines", id)),
+    )).unwrap();
+    let (attachments, created) = metadata();
+    assert!(title.bottom() < attachments.top() && attachments.bottom() < created.top());
+    assert!((created.top() - attachments.bottom() - crate::design::TASK_METADATA_LINE_GAP).abs() < 1.0);
+    assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
+    assert!((pills.right() - action.right()).abs() < 1.0);
+    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
+    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
     let frame = crate::design::task_row_frame();
     assert_eq!(frame.stroke, egui::Stroke::NONE);
     assert_eq!(frame.corner_radius, egui::CornerRadius::same(2));
@@ -2341,25 +3334,15 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|s| s == crate::tr!("Draft")));
+    assert!(text.iter().any(|s| s == crate::tr!("Entwurf")));
     assert!(text.iter().any(|s| s == "Bearbeiten"));
     let (action, _) = ctx
         .data_mut(|d| {
             d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
         })
         .unwrap();
-    let (_, created) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new((
-                "test-task-row-metadata-lines",
-                id,
-            )))
-        })
-        .unwrap();
-    assert!(
-        (action.bottom() - created.bottom()).abs() < 1.0,
-        "Edit button must also sit at the bottom right"
-    );
+    let (_, created) = metadata();
+    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),
@@ -2368,7 +3351,84 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
 }
 
 #[test]
-fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
+fn failed_intent_trash_is_left_of_view_and_opens_confirmation_without_sending() {
+    check_intent_trash(CommandState::Failed);
+}
+
+#[test]
+fn blocked_publication_offers_delete_without_retry() {
+    check_intent_trash(CommandState::Succeeded);
+}
+
+#[test]
+fn waiting_input_offers_delete_without_an_answer() {
+    check_intent_trash(CommandState::Accepted);
+}
+
+fn check_intent_trash(state: CommandState) {
+    let publication_blocked = state == CommandState::Succeeded;
+    let mut app = fixture();
+    app.online = true;
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    if publication_blocked {
+        s.server_capabilities.push(factory_protocol::DELETE_INACTIVE_TASK_CAPABILITY.into());
+        let command = &mut s.commands[0];
+        command.state = CommandState::Succeeded;
+        let mut agent = command.agent_progress.clone().unwrap();
+        agent.phase = AgentPhase::Succeeded;
+        agent.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nProject checkout dirty");
+        command.result = Some(CommandOutput::Agent { agent: agent.clone() });
+        command.agent_progress = Some(agent);
+    } else {
+        s.commands[0].state = state;
+        if state == CommandState::Accepted {
+            s.server_capabilities.push(factory_protocol::DELETE_TASK_CAPABILITY.into());
+            s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
+        }
+    }
+    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].execution_command = Some(s.commands[0].id);
+    if publication_blocked {
+        assert!(!retryable_task(s, &s.tickets[0]));
+    }
+    let id = s.tickets[0].id;
+    let ctx = app.backend.context().clone();
+    ctx.style_mut(|style| style.animation_time = 0.0);
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+    let rect = |which| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((which, id)))).unwrap();
+    let trash = rect("test-task-row-delete");
+    assert!(trash.right() < rect("test-task-row-view").left());
+    if state == CommandState::Failed {
+        assert_server_compatibility_tooltip(&ctx, trash.center(), |events| draw(&mut app, events));
+        let _ = draw(&mut app, click_events(trash.center()));
+        assert!(app.dialog.is_none());
+        assert!(app.settings.pending.is_empty());
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(DELETE_FAILED_TASK_CAPABILITY.into());
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        assert_eq!(trash, rect("test-task-row-delete"));
+    }
+    let _ = draw(&mut app, click_events(trash.center()));
+    assert!(matches!(app.dialog, Some(Dialog::Form(_))));
+    assert!(app.settings.pending.is_empty());
+    let draw_dialog = |app: &mut App| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        ..Default::default()
+    }, |ctx| app.draw_dialog(ctx));
+    let _ = draw_dialog(&mut app);
+    let output = draw_dialog(&mut app);
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line.contains("Dateien bleiben erhalten")), "{text:?}");
+    assert!(text.iter().any(|line| line == crate::tr!("Löschen")), "{text:?}");
+    assert!(text.iter().any(|line| line == crate::tr!("Abbrechen")), "{text:?}");
+}
+
+#[test]
+fn every_task_bucket_opens_the_unified_intent_view() {
     for (bucket, draft, success) in [
         (TaskBucket::Current, false, false),
         (TaskBucket::Draft, true, false),
@@ -2411,17 +3471,13 @@ fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
         let view = ctx
             .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
             .unwrap();
-        let primary = ctx
-            .data_mut(|d| {
-                d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new((
-                    "test-task-row-action",
-                    id,
-                )))
-            })
-            .unwrap()
-            .0;
-        assert!(view.right() < primary.left());
-        assert!((view.bottom() - primary.bottom()).abs() < 1.0);
+        if draft {
+            let (edit, _) = ctx.data(|d| d.get_temp::<(egui::Rect, &'static str)>(
+                egui::Id::new(("test-task-row-action", id)),
+            )).unwrap();
+            assert!(view.right() < edit.left());
+            assert!((view.bottom() - edit.bottom()).abs() < 1.0);
+        }
         let pos = view.center();
         let _ = draw(
             &mut app,
@@ -2441,11 +3497,243 @@ fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
                 },
             ],
         );
-        assert!(
-            matches!(&app.dialog,Some(Dialog::Task(task)) if task.read_only && task.request.is_none())
-        );
+        let Some(Dialog::IntentView(root)) = app.dialog else { panic!("Expected the intent preview") };
+        let tab = app.tabs.iter().find(|tab| tab.root == root).unwrap();
+        assert_eq!(tab.intent, Some(id));
+        assert_eq!(tab.awaiting_session, draft);
+        assert!(tab.preview);
+        assert_eq!(app.active_tab, 0);
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.task_drafts.is_empty());
+    }
+}
+
+#[test]
+fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        snapshot.manual_sessions.push(root);
+        snapshot.commands[0].state = CommandState::Succeeded;
+        let id = snapshot.tickets[0].id;
+        snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        let mut related = snapshot.tickets[0].clone();
+        related.id = TicketId::new();
+        related.title = "Zweiter Intent".into();
+        snapshot.tickets.push(related);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+        let texts = |output: &egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+
+        app.view_intent(id);
+        let _ = draw(&mut app, vec![]);
+        let bounds = rect("test-intent-preview-bounds");
+        let outer_gap = crate::design::DIALOG_OUTER_GAP;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(outer_gap - 1.0);
+        assert!(screen.contains_rect(bounds), "{size:?}: {bounds:?}");
+        let output = draw(&mut app, vec![]);
+        assert!(texts(&output).iter().any(|text| text == "Zweiter Intent"));
+        assert!(!texts(&output).iter().any(|text| text == "Intents"));
+        let title = rect("test-intent-title");
+        let pill = rect("test-intent-title-pill");
+        assert!(title.right() < pill.left() && pill.right() < rect("test-intent-promote").left());
+        assert!(title.y_range().intersects(pill.y_range()));
+        assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
+        let history = rect("test-intent-history-button");
+        assert!(bounds.contains_rect(history));
+        assert!(history.top() > bounds.center().y);
+        let submit = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let (_, transcript) = ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        assert!((history.center().y - submit.center().y).abs() <= 1.0);
+        assert!((history.left() - transcript.left()).abs() <= 1.0);
+        assert!(history.right() < submit.left());
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
+                && rect.fill.a() > 0 && (rect.rect.min - transcript.min).length() <= 1.0
+                && (rect.rect.bottom() - transcript.bottom()).abs() <= 1.0
+                && (rect.rect.right() - submit.right()).abs() <= 1.0)));
+        let _ = draw(&mut app, click_events(history.center()));
+        let Some(Dialog::IntentHistory { task, parent: Some(parent) }) = &app.dialog else {
+            panic!("Expected a separate history dialog");
+        };
+        assert_eq!(*parent, root);
+        let event = crate::backend::Event::TaskHistory(task.id, None, Ok(TaskHistoryPage {
+            next_before: None,
+            entries: vec![TaskHistoryEntry {
+                sequence: 1, created_unix_ms: 0, message: "Intent wurde eingeplant".into(),
+                level: TaskHistoryLevel::Info, command_id: None,
+            }],
+        }));
+        app.backend.emit_for_test(event);
+        app.receive();
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let text = texts(&output);
+        let history_bounds = rect("test-intent-history-bounds");
+        assert!(screen.contains_rect(history_bounds), "{size:?}: {history_bounds:?}");
+        assert!(text.iter().any(|text| text == "Verlauf"));
+        assert!(text.iter().any(|text| text == "Intent wurde eingeplant"));
+        assert!(!text.iter().any(|text| text.contains("Vollständiger Prompt") || text == "Prompten"));
+        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect("test-intent-promote").center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
+        assert!(!app.tabs[0].preview);
+        app.active_tab = 0;
+        app.view_intent(id);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs.len(), 1);
+        app.tabs.clear();
+        app.active_tab = 0;
+        app.view_intent(id);
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
+        assert_eq!(app.active_tab, 0);
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(app.dialog.is_none());
+        assert!(app.tabs.is_empty(), "Closing a preview must not leave a hidden tab");
+    }
+}
+
+#[test]
+fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    let ticket = &mut snapshot.tickets[0];
+    ticket.execution_command = Some(root);
+    ticket.key = "TEST-42".into();
+    let ticket = ticket.id;
+    app.view_intent(ticket);
+    let ctx = app.backend.context().clone();
+    let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+    let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
+        egui::Id::new("test-opencode-scroll"),
+    )).unwrap();
+    let sidebar_is_drawn = |output: &egui::FullOutput| {
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        text.iter().any(|text| text == "TEST-42")
+    };
+
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1920.0, 1080.0), egui::vec2(820.0, 560.0)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(screen), events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let _ = draw(&mut app, vec![]);
+        let bounds = rect("test-intent-preview-bounds");
+        let expected = screen.shrink(crate::design::DIALOG_OUTER_GAP);
+        assert!((bounds.min - expected.min).length() <= 1.0 && (bounds.max - expected.max).length() <= 1.0,
+            "Expected dialog {expected:?}, got {bounds:?}");
+        let output = draw(&mut app, vec![]);
+        assert!(sidebar_is_drawn(&output));
+        let (transcript_id, visible) = transcript();
+        let toggle = rect("test-intent-sidebar-toggle");
+        assert!(toggle.right() < rect("test-intent-promote").left());
+
+        let output = draw(&mut app, click_events(toggle.center()));
+        assert!(!sidebar_is_drawn(&output));
+        let (expanded_id, expanded) = transcript();
+        assert_eq!(expanded_id, transcript_id);
+        assert!(expanded.left() < visible.left() - 100.0);
+        assert!((expanded.left() - (bounds.left() + crate::design::DIALOG_PADDING as f32)).abs() <= 1.0);
+        assert!((expanded.right() - visible.right()).abs() <= 1.0);
+        assert_eq!(rect("test-intent-sidebar-toggle"), toggle);
+
+        let output = draw(&mut app, click_events(toggle.center()));
+        assert!(sidebar_is_drawn(&output));
+        assert_eq!(transcript(), (transcript_id, visible));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        assert_eq!(app.tabs[0].intent, Some(ticket));
+    }
+}
+
+#[test]
+fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        snapshot.commands[0].state = CommandState::Succeeded;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let first = &mut snapshot.tickets[0];
+        first.key = "YOLO-25".into();
+        first.status = TicketState::Done;
+        let first_id = first.id;
+        let mut next = first.clone();
+        next.id = TicketId::new();
+        let next_id = next.id;
+        next.key = "YOLO-26".into();
+        next.title = "Ein sehr langer Intent-Titel für die linke Liste ".repeat(8);
+        next.status = TicketState::Ready;
+        next.execution_command = None;
+        next.requested_session = Some(root);
+        snapshot.tickets.push(next);
+
+        let ctx = app.backend.context().clone();
+        ctx.style_mut(|style| style.animation_time = 0.0);
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let row = |id| ctx.data(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-preview-row", id)),
+        )).unwrap();
+        let has_selection = |output: &egui::FullOutput, row: egui::Rect| {
+            output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::epaint::Shape::Rect(rect) if rect.rect == row && rect.fill == crate::design::SELECTED_FILL))
+        };
+
+        app.view_intent(first_id);
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let (first, next) = (row(first_id), row(next_id));
+        assert_eq!(first.x_range(), next.x_range());
+        assert!((first.height() - next.height()).abs() < 1.0);
+        assert!(first.bottom() < next.top());
+        assert!(has_selection(&output, first), "{first:?}: {:?}", output.shapes.iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.rect.intersects(first) => Some((rect.rect, rect.fill)),
+                _ => None,
+            }).collect::<Vec<_>>());
+        let text: Vec<_> = output.shapes.iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if next.union(first).contains(text.pos) => Some(text),
+                _ => None,
+            })
+            .flat_map(|text| text.galley.rows.iter().map(|row| row.text()))
+            .collect();
+        for label in ["YOLO-25", "YOLO-26", "Fertig", "Eingereiht", egui_phosphor::regular::TARGET] {
+            assert!(text.iter().any(|entry| entry == label), "Missing {label}: {text:?}");
+        }
+        assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
+        assert!(!text.iter().any(|entry| entry == "Farbe wählen"));
+
+        // Clicking inside the padding also selects a row, without closing the dialog.
+        let hit = |rect: egui::Rect| rect.left_top() + egui::vec2(7.0, 7.0);
+        let _ = draw(&mut app, click_events(hit(first)));
+        assert_eq!(app.tabs[0].selected_execution, None, "Keep the full session on reselect");
+        let _ = draw(&mut app, click_events(hit(next)));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        assert_eq!(app.tabs[0].intent, Some(next_id));
+        let output = draw(&mut app, vec![]);
+        assert!(has_selection(&output, row(next_id)));
     }
 }
 
@@ -2579,17 +3867,128 @@ fn read_only_task_shows_prompt_offline_and_loads_deferred_attachments_without_wr
 #[test]
 fn prompt_summary_marks_truncated_prefixes_without_changing_original_content() {
     let app = fixture();
-    let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
+    let snapshot = app.snapshot.as_ref().unwrap();
+    let mut ticket = snapshot.tickets[0].clone();
     ticket.title = "Grüße 界".repeat(10);
     let original = format!("{} und noch mehr Auftragstext", ticket.title);
     ticket.prompt = Some(original.clone());
-    assert_eq!(task_summary(&ticket), format!("{}…", ticket.title));
+    assert_eq!(task_summary(snapshot, &ticket), format!("{}…", ticket.title));
     assert_eq!(ticket.prompt.as_deref(), Some(original.as_str()));
     ticket.title = "Kurzer Auftrag".into();
     ticket.prompt = Some("Kurzer Auftrag".into());
-    assert_eq!(task_summary(&ticket), "Kurzer Auftrag");
+    assert_eq!(task_summary(snapshot, &ticket), "Kurzer Auftrag");
     ticket.prompt = Some("Kurzer Auftrag\nWeitere Bedingungen".into());
-    assert_eq!(task_summary(&ticket), "Kurzer Auftrag…");
+    assert_eq!(task_summary(snapshot, &ticket), "Kurzer Auftrag…");
+    ticket.title.clear();
+    assert_eq!(task_intent_text(&ticket), "Kurzer Auftrag…");
+}
+
+#[test]
+fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() {
+    let mut app = fixture();
+    app.settings.page = Page::Tasks;
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let ticket = &mut snapshot.tickets[0];
+    ticket.title = "Originalauftrag".into();
+    ticket.prompt = Some("Originalauftrag mit Details".into());
+    let id = ticket.id;
+    assert_eq!(task_text(snapshot, &snapshot.tickets[0]), "Originalauftrag…");
+
+    let command = &mut snapshot.commands[0];
+    let mut agent = command.agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = "\n Ergebnis der Arbeit\nEindeutiges Suchwort \n".into();
+    command.state = CommandState::Succeeded;
+    command.result = Some(CommandOutput::Agent { agent });
+    let mut unrelated = snapshot.tickets[0].clone();
+    unrelated.id = TicketId::new();
+    unrelated.execution_command = None;
+    snapshot.streams[0].ticket_ids.push(unrelated.id);
+    assert_eq!(task_text(snapshot, &unrelated), "Originalauftrag…");
+
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App| {
+        let mut text = Vec::new();
+        for _ in 0..4 {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+                ..Default::default()
+            }, |ctx| {
+                app.draw_shell(ctx);
+                if let Some(mut dialog) = app.dialog.take() {
+                    if !dialog.show(ctx, app) {
+                        app.dialog = Some(dialog);
+                    }
+                }
+            });
+            text.clear();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        }
+        text
+    };
+    app.query = "eindeutiges suchwort".into();
+    assert!(!draw(&mut app).iter().any(|text| text.contains("Ergebnis der Arbeit") || text == "Originalauftrag…"));
+    app.query = "mit details".into();
+    let text = draw(&mut app);
+    assert!(text.iter().any(|text| text == "Originalauftrag…"));
+    assert!(!text.iter().any(|text| text.contains("Ergebnis der Arbeit")));
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else { unreachable!() };
+    let result_summary = std::mem::replace(&mut agent.summary, format!("{PUBLICATION_CONFIRMED_PREFIX}\nGit: interne Details"));
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    let previous_status = std::mem::replace(&mut snapshot.tickets[0].status, TicketState::Done);
+    let questions = std::mem::take(&mut snapshot.questions);
+    app.task_filter = TaskBucket::Archive.index();
+    let text = draw(&mut app);
+    assert!(text.iter().any(|text| text == "Originalauftrag…"), "{text:?}");
+    assert!(!text.iter().any(|text| text.contains(PUBLICATION_CONFIRMED_PREFIX) || text.contains("interne Details")));
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else { unreachable!() };
+    agent.summary = result_summary;
+    snapshot.tickets[0].status = previous_status;
+    snapshot.questions = questions;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
+    app.query.clear();
+    app.settings.page = Page::Overview;
+    let text = draw(&mut app);
+    assert!(text.iter().any(|text| text == "Originalauftrag…"));
+    assert!(!text.iter().any(|text| text.contains("Ergebnis der Arbeit")
+        || text.contains("Eindeutiges Suchwort")));
+    app.view_task(id);
+    let text = draw(&mut app);
+    assert!(text.iter().any(|text| text.contains("Originalauftrag mit Details")));
+    assert!(text.iter().any(|text| text == "Ergebnis der Arbeit…"));
+    assert!(!text.iter().any(|text| text == "Ergebnis"
+        || text.contains("Eindeutiges Suchwort")
+        || text.contains("[yoloforge:")));
+}
+
+#[test]
+fn intent_preview_ignores_status_only_empty_failed_and_controller_results() {
+    let app = fixture();
+    let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+    let ticket = snapshot.tickets[0].clone();
+    let mut agent = snapshot.commands[0].agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Finalizing;
+    agent.summary = "Final session archive pending".into();
+    snapshot.commands[0].agent_progress = Some(agent.clone());
+    assert_eq!(snapshot.task_result_summary(&ticket), None);
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = "\n \t".into();
+    snapshot.commands[0].state = CommandState::Succeeded;
+    snapshot.commands[0].result = Some(CommandOutput::Agent { agent: agent.clone() });
+    assert_eq!(snapshot.task_result_summary(&ticket), None);
+    agent.phase = AgentPhase::Failed;
+    agent.summary = "OpenCode execution failed".into();
+    snapshot.commands[0].state = CommandState::Failed;
+    snapshot.commands[0].result = Some(CommandOutput::Agent { agent: agent.clone() });
+    assert_eq!(snapshot.task_result_summary(&ticket), None);
+    agent.phase = AgentPhase::Succeeded;
+    agent.summary = "Controller decision".into();
+    snapshot.commands[0].state = CommandState::Succeeded;
+    snapshot.commands[0].result = Some(CommandOutput::Agent { agent });
+    snapshot.commands[0].agent_spec.as_mut().unwrap().read_only = true;
+    assert_eq!(snapshot.task_result_summary(&ticket), None);
 }
 
 #[test]
@@ -2971,7 +4370,8 @@ fn question_cards_group_each_task_keep_partial_answers_and_hide_question_text() 
         egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:true,modifiers:egui::Modifiers::NONE},
         egui::Event::PointerButton{pos,button:egui::PointerButton::Primary,pressed:false,modifiers:egui::Modifiers::NONE},
     ]);
-    assert!(matches!(app.dialog,Some(Dialog::Questions(_))));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tabs[app.active_tab - 1].root, first.session_root());
     let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.iter_mut().for_each(|q|q.state=QuestionState::Answered);
     assert!(question_task_groups(s,project,false).is_empty());
@@ -2991,6 +4391,7 @@ fn questions_and_sessions_share_search_tab_layout_counts_and_filtering() {
         .insert(first.session_id(), "Offene Testsession".into());
     let mut closed = first.clone();
     closed.id = CommandId::new();
+    closed.created_unix_ms = 10;
     s.questions[0].command_id = closed.id;
     s.questions[0].session_id = closed.session_id();
     s.tickets[0].prompt = Some("Aktueller Auftrag".into());
@@ -3010,8 +4411,10 @@ fn questions_and_sessions_share_search_tab_layout_counts_and_filtering() {
         closed_unix_ms: 1,
     });
     s.commands.push(closed);
+    s.commands[0].created_unix_ms = 10;
     let mut controller = first.clone();
     controller.id = CommandId::new();
+    controller.created_unix_ms = 0;
     controller.agent_spec.as_mut().unwrap().read_only = true;
     controller.agent_spec.as_mut().unwrap().role = "orchestrator".into();
     s.session_titles.insert(controller.session_id(), "Offene Auswertung".into());
@@ -3041,7 +4444,7 @@ fn questions_and_sessions_share_search_tab_layout_counts_and_filtering() {
             (
                 Page::Sessions,
                 "session",
-                ["Offen (1)", "Geschlossen (1)"],
+                ["Offen (3)", "Geschlossen (3)"],
                 ["Offene Testsession", "Geschlossene Testsession"],
             ),
             (
@@ -3119,8 +4522,8 @@ fn questions_and_sessions_share_search_tab_layout_counts_and_filtering() {
                     assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text==label && !t.galley.elided)),"Tab label must fit at {size:?}: {label}");
                 }
                 assert!(tab(index).1);
-                assert_eq!(text.iter().any(|t| t == content[0]), index == 0);
-                assert_eq!(text.iter().any(|t| t == content[1]), index == 1);
+                assert_eq!(text.iter().any(|t| t == content[0]), index == 0, "{page:?} at {size:?}: {text:?}");
+                assert_eq!(text.iter().any(|t| t == content[1]), index == 1, "{page:?} at {size:?}: {text:?}");
                 assert!(!text.iter().any(|t| t == "Orchestrator- und Supervisor-Sessions"));
                 if matches!(page, Page::Orchestrator | Page::Supervisor) {
                     let other_titles = if page == Page::Supervisor {
@@ -3143,7 +4546,7 @@ fn questions_and_sessions_share_search_tab_layout_counts_and_filtering() {
             assert!(!text.iter().any(|t| t == content[0] || t == content[1]));
             assert_eq!(
                 [tab(0).2, tab(1).2],
-                [1, 1],
+                if page == Page::Sessions { [3, 3] } else { [1, 1] },
                 "Search must not change the category totals"
             );
         }
@@ -3222,7 +4625,7 @@ fn session_rows_use_the_latest_assigned_task_and_real_activity_across_continuati
 }
 
 #[test]
-fn session_rows_match_task_style_and_keep_actions_at_bottom_right_in_an_icon_menu() {
+fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() {
     let mut app = fixture();
     app.settings.page = Page::Sessions;
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3262,7 +4665,7 @@ fn session_rows_match_task_style_and_keep_actions_at_bottom_right_in_an_icon_men
         assert!(text
             .iter()
             .any(|t| t == &format!("Zuletzt aktiv {}", timestamp(activity))));
-        assert!(text.iter().any(|t| t == "Offen"));
+        assert!(text.iter().any(|t| t == "Braucht Antwort"));
         for removed in [
             "Verwaltung …",
             "Rolle:",
@@ -3278,7 +4681,7 @@ fn session_rows_match_task_style_and_keep_actions_at_bottom_right_in_an_icon_men
         }
         let cell = rect("test-session-row");
         let open = rect("test-session-row-open");
-        let menu = rect("test-session-row-menu");
+        let questions = rect("test-session-row-questions");
         let active = rect("test-session-row-activity");
         assert!((cell.right() - open.right() - 16.0).abs() < 1.0);
         assert!(
@@ -3286,8 +4689,8 @@ fn session_rows_match_task_style_and_keep_actions_at_bottom_right_in_an_icon_men
             "{cell:?} {open:?}"
         );
         assert!((open.bottom() - active.bottom()).abs() < 1.0);
-        assert!(menu.right() < open.left());
-        assert!((menu.bottom() - open.bottom()).abs() < 1.0);
+        assert!(questions.right() < open.left());
+        assert!((questions.bottom() - open.bottom()).abs() < 1.0);
         assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Rect(r) if r.rect==cell && r.corner_radius==egui::CornerRadius::same(2) && r.stroke==egui::Stroke::NONE)));
         assert!(output.shapes.iter().any(|shape|matches!(&shape.shape,egui::epaint::Shape::Text(t) if t.galley.job.text=="Titel aus OpenCode" && t.galley.job.sections.iter().all(|s|s.format.font_id.size==18.0))));
     }
@@ -3299,44 +4702,88 @@ fn session_rows_match_task_style_and_keep_actions_at_bottom_right_in_an_icon_men
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|t| t == "Working"));
-    let pos = rect("test-session-row-menu").center();
-    let _ = draw(
-        &mut app,
-        egui::vec2(1360.0, 900.0),
-        vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-            egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ],
-    );
-    for _ in 0..3 {
-        let _ = draw(&mut app, egui::vec2(1360.0, 900.0), vec![]);
-    }
-    let output = draw(&mut app, egui::vec2(1360.0, 900.0), vec![]);
-    text.clear();
-    for shape in &output.shapes {
-        shape_text(&shape.shape, &mut text);
-    }
-    for expected in [
-        "Session schließen …",
-        "Compaction anfordern …",
-        "Checkpoint erstellen …",
-        "Metadaten und Ausführung",
-    ] {
-        assert!(text.iter().any(|t| t == expected), "{expected}");
-    }
+    assert!(text.iter().any(|t| t == "In Bearbeitung"));
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    let _ = draw(&mut app, egui::vec2(1360.0, 900.0), vec![]);
+    let _ = draw(&mut app, egui::vec2(1360.0, 900.0), click_events(rect("test-session-row-close").center()));
+    assert!(app.dialog.is_some(), "Closing a session requires confirmation");
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
+    for size in [egui::vec2(600.0, 400.0), egui::vec2(1440.0, 900.0)] {
+        let mut app = fixture();
+        app.online = true;
+        let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+        ticket.draft = true;
+        let ticket = ticket.clone();
+        let ctx = app.backend.context().clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let scrim = egui::Color32::from_black_alpha(200);
+        let button = std::cell::Cell::new(egui::Rect::NOTHING);
+        let clicks = std::cell::Cell::new(0);
+        let draw = |app: &mut App, events| {
+            ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.button("Underlying action");
+                    button.set(response.rect);
+                    if response.clicked() { clicks.set(clicks.get() + 1); }
+                });
+                app.draw_dialog(ctx);
+            })
+        };
+        draw(&mut app, vec![]);
+        app.edit_task(ticket.id);
+        let request = app.settings.pending[0].clone();
+        let output = draw(&mut app, vec![]);
+        let cover = output.shapes.iter().position(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.rect == screen && rect.fill == scrim
+        )).expect("the scrim covers the window on the first frame");
+        assert!(output.shapes[cover + 1..].iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Path(path) if !path.points.is_empty() && path.points.iter().all(|point|
+                (point.distance(screen.center()) - 14.0).abs() < 0.1)
+        )), "the spinner is centered in the window");
+        let mut text = vec![];
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(text, ["Underlying action"], "no loading dialog or inline text");
+
+        let mut events = click_events(button.get().center());
+        events.push(egui::Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        draw(&mut app, events);
+        assert!(matches!(app.dialog, Some(Dialog::TaskEditing { .. })));
+
+        let detail = "Technical reservation failure";
+        app.backend.emit_for_test(crate::backend::Event::Request(request.id, Err(crate::backend::Failure {
+            message: detail.into(), uncertain: true,
+        })));
+        app.receive();
+        let output = draw(&mut app, vec![]);
+        assert!(app.dialog.is_none());
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == scrim
+        )));
+        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!("Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.")));
+        assert!(app.action_errors.iter().any(|(_, message)| message.contains(detail)));
+        assert_eq!(clicks.get(), 0, "the action behind the overlay must not receive the click");
+        draw(&mut app, click_events(button.get().center()));
+        assert_eq!(clicks.get(), 1, "the window is interactive again after a failure");
+
+        app.edit_task(ticket.id);
+        assert_eq!(app.settings.pending.len(), 1);
+        assert_eq!(app.settings.pending[0].id, request.id);
+        let edit_token = serde_json::from_value(request.body["request_id"].clone()).unwrap();
+        app.backend.emit_for_test(crate::backend::Event::Request(request.id, Ok(json!(TaskEdit {
+            ticket, edit_token, local_mcps: vec![],
+        }))));
+        app.receive();
+        assert!(matches!(app.dialog, Some(Dialog::Task(_))));
+    }
 }
 
 #[test]
@@ -3456,6 +4903,27 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
 }
 
 #[test]
+fn a_snapshot_in_flight_cannot_resurrect_a_deleted_intent() {
+    let mut app = fixture();
+    let before = app.snapshot.as_ref().unwrap().as_ref().clone();
+    let ticket = before.tickets[0].id;
+    let request = app.write("Intent löschen", "DELETE", format!("/v1/tasks/{ticket}"),
+        json!({"request_id": RequestId::new()}));
+    app.backend.emit_for_test(crate::backend::Event::Request(request,
+        Ok(json!({"id": ticket, "status": "cancelled"}))));
+    app.receive();
+    assert!(!app.snapshot.as_ref().unwrap().tickets.iter().any(|t| t.id == ticket));
+    let mut after = before.clone();
+    after.tickets.retain(|t| t.id != ticket);
+    after.event_cursor += 1;
+    for snapshot in [before.clone(), after, before] {
+        app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
+        app.receive();
+        assert!(!app.snapshot.as_ref().unwrap().tickets.iter().any(|t| t.id == ticket));
+    }
+}
+
+#[test]
 fn navigation_restores_project_scoped_search_and_filter_without_stale_details() {
     let mut app = fixture();
     let project = app.settings.project;
@@ -3502,10 +4970,8 @@ fn every_page_and_dialog_renders_at_small_and_large_sizes_without_writes() {
             assert!(!output.shapes.is_empty());
         }
         let project = app.settings.project.unwrap();
-        let qs = app.snapshot.as_ref().unwrap().questions.clone();
         for mut dialog in [
             Dialog::task(app.server.clone(), project, None),
-            Dialog::questions(qs),
             Dialog::FactorySettings,
             Dialog::Pending,
             Dialog::connection(app.server.clone()),
@@ -3533,7 +4999,7 @@ fn pages_keep_the_breadcrumb_without_repeating_the_page_heading() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let repeated = [
-        "Aufgaben",
+        "Intents",
         "Fragen",
         "Sessions",
         "Orchestrator",
@@ -3684,65 +5150,70 @@ pub(crate) fn shape_text(shape: &egui::epaint::Shape, text: &mut Vec<String>) {
 }
 
 #[test]
-fn diagnostics_use_flat_equal_width_rows_with_details_actions() {
+fn diagnostics_keep_action_errors_visible_with_an_unrelated_event_filter() {
     let mut app = fixture();
     app.set_page(Page::Diagnostics);
-    app.diagnostics_project = false;
-    app.events = vec![
-        FactoryEvent { sequence:1, kind:"command.updated".into(), aggregate_id:"command-test".into(),
-            created_unix_ms:1, payload:json!({"detail":"Diagnose-Inhalt nur im Dialog"}) },
-        FactoryEvent { sequence:2, kind:"question.created".into(), aggregate_id:"question-test".into(),
-            created_unix_ms:2, payload:json!({"detail":"Frage-Inhalt nur im Dialog"}) },
-    ];
+    app.query = "unrelated event query".into();
+    app.action_errors.push((1, "Runner confirmation timed out".into()));
     let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, size, events| ctx.run(
-        egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            events,
-            ..Default::default()
-        },
-        |ctx| app.draw_shell(ctx),
-    );
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
-        let mut output = None;
-        for _ in 0..4 { output = Some(draw(&mut app, size, vec![])); }
-        let row = |sequence: u64| ctx.data_mut(|d| d.get_temp::<egui::Rect>(
-            egui::Id::new(("test-diagnostic-row", sequence)),
-        )).unwrap();
-        assert!((row(1).width()-row(2).width()).abs() < 1.0);
-        assert!(row(2).bottom() < row(1).top(), "Newest event must remain first");
-        for sequence in [1u64, 2] {
-            let (title, pill) = ctx.data_mut(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
-                egui::Id::new(("test-diagnostic-heading", sequence)),
-            )).unwrap();
-            assert!(pill.left() > title.right());
-            assert!((pill.top()-title.top()).abs() < 1.0);
-            let action = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
-                egui::Id::new(("test-diagnostic-open", sequence)),
-            )).unwrap();
-            assert!(action.top() > title.bottom());
-            assert!(row(sequence).right()-action.right() < 20.0);
-        }
-        let mut text = vec![];
-        for shape in &output.unwrap().shapes { shape_text(&shape.shape, &mut text); }
-        for expected in ["command.updated", "question.created", "Auftrag", "Frage", "Anzeigen"] {
-            assert!(text.iter().any(|t| t == expected), "{expected}: {text:?}");
-        }
-        assert!(!text.iter().any(|t| t.contains("nur im Dialog")));
-        assert!(!text.iter().any(|t| t.contains("Ereignisdaten · Anhangbytes")));
+    let mut text = vec![];
+    for _ in 0..4 {
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 760.0))),
+                ..Default::default()
+            },
+            |ctx| app.draw_shell(ctx),
+        );
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
     }
-    let pos = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
-        egui::Id::new(("test-diagnostic-open", 2u64)),
-    )).unwrap().center();
-    let _ = draw(&mut app, egui::vec2(1360.0,900.0), vec![
-        egui::Event::PointerMoved(pos),
-        egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:true,modifiers:egui::Modifiers::NONE},
-        egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:false,modifiers:egui::Modifiers::NONE},
-    ]);
-    if let Some(Dialog::Read {request,..}) = app.dialog.take() {
-        assert_eq!(app.responses.get(&request).unwrap().as_ref().unwrap()["sequence"], 2);
-    } else { panic!("Details must open in a read-only dialog"); }
-    assert!(app.settings.pending.is_empty());
+    assert!(text.iter().any(|line| line.contains("Runner confirmation timed out")));
+}
+
+#[test]
+fn log_filters_gui_factory_and_individual_runners() {
+    let mut app = fixture();
+    app.set_page(Page::Diagnostics);
+    let runner = app.snapshot.as_ref().unwrap().runners[0].id;
+    let other = RunnerId::new();
+    app.action_errors.push((1, "GUI error fixture".into()));
+    app.events = vec![
+        FactoryEvent { sequence: 2, kind: "command.created".into(), aggregate_id: "scheduled-fixture".into(),
+            created_unix_ms: 2, payload: json!({"runner_id": runner, "state": "pending"}) },
+        FactoryEvent { sequence: 3, kind: "command.updated".into(), aggregate_id: "runner-fixture".into(),
+            created_unix_ms: 3, payload: json!({"runner_id": runner, "state": "failed", "detail": "raw-private-fixture"}) },
+        FactoryEvent { sequence: 4, kind: "command.updated".into(), aggregate_id: "other-fixture".into(),
+            created_unix_ms: 4, payload: json!({"runner_id": other, "state": "succeeded"}) },
+    ];
+    use crate::views::LogSource;
+    let ctx = app.backend.context().clone();
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        for (filter, expected) in [(None, [true; 4]),
+            (Some(LogSource::Gui), [true, false, false, false]),
+            (Some(LogSource::Factory), [false, true, false, false]),
+            (Some(LogSource::Runner(runner)), [false, false, true, false])]
+        {
+            app.log_source = filter;
+            let mut text = vec![];
+            for _ in 0..3 {
+                let frame = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| app.draw_shell(ctx));
+                let area = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new("test-log-area"))).unwrap();
+                assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
+                        && (rect.rect.min - area.min).length() <= 1.0
+                        && (rect.rect.right() - area.right()).abs() <= 1.0)));
+                text.clear();
+                for shape in &frame.shapes { shape_text(&shape.shape, &mut text); }
+            }
+            for (needle, expected) in ["GUI error fixture", "scheduled-fixture", "runner-fixture", "other-fixture"].into_iter().zip(expected) {
+                assert_eq!(text.iter().any(|line| line.contains(needle)), expected, "{needle}: {text:?}");
+            }
+            assert!(!text.iter().any(|line| line.contains("raw-private-fixture")));
+        }
+    }
 }
 
 #[test]
@@ -3789,6 +5260,84 @@ fn empty_project_lists_center_the_matching_icon_and_short_message_below_the_tool
 }
 
 #[test]
+fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other = snapshot.projects[0].clone();
+    other.id = ProjectId::new();
+    app.settings.project = Some(other.id);
+    app.settings.page = Page::Tasks;
+    snapshot.projects.push(other);
+
+    let ctx = app.backend.context().clone();
+    let mut time = 0.5;
+    let mut draw = |app: &mut App| {
+        time += 0.03;
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            time: Some(time),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let row = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))).unwrap();
+        let spinner = output.shapes.iter().find_map(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else { return None };
+            (text.galley.job.text == egui_phosphor::regular::GEAR_SIX
+                && row.contains(text.pos)).then_some(text.angle)
+        });
+        (row, spinner)
+    };
+    let _ = draw(&mut app);
+    let (idle_row, spinner) = draw(&mut app);
+    assert!(spinner.is_none(), "Waiting for input is not active work");
+
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let (busy_row, spinner) = draw(&mut app);
+    assert!((busy_row.width() - idle_row.width()).abs() <= 2.0);
+    let spinner = spinner.expect("Active work in another project must show the spinner");
+    assert_ne!(draw(&mut app).1.unwrap(), spinner, "The spinner should animate");
+    assert_eq!(app.settings.page, Page::Tasks);
+
+    app.online = false;
+    assert!(draw(&mut app).1.is_none(), "Cached work must not animate offline");
+}
+
+#[test]
+fn factory_activity_distinguishes_running_work_from_queue_health_checks_and_pauses() {
+    use crate::overview::factory_is_working;
+    let app = fixture();
+    let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
+    snapshot.questions.clear();
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
+    assert!(factory_is_working(&snapshot));
+    snapshot.commands[0].agent_progress = None;
+    snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
+    assert!(factory_is_working(&snapshot));
+    snapshot.commands[0].state = CommandState::Pending;
+    assert!(!factory_is_working(&snapshot));
+    snapshot.commands[0].state = CommandState::Accepted;
+    snapshot.commands[0].kind = CommandKind::CheckOpenCode;
+    assert!(!factory_is_working(&snapshot));
+    snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
+    snapshot.runners[0].connection = ConnectionState::Unreachable;
+    assert!(!factory_is_working(&snapshot));
+    snapshot.runners[0].connection = ConnectionState::Online;
+    snapshot.controls.push(StreamControl {
+        stream_id: snapshot.commands[0].stream_id,
+        request_id: RequestId::new(),
+        command_id: Some(snapshot.commands[0].id),
+        state: PauseState::Frozen,
+        action: ControlAction::Pause,
+        retry: None,
+        proof: None,
+        summary: String::new(),
+        previous_status: StreamState::Running,
+    });
+    assert!(!factory_is_working(&snapshot));
+}
+
+#[test]
 fn notifications_live_below_overview_with_an_unread_count_and_no_header_button() {
     let mut app = fixture();
     app.unread = 17;
@@ -3832,7 +5381,9 @@ fn notifications_live_below_overview_with_an_unread_count_and_no_header_button()
     let diagnostics = row(Page::Diagnostics);
     assert!(overview.bottom() < notifications.top() && notifications.bottom() < diagnostics.top());
     assert_eq!(overview.width(), notifications.width());
-    assert!(overview.width() >= 260.0 && overview.right() <= 300.0);
+    // The extra Merger row can make the sidebar scroll; allow the scrollbar
+    // within the 300 pt panel without giving individual entries different widths.
+    assert!(overview.width() >= 250.0 && overview.right() <= 300.0, "{overview:?}");
     assert_eq!(overview.height(), crate::design::LIST_ROW_HEIGHT);
     assert!((notifications.top() - overview.bottom() - crate::design::MAIN_MENU_ITEM_GAP).abs() < 0.1);
     let infrastructure = row(Page::Infrastructure);
@@ -4115,6 +5666,126 @@ fn project_menu_is_an_adjacent_icon_with_only_basic_actions_and_footer_version()
 }
 
 #[test]
+fn intent_delete_dialog_fits_its_content_and_only_scrolls_on_overflow() {
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
+    let active_help = crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", "Fehlgeschlagene Orchestrator-Läufe archivieren");
+    let inactive_help = crate::tr!("Intent „{}“ löschen? Der OpenCode-Verlauf und Dateien bleiben erhalten.", "fehlgeschlagene Orchestrator-Läufe nach einiger Zeit ins Archiv verschie…");
+    let long_help = inactive_help.repeat(10);
+    let render = |app: &mut App, suffix: &str, help: &str, size: egui::Vec2, scrolls: bool| {
+        let mut dialog = Dialog::form(crate::tr!("Intent löschen"), help, "DELETE",
+            format!("/v1/tasks/{ticket}{suffix}"), json!(DeleteTask { request_id: RequestId::new() }));
+        let Dialog::Form(form) = &dialog else { unreachable!() };
+        let modal_id = egui::Id::new(("factory-form", form.id));
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let mut modal = egui::Rect::NOTHING;
+        for pass in 0..4 {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            }, |ctx| { assert!(!dialog.show(ctx, app)); });
+            modal = ctx.memory(|m| m.area_rect(modal_id)).unwrap();
+            let (body, did_scroll): (egui::Rect, bool) = ctx.data(|d|
+                d.get_temp(modal_id.with("test-confirmation-body"))).unwrap();
+            let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-task-delete-confirm"))).unwrap();
+            let close: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-dialog-close-rect"))).unwrap();
+            assert_eq!(did_scroll, scrolls, "{modal:?} {body:?}");
+            assert!(modal.width() <= 490.0 && modal.contains_rect(button), "{modal:?} {button:?}");
+            assert!(modal.contains_rect(close) && close.bottom() < body.top(), "{modal:?} {close:?} {body:?}");
+            assert!((12.0..=44.0).contains(&(button.top() - body.bottom())), "{body:?} {button:?}");
+            assert!((20.0..=36.0).contains(&(modal.bottom() - button.bottom())), "{modal:?} {button:?}");
+            if !scrolls {
+                assert!(modal.height() < if size.x > 500.0 { 265.0 } else { 300.0 }, "{suffix} pass {pass}: {modal:?} {body:?} {button:?}");
+            }
+        }
+        assert!(screen.shrink(crate::design::DIALOG_OUTER_GAP - 2.0).contains_rect(modal), "{screen:?} {modal:?}");
+        modal.height()
+    };
+    let desktop = egui::vec2(889.0, 1047.0);
+    let small = egui::vec2(420.0, 360.0);
+    for (suffix, help) in [("/intent", &active_help), ("/inactive", &inactive_help), ("", &inactive_help)] {
+        let height = render(&mut app, suffix, help, desktop, false);
+        let taller = render(&mut app, suffix, help, desktop + egui::vec2(0.0, 350.0), false);
+        assert!((taller - height).abs() <= 1.0, "{height} vs {taller}");
+        render(&mut app, suffix, help, small, false);
+    }
+    render(&mut app, "/inactive", &long_help, small, true);
+    assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn confirmed_project_is_available_in_the_dropdown_without_a_snapshot_refresh() {
+    let mut app = fixture();
+    let selected = app.settings.project;
+    let mut project = app.snapshot.as_ref().unwrap().projects[0].clone();
+    project.id = ProjectId::new();
+    project.name = "Neu angelegtes Projekt".into();
+    let request = app.write("Neues Projekt", "POST", "/v1/projects".into(), json!({
+        "request_id": RequestId::new(), "name": project.name,
+        "repository": "factory:managed", "base_branch": "main",
+    }));
+    assert!(!app.available_projects().iter().any(|p| p.id == project.id));
+    for _ in 0..2 {
+        app.backend.emit_for_test(crate::backend::Event::Request(request, Ok(json!(project))));
+        app.receive();
+        assert_eq!(app.available_projects().iter().filter(|p| p.id == project.id).count(), 1);
+        assert_eq!(app.settings.project, selected);
+    }
+}
+
+#[test]
+fn project_delete_dialog_keeps_its_action_close_to_the_content() {
+    let mut app = fixture();
+    let project = app.project().unwrap().clone();
+    let mut dialog = Dialog::form(
+        "Projekt löschen",
+        "Zum Bestätigen den vollständigen Projektnamen eingeben.",
+        "DELETE",
+        format!("/v1/projects/{}", project.id),
+        json!(DeleteProject {
+            request_id: RequestId::new(),
+            expected_revision: project.revision,
+            confirm_name: String::new(),
+        }),
+    );
+    let Dialog::Form(form) = &dialog else { unreachable!() };
+    let modal_id = egui::Id::new(("factory-form", form.id));
+    let ctx = app.backend.context().clone();
+    let render = |dialog: &mut Dialog, app: &mut App, size: egui::Vec2| {
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| { assert!(!dialog.show(ctx, app)); });
+        }
+        let (body, content): (egui::Rect, egui::Vec2) = ctx.data_mut(|data|
+            data.get_temp(modal_id.with("test-body-scroll"))).unwrap();
+        let (button, enabled): (egui::Rect, bool) = ctx.data_mut(|data|
+            data.get_temp(egui::Id::new("test-project-delete-button"))).unwrap();
+        let modal = ctx.memory(|memory| memory.area_rect(modal_id)).unwrap();
+        // egui reports the pre-shrink scroll rectangle, so use the visible content height.
+        let body_end = body.top() + content.y.min(body.height());
+        assert!((12.0..=40.0).contains(&(button.top() - body_end)), "{body:?} {content:?} {button:?}");
+        assert!((0.0..=36.0).contains(&(modal.bottom() - button.bottom())), "{modal:?} {button:?}");
+        assert!(modal.top() >= 0.0 && modal.bottom() <= size.y);
+        (body, content, modal, enabled)
+    };
+
+    let (body, content, modal, enabled) = render(&mut dialog, &mut app, egui::vec2(1100.0, 900.0));
+    assert!(!enabled);
+    assert!(modal.height() < 300.0);
+    assert!(content.y <= body.height() + 1.0);
+
+    let Dialog::Form(form) = &mut dialog else { unreachable!() };
+    form.body["confirm_name"] = json!(project.name);
+    form.help = "Zum Bestätigen den vollständigen Projektnamen eingeben.\n".repeat(20);
+    let (body, content, _, enabled) = render(&mut dialog, &mut app, egui::vec2(450.0, 320.0));
+    assert!(enabled);
+    assert!(content.y > body.height());
+}
+
+#[test]
 fn orchestrator_settings_live_in_project_settings_not_above_the_list() {
     use crate::project_settings::ProjectSection;
     let mut app = fixture();
@@ -4186,7 +5857,7 @@ fn orchestrator_settings_live_in_project_settings_not_above_the_list() {
 }
 
 #[test]
-fn queued_intent_routing_note_has_clearance_below_the_previous_metadata_field() {
+fn queued_intent_list_keeps_routing_metadata_out_of_the_row() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.commands.clear();
@@ -4196,22 +5867,18 @@ fn queued_intent_routing_note_has_clearance_below_the_previous_metadata_field() 
     ticket.execution_command = None;
     ticket.status = TicketState::Ready;
     ticket.routing_note = "Wartet auf verfügbaren Runner mit den freigegebenen MCPs".into();
-    let id = ticket.id;
     app.set_page(Page::Tasks);
     app.task_filter = 0;
     let ctx = app.backend.context().clone();
     for _ in 0..4 {
-        let _ = ctx.run(egui::RawInput {
+        let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(!text.iter().any(|line| line.contains("freigegebenen MCPs")));
     }
-    let (_, previous): (egui::Rect, egui::Rect) = ctx.data_mut(|d| d.get_temp(
-        egui::Id::new(("test-task-row-metadata-lines", id)))).unwrap();
-    let note: egui::Rect = ctx.data_mut(|d| d.get_temp(
-        egui::Id::new(("test-task-row-routing-note", id)))).unwrap();
-    let gap = note.top() - previous.bottom();
-    assert!((gap - crate::design::TASK_ROUTING_NOTE_GAP).abs() <= 1.0, "{gap}");
     assert!(app.settings.pending.is_empty());
 }
 
@@ -4230,9 +5897,10 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         runner_ids: vec![RunnerId::new()], max_parallel: 6,
     }];
     assert_eq!(task_status(&s, &ticket), crate::tr!("Wartend"));
-    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::AMBER);
+    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
-    assert_eq!(task_queue_counts(&s, ticket.project_id), (0, 1));
+    assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
+        [(1, crate::app::GREEN)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
@@ -5015,7 +6683,7 @@ fn retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued() {
         message: "HTTP diagnostic".into(), uncertain: false,
     })));
     app.receive();
-    assert_eq!(app.notices.last().unwrap().0, crate::tr!("Intent konnte nicht erneut eingereiht werden. Details stehen in der Diagnose."));
+    assert_eq!(app.notices.last().unwrap().0, crate::tr!("Intent konnte nicht erneut eingereiht werden. Details stehen im Log."));
     assert!(app.action_errors.iter().any(|(_, text)| text.contains("HTTP diagnostic")));
 }
 
@@ -5047,6 +6715,147 @@ fn opencode_session_view_shows_automatic_answers_without_native_messages() {
 }
 
 #[test]
+fn opencode_custom_answer_enter_submits_and_shift_enter_inserts_a_line() {
+    fn answer_enter(modifiers: egui::Modifiers) -> Vec<egui::Event> {
+        [true, false].into_iter().map(|pressed| egui::Event::Key {
+            key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers,
+        }).collect()
+    }
+    let mut app = fixture();
+    let mut question = app.snapshot.as_ref().unwrap().questions[0].clone();
+    question.external.payload = json!({"fields":[{"key":"response","type":"string","required":true}]});
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| {
+        ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::conversation::question(ui, &question, Some(app));
+            });
+        })
+    };
+    app.online = false;
+    let _ = render(&mut app, vec![]);
+    let input = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-text-editor"))).unwrap();
+    let _ = render(&mut app, click_events(input.center()));
+    let _ = render(&mut app, [vec![egui::Event::Text("Erste Zeile".into())], answer_enter(egui::Modifiers::SHIFT)].concat());
+    let _ = render(&mut app, [vec![egui::Event::Text("Zweite Zeile".into())], answer_enter(egui::Modifiers::NONE)].concat());
+    assert!(app.settings.pending.is_empty(), "Enter cannot send while offline");
+    assert_eq!(app.settings.question_drafts[0].values["response"], "Erste Zeile\nZweite Zeile");
+
+    app.online = true;
+    let _ = render(&mut app, vec![egui::Event::Ime(egui::ImeEvent::Enabled)]);
+    let _ = render(&mut app, answer_enter(egui::Modifiers::NONE));
+    let mut events = answer_enter(egui::Modifiers::NONE);
+    events.push(egui::Event::Ime(egui::ImeEvent::Disabled));
+    let _ = render(&mut app, events);
+    assert!(app.settings.pending.is_empty(), "Enter during IME composition must not send");
+    let _ = render(&mut app, answer_enter(egui::Modifiers::NONE));
+    assert_eq!(app.settings.pending.len(), 1);
+    assert_eq!(app.settings.pending[0].body["answer"]["response"], "Erste Zeile\nZweite Zeile");
+}
+
+#[test]
+fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_until_confirmation() {
+    let mut app = fixture();
+    app.online = true;
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let root = snapshot.commands[0].session_root();
+    snapshot.manual_sessions.push(root);
+    snapshot.commands[0].agent_spec.as_mut().unwrap().read_only = false;
+    snapshot.questions.truncate(1);
+    let mut question = snapshot.questions[0].clone();
+    question.external.payload = json!({"title":"Questions","fields":[
+        {"key":"color","title":"Pick a color","type":"string","required":true,
+            "options":[{"value":"blue","label":"Blue option"}]},
+        {"key":"size","title":"Pick a size","type":"string","required":true,
+            "options":[{"value":"small","label":"Small option"}]}
+    ]});
+    snapshot.questions[0] = question.clone();
+    let project = app.settings.project.unwrap();
+    let mut composer = crate::dialogs::TaskDialog::session(&app, project, root);
+    composer.draft.prompt = "Nicht gesendeter Prompt".into();
+    app.session_prompts.insert(root, composer);
+    app.navigate(Target::Questions(project, question.session_id.clone()));
+    let ctx = app.backend.context().clone();
+    let submit_id = egui::Id::new(("test-inline-question-submit", question.id));
+    let prompt_id = egui::Id::new(("test-session-prompt-panel", root));
+    let frame = |app: &mut App, events| {
+        ctx.data_mut(|d| {
+            d.remove::<egui::Rect>(submit_id);
+            d.remove::<egui::Rect>(prompt_id);
+        });
+        ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx))
+    };
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    for _ in 0..3 { let _ = frame(&mut app, vec![]); }
+    assert!(app.dialog.is_none());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_none());
+    assert!(app.clipboard_image_target().is_none());
+    assert!(app.settings.question_drafts.is_empty(), "Reading must not create an empty draft");
+    let _ = frame(&mut app, click_events(rect(submit_id).center()));
+    assert!(app.settings.pending.is_empty(), "Required answers must be validated");
+
+    let option = rect(egui::Id::new(("test-question-option", "Blue option")));
+    let _ = frame(&mut app, click_events(option.left_center() + egui::vec2(6.0, 0.0)));
+    assert_eq!(app.settings.question_drafts[0].values["color"], "blue");
+    let tab = |index: usize| rect(egui::Id::new(("test-inline-question-tab", question.id, index)));
+    let _ = frame(&mut app, click_events(tab(1).center()));
+    assert!(app.settings.pending.is_empty(), "Tab changes must not send a partial reply");
+    let option = rect(egui::Id::new(("test-question-option", "Small option")));
+    let _ = frame(&mut app, click_events(option.left_center() + egui::vec2(6.0, 0.0)));
+    let _ = frame(&mut app, click_events(tab(0).center()));
+    let _ = frame(&mut app, click_events(rect(submit_id).center()));
+    assert!(app.dialog.is_none(), "Submitting must not open a separate dialog");
+    let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
+    let pending = pending.clone();
+    assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
+    assert_eq!(pending.body["answer"], json!({"color":"blue","size":"small"}));
+    let _ = frame(&mut app, click_events(rect(submit_id).center()));
+    assert_eq!(app.settings.pending.len(), 1, "Do not submit twice while awaiting confirmation");
+
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Err(crate::backend::Failure {
+        message: "HTTP technical diagnostic".into(), uncertain: false,
+    })));
+    app.receive();
+    assert!(app.settings.pending.is_empty());
+    assert_eq!(app.settings.question_drafts[0].values["color"], "blue");
+    let _ = frame(&mut app, vec![]);
+    let _ = frame(&mut app, click_events(rect(submit_id).center()));
+    let [pending] = app.settings.pending.as_slice() else { panic!("Expected one retried answer"); };
+    assert_eq!(pending.body["answer"], json!({"color":"blue","size":"small"}));
+
+    question.state = QuestionState::AnswerQueued;
+    question.update_seq.0 += 1;
+    question.answer_request = serde_json::from_value(pending.body["request_id"].clone()).ok();
+    question.answer = Some(pending.body["answer"].clone());
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(question))));
+    app.receive();
+    let output = frame(&mut app, vec![]);
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line == "Blue option"));
+    assert!(text.iter().any(|line| line == question_status(QuestionState::AnswerQueued)));
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(submit_id)).is_none());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_none());
+    assert!(inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
+    assert_eq!(app.settings.question_drafts.len(), 1);
+
+    let mut snapshot = app.snapshot.as_ref().unwrap().as_ref().clone();
+    snapshot.questions[0].state = QuestionState::Answered;
+    snapshot.questions[0].update_seq.0 += 1;
+    snapshot.commands[0].state = CommandState::Succeeded;
+    app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
+    app.receive();
+    let _ = frame(&mut app, vec![]);
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
+    assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht gesendeter Prompt");
+    assert!(!inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
+    assert!(app.settings.question_drafts.is_empty());
+}
+
+#[test]
 fn opencode_transcript_always_contains_human_and_automatic_question_answers_without_archives() {
     let mut app = fixture();
     app.online = false;
@@ -5065,7 +6874,7 @@ fn opencode_transcript_always_contains_human_and_automatic_question_answers_with
         egui::CentralPanel::default().show(ctx, |ui| {
             for row in &rows {
                 let crate::conversation::TranscriptRow::Question(q) = row else { panic!("Expected a question"); };
-                crate::conversation::question(ui, q);
+                crate::conversation::question(ui, q, None);
             }
         });
     });
@@ -5077,6 +6886,33 @@ fn opencode_transcript_always_contains_human_and_automatic_question_answers_with
     assert!(text.iter().any(|line| line == "green"), "{text:?}");
     assert!(!text.iter().any(|line| line.contains("answer queued:") || line.contains("external_id")));
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids_differ() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let command = &snapshot.commands[0];
+    let root = command.session_root();
+    snapshot.questions.truncate(1);
+    let question = &mut snapshot.questions[0];
+    question.command_id = command.id;
+    question.session_id = command.session_id();
+    question.state = QuestionState::Answered;
+    question.external.kind = QuestionKind::Form;
+    question.external.external_id = "form_start".into();
+    question.external.payload = json!({"title":"Questions","fields":[{"title":"Startordner"}]});
+    let entry = |sequence, message| (command.id, Arc::new(ArchivedMessage {
+        sequence, sample_revision: 1, captured_unix_ms: sequence, message,
+    }));
+    let rows = crate::conversation::transcript_rows(vec![
+        entry(1, json!({"id":"msg_question","type":"assistant","content":[
+            {"id":"call_other_id","type":"tool","name":"question","state":{"input":{"questions":[{"header":"Startordner"}]}}}
+        ]})),
+        entry(2, json!({"id":"msg_reply","type":"assistant","text":"Jetzt geht es weiter."})),
+    ], Some(snapshot), root, None);
+    use crate::conversation::TranscriptRow;
+    assert!(matches!(rows.as_slice(), [TranscriptRow::Message(_, _), TranscriptRow::Question(_), TranscriptRow::Message(_, _)]));
 }
 
 #[test]
@@ -5128,7 +6964,7 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
         QuestionState::Rejected, QuestionState::Unknown] {
         question.state = state;
         let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| crate::conversation::question(ui, &question));
+            egui::CentralPanel::default().show(ctx, |ui| crate::conversation::question(ui, &question, None));
         });
         let mut text = vec![];
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
@@ -5141,12 +6977,37 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
     question.external.payload = json!({"title":"Run tests?","permission":"shell","metadata":{"command":"cargo test"}});
     question.answer = Some(json!({"decision":"once"}));
     let output = ctx.run(egui::RawInput::default(), |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| crate::conversation::question(ui, &question));
+        egui::CentralPanel::default().show(ctx, |ui| crate::conversation::question(ui, &question, None));
     });
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|line| line == crate::tr!("Einmal erlaubt")));
     assert!(text.iter().any(|line| line.contains("cargo test")));
+}
+
+#[test]
+fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let command = &mut snapshot.commands[0];
+    let root = command.session_root();
+    let mut agent = command.agent_progress.clone().unwrap();
+    agent.phase = AgentPhase::Failed;
+    agent.summary = "Prepared workspace identity could not be verified".into();
+    command.state = CommandState::Failed;
+    command.result = Some(CommandOutput::Agent { agent });
+    snapshot.tickets[0].execution_command = Some(root);
+    snapshot.tickets[0].prompt = Some("Ursprünglicher Prompt trotz Startfehler".into());
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let output = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line.contains("Worktree dieser Session")), "{text:?}");
+    assert!(text.iter().any(|line| line == "Factory · Fehlgeschlagen"), "{text:?}");
+    assert!(text.iter().any(|line| line.contains("Ursprünglicher Prompt trotz Startfehler")), "{text:?}");
 }
 
 #[test]
@@ -5194,6 +7055,312 @@ fn opencode_points_only_show_while_working_and_archived_errors_are_readable() {
     assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
     assert!(text.iter().any(|s| s.contains("ChatGPT hat keinen Model-Stream geliefert")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains("RAW_GATEWAY_JSON") || s.contains("Noch kein Nachrichtentext") || s.contains("Ausführung mit Fehler beendet")));
+}
+
+#[test]
+fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let command = &mut snapshot.commands[0];
+    let root = command.id;
+    let mut followup = command.clone();
+    followup.id = CommandId::new();
+    followup.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: root, previous_command_id: root,
+    });
+    followup.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let followup_id = followup.id;
+    let answer = "Die vereinbarte Änderung ist umgesetzt.";
+    // The terminal result can arrive before the final archive page, and the
+    // cached progress can still say Running.
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    command.state = CommandState::Succeeded;
+    command.result = Some(CommandOutput::Agent { agent: AgentProgress {
+        phase: AgentPhase::Succeeded, summary: answer.into(),
+        ..command.agent_progress.clone().unwrap()
+    }});
+    snapshot.commands.push(followup);
+    app.open_intent_execution(project, root, root);
+    let ctx = app.backend.context().clone();
+    let frame = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 850.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = Vec::new();
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let indicator = egui::Id::new("test-opencode-working");
+    let text = frame(&mut app);
+    assert!(text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
+    assert!(text.iter().any(|s| s == answer), "{text:?}");
+    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
+    app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":"answer","type":"assistant","finish":"stop","text":answer}),
+    })]);
+    app.tabs[0].archives.insert(followup_id, vec![Arc::new(ArchivedMessage {
+        sequence: 2, sample_revision: 1, captured_unix_ms: 2,
+        message: json!({"id":"followup-input","type":"user","text":"Ein weiterer Prompt derselben Session"}),
+    })]);
+    let text = frame(&mut app);
+    // One copy in the Intent sidebar, one in the transcript; no extra fallback.
+    assert_eq!(text.iter().filter(|s| s.as_str() == answer).count(), 2, "{text:?}");
+    assert!(text.iter().any(|s| s == "Ein weiterer Prompt derselben Session"), "{text:?}");
+    assert!(!text.iter().any(|s| s == "Gesamte Session anzeigen"));
+
+    app.open_session(project, root);
+    let _ = frame(&mut app);
+    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_some());
+    app.tabs[0].statuses.insert(followup_id, ArchiveStatus {
+        session_id: agent_session_id(root), revision: 1, captured_unix_ms: 1, final_scan_complete: true,
+    });
+    let _ = frame(&mut app);
+    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
+}
+
+#[test]
+fn published_intent_opens_the_complete_implementer_session_read_only() {
+    use crate::backend::{ArchiveRead, Event};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.clear();
+    let root = s.commands[0].id;
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    for n in 1..10 {
+        let mut command = s.commands[0].clone();
+        command.id = CommandId::new();
+        command.created_unix_ms = n;
+        command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: root, previous_command_id: s.commands.last().unwrap().id,
+        });
+        s.commands.push(command);
+    }
+    let mut delivery = s.commands[0].clone();
+    delivery.id = CommandId::new();
+    let last = s.commands.last_mut().unwrap();
+    let source = last.id;
+    let mut source_result = last.agent_progress.clone().unwrap();
+    source_result.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot für den Review gesichert.\n\nAgentenergebnis:\nAntwort aus Ausführung 10.");
+    last.result = Some(CommandOutput::Agent { agent: source_result });
+    let spec = delivery.agent_spec.as_mut().unwrap();
+    spec.role = MERGER_ROLE.into();
+    spec.prompt = format!("{DIRECT_MERGE_PREFIX}{source}");
+    let mut agent = delivery.agent_progress.clone().unwrap();
+    agent.summary = format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt.");
+    delivery.result = Some(CommandOutput::Agent { agent });
+    s.tickets[0].execution_command = Some(delivery.id);
+    s.tickets[0].status = TicketState::Done;
+    let ticket = s.tickets[0].id;
+    let executions = s.commands.iter().map(|c| c.id).collect::<Vec<_>>();
+    s.commands.push(delivery.clone());
+    assert!(session_activity(s, root).iter().any(|entry|
+        matches!(entry, SessionActivity::Task(t) if t.id == ticket)),
+        "The published Intent belongs in the original session, not just in the Merger run");
+
+    app.task_filter = TaskBucket::Archive.index();
+    let ctx = app.backend.context().clone();
+    let input = |events| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 1080.0))),
+        events, ..Default::default()
+    };
+    let render = |app: &mut App, events| {
+        let mut text = vec![];
+        for shape in ctx.run(input(events), |ctx| {
+            app.draw_shell(ctx);
+            app.draw_dialog(ctx);
+        }).shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        text
+    };
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let button_id = egui::Id::new(("test-task-row-view", ticket));
+    let pos = ctx.data(|d| d.get_temp::<egui::Rect>(button_id)).unwrap().center();
+    let _ = render(&mut app, click_events(pos));
+    assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+    assert!(app.tabs[0].preview);
+    assert_eq!(app.tabs[0].selected_execution, None);
+    let before_archive = render(&mut app, vec![]);
+    assert!(before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
+    assert!(!before_archive.iter().any(|s| s.contains(PUBLICATION_PREPARED_PREFIX)), "{before_archive:?}");
+
+    for _ in 0..3 {
+        app.tabs[0].next_poll = std::time::Instant::now();
+        app.poll_tabs();
+        for (&id, &request) in &app.tabs[0].loading {
+            let sequence = 1 + executions.iter().position(|c| *c == id).unwrap() as u64;
+            app.backend.emit_for_test(Event::Archive(id, request, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+                status: Some(ArchiveStatus { session_id: agent_session_id(root), revision: 1,
+                    captured_unix_ms: sequence, final_scan_complete: true }),
+                entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence,
+                    message: json!({"id":format!("msg_{sequence}"),"type":"assistant","finish":"stop",
+                        "text":format!("Antwort aus Ausführung {sequence}."),
+                        "model":{"id":"gpt-test"}, "time":{"created":0,"completed":4200},
+                        "tokens":{"output":181}}) }],
+                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false,
+            }))));
+        }
+        app.receive();
+    }
+    assert_eq!(app.tabs[0].archives.len(), executions.len());
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let promote = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-promote"))).unwrap();
+    let _ = render(&mut app, click_events(promote.center()));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.active_tab, 1);
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let text = render(&mut app, vec![]);
+    for sequence in 1..=executions.len() {
+        assert!(text.contains(&format!("Antwort aus Ausführung {sequence}.")), "{text:?}");
+    }
+    assert!(text.iter().any(|s| s.starts_with("gpt-test · 4.2s · ") && s.ends_with(" · Worktree integriert")), "{text:?}");
+    assert!(!text.iter().any(|s| s == crate::tr!("Abgeschlossen") || s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
+    assert!(!app.session_prompts.contains_key(&root));
+    assert!(app.settings.pending.is_empty());
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut merger = delivery.clone();
+    merger.id = CommandId::new();
+    merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}\nResolve conflict", delivery.id);
+    s.tickets[0].execution_command = Some(merger.id);
+    s.commands.push(merger);
+    assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
+    assert!(!can_prompt_session(s, project, root));
+    let text = render(&mut app, vec![]);
+    assert!(!text.iter().any(|s| s.contains("braucht weitere Arbeit einen neuen Intent")), "{text:?}");
+
+    app.view_intent_run(ticket, Some(source));
+    assert_eq!(app.tabs[0].selected_execution, Some(source));
+    app.view_intent(ticket);
+    assert_eq!(app.tabs[0].selected_execution, None);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].routing_note = INTEGRATION_CHECKOUT_BLOCKED_NOTE.into();
+    let Some(CommandOutput::Agent { agent }) = &mut s.commands.last_mut().unwrap().result else { panic!("Missing Merger result") };
+    agent.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: test.rs");
+    assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
+    app.view_intent(ticket);
+    let text = render(&mut app, vec![]);
+    assert!(text.iter().any(|s| s.contains("Antwort aus Ausführung 10.")), "{text:?}");
+    assert!(text.iter().any(|s| s.contains("test.rs")), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains(PUBLICATION_BLOCKED_PREFIX)
+        || s.contains("Änderungen liegen im Worktree, nicht im Zielbranch.")), "{text:?}");
+}
+
+#[test]
+fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    snapshot.manual_sessions.push(root);
+    snapshot.commands[0].state = CommandState::Succeeded;
+    snapshot.tickets[0].execution_command = Some(root);
+    let ticket = snapshot.tickets[0].id;
+    app.view_intent_run(ticket, Some(root));
+    let token = format!("START{}END", "x".repeat(130));
+    let prose = format!("Prose {token}");
+    let code = format!("thread 'tests::wraps_long_lines' panicked at {token}\nnote: run with `RUST_BACKTRACE=1`");
+    let quoted_code = code.replace('\n', "\n> ");
+    let tool = format!("test result: {token}\n{} 261/316", ".".repeat(130));
+    let table = format!("| Name | Wert |\n| --- | --- |\n| Entry | {token} |");
+    app.tabs[0].follow = false;
+    app.tabs[0].show_versions = true;
+    app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":"long-lines","type":"assistant","parts":[
+            {"type":"text","text":format!("{prose}\n\n> ```text\n> {quoted_code}\n> ```")},
+            {"type":"text","text":table},
+            {"type":"tool","tool":"bash","input":{"command":"cargo test"},"output":tool},
+        ]}),
+    })]);
+    let ctx = app.backend.context().clone();
+    for size in [egui::vec2(1360.0, 1080.0), egui::vec2(820.0, 900.0)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let render = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(screen), events, ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            app.draw_dialog(ctx);
+        });
+        let _ = render(&mut app, vec![]);
+        let (id, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+        state.offset.x = 100.0;
+        state.store(&ctx, id);
+        let output = render(&mut app, vec![
+            egui::Event::PointerMoved(pane.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-100.0, 0.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        assert_eq!(egui::scroll_area::State::load(&ctx, id).unwrap().offset.x, 0.0);
+        let (_, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let background = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
+                && rect.fill.a() > 0 && (rect.rect.min - pane.min).length() <= 1.0
+                && (rect.rect.bottom() - pane.bottom()).abs() <= 1.0 => Some(rect.rect),
+            _ => None,
+        }).expect("Black transcript background");
+        assert!((background.right() - submit.right()).abs() <= 1.0,
+            "Transcript {background:?} does not align with the prompt actions {submit:?}");
+        for expected in [&prose, &code, &table, &tool] {
+            let (text, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if &text.galley.job.text == expected => Some((text, shape.clip_rect)),
+                _ => None,
+            }).unwrap_or_else(|| panic!("Missing text: {expected}"));
+            assert!(text.galley.rows.len() > 1, "Expected line wrap: {expected}");
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            assert!(rect.left() >= pane.left().max(clip.left()) - 1.0 && rect.right() <= pane.right().min(clip.right()) + 1.0,
+                "Text {rect:?} outside pane {pane:?} / clip {clip:?}: {expected}");
+        }
+    }
+}
+
+#[test]
+fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Succeeded;
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    let root = command.id;
+    snapshot.manual_sessions.push(root);
+    app.open_session(app.settings.project.unwrap(), root);
+    app.tabs[0].archives.insert(root, (1..=30).map(|sequence| Arc::new(ArchivedMessage {
+        sequence, sample_revision: 1, captured_unix_ms: sequence,
+        message: json!({"id":format!("answer-{sequence}"),"type":"assistant","finish":"stop","text":format!("Antwort {sequence}")}),
+    })).collect());
+    let ctx = app.backend.context().clone();
+    let frame = |app: &mut App| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 650.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..4 { let _ = frame(&mut app); }
+    let output = frame(&mut app);
+    let panel = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+    let (status_bottom, line_height, clip_bottom) = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Abgeschlossen")
+            && text.pos.x >= panel.left() => {
+            let height = text.galley.size().y;
+            Some((text.pos.y + height, height, shape.clip_rect.bottom()))
+        }
+        _ => None,
+    }).expect("Completion status should be visible at the bottom of the transcript");
+    assert!((clip_bottom - panel.top()).abs() <= 1.0, "Transcript clip: {clip_bottom}, prompt panel: {panel:?}");
+    let gap = panel.top() - status_bottom;
+    assert!((gap - line_height - 8.0).abs() <= 2.0, "Expected one line and padding, got {gap} pt");
 }
 
 #[test]
@@ -5389,7 +7556,7 @@ fn task_dialog_does_not_scroll_when_the_default_form_fits() {
             unreachable!()
         };
         for _ in 0..6 {
-            let _ = ctx.run(
+            let output = ctx.run(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     ..Default::default()
@@ -5398,6 +7565,9 @@ fn task_dialog_does_not_scroll_when_the_default_form_fits() {
                     dialog.show(ctx, &mut app);
                 },
             );
+            assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Verlauf")
+            )), "New intents have no history section");
         }
         let (viewport, content) = ctx
             .data_mut(|d| {
