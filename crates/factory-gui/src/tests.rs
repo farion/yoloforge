@@ -1501,10 +1501,13 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
 }
 
 #[test]
-fn overview_navigation_warns_for_waiting_and_blocked_intents() {
+fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
+    use crate::app::{AMBER, GREEN, RED};
+    use egui_phosphor::regular::{CLOCK, QUESTION, WARNING};
+
     let mut app = fixture();
     let ctx = app.backend.context().clone();
-    let warning_color = |app: &mut App| {
+    let status_icons = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1515,25 +1518,41 @@ fn overview_navigation_warns_for_waiting_and_blocked_intents() {
         let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
             egui::Id::new(("test-factory-navigation", Page::Overview)),
         )).unwrap();
-        output.shapes.iter().find_map(|shape| match &shape.shape {
+        output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
-                if text.galley.job.text == egui_phosphor::regular::WARNING
+                if matches!(text.galley.job.text.as_str(), CLOCK | QUESTION | WARNING)
                     && row.contains(text.pos) =>
             {
-                Some(text.galley.job.sections[0].format.color)
+                Some((text.galley.job.text.clone(), text.galley.job.sections[0].format.color))
             }
             _ => None,
-        })
+        }).collect::<Vec<_>>()
     };
 
-    assert_eq!(warning_color(&mut app), Some(crate::app::AMBER));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Blocked;
-    assert_eq!(warning_color(&mut app), Some(crate::app::RED));
+    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other = s.tickets[0].clone();
+    other.id = TicketId::new();
+    other.execution_command = None;
+    other.status = TicketState::Backlog;
+    s.tickets.push(other);
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), RED)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets.pop();
+    for question in &mut s.questions {
+        question.state = QuestionState::Answered;
+    }
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
 }
 
 #[test]
-fn sidebar_renders_all_current_status_colors_for_every_project_page() {
-    use crate::app::{AMBER, BLUE, GREEN, MUTED};
+fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
+    use crate::app::{AMBER, BLUE, GREEN};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1590,10 +1609,12 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     waiting.execution_command = None;
     waiting.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session".into();
     s.tickets.push(waiting.clone());
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Validating, ..waiting.clone() });
     for (draft, status, project_id) in [
         (true, TicketState::Backlog, project),
         (false, TicketState::Cancelled, project),
-        (false, TicketState::Backlog, ProjectId::new()),
+        (false, TicketState::Validating, ProjectId::new()),
     ] {
         s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
     }
@@ -1611,9 +1632,9 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(1, GREEN), (1, AMBER)][..]),
+        (Page::Tasks, &[(2, GREEN), (1, BLUE), (1, AMBER)][..]),
         (Page::Questions, &[(1, AMBER)][..]),
-        (Page::Sessions, &[(1, BLUE), (3, MUTED)][..]),
+        (Page::Sessions, &[(1, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
@@ -5699,10 +5720,10 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         runner_ids: vec![RunnerId::new()], max_parallel: 6,
     }];
     assert_eq!(task_status(&s, &ticket), crate::tr!("Wartend"));
-    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::AMBER);
+    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::AMBER)]);
+        [(1, crate::app::GREEN)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];

@@ -274,8 +274,10 @@ impl App {
                                  let (badges, hint) = if page == Page::Tasks && !self.online {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
                                          t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
-                                     (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
-                                 } else {
+                                      (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
+                                  } else if page == Page::Sessions && !self.online {
+                                      (Vec::new(), String::new())
+                                  } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
                                          |(s, project)| project_navigation_badges_with_archive(
@@ -328,8 +330,14 @@ impl App {
                                               Some(crate::overview::FactoryAttention::Waiting) =>
                                                   design::navigation_row_with_status_icon(
                                                       ui, page.icon(), page.title(), selected,
-                                                      egui_phosphor::regular::WARNING, AMBER,
+                                                       egui_phosphor::regular::CLOCK, status_color(crate::tr!("Wartend")),
                                                       crate::tr!("Wartende Intents"),
+                                                  ),
+                                              Some(crate::overview::FactoryAttention::Questions) =>
+                                                  design::navigation_row_with_status_icon(
+                                                      ui, page.icon(), page.title(), selected,
+                                                      egui_phosphor::regular::QUESTION, AMBER,
+                                                      crate::tr!("Antwort erforderlich"),
                                                   ),
                                               None => design::navigation_row_with_icon(
                                                   ui, Some(page.icon()), page.title(), selected, None,
@@ -1485,7 +1493,8 @@ impl App {
                                 if ui.button(crate::tr!("Intent anzeigen")).clicked() {
                                     self.navigate(Target::Task(project, ticket.id));
                                 }
-                                badge(ui, crate::tr!("Wartend"), AMBER);
+                                let status = crate::tr!("Wartend");
+                                badge(ui, status, status_color(status));
                             });
                         });
                     });
@@ -2553,29 +2562,28 @@ fn project_navigation_badges_with_archive(
                 count((crate::tr!("Probleme"), AMBER));
             }
         }
-        Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
+        Page::Sessions => {
+            let working = |c: &RunnerCommand| {
+                working_session_command(s, c.session_root(), Some(c.id)).is_some()
+            };
+            for _ in sessions_for_page(s, project, page).iter()
+                .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived) && working(c))
+            {
+                count((crate::tr!("Arbeitende Sessions"), GREEN));
+            }
+            for _ in s.directs.iter()
+                .filter(|d| d.project_id == project && d.state != factory_protocol::directs::DirectState::Archived)
+                .filter(|d| d.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
+                    .is_some_and(working))
+            {
+                count((crate::tr!("Arbeitende Sessions"), GREEN));
+            }
+        }
+        Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
             sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))
-                .map(|c| {
-                    let (status, color) = session_list_pill(s, page, c);
-                    let color = if page != Page::Sessions { color }
-                        else if crate::model::working_session_command(s, c.session_root(), None).is_some() { BLUE }
-                        else { MUTED };
-                    (status, color)
-                })
+                .map(|c| session_list_pill(s, page, c))
                 .for_each(&mut count);
-            if page == Page::Sessions {
-                s.directs.iter()
-                    .filter(|d| d.project_id == project && d.state != factory_protocol::directs::DirectState::Archived)
-                    .map(|d| {
-                        let (status, _) = crate::directs::status(s, d);
-                        let working = d.current_command_id
-                            .and_then(|id| s.commands.iter().find(|c| c.id == id))
-                            .is_some_and(|c| crate::model::working_session_command(s, c.session_root(), Some(c.id)).is_some());
-                        (status, if working { BLUE } else { MUTED })
-                    })
-                    .for_each(&mut count);
-            }
         }
         _ => {}
     }
@@ -2605,7 +2613,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
-        return (status, AMBER);
+        return (status, status_color(status));
     }
     if page == Page::Merger && command_publication_blocked(c) {
         return (crate::tr!("Übernahme blockiert"), RED);
@@ -2632,18 +2640,21 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
         crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"), crate::tr!("Zustellung ungeklärt"),
-        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
+        crate::tr!("Runner unterstützt Merger nicht"),
         crate::tr!("Übernahme nicht bestätigt"),
         crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),
     ].contains(&status) { AMBER }
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
         crate::tr!("Ergebnis vorhanden"), crate::tr!("Beantwortet"),
+        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"),
     ].contains(&status) { GREEN }
     else if [
-        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Wartet auf Start"),
+        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
-        crate::tr!("Wird fortgesetzt"),
+        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

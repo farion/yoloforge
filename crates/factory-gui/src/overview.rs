@@ -1,10 +1,10 @@
 //! Live task flow. Motion follows observed states, never simulated progress.
 use crate::{
-    app::{App, AMBER, BLUE, GREEN, MUTED, RED},
+    app::{App, BLUE, GREEN, MUTED},
     design,
     model::{
-        command_project, needs_answer, session_title, task_bucket, task_command,
-        task_display_status, task_intent_text, task_status, TaskBucket,
+        command_project, needs_answer, routing_waits_for_session, session_title, task_bucket,
+        task_command, task_display_status, task_intent_text, task_status, TaskBucket,
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -39,23 +39,38 @@ pub(crate) fn factory_is_working(s: &Snapshot) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FactoryAttention {
+    Questions,
     Waiting,
     Blocked,
 }
 
 pub(crate) fn factory_attention(s: &Snapshot) -> Option<FactoryAttention> {
+    let mut questions = s.questions.iter().any(crate::model::inbox_question);
     let mut waiting = false;
     for ticket in s.tickets.iter().filter(|ticket| {
         ticket.status != TicketState::Cancelled
             && !ticket.draft
             && task_bucket(s, ticket) != TaskBucket::Archive
     }) {
-        if card(s, ticket).failed {
+        let card = card(s, ticket);
+        if card.failed {
             return Some(FactoryAttention::Blocked);
         }
-        waiting = true;
+        questions |= card.waiting;
+        waiting |= !card.waiting;
     }
-    waiting.then_some(FactoryAttention::Waiting)
+    if waiting {
+        Some(FactoryAttention::Waiting)
+    } else if questions {
+        // A question doesn't hide a separate blocker already recorded in the Inbox.
+        if s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some()) {
+            Some(FactoryAttention::Blocked)
+        } else {
+            Some(FactoryAttention::Questions)
+        }
+    } else {
+        None
+    }
 }
 
 pub struct FlowState {
@@ -215,6 +230,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         Stage::Routing
     } else if ticket.status == TicketState::Backlog && command.is_none()
         && !failed && !retry_wait && !delivery_retry
+        && !routing_waits_for_session(&ticket.routing_note)
     {
         Stage::Intake
     } else if command.is_some_and(|c| crate::model::is_merger(c)
@@ -315,27 +331,7 @@ impl Card<'_> {
     }
 
     fn color(&self, s: &Snapshot) -> Color32 {
-        if self.success {
-            GREEN
-        } else if self.waiting || self.command.and_then(|c| crate::model::merger_pending_status(s, c)).is_some() {
-            AMBER
-        } else if self.failed {
-            RED
-        } else if self.active {
-            design::FLOW_TASK_ACCENT
-        } else if self.ticket.draft {
-            design::FLOW_DRAFT_COLOR
-        } else {
-            let status = self.status(s);
-            let color = crate::views::status_color(status);
-            if s.projects.iter().any(|p| p.id == self.ticket.project_id && p.paused) {
-                AMBER
-            } else if color == MUTED || color == BLUE {
-                design::FLOW_TASK_ACCENT
-            } else {
-                color
-            }
-        }
+        crate::views::status_color(self.status(s))
     }
     fn status(&self, s: &Snapshot) -> &'static str {
         task_display_status(s, self.ticket)
@@ -927,14 +923,12 @@ fn card_border_color(
     let color = card.color(snapshot);
     let intensity = if card.waiting && animate {
         0.65 + 0.25 * (clock as f32 / 330.0).sin()
-    } else {
+    } else if card.active || card.waiting || card.failed || card.success {
         0.8
-    };
-    if card.active || card.waiting || card.failed || card.success {
-        color.gamma_multiply(intensity)
     } else {
-        design::FLOW_TASK_ACCENT.gamma_multiply(0.5)
-    }
+        0.5
+    };
+    color.gamma_multiply(intensity)
 }
 
 fn draw_card(
@@ -1169,7 +1163,7 @@ fn draw_card_pills(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{dialogs::Dialog, model::Page};
+    use crate::{app::{AMBER, RED}, dialogs::Dialog, model::Page};
     use std::sync::Arc;
 
     #[test]
@@ -1214,7 +1208,7 @@ mod tests {
 
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
-        let status_fill = design::FLOW_TASK_ACCENT.gamma_multiply(0.45);
+        let status_fill = GREEN.gamma_multiply(0.45);
         for (language, working) in [(Language::German, "Bearbeitung"), (Language::English, "Working")] {
             set_language(language);
             for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x] {
@@ -1403,8 +1397,7 @@ mod tests {
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
         assert_eq!(tile.status(&s), crate::tr!("Wird abgeschlossen"));
-        assert_eq!(crate::views::status_color(tile.status(&s)), BLUE);
-        assert_eq!(tile.color(&s), design::FLOW_TASK_ACCENT);
+        assert_eq!(tile.color(&s), BLUE);
         assert!(!tile.success);
 
         s.questions.clear();
@@ -1417,6 +1410,71 @@ mod tests {
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Result);
         assert!(tile.success);
+    }
+
+    #[test]
+    fn queued_intent_moves_to_orchestrator_lane_when_waiting_for_session() {
+        let app = crate::tests::fixture();
+        let mut s = (*app.snapshot.unwrap()).clone();
+        s.commands.clear();
+        s.questions.clear();
+        s.tickets[0].status = TicketState::Backlog;
+        s.tickets[0].execution_command = None;
+        s.tickets[0].routing_note = "Wartet auf Orchestrator".into();
+        let flow = FlowState::default();
+        let visible = lanes(&s, &flow, None);
+        assert_eq!(visible[0].cards.len(), 1);
+        assert!(visible[1].cards.is_empty());
+
+        for note in [
+            "Orchestrator: vorhandene Session. Passende Vorarbeit",
+            "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session",
+            "Session wartet auf Abschluss/Archiv",
+            "Fortsetzung wartet auf Tokenbudget",
+        ] {
+            s.tickets[0].routing_note = note.into();
+            let visible = lanes(&s, &flow, None);
+            assert!(visible[0].cards.is_empty(), "{note}");
+            let [tile] = visible[1].cards.as_slice() else {
+                panic!("{note}: expected one Orchestrator card");
+            };
+            assert_eq!(tile.ticket.id, s.tickets[0].id);
+            assert_eq!(tile.status(&s), crate::tr!("Wartet auf Session"));
+            assert!(!tile.active);
+        }
+    }
+
+    #[test]
+    fn session_wait_is_green_in_intent_details_and_overview() {
+        let mut app = crate::tests::fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.commands.clear();
+        s.questions.clear();
+        let ticket = &mut s.tickets[0];
+        ticket.status = TicketState::Backlog;
+        ticket.execution_command = None;
+        ticket.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewählten Session".into();
+        let id = ticket.id;
+
+        let label = crate::tr!("Wartet auf Session");
+        let size = egui::vec2(1800.0, 1000.0);
+        for (page, fill) in [(Page::Tasks, GREEN.gamma_multiply(0.15)),
+            (Page::Overview, GREEN.gamma_multiply(0.45))] {
+            app.set_page(page);
+            if page == Page::Tasks {
+                app.detail = Some(id);
+            }
+            let output = frame(&mut app, size, vec![]);
+            let mut text = Vec::new();
+            for shape in &output.shapes {
+                crate::tests::shape_text(&shape.shape, &mut text);
+            }
+            assert!(text.iter().any(|text| text == label), "{page:?}");
+            assert!(output.shapes.iter().any(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) => rect.fill == fill,
+                _ => false,
+            }), "{page:?} must render a green status pill");
+        }
     }
 
     #[test]
@@ -1826,10 +1884,14 @@ mod tests {
         s.streams.clear();
         s.tickets[0].execution_command = None;
         s.tickets[0].draft = true;
-        assert_eq!(card(&s, &s.tickets[0]).color(&s), design::FLOW_DRAFT_COLOR);
+        assert_eq!(card(&s, &s.tickets[0]).color(&s), MUTED);
         s.tickets[0].draft = false;
+        s.tickets[0].status = TicketState::Validating;
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.status(&s), crate::tr!("In Validierung"));
+        assert_eq!(tile.color(&s), BLUE);
         s.tickets[0].status = TicketState::Ready;
-        assert_eq!(card(&s, &s.tickets[0]).color(&s), design::FLOW_TASK_ACCENT);
+        assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
         s.tickets[0].routing_note = "Orchestrator kann noch nicht starten".into();
         assert_eq!(card(&s, &s.tickets[0]).color(&s), AMBER);
 
@@ -1847,8 +1909,8 @@ mod tests {
         let contrast = |text, fill| (luminance(text) + 0.05) / (luminance(fill) + 0.05);
         assert!(contrast(design::FLOW_ID_TEXT, design::FLOW_ID_FILL) >= 4.5);
         for color in [
-            design::FLOW_DRAFT_COLOR,
-            design::FLOW_TASK_ACCENT,
+            MUTED,
+            BLUE,
             AMBER,
             RED,
             GREEN,
