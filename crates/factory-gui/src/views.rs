@@ -330,7 +330,7 @@ impl App {
                                               Some(crate::overview::FactoryAttention::Waiting) =>
                                                   design::navigation_row_with_status_icon(
                                                       ui, page.icon(), page.title(), selected,
-                                                      egui_phosphor::regular::WARNING, AMBER,
+                                                       egui_phosphor::regular::CLOCK, status_color(crate::tr!("Wartend")),
                                                       crate::tr!("Wartende Intents"),
                                                   ),
                                               Some(crate::overview::FactoryAttention::Questions) =>
@@ -1515,7 +1515,8 @@ impl App {
                                 if ui.button(crate::tr!("Intent anzeigen")).clicked() {
                                     self.navigate(Target::Task(project, ticket.id));
                                 }
-                                badge(ui, crate::tr!("Wartend"), AMBER);
+                                let status = crate::tr!("Wartend");
+                                badge(ui, status, status_color(status));
                             });
                         });
                     });
@@ -2566,7 +2567,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
-        return (status, AMBER);
+        return (status, status_color(status));
     }
     if page == Page::Merger && command_publication_blocked(c) {
         return (crate::tr!("Übernahme blockiert"), RED);
@@ -2593,16 +2594,19 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
         crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"), crate::tr!("Zustellung ungeklärt"),
-        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
+        crate::tr!("Runner unterstützt Merger nicht"),
         crate::tr!("Übernahme nicht bestätigt"),
         crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),
     ].contains(&status) { AMBER }
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
         crate::tr!("Ergebnis vorhanden"), crate::tr!("Beantwortet"),
+        crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"),
     ].contains(&status) { GREEN }
     else if [
-        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Wartet auf Start"),
+        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"),
     ].contains(&status) { BLUE }
