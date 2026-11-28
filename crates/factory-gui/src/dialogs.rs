@@ -1092,8 +1092,13 @@ impl TaskDialog {
                 } else {
                     entry.level
                 };
-                history_line(ui, entry.created_unix_ms, crate::i18n::label(&entry.message),
-                    design::history_color(level, ui.visuals().text_color()));
+                let message = crate::i18n::label(&entry.message);
+                let color = if entry.message == "Merger eingereiht" {
+                    crate::views::status_color(message)
+                } else {
+                    design::history_color(level, ui.visuals().text_color())
+                };
+                history_line(ui, entry.created_unix_ms, message, color);
                 false
             });
             if open.inner { return true; }
@@ -1134,10 +1139,15 @@ impl TaskDialog {
             ui.horizontal_top(|ui| {
                 ui.colored_label(MUTED, timestamp(entry.map_or(c.created_unix_ms, |entry| entry.created_unix_ms)));
                 ui.strong(intent_run_role(c));
-                let status = command_status(c);
-                let (summary, level) = intent_run_summary(c, entry);
-                let color = level.map_or_else(|| crate::views::status_color(status),
-                    |level| design::history_color(level, ui.visuals().text_color()));
+                let pending_merger = app.snapshot.as_deref().and_then(|s| merger_pending_status(s, c));
+                let (summary, color) = if let Some(status) = pending_merger {
+                    (status.to_owned(), crate::views::status_color(status))
+                } else {
+                    let (summary, level) = intent_run_summary(c, entry);
+                    let color = level.map_or_else(|| crate::views::status_color(command_status(c)),
+                        |level| design::history_color(level, ui.visuals().text_color()));
+                    (summary, color)
+                };
                 let link = (app.online && c.kind == CommandKind::RunAgent)
                     .then(|| if standalone { crate::tr!("Anzeigen") } else { crate::tr!("OpenCode anzeigen") });
                 let font = egui::TextStyle::Body.resolve(ui.style());
