@@ -480,6 +480,9 @@ enum RunnerNodeAction { Remove(RunnerId), Restart(RunnerId) }
 
 const ROW_HEIGHT: f32 = 212.0;
 const NODE_HEIGHT: f32 = 188.0;
+const MIN_NODE_WIDTH: f32 = 200.0;
+const STANDARD_COLUMN_GAP: f32 = 40.0;
+const LOCAL_RETURN_COLUMN_GAP: f32 = 72.0;
 
 fn edge_route(a: Rect, b: Rect, server_on_left: bool, row: usize, rows: usize) -> [Pos2; 4] {
     let mut start = a.right_center();
@@ -522,7 +525,13 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         return None;
     }
     let n = graph.columns.len();
-    let width = ui.available_width().max(n as f32 * 240.0);
+    let client_rows = graph.edges.iter().filter(|(_, to, _)| to == "server").count();
+    let column_gap = if n == 3 && graph.columns[0].1.len() > client_rows {
+        LOCAL_RETURN_COLUMN_GAP
+    } else {
+        STANDARD_COLUMN_GAP
+    };
+    let width = ui.available_width().max(n as f32 * (MIN_NODE_WIDTH + column_gap));
     let rows = graph
         .columns
         .iter()
@@ -533,7 +542,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
     let height = 40.0 + rows as f32 * ROW_HEIGHT;
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let col = width / n as f32;
-    let node_width = (col - 40.0).min(280.0);
+    let node_width = (col - column_gap).min(280.0);
     let mut placements = vec![];
     for (column, (title, nodes)) in graph.columns.iter().enumerate() {
         let x = rect.left() + col * (column as f32 + 0.5);
@@ -554,7 +563,6 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ));
         }
     }
-    let client_rows = graph.edges.iter().filter(|(_, to, _)| to == "server").count();
     let mut internet_badges = Vec::new();
     for (from, to, color) in &graph.edges {
         let restarting_edge = restarting.is_some_and(|key| key == from || key == to);
@@ -1040,10 +1048,15 @@ mod tests {
             let b = edge_route(card(0.0, row + 1), card(240.0, 0), false, row + 1, 6);
             assert!(b[0].y > a[0].y && b[1].x > a[1].x && b[3].y > a[3].y);
         }
+        let col = MIN_NODE_WIDTH + LOCAL_RETURN_COLUMN_GAP;
+        let server = card(col, 0);
+        let nearest_remote = edge_route(server, card(2.0 * col, 5), true, 5, 6);
         for row in 0..5 {
-            let a = local_runner_route(card(240.0, 0), card(0.0, row + 2), row, 6);
-            let b = local_runner_route(card(240.0, 0), card(0.0, row + 3), row + 1, 6);
+            let a = local_runner_route(server, card(0.0, row + 2), row, 6);
+            let b = local_runner_route(server, card(0.0, row + 3), row + 1, 6);
             assert!(b[0].y < a[0].y && b[1].x > a[1].x && b[2].y > a[2].y);
+            assert!(a[1].x - server.right() >= 24.0);
+            assert!(b[1].x < nearest_remote[1].x);
             assert_eq!(a[2].y, a[3].y);
             assert_eq!(b[2].y, b[3].y);
             assert!(b[3].y > a[3].y);
@@ -1258,14 +1271,20 @@ mod tests {
         let (idle_card, labels, spinner) = draw(&mut app);
         assert!(labels.iter().any(|label| label == "Test-Runner"));
         assert!(spinner.is_none());
+        let assert_same_card = |card: Rect| {
+            assert!((card.center() - idle_card.center()).length() < 1.0);
+            // The scroll area's animated gutter can change the available width
+            // between frames even though the restart uses the same card layout.
+            assert!((card.width() - idle_card.width()).abs() < 1.0);
+            assert_eq!(card.height(), idle_card.height());
+        };
 
         for result in [Ok(None), Err("restart timed out".into())] {
             app.local_runners_busy = true;
             app.restarting_runner = Some(id);
             assert!(!start_action_loading(&app));
             let (card, labels, spinner) = draw(&mut app);
-            assert!((card.center() - idle_card.center()).length() < 1.0);
-            assert_eq!(card.size(), idle_card.size());
+            assert_same_card(card);
             assert!(labels.iter().any(|label| label == "Neustart läuft …"));
             assert!(labels.iter().any(|label| label == &other.name));
             assert!(!labels.iter().any(|label| label == "Test-Runner"));
@@ -1280,8 +1299,7 @@ mod tests {
             }));
             app.receive();
             let (card, labels, spinner) = draw(&mut app);
-            assert!((card.center() - idle_card.center()).length() < 1.0);
-            assert_eq!(card.size(), idle_card.size());
+            assert_same_card(card);
             assert!(labels.iter().any(|label| label == "Test-Runner"));
             assert!(!labels.iter().any(|label| label == "Neustart läuft …"));
             assert!(spinner.is_none());

@@ -3,8 +3,9 @@ use crate::{
     app::{App, BLUE, GREEN, MUTED},
     design,
     model::{
-        command_project, needs_answer, session_title, task_bucket,
-        task_command, task_display_status, task_intent_text, task_session_command, task_status, TaskBucket,
+        command_project, needs_answer, session_status, session_title, task_bucket,
+        task_command, task_display_status, task_intent_text, task_session_command, task_status,
+        TaskBucket,
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -282,7 +283,20 @@ struct Card<'a> {
     waiting: bool,
     failed: bool,
     active: bool,
+    agent_running: bool,
     success: bool,
+}
+
+fn agent_running(s: &Snapshot, command: &RunnerCommand) -> bool {
+    command.kind == CommandKind::RunAgent
+        && command.state == CommandState::Accepted
+        && [
+            crate::tr!("Wird gestartet"),
+            crate::tr!("In Bearbeitung"),
+            crate::tr!("Wird fortgesetzt"),
+            crate::tr!("Wird abgeschlossen"),
+        ]
+        .contains(&session_status(s, command))
 }
 
 fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
@@ -296,6 +310,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
             waiting: false,
             failed: false,
             active: false,
+            agent_running: false,
             success: true,
         };
     }
@@ -366,6 +381,25 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                     .as_ref()
                     .is_none_or(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
         });
+    let agent_running = stage != Stage::Result
+        && !ticket.draft
+        && !waiting
+        && !failed
+        && !delivery_retry
+        && command.map_or_else(
+            || {
+                // Routing runs on a separate stream. Queued intents in the same
+                // project must not inherit this activity.
+                stage == Stage::Routing
+                    && task_display_status(s, ticket) == crate::tr!("Orchestrator prüft")
+                    && s.commands.iter().any(|c| {
+                        c.agent_spec.as_ref().is_some_and(|spec| spec.role == "orchestrator")
+                            && command_project(s, c) == Some(ticket.project_id)
+                            && agent_running(s, c)
+                    })
+            },
+            |c| agent_running(s, c),
+        );
     Card {
         ticket,
         command,
@@ -373,6 +407,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         waiting,
         failed,
         active,
+        agent_running,
         success: false,
     }
 }
@@ -399,12 +434,8 @@ impl Card<'_> {
                 .is_some_and(|p| p.phase == AgentPhase::Starting)
     }
 
-    fn working_in_place(&self) -> bool {
-        self.active && self.stage == Stage::Execution && !self.starting_execution()
-    }
-
     fn status_gear_angle(&self, animate: bool, clock: u64) -> Option<f32> {
-        self.working_in_place().then(|| {
+        self.agent_running.then(|| {
             if animate {
                 (clock % 2400) as f32 / 2400.0 * std::f32::consts::TAU
             } else {
@@ -414,7 +445,22 @@ impl Card<'_> {
     }
 
     fn color(&self, s: &Snapshot) -> Color32 {
-        crate::views::status_color(self.status(s))
+        let status = self.status(s);
+        if [
+            crate::tr!("Wartend"),
+            crate::tr!("Wartet auf Runner"),
+            crate::tr!("Wartet auf Session"),
+            crate::tr!("Wartet auf Start"),
+            crate::tr!("Merger wartet auf Runner"),
+        ]
+        .contains(&status)
+            || (self.agent_running
+                && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung")].contains(&status))
+        {
+            BLUE
+        } else {
+            crate::views::status_color(status)
+        }
     }
     fn status(&self, s: &Snapshot) -> &'static str {
         task_display_status(s, self.ticket)
@@ -1592,7 +1638,7 @@ mod tests {
     }
 
     #[test]
-    fn session_wait_is_green_in_intent_details_and_overview() {
+    fn session_wait_is_green_in_intent_details_and_blue_in_overview() {
         let mut app = crate::tests::fixture();
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.commands.clear();
@@ -1606,7 +1652,7 @@ mod tests {
         let label = crate::tr!("Wartet auf Session");
         let size = egui::vec2(1800.0, 1000.0);
         for (page, fill) in [(Page::Tasks, GREEN.gamma_multiply(0.15)),
-            (Page::Overview, GREEN.gamma_multiply(0.45))] {
+            (Page::Overview, BLUE.gamma_multiply(0.45))] {
             app.set_page(page);
             if page == Page::Tasks {
                 app.detail = Some(id);
@@ -1620,7 +1666,7 @@ mod tests {
             assert!(output.shapes.iter().any(|shape| match &shape.shape {
                 egui::Shape::Rect(rect) => rect.fill == fill,
                 _ => false,
-            }), "{page:?} must render a green status pill");
+            }), "{page:?} must render the expected status pill color");
         }
     }
 
@@ -1648,26 +1694,56 @@ mod tests {
     }
 
     #[test]
-    fn local_execution_uses_a_rotating_status_gear_instead_of_the_incoming_line() {
+    fn status_gear_follows_agent_activity_across_execution_and_validation() {
         let app = crate::tests::fixture();
         let mut s = (*app.snapshot.unwrap()).clone();
         s.questions.clear();
-        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Starting;
-        let starting = card(&s, &s.tickets[0]);
-        assert!(starting.starting_execution());
-        assert_eq!(starting.status_gear_angle(true, 300), None);
+        for phase in [AgentPhase::Starting, AgentPhase::Running, AgentPhase::Finalizing] {
+            s.commands[0].agent_progress.as_mut().unwrap().phase = phase;
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.starting_execution(), phase == AgentPhase::Starting);
+            assert_eq!(tile.color(&s), BLUE);
+            assert_eq!(tile.status_gear_angle(true, 300), Some(std::f32::consts::FRAC_PI_4));
+            assert_eq!(tile.status_gear_angle(false, 300), Some(0.0));
+        }
+        for phase in [AgentPhase::WaitingInput, AgentPhase::Unknown, AgentPhase::Succeeded] {
+            s.commands[0].agent_progress.as_mut().unwrap().phase = phase;
+            assert_eq!(card(&s, &s.tickets[0]).status_gear_angle(true, 300), None);
+        }
 
+        s.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-        let running = card(&s, &s.tickets[0]);
-        assert!(!running.starting_execution());
-        assert_eq!(
-            running.status_gear_angle(true, 300),
-            Some(std::f32::consts::FRAC_PI_4)
-        );
-        assert_eq!(running.status_gear_angle(false, 300), Some(0.0));
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.stage, Stage::Validation);
+        assert_eq!(tile.status_gear_angle(true, 300), Some(std::f32::consts::FRAC_PI_4));
+    }
 
-        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
-        assert_eq!(card(&s, &s.tickets[0]).status_gear_angle(true, 300), None);
+    #[test]
+    fn queued_intents_are_blue_but_only_the_current_orchestration_gets_a_gear() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        s.streams[0].ticket_ids.clear();
+        s.commands[0].agent_spec.as_mut().unwrap().role = "orchestrator".into();
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        s.tickets[0].execution_command = None;
+        s.tickets[0].status = TicketState::Ready;
+        for (note, status) in [
+            ("Session wartet auf freien Platz", crate::tr!("Wartet auf Session")),
+            ("Wartet auf verfügbaren Runner", crate::tr!("Wartend")),
+            ("Wartet auf laufenden Orchestrator", crate::tr!("Eingereiht")),
+        ] {
+            s.tickets[0].routing_note = note.into();
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.status(&s), status);
+            assert_eq!(tile.color(&s), BLUE);
+            assert!(tile.status_gear_angle(true, 300).is_none());
+        }
+        s.tickets[0].routing_note = "Orchestrator entscheidet ueber die Session".into();
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.status(&s), crate::tr!("Orchestrator prüft"));
+        assert!(tile.status_gear_angle(true, 300).is_some());
+        s.commands[0].state = CommandState::Pending;
+        assert!(card(&s, &s.tickets[0]).status_gear_angle(true, 300).is_none());
     }
 
     #[test]
