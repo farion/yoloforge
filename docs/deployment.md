@@ -5,6 +5,37 @@ GitHub Release → Ansible des Betreibers lädt das neueste vollständige Releas
 und installiert es. Der SSH-Alias ist `rs9tm`; der Entwicklungsagent führt dort
 keine Deployments aus. Ein Release veröffentlicht lediglich Artefakte.
 
+## Lokaler Rollout durch den Betreiber
+
+Für einen direkten Rollout ohne GitHub gibt es `scripts/deploy-local-main.sh`.
+Es arbeitet nur auf einem ausgecheckten lokalen `main` ohne uncommittete
+Änderungen am Release-Quellstand. Die beiden Deployment-Scripte und diese
+Anleitung dürfen uncommittet sein und werden nicht mitcommittet. Es erhöht die
+Patch-Version oberhalb der Workspace-Version und vorhandener lokaler Release-Tags,
+committet `Cargo.toml` und `Cargo.lock` und legt einen annotierten Tag an. Es
+pusht nichts. Anschließend baut es Server und Runner exakt aus dem Tag, lädt
+beide Pakete nach `/opt/localbox/yoloforgeincoming` auf `rs9tm` und prüft dort die
+SHA-256-Summen, bevor es Ansible anstößt.
+
+```sh
+scripts/deploy-local-main.sh --dry-run
+scripts/deploy-local-main.sh
+# Bei Fehler nach dem Tag: denselben Stand erneut bauen und übergeben
+scripts/deploy-local-main.sh --resume v0.1.40
+```
+
+Nach dem Upload führt das Script auf `rs9tm` aus:
+
+```sh
+cd /opt/install/ansible
+ansible-playbook -i inventory.ini playbook.yml -t yoloforge
+```
+
+Das Script übergibt keine Extra-Vars; die Paketauswahl bleibt Aufgabe des
+Playbooks. Benötigt werden Docker lokal, SSH ohne Passwortabfrage und die
+bestehenden `sudo -n`-Rechte für das Upload-Staging. `--dry-run` greift weder
+auf den Server zu noch verändert es Git.
+
 `yoloforge` ist der neue CLI-Einstieg; die folgenden `factory`-Befehle verwenden
 den kompatiblen Alias. Bestehende Datenpfade, Dienstnamen und Protokollkennungen
 bleiben kompatibel. Ab v0.1.1 sind die Komponenten getrennt:

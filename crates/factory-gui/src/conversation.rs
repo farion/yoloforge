@@ -141,8 +141,11 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                 let message = &entry.message;
                 let kind = match message["type"].as_str().or(message["role"].as_str()) {
                     Some("system" | "skill") => Some(ActivityKind::Instruction),
+                    Some("synthetic") if background_shell_result(message).is_some() => {
+                        Some(ActivityKind::Command)
+                    }
                     // OpenCode injects instructions discovered during tool calls as synthetic
-                    // messages. Other synthetic entries (e.g. background results) stay visible.
+                    // messages. Unrecognized synthetic entries stay visible as text.
                     Some("synthetic")
                         if message["metadata"]["instruction"].is_object()
                             || message["text"]
@@ -227,7 +230,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
         MUTED,
         (width - 2.0 * inset).max(1.0),
     );
-    let height = line_height(ui).max(galley.size().y);
+    let height = line_height(ui).max(galley.size().y) + 8.0;
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(
@@ -730,6 +733,7 @@ fn response_footer(message: &Value, content: &[Part<'_>]) -> Option<String> {
 pub fn transcript_style(ui: &mut egui::Ui) {
     let height = line_height(ui);
     let style = ui.style_mut();
+    style.wrap_mode = Some(egui::TextWrapMode::Wrap);
     style.override_font_id = Some(FontId::monospace(CLI_FONT_SIZE));
     for (key, size) in [
         (egui::TextStyle::Body, CLI_FONT_SIZE),
@@ -771,15 +775,55 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
             }
         };
         let mut start = 0;
-        for (index, range) in wide_markdown_tables(ui, &safe).into_iter().enumerate() {
+        let mut blocks = wide_markdown_tables(ui, &safe).into_iter()
+            .map(|range| (range, None)).collect::<Vec<_>>();
+        blocks.extend(markdown_code_blocks(&safe).into_iter()
+            .map(|(range, code)| (range, Some(code))));
+        blocks.sort_by_key(|(range, _)| range.start);
+        for (index, (range, code)) in blocks.into_iter().enumerate() {
             viewer(ui, app, &safe[start..range.start]);
-            ui.push_id(("wide-table", index), |ui| {
-                read_text(ui, safe[range.clone()].trim_end_matches('\n'), true);
+            ui.push_id(("transcript-block", index), |ui| {
+                if let Some(code) = code {
+                    // CommonMark uses a TextEdit here, which has its own text
+                    // viewport. Code in the transcript should wrap like tool
+                    // output and never scroll independently of the transcript.
+                    let background = ui.visuals().extreme_bg_color;
+                    egui::Frame::new().fill(background).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        read_text(ui, code.strip_suffix('\n').unwrap_or(&code), true);
+                    });
+                } else {
+                    read_text(ui, safe[range.clone()].trim_end_matches('\n'), true);
+                }
             });
             start = range.end;
         }
         viewer(ui, app, &safe[start..]);
     }
+}
+
+fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, String)> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    let mut blocks = Vec::new();
+    let mut code = None;
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
+        match event {
+            Event::Start(Tag::CodeBlock(_)) => code = Some(String::new()),
+            Event::Text(text) => {
+                if let Some(code) = &mut code {
+                    code.push_str(&text);
+                }
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                if let Some(code) = code.take() {
+                    blocks.push((range, code));
+                }
+            }
+            _ => {}
+        }
+    }
+    blocks
 }
 
 /// CommonMark's grid sizes each column to its longest cell without wrapping.
@@ -1010,7 +1054,7 @@ fn publication_notice(ui: &mut egui::Ui, command: CommandId, value: &Value) -> e
         let (label, color, icon) = match notice.outcome {
             PublicationOutcome::Local => (crate::tr!("In den Projektordner übernommen"), crate::app::GREEN, egui_phosphor::regular::CHECK_CIRCLE),
             PublicationOutcome::Managed => (crate::tr!("Auf dem Factory-Basisbranch veröffentlicht"), crate::app::GREEN, egui_phosphor::regular::CHECK_CIRCLE),
-            PublicationOutcome::Blocked => (crate::tr!("Übernahme blockiert · Details in der Diagnose"), AMBER, egui_phosphor::regular::WARNING_CIRCLE),
+            PublicationOutcome::Blocked => (crate::tr!("Übernahme blockiert · Details im Log"), AMBER, egui_phosphor::regular::WARNING_CIRCLE),
             PublicationOutcome::NotPublished => (crate::tr!("Keine direkte Übernahme am ausführenden Runner"), MUTED, egui_phosphor::regular::INFO),
         };
         ui.horizontal_wrapped(|ui| {
@@ -1022,8 +1066,41 @@ fn publication_notice(ui: &mut egui::Ui, command: CommandId, value: &Value) -> e
     }).response
 }
 
+/// Harness results arrive as synthetic text, not as native OpenCode tool parts.
+fn background_shell_result(value: &Value) -> Option<(&str, &str)> {
+    let [Part::Text(text)] = parts(value)[..] else { return None };
+    let mut rest = text.trim().strip_prefix("<background-result ")?;
+    let mut kind = None;
+    let mut command = None;
+    loop {
+        rest = rest.trim_start();
+        if let Some(body) = rest.strip_prefix('>') {
+            let output = body.strip_suffix("</background-result>")?;
+            return Some((command.filter(|_| kind == Some("shell"))?, output.trim_matches(['\r', '\n'])));
+        }
+        let (name, attr) = rest.split_once('=')?;
+        let name = name.trim_end();
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+            return None;
+        }
+        let attr = attr.trim_start();
+        let quote = attr.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let (content, remainder) = attr[1..].split_once(quote)?;
+        match name {
+            "kind" => kind = Some(content),
+            "command" => command = Some(content),
+            _ => {}
+        }
+        rest = remainder;
+    }
+}
+
 fn native_activity(ui: &mut egui::Ui, value: &Value) {
-    let (title, output) = if value["type"] == "shell" {
+    let role = value["type"].as_str().or(value["role"].as_str());
+    let result = (role == Some("synthetic")).then(|| background_shell_result(value)).flatten();
+    let (title, output) = if let Some((command, output)) = result {
+        (format!("$ {command}"), Some(output))
+    } else if role == Some("shell") {
         let command = value["command"].as_str().unwrap_or_default();
         (format!("$ {command}"), value["output"]["output"].as_str())
     } else {
@@ -1599,6 +1676,8 @@ mod tests {
                 {"type":"tool","name":"bash","state":{"status":"completed","input":{"command":"check-second"}}}
             ]})),
             row(2, json!({"id":"instructions","type":"synthetic","text":"Instructions from: /repo/AGENTS.md\nRepository rules"})),
+            row(3, json!({"id":"background","type":"synthetic","content":[{"type":"text","text":
+                "<background-result kind=\"shell\" state=\"completed\" command=\"check > report\">\n  Compiling example\n</background-result>"}]})),
         ];
         let display = display_rows(&rows, false);
         let DisplayRow::Activity(items) = &display[0] else { panic!("Expected activity group"); };
@@ -1611,6 +1690,7 @@ mod tests {
                     let width = ui.available_width();
                     rect = activity_group(ui, items).rect;
                     assert_eq!(rect.width(), width);
+                    assert!(rect.height() >= line_height(ui) + 8.0);
                 });
             });
             fn inspect(shape: &egui::epaint::Shape, texts: &mut Vec<String>, blocks: &mut usize) {
@@ -1634,7 +1714,8 @@ mod tests {
         };
         let (rect, texts, blocks, hover_rect) = render(vec![]);
         assert_eq!(hover_rect, None);
-        assert!(texts.iter().any(|text| text == "+ 2 Befehle, 1 Anweisung"));
+        assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
+        assert!(!texts.iter().any(|text| text.contains("Compiling example")));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
         let edge = egui::pos2(rect.right() - 10.0, rect.center().y);
@@ -1646,15 +1727,18 @@ mod tests {
         render(vec![click(true)]);
         render(vec![click(false)]);
         let (_, texts, blocks, _) = render(vec![]);
-        assert!(texts.iter().any(|text| text == "- 2 Befehle, 1 Anweisung"));
+        assert!(texts.iter().any(|text| text == "- 3 Befehle, 1 Anweisung"));
         assert!(texts.iter().any(|text| text == "$ check-first"));
         assert!(texts.iter().any(|text| text == "$ check-second"));
         assert!(texts.iter().any(|text| text.contains("Repository rules")));
-        assert_eq!(blocks, 3);
+        assert!(texts.iter().any(|text| text == "$ check > report"));
+        assert!(texts.iter().any(|text| text == "  Compiling example"));
+        assert!(!texts.iter().any(|text| text.contains("<background-result")));
+        assert_eq!(blocks, 4);
         render(vec![click(true)]);
         render(vec![click(false)]);
         let (_, texts, blocks, _) = render(vec![]);
-        assert!(texts.iter().any(|text| text == "+ 2 Befehle, 1 Anweisung"));
+        assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
     }
@@ -1709,7 +1793,7 @@ mod tests {
         for (outcome, expected) in [
             (PublicationOutcome::Local, crate::tr!("In den Projektordner übernommen")),
             (PublicationOutcome::Managed, crate::tr!("Auf dem Factory-Basisbranch veröffentlicht")),
-            (PublicationOutcome::Blocked, crate::tr!("Übernahme blockiert · Details in der Diagnose")),
+            (PublicationOutcome::Blocked, crate::tr!("Übernahme blockiert · Details im Log")),
         ] {
             let entry = ArchivedMessage {
                 sequence: 1, sample_revision: 1, captured_unix_ms: at,

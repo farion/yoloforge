@@ -817,7 +817,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     if let Some(id) = task {
-        app.view_intent(id);
+        let question_command = s.tickets.iter().find(|ticket| ticket.id == id).and_then(|ticket| {
+            let command = task_command(&s, ticket);
+            s.questions.iter().find(|q| crate::model::inbox_question(q)
+                && (command.is_some_and(|c| c.id == q.command_id)
+                    || crate::model::question_intent(&s, q).is_some_and(|intent| intent.id == id)))
+                .and_then(|q| s.commands.iter().find(|c| c.id == q.command_id))
+                .map(|c| (ticket.project_id, c.session_root()))
+        });
+        if let Some((project, root)) = question_command {
+            app.open_question_session(project, root);
+        } else {
+            app.view_intent(id);
+        }
     }
     if let Some(deadline) = app.factory_flow.deadlines.values()
         .copied()
@@ -1834,6 +1846,11 @@ mod tests {
         };
         assert_eq!(app.tabs.iter().find(|tab| tab.root == root).unwrap().intent, Some(second_ticket));
         assert_eq!(app.active_tab, 0);
+        app.dialog = None;
+        let question_root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+        click(&mut app, size, first);
+        assert!(app.dialog.is_none(), "An open question belongs in the normal OpenCode tab");
+        assert_eq!(app.tabs[app.active_tab - 1].root, question_root);
         assert!(app.settings.pending.is_empty());
         assert!(app.in_flight.is_empty());
     }

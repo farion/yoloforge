@@ -383,7 +383,15 @@ impl Store {
         target_git: Option<TargetGitPlan>,
         verbatim: bool,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false)
+        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false)
+    }
+
+    pub(super) fn enqueue_manual_turn(
+        tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
+        pinned: &factory_protocol::models::ModelSelection,
+        integrations: (&super::skills::SkillProfile, &McpProfile),
+    ) -> Result<RunnerCommand> {
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, true, true)
     }
 
     pub(super) fn enqueue_intent_recovery(
@@ -391,7 +399,7 @@ impl Store {
         pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: (&super::skills::SkillProfile, &McpProfile),
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false)
     }
 
     pub(super) fn enqueue_portable_result(
@@ -400,7 +408,7 @@ impl Store {
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::Checkpoint, prompt: None,
-        }, None, "", None, None, None, Some(origin), false, false)
+        }, None, "", None, None, None, Some(origin), false, false, false)
     }
 
     pub(super) fn enqueue_portable_return(
@@ -424,13 +432,16 @@ impl Store {
         role: &str, pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
         target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
-        intent_recovery: bool,
+        intent_recovery: bool, manual_turn: bool,
     ) -> Result<RunnerCommand> {
         let direct = role == factory_protocol::directs::ROLE;
         let publication = role == MERGER_ROLE
             && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
+        if super::manual_sessions::held(tx, id)? != manual_turn {
+            return Err(StoreError::WorkConflict);
+        }
         if role == MERGER_ROLE && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
              WHERE s.project_id=?1 AND c.state IN ('pending','accepted')
@@ -599,7 +610,7 @@ impl Store {
                 |r| r.get(0),
             )?;
             let mut project: Project = serde_json::from_str(&data)?;
-            if let Some(previous) = previous.filter(|_| direct) {
+            if let Some(previous) = previous.filter(|_| direct || manual_turn) {
                 let data: String = tx.query_row("SELECT data FROM commands WHERE id=?1 AND stream_id=?2",
                     params![previous.to_string(), id.to_string()], |row| row.get(0))?;
                 let previous: RunnerCommand = serde_json::from_str(&data)?;
@@ -623,7 +634,7 @@ impl Store {
                 None => super::models::role_selection(tx, owner.project_id, role)?,
             };
             if let Some(model) = &model {
-                if !direct || super::models::factory(tx)?.is_some()
+                if !(direct || manual_turn) || super::models::factory(tx)?.is_some()
                     || project.profile.provider_id != model.access_id
                     || project.profile.model_id != model.model_id
                 {
@@ -735,7 +746,8 @@ impl Store {
             validate_images(&images).map_err(StoreError::Invalid)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
             Some(AgentSpec {
-                defer_publication: false,
+                manual_turn,
+                defer_publication: manual_turn,
                 repo_skills: repo_skills.repo,
                 factory_skills: repo_skills.factory,
                 local_mcps: local_mcps.local,
@@ -1024,6 +1036,7 @@ impl Store {
                     super::validation::completed(tx, &value)?;
                 }
                 let mut owner = stream(tx, value.stream_id)?;
+                let manually_held = super::manual_sessions::held(tx, value.stream_id)?;
                 let merger = value.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
                 let approved_publication = value.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE);
                  let snapshot_retry = ok && implementer_needs_review_snapshot(&value)
@@ -1045,16 +1058,16 @@ impl Store {
                         (TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")
                     };
                     super::tasks::set_publication_state(tx, &owner, value.id, state, note)?;
-                } else if publication_blocked {
+                } else if publication_blocked && !manually_held {
                     super::tasks::block_unpublished_intents(
                         tx, &owner, value.id,
                         snapshot_retry,
                     )?;
-                } else if session_stopped_without_result(&value.result) {
+                } else if !manually_held && session_stopped_without_result(&value.result) {
                     super::tasks::set_publication_state(tx, &owner, value.id, TicketState::Blocked,
                         "OpenCode-Session ohne Ergebnis gestoppt; Arbeitsstand bleibt erhalten.")?;
                 }
-                 if publication_blocked && !(snapshot_retry || approved_publication || reviewed_merge) {
+                 if publication_blocked && !manually_held && !(snapshot_retry || approved_publication || reviewed_merge) {
                      if let Some(reason) = super::merger::publication_attention_reason(tx, &value)? {
                         super::desktop::require_execution_attention(tx, &owner, value.id, reason)?;
                     }

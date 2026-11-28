@@ -165,7 +165,7 @@ impl AndroidPush {
                 } else if error.message.starts_with("Firebase project IDs do not match") {
                     crate::tr!("Beide Firebase-Dateien müssen aus demselben Projekt stammen.")
                 } else {
-                    crate::tr!("Android-Push konnte nicht gespeichert werden. Details stehen in der Diagnose.")
+                    crate::tr!("Android-Push konnte nicht gespeichert werden. Details stehen im Log.")
                 };
                 app.action_errors.push((crate::overview::now_ms(), error.message));
                 app.notice_error(notice);
@@ -541,7 +541,7 @@ impl ProjectSettings {
                 let mut previous = request.body.clone();
                 previous["request_id"] = write.body["request_id"].clone();
                 if previous != write.body {
-                    return Err(crate::tr!("Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst in der Diagnose über „Zustellungen prüfen“ abgleichen.", write.label));
+                    return Err(crate::tr!("Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst im Log über „Zustellungen prüfen“ abgleichen.", write.label));
                 }
                 write
             } else {

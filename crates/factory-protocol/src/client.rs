@@ -14,6 +14,7 @@ pub struct FactoryClient {
 #[derive(Debug)]
 pub enum ClientError {
     Transport,
+    DesktopSnapshotTimeout,
     Http {
         status: StatusCode,
         code: Option<ErrorCode>,
@@ -25,6 +26,7 @@ impl fmt::Display for ClientError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Transport => write!(f, "Factory nicht erreichbar"),
+            Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
             Self::Http {
                 status,
                 code,
@@ -109,12 +111,28 @@ impl FactoryClient {
     ) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
         let response = self.http
             .get(format!("{}/v1/desktop/snapshot", self.base))
+            .timeout(Duration::from_secs(15))
             .send()
             .await;
+        if response.as_ref().is_err_and(reqwest::Error::is_timeout) {
+            return Err(ClientError::DesktopSnapshotTimeout);
+        }
         let peer = response.as_ref().ok()
             .and_then(reqwest::Response::remote_addr)
             .map(|addr| addr.ip());
-        Ok((Self::decode(response).await?, peer))
+        let snapshot = match response {
+            Ok(response) if response.status().is_success() => response.json().await.map_err(|error| {
+                if error.is_timeout() {
+                    ClientError::DesktopSnapshotTimeout
+                } else if error.is_body() {
+                    ClientError::Transport
+                } else {
+                    ClientError::InvalidResponse
+                }
+            })?,
+            other => Self::decode(other).await?,
+        };
+        Ok((snapshot, peer))
     }
     pub async fn task_payload(&self, id: TicketId) -> Result<Ticket, ClientError> {
         Self::decode(

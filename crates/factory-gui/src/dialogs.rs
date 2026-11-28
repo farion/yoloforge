@@ -77,8 +77,6 @@ pub enum Dialog {
         id: TicketId,
         request: u64,
     },
-    Questions(QuestionDialog),
-    QuestionView { questions: Vec<Question>, page: usize },
     Form(FormDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
     FactorySettings,
@@ -102,7 +100,6 @@ pub struct TaskDialog {
     session_prompt: bool,
     pub read_only: bool,
     pub payloads_complete: bool,
-    pub(super) return_to_questions: Option<Box<Dialog>>,
     pub id: RequestId,
     image_keys: Vec<String>,
     focused: bool,
@@ -129,17 +126,10 @@ enum TaskSubmitAction {
     Queue,
     QueueAndNew,
 }
-pub struct QuestionDialog {
-    pub questions: Vec<QuestionAnswer>,
-    pub error: Option<String>,
-    step: usize,
-}
-pub struct QuestionAnswer {
-    pub question: Question,
+struct QuestionAnswer {
+    question: Question,
     values: BTreeMap<String, Value>,
     decision: String,
-    request: Option<u64>,
-    restored: bool,
 }
 pub struct FormDialog {
     pub(crate) settings_baseline: Option<Value>,
@@ -188,7 +178,6 @@ impl Dialog {
             session_prompt: false,
             read_only: false,
             payloads_complete: true,
-            return_to_questions: None,
             id: RequestId::new(),
             image_keys: vec![],
             focused: false,
@@ -215,16 +204,6 @@ impl Dialog {
             history: TaskHistory::default(),
             model: Default::default(),
         }))
-    }
-    pub fn questions(qs: Vec<Question>) -> Self {
-        Self::Questions(QuestionDialog {
-            questions: qs
-                .into_iter()
-                .map(QuestionAnswer::new)
-                .collect(),
-            error: None,
-            step: 0,
-        })
     }
     pub fn task_read_only(
         server: String,
@@ -323,12 +302,6 @@ impl Dialog {
             Self::TaskEditing { .. } => crate::tr!("Aufgabe zum Bearbeiten sichern").into(),
             Self::IntentView(_) => "OpenCode".into(),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
-            Self::Questions(group) => if group.questions.iter().any(|entry| needs_answer(&entry.question)) {
-                crate::tr!("Fragen beantworten")
-            } else {
-                crate::tr!("Fragen und Antworten")
-            }.into(),
-            Self::QuestionView { .. } => crate::tr!("Fragen und Antworten").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::ProjectSettings(settings) => settings.title(app),
             Self::ConnectionInfo => crate::tr!("Verbindungsübersicht").into(),
@@ -373,7 +346,6 @@ impl Dialog {
                  ui.set_max_height(content_size.y);
                   if matches!(self, Self::ProjectSettings(settings) if settings.is_saving())
                       || matches!(self, Self::Task(task) if task.is_transferring(app))
-                      || matches!(self, Self::Questions(group) if group.is_transferring(app))
                   {
                      ui.disable();
                  }
@@ -404,14 +376,6 @@ impl Dialog {
                       close = egui::ScrollArea::vertical().max_height(body_height).show(ui, |ui| {
                           task.show_history_body(ui, app, true)
                       }).inner;
-                      return;
-                  }
-                  if let Self::Questions(group) = self {
-                      close = group.show(ui, app, body_height);
-                      return;
-                  }
-                  if let Self::QuestionView { questions, page } = self {
-                      show_question_pages(ui, app, questions.iter(), page, body_height);
                       return;
                   }
                 if let Self::Task(task) = self {
@@ -630,8 +594,6 @@ impl Dialog {
                     ui.small(crate::tr!("Aufgabe {id}", id = id));
                     close = ui.button(crate::tr!("Schließen")).clicked();
                 }
-                 Self::Questions(_) => unreachable!("Questions use a fixed footer"),
-                  Self::QuestionView { .. } => unreachable!("Question views use a fixed footer"),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::Read { request, path, .. } if is_project_usage(path) => {
                     match app.responses.get(request) {
@@ -704,7 +666,6 @@ impl Dialog {
                 close = settings.overlay(ctx, app);
             }
         } else if matches!(self, Self::Task(task) if task.is_transferring(app))
-            || matches!(self, Self::Questions(group) if group.is_transferring(app))
         {
             design::dialog_loading_overlay(&response.response, frame.corner_radius);
         } else if header_close || response.should_close() {
@@ -895,18 +856,19 @@ impl TaskDialog {
         composer
     }
 
-    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<u64> {
-        self.show_prompt_in_session(ui, app, None)
+    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, history: Option<(TicketId, Option<CommandId>)>) -> Option<u64> {
+        self.show_prompt_in_session(ui, app, None, history)
     }
 
     pub(crate) fn show_prompt_in_session(
         &mut self, ui: &mut egui::Ui, app: &mut App,
         direct: Option<(bool, Option<factory_protocol::directs::DirectSelection>)>,
+        history: Option<(TicketId, Option<CommandId>)>,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
         let incompatible = direct.is_some() && app.snapshot.as_deref()
             .is_some_and(|s| !server_supports(s, factory_protocol::directs::CAPABILITY));
-        let path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/prompt") };
+        let path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
         if self.request.is_none() {
             self.request = app.settings.pending.iter().find(|r|
                 r.server == self.draft.server && r.path == path && r.body["request_id"] == json!(self.id)).map(|r| r.id);
@@ -941,11 +903,16 @@ impl TaskDialog {
             .show(ui, |ui| self.show_body(ui, app)).inner;
         let mut submitted = None;
         ui.horizontal(|ui| {
+            app.session_history_button(ui, history);
+            if direct.is_none() {
+                app.manual_session_action(ui, root, true);
+            }
             let editable = self.request.is_none();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                  let submit = design::server_compatibility_tooltip(
                      design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")),
-                         !incompatible && app.online && editable && direct.as_ref().is_none_or(|(ready, _)| *ready), BLUE.gamma_multiply(0.7)),
+                         !incompatible && app.online && editable && direct.as_ref().map_or_else(
+                             || app.manual_session_idle(root), |(ready, _)| *ready), BLUE.gamma_multiply(0.7)),
                      incompatible,
                  );
                 #[cfg(test)]
@@ -1020,6 +987,9 @@ impl TaskDialog {
     }
 
     fn show_history(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
+        if self.draft.ticket.is_none() || self.draft.server != app.server {
+            return false;
+        }
         ui.add_space(8.0);
         ui.separator();
         design::section_heading(ui, crate::tr!("Verlauf"));
@@ -1803,359 +1773,6 @@ pub(crate) fn question_answer_text(question: &Question, field: Option<&Value>) -
     }
 }
 
-fn permission_details(ui: &mut egui::Ui, question: &Question) {
-    if question.external.kind != QuestionKind::Permission {
-        return;
-    }
-    // Keep the requested operation visible without exposing the raw payload.
-    for (key, label) in [
-        ("action", crate::tr!("Aktion")), ("permission", crate::tr!("Berechtigung")),
-        ("resource", crate::tr!("Ziel")), ("patterns", crate::tr!("Geltungsbereich")), ("command", crate::tr!("Befehl")),
-    ] {
-        if let Some(value) = question.external.payload.get(key).filter(|v| !v.is_null()) {
-            read_text(ui, &format!("{label}: {}", answer_text(value, None)), false);
-        }
-    }
-    if let Some(command) = question.external.payload["metadata"]["command"].as_str() {
-        read_text(ui, &crate::tr!("Befehl: {command}", command = command), false);
-    }
-}
-
-fn question_pairs(question: &Question) -> impl Iterator<Item = (&Question, Option<&Value>)> {
-    let fields: Vec<_> = question.external.payload["fields"].as_array().into_iter().flatten()
-        .filter(|field| field["hidden"] != true).map(Some).collect();
-    let fields = if fields.is_empty() { vec![None] } else { fields };
-    fields.into_iter().map(move |field| (question, field))
-}
-
-/// Human-readable question and answer only: no raw payloads or export controls.
-fn question_pair(ui: &mut egui::Ui, question: &Question, field: Option<&Value>) {
-    let title = question.external.payload["title"].as_str().unwrap_or(
-        if question.external.kind == QuestionKind::Permission { crate::tr!("Berechtigung") } else { crate::tr!("Rückfrage") },
-    );
-    design::question_heading(ui, crate::tr!("Frage"));
-    // Prefer the actual field question over generic container titles such as "Questions".
-    if !generic_question_title(title) {
-        read_text(ui, title, false);
-    }
-    if let Some(description) = question.external.payload["description"].as_str() {
-        read_text(ui, description, false);
-    }
-    permission_details(ui, question);
-    if let Some(field) = field {
-        if let Some(label) = field["title"].as_str().filter(|label| *label != title) {
-            read_text(ui, label, false);
-        }
-        if let Some(description) = field["description"].as_str() {
-            read_text(ui, description, false);
-        }
-    }
-    ui.add_space(8.0);
-    design::question_heading(ui, crate::tr!("Antwort"));
-    let text = question_answer_text(question, field);
-    read_text(ui, &text, false);
-}
-
-fn show_question_pages<'a>(
-    ui: &mut egui::Ui, app: &mut App, questions: impl Iterator<Item = &'a Question>,
-    page: &mut usize, height: f32,
-) {
-    let pairs: Vec<_> = questions.flat_map(question_pairs).collect();
-    *page = (*page).min(pairs.len().saturating_sub(1));
-    let Some(&(question, field)) = pairs.get(*page) else { return };
-    let multiple = pairs.len() > 1;
-    let intent = app.snapshot.as_deref().and_then(|s| question_intent(s, question))
-        .map(|intent| (intent.id, intent.key.clone(), task_intent_text(intent)));
-    let has_footer = multiple || intent.is_some();
-    let content_height = if has_footer {
-        (height - design::SETTINGS_FOOTER_HEIGHT - 24.0).max(20.0)
-    } else {
-        height
-    };
-    egui::ScrollArea::vertical()
-        .id_salt(("question-view-page", question.id, *page))
-        .max_height(if multiple { content_height.min(480.0) } else { content_height })
-        .auto_shrink([false, !multiple])
-        .show(ui, |ui| {
-            if let Some((_, _, summary)) = &intent {
-                if !summary.trim().is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(summary)
-                        .color(MUTED)).truncate()).on_hover_text(summary);
-                    ui.add_space(8.0);
-                }
-            }
-            question_pair(ui, question, field);
-        });
-    if has_footer {
-        ui.add_space(8.0);
-        ui.separator();
-        design::dialog_footer(ui, |ui| {
-            if multiple {
-                let next = ui.add_enabled(*page + 1 < pairs.len(), egui::Button::new(crate::tr!("Weiter")));
-                let back = ui.add_enabled(*page > 0, egui::Button::new(crate::tr!("Zurück")));
-                ui.colored_label(MUTED, crate::tr!("Frage {current} von {total}", current = *page + 1, total = pairs.len()));
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| {
-                    d.insert_temp(egui::Id::new("test-question-view-next"), next.rect);
-                    d.insert_temp(egui::Id::new("test-question-view-back"), back.rect);
-                });
-                if next.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    *page += 1;
-                } else if back.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    *page -= 1;
-                }
-            }
-            if let Some((id, key, _)) = intent {
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    question_intent_link(ui, app, id, &key);
-                });
-            }
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-question-view-footer"), ui.max_rect()));
-        });
-    }
-}
-
-fn question_intent_link(ui: &mut egui::Ui, app: &mut App, id: TicketId, key: &str) {
-    let label = if key.is_empty() { crate::tr!("Intent anzeigen").into() }
-        else { crate::tr!("Intent {key} anzeigen", key = key) };
-    let button = ui.button(label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    #[cfg(test)]
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-question-intent", id)), button.rect));
-    if button.clicked() {
-        app.view_task(id);
-    }
-}
-
-impl QuestionDialog {
-    fn is_transferring(&self, app: &App) -> bool {
-        self.questions.iter().any(|entry| needs_answer(&entry.question)
-            && entry.request.or_else(|| entry.pending_request(app))
-                .is_some_and(|id| app.in_flight.contains(&id)))
-    }
-
-    fn steps(&self) -> Vec<(usize, Option<usize>)> {
-        let mut steps = Vec::new();
-        for (index, entry) in self.questions.iter().enumerate() {
-            if !needs_answer(&entry.question) {
-                continue;
-            }
-            let start = steps.len();
-            if entry.question.external.kind == QuestionKind::Form {
-                if let Some(fields) = entry.question.external.payload["fields"].as_array() {
-                    steps.extend(fields.iter().enumerate()
-                        .filter(|(_, field)| field["hidden"] != true && field_enabled(field, &entry.values))
-                        .map(|(field, _)| (index, Some(field))));
-                }
-            }
-            if steps.len() == start {
-                steps.push((index, None));
-            }
-        }
-        steps
-    }
-
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32) -> bool {
-        if let Some(snapshot) = &app.snapshot {
-            for entry in &mut self.questions {
-                if let Some(current) = snapshot.questions.iter().find(|current|
-                    current.id == entry.question.id && current.update_seq.0 > entry.question.update_seq.0
-                ) {
-                    if !needs_answer(current) {
-                        entry.question = current.clone();
-                    } else if current.external == entry.question.external {
-                        if !needs_answer(&entry.question) {
-                            entry.request = None;
-                        }
-                        entry.question = current.clone();
-                    }
-                }
-            }
-        }
-        if self.questions.iter().all(|entry| !needs_answer(&entry.question)) {
-            if self.questions.iter().any(|entry| entry.request.is_some())
-                && self.questions.iter().all(|entry| matches!(
-                    entry.question.state, QuestionState::AnswerQueued | QuestionState::Answered))
-            {
-                return true;
-            }
-            show_question_pages(ui, app, self.questions.iter().map(|entry| &entry.question), &mut self.step, height);
-            return false;
-        }
-        for entry in &mut self.questions {
-            if !entry.restored {
-                entry.restore_draft(app);
-            }
-            entry.request = entry.pending_request(app).or(entry.request);
-            if entry.request.and_then(|id| app.responses.get(&id))
-                .is_some_and(|result| result.as_ref().is_err_and(|error| !error.uncertain))
-            {
-                entry.request = None;
-            }
-        }
-        let steps = self.steps();
-        self.step = self.step.min(steps.len().saturating_sub(1));
-        let (index, field) = steps[self.step];
-        let entry = &mut self.questions[index];
-        let question_id = entry.question.id;
-        let height = if let Some((id, key)) = app.snapshot.as_deref()
-            .and_then(|snapshot| question_intent(snapshot, &entry.question))
-            .map(|intent| (intent.id, intent.key.clone()))
-        {
-             let top = ui.cursor().top();
-             question_intent_link(ui, app, id, &key);
-             ui.add_space(8.0);
-            height - (ui.cursor().top() - top)
-        } else { height };
-        let mut submit_from_editor = false;
-        egui::ScrollArea::vertical()
-            .id_salt(("questions-dialog-scroll", question_id, field))
-            .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 26.0).max(20.0))
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                    if steps.len() > 1 {
-                        ui.colored_label(MUTED, crate::tr!("Frage {current} von {total}", current = self.step + 1, total = steps.len()));
-                    }
-                    ui.push_id(entry.question.id, |ui| {
-                        ui.vertical(|ui| {
-                            let q = &entry.question;
-                             let title = q.external.payload["title"].as_str().unwrap_or(
-                                if q.external.kind == QuestionKind::Permission {
-                                    crate::tr!("Berechtigung")
-                                } else {
-                                    crate::tr!("Rückfrage")
-                                },
-                             );
-                             if field.is_none() {
-                                 design::question_heading(ui, title);
-                                 if let Some(text) = q.external.payload["description"].as_str() {
-                                     read_text(ui, text, false);
-                                 }
-                             }
-                            permission_details(ui, q);
-                            if let Some(id) = entry.request {
-                                if app.in_flight.contains(&id) {
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        ui.label(crate::tr!("Wird übertragen …"));
-                                    });
-                                }
-                            }
-                             ui.add_enabled_ui(entry.request.is_none(), |ui| {
-                                if q.external.kind == QuestionKind::Permission {
-                                    permission_options(ui, &mut entry.decision);
-                                 } else if let Some(schema) = field.and_then(|field| q.external.payload["fields"].get(field))
-                                 {
-                                         let Some(key) = schema["key"].as_str() else {
-                                             ui.colored_label(RED, crate::tr!("Feld ohne Schlüssel"));
-                                             return;
-                                        };
-                                          submit_from_editor = ui.push_id(key, |ui| {
-                                              question_field(
-                                                  ui,
-                                                  schema,
-                                                  q.external.payload["description"].as_str(),
-                                                  entry.values.entry(key.into()).or_insert(Value::Null),
-                                              )
-                                          }).inner;
-                                 } else if q.external.payload["fields"].is_array() {
-                                     if q.external.payload["fields"].as_array().is_some_and(|fields| fields.is_empty()) {
-                                         ui.colored_label(RED, crate::tr!("Dieses Frageformat kann hier nicht beantwortet werden."));
-                                     }
-                                } else {
-                                    ui.colored_label(
-                                        RED,
-                                        crate::tr!("Dieses Frageformat kann hier nicht beantwortet werden."),
-                                    );
-                                }
-                            });
-                        });
-                    });
-                if let Some(error) = &self.error {
-                    ui.colored_label(RED, error);
-                }
-            });
-        ui.add_space(12.0);
-        ui.separator();
-        let footer_bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
-        let steps = self.steps();
-        let current = steps.iter().position(|step| *step == (index, field))
-            .unwrap_or_else(|| self.step.min(steps.len().saturating_sub(1)));
-        self.step = current;
-        let last = current + 1 >= steps.len();
-        let submit = design::settings_footer(ui, footer_bottom, |ui| {
-            let enabled = !last || (app.online && self.questions.iter().any(|q|
-                q.request.is_none() && needs_answer(&q.question)));
-            let button = design::accent_button(
-                ui, egui::Button::new(if last { crate::tr!("Antwort abgeben") } else { crate::tr!("Weiter") }),
-                enabled,
-                BLUE.gamma_multiply(0.7),
-            );
-            let forward = button.clicked() || (enabled && submit_from_editor);
-            #[cfg(test)]
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-question-submit"), button.rect));
-            let back = if current > 0 {
-                let back = ui.button(crate::tr!("Zurück")).on_hover_cursor(egui::CursorIcon::PointingHand);
-                #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-question-back"), back.rect));
-                back.clicked()
-            } else { false };
-            if back {
-                self.step -= 1;
-                self.error = None;
-            } else if !last && forward {
-                self.step += 1;
-                self.error = None;
-            }
-            last && forward && !back
-        });
-        if submit {
-            let mut bodies = Vec::new();
-            self.error = None;
-            for (index, q) in self.questions.iter().enumerate().filter(|(_, q)| {
-                q.request.is_none() && needs_answer(&q.question)
-            }) {
-                if !app.snapshot.as_ref().is_some_and(|s| s.questions.iter().any(|current|
-                    current.id == q.question.id && current.external == q.question.external && needs_answer(current)))
-                {
-                    app.project_notice(crate::app::ToastKind::Warning, None, crate::tr!("Die Frage ist nicht mehr offen. Dein Entwurf bleibt erhalten."));
-                    bodies.clear();
-                    break;
-                }
-                match q.payload() {
-                    Ok(body) => bodies.push((index, body)),
-                    Err(e) => {
-                        if let Some(step) = steps.iter().position(|(entry, _)| *entry == index) {
-                            self.step = step;
-                        }
-                        self.error = Some(e);
-                        break;
-                    }
-                }
-            }
-            if self.error.is_none() {
-                for (index, body) in bodies {
-                    let q = &mut self.questions[index];
-                    q.send(app, body);
-                }
-            }
-        }
-        for entry in &self.questions {
-            if !needs_answer(&entry.question) {
-                continue;
-            }
-            if entry
-                .request
-                .and_then(|id| app.responses.get(&id))
-                .is_some_and(Result::is_ok)
-            {
-                continue;
-            }
-            entry.save_draft(app);
-        }
-        false
-    }
-}
 impl QuestionAnswer {
     fn new(question: Question) -> Self {
         let values = question.external.payload["fields"].as_array().into_iter().flatten()
@@ -2165,7 +1782,7 @@ impl QuestionAnswer {
                     .or(field.get("default")).cloned().unwrap_or(Value::Null);
                 Some((key.to_owned(), value))
             }).collect();
-        Self { question, values, decision: String::new(), request: None, restored: false }
+        Self { question, values, decision: String::new() }
     }
 
     fn restore_draft(&mut self, app: &App) {
@@ -2175,7 +1792,6 @@ impl QuestionAnswer {
             self.values.clone_from(&draft.values);
             self.decision.clone_from(&draft.decision);
         }
-        self.restored = true;
     }
 
     fn save_draft(&self, app: &mut App) {
@@ -2206,8 +1822,8 @@ impl QuestionAnswer {
         app.settings.pending.iter().find(|r| r.server == app.server && r.path == path).map(|r| r.id)
     }
 
-    fn send(&mut self, app: &mut App, body: AnswerQuestion) {
-        self.request = Some(app.write(crate::tr!("Frage beantworten"), "POST", self.path(), json!(body)));
+    fn send(&self, app: &mut App, body: AnswerQuestion) {
+        app.write(crate::tr!("Frage beantworten"), "POST", self.path(), json!(body));
     }
 
     fn payload(&self) -> Result<AnswerQuestion, String> {
@@ -2259,6 +1875,7 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
     entry.restore_draft(app);
     let pending = entry.pending_request(app);
     let error_id = ui.make_persistent_id(("inline-question-validation", question.update_seq.0));
+    let tab_id = ui.make_persistent_id("question-tab");
     let permission = question.external.kind == QuestionKind::Permission;
     let fields = question.external.payload["fields"].as_array();
     if !permission && fields.is_none_or(Vec::is_empty) {
@@ -2268,20 +1885,39 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
 
     let before = (entry.values.clone(), entry.decision.clone());
     let mut submit_from_editor = false;
+    let visible: Vec<_> = fields.into_iter().flatten()
+        .filter(|schema| schema["hidden"] != true && field_enabled(schema, &entry.values))
+        .collect();
+    let mut selected = ui.data(|data| data.get_temp::<String>(tab_id))
+        .and_then(|key| visible.iter().position(|field| field["key"] == key))
+        .unwrap_or(0);
+    if !permission && visible.len() > 1 {
+        let width = (ui.available_width() / visible.len() as f32 - ui.spacing().item_spacing.x)
+            .clamp(96.0, 180.0);
+        ui.horizontal_wrapped(|ui| {
+            for (index, schema) in visible.iter().enumerate() {
+                let title = schema["title"].as_str().or(schema["key"].as_str()).unwrap_or(crate::tr!("Frage"));
+                let response = design::tab(ui, title, selected == index, width, false).0;
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-inline-question-tab", question.id, index)), response.rect));
+                if response.clicked() {
+                    selected = index;
+                    if let Some(key) = schema["key"].as_str() {
+                        ui.data_mut(|data| data.insert_temp(tab_id, key.to_owned()));
+                    }
+                }
+            }
+        });
+    }
     ui.add_enabled_ui(pending.is_none(), |ui| {
         if permission {
             permission_options(ui, &mut entry.decision);
-        } else {
-            for schema in fields.into_iter().flatten() {
-                if schema["hidden"] == true || !field_enabled(schema, &entry.values) {
-                    continue;
-                }
-                if let Some(key) = schema["key"].as_str() {
-                    ui.add_space(8.0);
-                    submit_from_editor |= ui.push_id(key, |ui| question_field(
-                        ui, schema, None, entry.values.entry(key.to_owned()).or_insert(Value::Null),
-                    )).inner;
-                }
+        } else if let Some(schema) = visible.get(selected) {
+            if let Some(key) = schema["key"].as_str() {
+                ui.add_space(8.0);
+                submit_from_editor = ui.push_id(key, |ui| question_field(
+                    ui, schema, None, entry.values.entry(key.to_owned()).or_insert(Value::Null),
+                )).inner;
             }
         }
     });
@@ -2293,20 +1929,31 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
     ui.add_space(8.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let enabled = app.online && pending.is_none();
+        let label = if visible.len() > 1 { crate::tr!("Alle Antworten abschicken") } else { crate::tr!("Antwort abgeben") };
         let submit = design::accent_button(
-            ui, egui::Button::new(crate::tr!("Antwort abgeben")),
+            ui, egui::Button::new(label),
             enabled, BLUE.gamma_multiply(0.7),
         );
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-inline-question-submit", question.id)), submit.rect));
-        if submit.clicked() || (enabled && submit_from_editor) {
+        if submit.clicked() || (enabled && visible.len() <= 1 && submit_from_editor) {
             match entry.payload() {
                 Ok(body) => {
                     entry.save_draft(app);
                     entry.send(app, body);
                     ui.data_mut(|data| data.remove::<String>(error_id));
                 }
-                Err(error) => ui.data_mut(|data| data.insert_temp(error_id, error)),
+                Err(error) => ui.data_mut(|data| {
+                    if let Some(key) = visible.iter().find_map(|schema| {
+                        let key = schema["key"].as_str()?;
+                        let value = entry.values.get(key).unwrap_or(&Value::Null);
+                        ((!value.is_null() || schema["required"] == true)
+                            && validate_field(schema, value).is_err()).then_some(key)
+                    }) {
+                        data.insert_temp(tab_id, key.to_owned());
+                    }
+                    data.insert_temp(error_id, error);
+                }),
             }
         }
         if pending.is_some_and(|id| app.in_flight.contains(&id)) {
@@ -2717,7 +2364,7 @@ impl FormDialog {
                 Some(CommandState::Pending) => crate::tr!("Spiegelung wartet auf den lokalen Runner."),
                 Some(CommandState::Accepted) => crate::tr!("Spiegelung läuft."),
                 Some(CommandState::Succeeded) => crate::tr!("Spiegelung zuletzt erfolgreich bestätigt."),
-                Some(CommandState::Failed) => crate::tr!("Spiegelung ist blockiert. Details stehen in der Diagnose."),
+                Some(CommandState::Failed) => crate::tr!("Spiegelung ist blockiert. Details stehen im Log."),
                 None => crate::tr!("Spiegelung wird nach dem nächsten bestätigten Projektstand eingeplant."),
             };
             ui.colored_label(MUTED, status);
@@ -3952,10 +3599,7 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
             ));
         }
     } else if let Ok(question) = serde_json::from_value::<Question>(value.clone()) {
-        for (index, (question, field)) in question_pairs(&question).enumerate() {
-            if index > 0 { ui.separator(); }
-            question_pair(ui, question, field);
-        }
+        crate::conversation::question(ui, &question, None);
         return;
     } else if let Ok(snapshot) = serde_json::from_value::<Snapshot>(value.clone()) {
         let selected_project = app.settings.project;

@@ -845,6 +845,92 @@ fn final_archive(s: &Store, c: &RunnerCommand) {
 }
 
 #[test]
+fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
+    for changed in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let s = Store::open(&path).unwrap();
+        let project = s.create_project(CreateProject {
+            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            name: "Manual session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+        }).unwrap();
+        s.set_session_limit(project.id, SetSessionLimit {
+            request_id: RequestId::new(), expected_revision: project.revision, max_sessions: 1,
+        }).unwrap();
+        configure_models(&s);
+        let intent = s.create_ticket(CreateTicket {
+            request_id: RequestId::new(), project_id: project.id, title: "Original request".into(),
+            description: "Implement the original proposal".into(), acceptance_criteria: String::new(), priority: 1,
+        }).unwrap();
+        let runner = RunnerId::new();
+        s.autostart_runner(runner).unwrap();
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let first = s.pending(runner).unwrap().pop().unwrap();
+        let change_mode = |manual| SetSessionManual { request_id: RequestId::new(), manual };
+        let prompt = || PromptSession { request_id: RequestId::new(),
+            prompt: "Revised goal: only decide the format".into(), files: vec![], images: vec![] };
+        assert!(s.prompt_manual_session(first.id, prompt()).is_err());
+        assert!(s.set_session_manual(first.id, change_mode(true)).unwrap());
+        assert!(s.set_session_manual(first.id, change_mode(false)).is_err());
+        assert!(s.prompt_manual_session(first.id, prompt()).is_err());
+        assert!(s.prompt_session(first.id, prompt()).is_err(), "Legacy clients cannot queue an Intent into a held session");
+        agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nOriginal work"));
+        final_archive(&s, &first);
+        s.scheduler_tick().unwrap();
+        assert!(s.pending(runner).unwrap().is_empty());
+
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
+        let body = prompt();
+        let turn = s.prompt_manual_session(first.id, body.clone()).unwrap();
+        assert_eq!(s.prompt_manual_session(first.id, body).unwrap().id, turn.id);
+        assert_eq!(turn.session_root(), first.id);
+        assert_eq!(turn.stream_id, first.stream_id);
+        let spec = turn.agent_spec.as_ref().unwrap();
+        assert!(spec.manual_turn && spec.defer_publication);
+        assert_eq!(spec.prompt, "Revised goal: only decide the format");
+        let report = if changed {
+            format!("{PUBLICATION_PREPARED_PREFIX}\nGit diff: +Format decision")
+        } else {
+            format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\nFormat decided in conversation.")
+        };
+        agent_reply(&s, &turn, &report);
+        final_archive(&s, &turn);
+        s.scheduler_tick().unwrap();
+        let snapshot = s.snapshot().unwrap();
+        assert_eq!(snapshot.tickets.len(), 1);
+        assert_eq!(snapshot.tickets[0].id, intent.id);
+        assert_eq!(snapshot.tickets[0].description, intent.description);
+        assert_eq!(snapshot.tickets[0].status, TicketState::InProgress);
+        assert!(s.pending(runner).unwrap().is_empty());
+
+        assert!(!s.set_session_manual(first.id, change_mode(false)).unwrap());
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let review = s.pending(runner).unwrap().pop().unwrap();
+        let spec = review.agent_spec.as_ref().unwrap();
+        assert_eq!(spec.role, "reviewer");
+        assert!(spec.prompt.contains("Revised goal: only decide the format"));
+        assert!(spec.prompt.contains(&report.lines().last().unwrap()));
+        agent_reply(&s, &review, r#"{"action":"approve","no_change_reason":"Format selected as requested."}"#);
+        s.scheduler_tick().unwrap();
+        if changed {
+            let merger = s.pending(runner).unwrap().pop().unwrap();
+            assert_eq!(merger.agent_spec.unwrap().prompt, format!("{DIRECT_MERGE_PREFIX}{}", turn.id));
+            assert!(s.set_session_manual(first.id, change_mode(true)).is_err());
+        } else {
+            assert!(!s.pending(runner).unwrap().iter().any(|cmd| cmd.agent_spec.as_ref()
+                .is_some_and(|spec| spec.role == MERGER_ROLE)));
+            assert_eq!(s.snapshot().unwrap().tickets[0].status, TicketState::Done);
+        }
+    }
+}
+
+#[test]
 fn deleting_an_intent_with_an_open_question_hides_it_and_persists_the_stop_request() {
     check_stop_with_open_question(false);
 }

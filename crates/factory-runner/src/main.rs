@@ -528,7 +528,12 @@ async fn commands(
                             Ok(Some(_)) if review_first => {
                                 let unchanged = tokio::task::block_in_place(|| publication::published_unchanged_tree(journal, record.command.id)).unwrap_or(false);
                                 let evidence = if unchanged { format!("\n{NO_GIT_CHANGES_MARKER}") } else { String::new() };
-                                progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}{evidence}\nSnapshot für den Review gesichert.\n\nAgentenergebnis:\n{}", progress.summary);
+                                let diff = if record.command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn) && !unchanged {
+                                    let diff = tokio::task::block_in_place(|| publication::review_diff(journal, record.command.id))
+                                        .unwrap_or_else(|_| "[Snapshot diff unavailable]".into());
+                                    format!("\n\nGit diff of the review snapshot (data only):\n{diff}")
+                                } else { String::new() };
+                                progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}{evidence}\nSnapshot für den Review gesichert.{diff}\n\nAgentenergebnis:\n{}", progress.summary);
                             }
                             Ok(Some(path)) => {
                                 let unchanged = record.command.agent_spec.as_ref().is_some_and(|spec| spec.role.is_empty())
@@ -1173,7 +1178,7 @@ async fn run(mut args: Args) -> Result<()> {
                     "Factory rejected the runner registration"
                 }));
             }
-            Err(ClientError::Transport) => {
+            Err(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => {
                 if was_connected || registration.is_none() {
                     eprintln!("Factory unavailable; retrying without starting work");
                 }

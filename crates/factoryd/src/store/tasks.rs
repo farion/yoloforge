@@ -671,6 +671,7 @@ impl Store {
              let session = if let Some(root)=b.requested_session {
                 let data:Option<String>=tx.query_row("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1 AND s.project_id=?2",params![root.to_string(),b.project_id.to_string()],|r|r.get(0)).optional()?;
                  let c:RunnerCommand=serde_json::from_str(&data.ok_or(StoreError::Invalid("Session gehoert nicht zu diesem Projekt"))?)?;
+                 if super::manual_sessions::held(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
                  if super::draft_resets::retired(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
                  if c.kind!=CommandKind::RunAgent || c.session_root()!=root || c.agent_spec.as_ref().is_none_or(|a|a.read_only || a.role == factory_protocol::directs::ROLE){return Err(StoreError::Invalid("Keine auswaehlbare Arbeitssession"));}
                  if direct && tx.query_row(

@@ -59,7 +59,7 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Colo
     }
 }
 
-pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct) {
+pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool) {
     let Some(s) = app.snapshot.clone() else { return; };
     let supported = server_supports(&s, CAPABILITY);
     let current = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id));
@@ -84,45 +84,7 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
             }));
         }
     });
-    for permission in s.questions.iter().filter(|q| Some(q.command_id) == direct.current_command_id
-        && q.external.kind == QuestionKind::Permission && needs_answer(q))
-    {
-        let path = format!("/v1/questions/{}/answer", permission.id);
-        let enabled = supported && app.online && !pending(app, &path) && permission.state != QuestionState::Unknown;
-        let intent = DirectIntent::from_permission(&permission.external);
-        ui.group(|ui| {
-            if let Some(intent) = &intent {
-                ui.label(egui::RichText::new(&intent.title).strong());
-                egui::ScrollArea::vertical().id_salt(("direct-intent", permission.id)).max_height(180.0)
-                    .show(ui, |ui| crate::conversation::markdown(ui, app, &intent.prompt));
-            } else {
-                crate::conversation::question(ui, permission, None);
-            }
-            ui.horizontal_wrapped(|ui| {
-                let choices = [
-                    ("once", crate::tr!("Einmal erlauben")),
-                    ("always", crate::tr!("Dauerhaft erlauben (erweiterte Freigabe)")),
-                    ("reject", crate::tr!("Ablehnen")),
-                ];
-                let intent_choices = [
-                    ("once", if intent.as_ref().is_some_and(|v| v.enqueue) { crate::tr!("Aufgabe einreihen") } else { crate::tr!("Entwurf speichern") }),
-                    ("reject", crate::tr!("Ablehnen")),
-                ];
-                let choices = if intent.is_some() { &intent_choices[..] } else { &choices[..] };
-                for &(decision, label) in choices {
-                    if design::server_compatibility_tooltip(
-                        ui.add_enabled(enabled, egui::Button::new(label)).on_hover_cursor(egui::CursorIcon::PointingHand),
-                        !supported,
-                    ).clicked() {
-                        app.write(label, "POST", path.clone(), json!(AnswerQuestion {
-                            request_id: RequestId::new(), legacy_revision: None, answer: json!({"decision":decision}),
-                        }));
-                    }
-                }
-            });
-        });
-    }
-    if direct.state != DirectState::Open {
+    if prompt_blocked || direct.state != DirectState::Open {
         return;
     }
     let prompt_pending = pending(app, &format!("/v1/directs/{}/prompt", direct.id));
@@ -165,9 +127,32 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         .show_inside(ui, |ui| {
             let mut composer = app.session_prompts.remove(&direct.id)
                 .unwrap_or_else(|| TaskDialog::session(app, direct.project_id, direct.id));
-            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((ready, selection))));
+            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((ready, selection)), None));
             app.session_prompts.insert(direct.id, composer);
         });
+}
+
+pub(crate) fn intent_approval(ui: &mut egui::Ui, app: &mut App, question: &Question, intent: &DirectIntent) {
+    let path = format!("/v1/questions/{}/answer", question.id);
+    let supported = app.snapshot.as_ref().is_some_and(|s| server_supports(s, CAPABILITY));
+    let enabled = supported && app.online && !pending(app, &path);
+    ui.group(|ui| {
+        ui.label(egui::RichText::new(&intent.title).strong());
+        crate::conversation::markdown(ui, app, &intent.prompt);
+        ui.horizontal_wrapped(|ui| {
+            let approve = if intent.enqueue { crate::tr!("Aufgabe einreihen") } else { crate::tr!("Entwurf speichern") };
+            for (decision, label) in [("once", approve), ("reject", crate::tr!("Ablehnen"))] {
+                if design::server_compatibility_tooltip(
+                    ui.add_enabled(enabled, egui::Button::new(label)).on_hover_cursor(egui::CursorIcon::PointingHand),
+                    !supported,
+                ).clicked() {
+                    app.write(label, "POST", path.clone(), json!(AnswerQuestion {
+                        request_id: RequestId::new(), legacy_revision: None, answer: json!({"decision":decision}),
+                    }));
+                }
+            }
+        });
+    });
 }
 
 #[cfg(test)]
@@ -272,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_intent_is_visible_in_its_tab_but_not_in_questions() {
+    fn direct_intent_is_visible_in_its_tab_and_linked_from_the_inbox() {
         let mut app = crate::tests::fixture();
         app.online = true;
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -296,7 +281,7 @@ mod tests {
         });
         snapshot.questions.truncate(1);
         snapshot.directs.push(direct.clone());
-        assert!(question_task_groups(snapshot, direct.project_id, false).is_empty());
+        assert_eq!(question_task_groups(snapshot, direct.project_id, false).len(), 1);
         app.open_direct(&direct);
         let ctx = app.backend.context().clone();
         let output = ctx.run(egui::RawInput {

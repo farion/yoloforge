@@ -7,12 +7,13 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 host=rs9tm
 destination=/opt/localbox/yoloforgeincoming
 published=
+local_tag=
 if [[ $# -ne 0 ]]; then
-    if [[ $# -ne 2 || $1 != --release || ! $2 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
-        printf 'Usage: %s [--release vX.Y.Z]\n' "$0" >&2
+    if [[ $# -ne 2 || ( $1 != --release && $1 != --local-tag ) || ! $2 =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]; then
+        printf 'Usage: %s [--release vX.Y.Z | --local-tag vX.Y.Z]\n' "$0" >&2
         exit 2
     fi
-    published=$2
+    if [[ $1 == --release ]]; then published=$2; else local_tag=$2; fi
 fi
 builder=${YOLOFORGE_BUILD_IMAGE:-rust:1.98-bookworm}
 scratch=${TMPDIR:-/tmp}
@@ -34,17 +35,25 @@ if [[ -n $published ]]; then
     (cd -- "$build/packages" && sha256sum --check -- *.sha256)
     prefix=release
 else
-# Include local changes, but not .git, ignored local state, or generated output.
-git -C "$root" ls-files -z --cached --others --exclude-standard |
-    rsync -a --ignore-missing-args --from0 --files-from=- "$root/" "$build/source/"
+    if [[ -n $local_tag ]]; then
+        git -C "$root" archive "refs/tags/$local_tag" | tar -x -C "$build/source"
+    else
+        # Include local changes, but not .git, ignored local state, or generated output.
+        git -C "$root" ls-files -z --cached --others --exclude-standard |
+            rsync -a --ignore-missing-args --from0 --files-from=- "$root/" "$build/source/"
+    fi
+    version=$(python3 -c 'import sys, tomllib; print("v" + tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["version"])' \
+        "$build/source/Cargo.toml")
+    if [[ -n $local_tag && $version != "$local_tag" ]]; then
+        printf 'Tag %s does not match Cargo version %s\n' "$local_tag" "$version" >&2
+        exit 1
+    fi
 
 docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" \
     -e HOME=/cargo -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/build -e CARGO_INCREMENTAL=0 \
     -v "$build/source:/src:ro" -v "$build/cargo:/cargo" -v "$build/target:/build" \
     -w /src "$builder" cargo build --locked --release -p factoryd -p factory-runner
 
-version=$(python3 -c 'import sys, tomllib; print("v" + tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["version"])' \
-    "$build/source/Cargo.toml")
 for kind in server runner; do
     python3 "$build/source/scripts/package-release.py" --kind "$kind" --os linux \
         --arch x86_64 --version "$version" --binaries "$build/target/release" \

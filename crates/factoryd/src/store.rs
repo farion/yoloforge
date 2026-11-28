@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 50;
+pub const SCHEMA_VERSION: u32 = 51;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -36,6 +36,7 @@ impl From<serde_json::Error> for StoreError {
 pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
+    pub manual_sessions: Vec<CommandId>,
     pub draft_resets: Vec<DraftReset>,
     pub intent_problems: Vec<IntentProblem>,
     pub directs: Vec<factory_protocol::directs::Direct>,
@@ -239,6 +240,9 @@ impl Store {
         }
         if version < 50 {
             tx.execute_batch(include_str!("../migrations/050_delivery_retries.sql"))?;
+        }
+        if version < 51 {
+            tx.execute_batch(include_str!("../migrations/051_manual_sessions.sql"))?;
         }
         tx.commit()?;
         // Connection-local view centralizes fencing of removed projects without
@@ -699,8 +703,10 @@ impl Store {
             Default::default()
         };
         let directs = directs::list(&tx, None)?;
+        let manual_sessions = manual_sessions::list(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            manual_sessions,
             draft_resets,
             intent_problems,
             directs,
@@ -787,6 +793,7 @@ mod scheduler;
 mod validation;
 mod sessions;
 mod directs;
+mod manual_sessions;
 mod merger;
 mod setup;
 mod supervisor;

@@ -88,7 +88,7 @@ impl Page {
             Self::Supervisor => "Supervisor",
             Self::Memorizer => "Memorizer",
             Self::Merger => "Merger",
-            Self::Diagnostics => crate::tr!("Diagnose"),
+            Self::Diagnostics => "Log",
             Self::Notifications => crate::tr!("Benachrichtigungen"),
             Self::Settings => crate::tr!("Einstellungen"),
             Self::Overview => "Overview",
@@ -125,7 +125,7 @@ impl Target {
             Self::IntentProblem(..) => crate::tr!("Zur Inbox"),
             Self::Session(..) => crate::tr!("Zur Session"),
             Self::RunDetails(..) => crate::tr!("Laufdetails …"),
-            Self::Diagnose(..) => crate::tr!("Zur Diagnose"),
+            Self::Diagnose(..) => crate::tr!("Zum Log"),
         }
     }
 }
@@ -539,7 +539,11 @@ pub fn question_under_automation(q: &Question) -> bool {
 }
 
 pub fn inbox_question(q: &Question) -> bool {
-    needs_answer(q) && !question_under_automation(q)
+    (needs_answer(q) || q.state == QuestionState::AnswerQueued) && !question_under_automation(q)
+}
+
+pub fn question_blocks_prompt(q: &Question) -> bool {
+    needs_answer(q) || q.state == QuestionState::AnswerQueued
 }
 
 pub fn inbox_problems(s: &Snapshot, project: ProjectId) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
@@ -679,6 +683,7 @@ pub fn working_session_command(s: &Snapshot, root: CommandId, selected: Option<C
     }).map(|c| c.id)
 }
 
+#[cfg(test)]
 pub fn question_groups(
     s: &Snapshot,
     project: ProjectId,
@@ -751,7 +756,30 @@ pub(crate) fn merger_ticket<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'
     is_merger(c).then(|| s.tickets.iter().find(|t| t.execution_command == Some(c.id))).flatten()
 }
 
+pub(crate) fn session_role_page(c: &RunnerCommand) -> Page {
+    if is_merger(c) {
+        return Page::Merger;
+    }
+    match c.agent_spec.as_ref().filter(|a| a.read_only).map(|a| a.role.as_str()) {
+        Some("supervisor") => Page::Supervisor,
+        Some("reviewer") => Page::Reviewer,
+        Some("memorizer" | "orchestrator-memory") => Page::Memorizer,
+        Some(_) => Page::Orchestrator,
+        None => Page::Sessions,
+    }
+}
+
 pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<RunnerCommand> {
+    if page == Page::Sessions {
+        let mut commands = sessions(s, project, false);
+        commands.extend(sessions(s, project, true));
+        commands.extend(sessions_for_page(s, project, Page::Merger)
+            .into_iter().filter(|c| c.kind == CommandKind::RunAgent));
+        commands.sort_by_key(|c| std::cmp::Reverse((c.created_unix_ms, c.id)));
+        let mut seen = std::collections::BTreeSet::new();
+        commands.retain(|c| seen.insert(c.session_root()));
+        return commands;
+    }
     if page == Page::ProjectActivity {
         let mut commands = sessions_for_page(s, project, Page::Supervisor);
         commands.extend(sessions_for_page(s, project, Page::Memorizer));
@@ -761,21 +789,9 @@ pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<Ru
     if page == Page::Merger {
         return s.commands.iter().rev().filter(|c| is_merger(c) && command_project(s, c) == Some(project)).cloned().collect();
     }
-    let controllers = page != Page::Sessions;
-    let mut commands: Vec<_> = sessions(s, project, controllers)
+    let mut commands: Vec<_> = sessions(s, project, true)
         .into_iter()
-        .filter(|c| {
-            !controllers
-                || c.agent_spec.as_ref().is_some_and(|a| {
-                    let owner = match a.role.as_str() {
-                        "supervisor" => Page::Supervisor,
-                        "reviewer" => Page::Reviewer,
-                        "memorizer" | "orchestrator-memory" => Page::Memorizer,
-                        _ => Page::Orchestrator,
-                    };
-                    owner == page
-                })
-        })
+        .filter(|c| session_role_page(c) == page)
         .collect();
     if page == Page::Orchestrator {
         commands.extend(s.commands.iter().filter(|c| {
@@ -790,7 +806,7 @@ pub fn sessions_for_page(s: &Snapshot, project: ProjectId, page: Page) -> Vec<Ru
 
 pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
     match c.agent_spec.as_ref().map(|a| a.role.as_str()) {
-        Some("orchestrator") => "Orchestrator",
+        Some("orchestrator" | "orchestrator-question") => "Orchestrator",
         Some("reviewer") => "Reviewer",
         Some(MERGER_ROLE) => "Merger",
         Some(APPROVED_PUBLICATION_ROLE) => "Git",
@@ -921,6 +937,7 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
     result
 }
 
+#[cfg(test)]
 pub fn question_groups_for_tab(
     s: &Snapshot,
     project: ProjectId,
@@ -945,7 +962,7 @@ pub struct QuestionTaskGroup<'a> {
 pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) -> Vec<QuestionTaskGroup<'_>> {
     let mut groups: Vec<QuestionTaskGroup<'_>> = Vec::new();
     for q in &s.questions {
-        let Some(command) = s.commands.iter().find(|c| c.id == q.command_id && !is_direct(c)
+        let Some(command) = s.commands.iter().find(|c| c.id == q.command_id
             && command_project(s, c) == Some(project)) else { continue };
         if let Some(group) = groups.iter_mut().find(|group| group.command.id == command.id) {
             group.questions.push(q.clone());
@@ -1001,6 +1018,7 @@ pub fn session_archived_for_page(
     now_ms: u64,
     manually_archived: &std::collections::BTreeSet<CommandId>,
 ) -> bool {
+    let page = if page == Page::Sessions { session_role_page(command) } else { page };
     match page {
         Page::Sessions => session_closed(s, command),
         Page::Orchestrator if command.state == CommandState::Failed => {

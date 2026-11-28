@@ -274,6 +274,8 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_sessions: Vec<CommandId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub draft_resets: Vec<DraftReset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intent_problems: Vec<IntentProblem>,
@@ -405,6 +407,15 @@ pub struct PromptSession {
     pub images: Vec<PromptImage>,
     #[serde(default)]
     pub files: Vec<PromptFile>,
+}
+
+pub const MANUAL_SESSION_CAPABILITY: &str = "manual-session-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetSessionManual {
+    pub request_id: RequestId,
+    pub manual: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -1,4 +1,23 @@
 use super::*;
+pub(super) async fn set_session_manual(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<SetSessionManual>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid session handoff");
+    };
+    db_call(body.request_id, move || app.store.set_session_manual(root, body)).await
+}
+
+pub(super) async fn manual_prompt(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<PromptSession>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid manual prompt");
+    };
+    db_call(body.request_id, move || app.store.prompt_manual_session(root, body)).await
+}
 pub(super) async fn prompt_session(
     State(app): State<App>, Path(root): Path<CommandId>,
     body: Result<Json<PromptSession>, JsonRejection>,

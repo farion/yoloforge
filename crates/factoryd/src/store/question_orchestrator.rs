@@ -77,6 +77,9 @@ fn approved_form_answer(schema: &serde_json::Value, content: &str) -> Option<ser
 }
 
 pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<bool> {
+    if super::manual_sessions::held(tx, target.stream_id)? {
+        return Ok(false);
+    }
     if target.agent_spec.as_ref().is_none_or(|spec| spec.read_only || spec.role == MERGER_ROLE || spec.role == factory_protocol::directs::ROLE) {
         return Ok(false);
     }

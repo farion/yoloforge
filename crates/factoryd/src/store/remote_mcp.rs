@@ -256,6 +256,7 @@ mod tests {
             created_unix_ms: 0,
             agent_spec: Some(AgentSpec {
                 defer_publication: false,
+                manual_turn: false,
                 repo_skills: None,
                 factory_skills: vec![],
                 local_mcps: vec![],

@@ -651,6 +651,8 @@ pub struct ContextTokenCount {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentSpec {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub manual_turn: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub defer_publication: bool,
     /// An explicit allowlist for native repository skills. None is a legacy run.

@@ -170,6 +170,8 @@ impl Backend {
         self.connection = Some(self.runtime.spawn(async move {
             let mut cursor = None;
             let mut feed: Option<AbortTask> = None;
+            let mut metadata: Option<AbortTask> = None;
+            let mut snapshots = SnapshotStatus::default();
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let mut timer = tokio::time::interval(Duration::from_secs(3));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -177,6 +179,7 @@ impl Backend {
                 tokio::select! { _ = timer.tick() => {}, _ = dirty_rx.changed() => { tokio::time::sleep(Duration::from_millis(120)).await; } }
                 match client.desktop_snapshot_with_peer().await {
                     Ok((snapshot, peer)) => {
+                        snapshots.succeeded();
                         // Restart on server restore: durable cursors may move backwards.
                         if cursor.is_some_and(|v| snapshot.event_cursor < v) {
                             feed = None;
@@ -195,12 +198,21 @@ impl Backend {
                         }
                         sender.send(Event::SnapshotPeer(peer));
                         sender.send(Event::Snapshot(Ok(snapshot)));
-                        sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
-                        sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
-                        sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
-                        sender.send(Event::Notifications(client.notifications(None).await.map_err(|e| e.to_string()), false));
+                        if metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
+                            let client = client.clone();
+                            let sender = sender.clone();
+                            metadata = Some(AbortTask(tokio::spawn(async move {
+                                sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
+                                sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
+                                sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
+                                sender.send(Event::Notifications(client.notifications(None).await.map_err(|e| e.to_string()), false));
+                            })));
+                        }
                     }
-                    Err(error) => sender.send(Event::Snapshot(Err(snapshot_error(&error)))),
+                    Err(error) if snapshots.report_failure(&error) => {
+                        sender.send(Event::Snapshot(Err(snapshot_error(&error))));
+                    }
+                    Err(_) => {}
                 }
             }
         }));
@@ -590,6 +602,27 @@ fn decode_preview(
         decoded.as_raw(),
     ))
 }
+#[derive(Default)]
+struct SnapshotStatus {
+    can_retry: bool,
+}
+
+impl SnapshotStatus {
+    fn succeeded(&mut self) {
+        self.can_retry = true;
+    }
+
+    fn report_failure(&mut self, error: &ClientError) -> bool {
+        let transient = match error {
+            ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
+            ClientError::Http { status, .. } => status.is_server_error() || status.as_u16() == 429,
+            ClientError::InvalidResponse => false,
+        };
+        // Only an already established connection gets a grace attempt.
+        !std::mem::take(&mut self.can_retry) || !transient
+    }
+}
+
 fn snapshot_error(error: &ClientError) -> String {
     match error {
         ClientError::Http { status, .. } if status.as_u16() == 404 =>
@@ -605,6 +638,19 @@ fn snapshot_error(error: &ClientError) -> String {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[test]
+    fn snapshot_failures_retry_once_only_after_success() {
+        let mut status = SnapshotStatus::default();
+        assert!(status.report_failure(&ClientError::Transport));
+        status.succeeded();
+        assert!(!status.report_failure(&ClientError::DesktopSnapshotTimeout));
+        status.succeeded();
+        assert!(!status.report_failure(&ClientError::Transport));
+        assert!(status.report_failure(&ClientError::Transport));
+        status.succeeded();
+        assert!(status.report_failure(&ClientError::InvalidResponse));
+    }
     #[tokio::test]
     async fn desktop_reconnects_and_client_clones_send_the_same_presence_identity() {
         use std::io::{Read, Write};

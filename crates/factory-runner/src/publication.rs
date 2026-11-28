@@ -865,6 +865,24 @@ pub(crate) fn published_unchanged_tree(journal: &Journal, id: CommandId) -> Resu
     Ok(tree == parent_tree)
 }
 
+pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
+    let plan = load(journal, id)?.context("Missing review snapshot plan")?;
+    let snapshot = plan.snapshot.context("Missing review snapshot")?;
+    let parent = format!("{snapshot}^1");
+    let mut diff = git(&plan.repository, &["diff", "--no-ext-diff", "--no-textconv", "--no-color",
+        &parent, &snapshot, "--"]).or_else(|_| {
+        git(&plan.repository, &["diff", "--stat", "--no-ext-diff", "--no-textconv", "--no-color",
+            &parent, &snapshot, "--"]).map(|stat| format!("[Patch unavailable; diff stat only]\n{stat}"))
+    })?;
+    if diff.len() > 12_000 {
+        let mut end = 12_000;
+        while !diff.is_char_boundary(end) { end -= 1; }
+        diff.truncate(end);
+        diff.push_str("\n[Diff truncated]");
+    }
+    Ok(diff)
+}
+
 pub(crate) fn recovery_candidate(journal: &Journal, position: usize) -> Result<Option<CommandId>> {
     let candidates: i64 = journal.db.query_row(
         &format!("SELECT COUNT(*) {RECOVERY_CANDIDATES}"), [], |row| row.get(0),
@@ -1183,6 +1201,9 @@ mod tests {
         assert_eq!(recovery_candidate(&f.journal, 0).unwrap(), None);
         let proof = recover_review_snapshot(&f.journal, f.record.command.id, RequestId::new(), &f.args).unwrap();
         assert!(!proof.unchanged_tree);
+        let diff = review_diff(&f.journal, f.record.command.id).unwrap();
+        assert!(diff.contains("+++ b/result.txt") && diff.contains("+result"), "{diff}");
+        assert!(!diff.contains("local edit"), "Review the immutable candidate, not the target checkout");
         assert_eq!(git(&f.work, &["rev-parse", "HEAD"]).unwrap(), detached_head);
         assert_eq!(git(&f.work, &["rev-parse", "--symbolic-full-name", "HEAD"]).unwrap(), "HEAD");
         assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);

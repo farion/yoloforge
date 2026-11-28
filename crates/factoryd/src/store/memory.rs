@@ -121,6 +121,8 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
          AND NOT EXISTS(SELECT 1 FROM validations v JOIN tickets t ON t.id=v.ticket_id
              WHERE v.source_id=c.id AND v.retired=0 AND json_extract(t.data,'$.status')<>'done')
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+        AND NOT EXISTS(SELECT 1 FROM manual_sessions m LEFT JOIN commands source ON source.id=m.review_source
+            WHERE m.stream_id=c.stream_id AND (m.held=1 OR c.rowid<source.rowid))
         ORDER BY c.rowid LIMIT 1",[p.project_id.to_string()],|r|r.get(0)).optional()?;
     let Some(raw) = source else {
         return Ok(());
