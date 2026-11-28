@@ -7128,6 +7128,67 @@ fn published_intent_opens_the_complete_implementer_session_and_can_prompt_it() {
 }
 
 #[test]
+fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    snapshot.tickets[0].execution_command = Some(root);
+    let ticket = snapshot.tickets[0].id;
+    app.view_intent_run(ticket, Some(root));
+    let token = format!("START{}END", "x".repeat(130));
+    let prose = format!("Prose {token}");
+    let code = format!("Code {token}");
+    let tool = format!("Output {token}");
+    let table = format!("| Name | Wert |\n| --- | --- |\n| Entry | {token} |");
+    app.tabs[0].follow = false;
+    app.tabs[0].show_versions = true;
+    app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":"long-lines","type":"assistant","parts":[
+            {"type":"text","text":format!("{prose}\n\n> ```text\n> {code}\n> ```")},
+            {"type":"text","text":table},
+            {"type":"tool","tool":"bash","input":{"command":"cargo test"},"output":tool},
+        ]}),
+    })]);
+    let ctx = app.backend.context().clone();
+    for size in [egui::vec2(820.0, 900.0), egui::vec2(1360.0, 1080.0)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let render = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(screen), events, ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            app.draw_dialog(ctx);
+        });
+        let _ = render(&mut app, vec![]);
+        let (id, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+        state.offset.x = 100.0;
+        state.store(&ctx, id);
+        let output = render(&mut app, vec![
+            egui::Event::PointerMoved(pane.center()),
+            egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(-100.0, 0.0),
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        assert_eq!(egui::scroll_area::State::load(&ctx, id).unwrap().offset.x, 0.0);
+        let (_, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        for expected in [&prose, &code, &table, &tool] {
+            let (text, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if &text.galley.job.text == expected => Some((text, shape.clip_rect)),
+                _ => None,
+            }).unwrap_or_else(|| panic!("Missing text: {expected}"));
+            assert!(text.galley.rows.len() > 1, "Expected line wrap: {expected}");
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            assert!(rect.left() >= pane.left().max(clip.left()) - 1.0 && rect.right() <= pane.right().min(clip.right()) + 1.0,
+                "Text {rect:?} outside pane {pane:?} / clip {clip:?}: {expected}");
+        }
+    }
+}
+
+#[test]
 fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
