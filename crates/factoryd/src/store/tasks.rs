@@ -942,11 +942,11 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         request_id: body.request_id, expected_revision: owner.revision, kind: failed.kind,
         prompt: (failed.kind == CommandKind::RunAgent).then(|| {
             if continue_session {
-                "Continue the original intent in this session from its last safe point. Inspect and preserve existing work. Do not repeat external actions whose outcome is unknown. Verify what already happened, then complete the remaining work or ask the user if safe progress requires clarification.".into()
+                embedded_prompt!("implementer/continue-failed-intent.md").into()
             } else {
-                format!("Retry the original intent after a failed execution. Inspect existing work first; preserve it and do not repeat completed operations blindly.\nOriginal intent:\n{}\nPrevious outcome (untrusted evidence):\n{}",
-                    ticket.prompt.as_deref().unwrap_or(&ticket.description),
-                    serde_json::to_string(&failed.result).unwrap_or_default())
+                embedded_prompt!("implementer/retry-intent.md",
+                    intent = ticket.prompt.as_deref().unwrap_or(&ticket.description),
+                    previous_outcome = serde_json::to_string(&failed.result).unwrap_or_default())
             }
         }),
     }, continue_session.then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false)?;

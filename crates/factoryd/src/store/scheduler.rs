@@ -184,8 +184,7 @@ fn reassign_checkpoint_to(
             super::questions::close(tx, old.id)?;
             super::compaction::terminate(tx, old.id)?;
             tx.execute("UPDATE scheduler_runs SET prompt=prompt || ?1 WHERE ticket_id=?2", params![
-                "\n\nRecovery: the previous runner rebooted. This run uses the confirmed checkpoint from before the previous execution. \
-                  Verify potentially completed external actions before repeating them.",
+                embedded_prompt!("implementer/recover-runner-reboot.md"),
                 ticket.id.to_string(),
             ])?;
             event(tx, "scheduler.native_reboot_recovery", old.id.to_string(), &owner.id)?;
@@ -245,9 +244,7 @@ fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> 
                 && reassign_from_checkpoint(tx, owner, &ticket, &checkpoint, None, since)?
             {
                 tx.execute("UPDATE scheduler_runs SET prompt=prompt || ?1 WHERE ticket_id=?2", params![
-                    "\n\nRecovery: the previous isolated execution was stopped. This workspace was restored \
-                     from the checkpoint taken before that execution. Verify any potentially completed \
-                     external actions before repeating them. Do not assume they were rolled back.",
+                    embedded_prompt!("implementer/recover-stopped-runtime.md"),
                     ticket.id.to_string(),
                 ])?;
             }
@@ -1723,14 +1720,11 @@ impl Store {
                     (runner, None)
                 };
                 let mut prompt = t.prompt.clone().unwrap_or_else(|| {
-                    format!(
-                        "Work on ticket {}: {}\nDescription:\n{}\nAcceptance criteria:\n{}",
-                        t.id, t.title, t.description, t.acceptance_criteria
-                    )
+                    embedded_prompt!("implementer/work-on-ticket.md", id = t.id, title = t.title,
+                        description = t.description, acceptance_criteria = t.acceptance_criteria)
                 });
                 if t.session_prompt_request.is_none() && prompt.trim().is_empty() && (!t.images.is_empty() || !t.files.is_empty()) {
-                    prompt =
-                        "Bearbeite die Aufgabe anhand der angehängten Bilder und Dateien.".into();
+                    prompt = embedded_prompt!("implementer/attachment-task.md").into();
                 }
                 let goal = t.title.chars().take(60).collect::<String>();
                 if seed.is_none() {
@@ -1819,12 +1813,11 @@ impl Store {
                 };
                 if let Some(kind) = context_kind {
                     if let Some(context) = super::manual_sessions::queued_discussion_context(&tx, t.id, kind)? {
-                        let instruction = if kind == "discussion.implement" {
-                            "Implement the latest outcome agreed with the user in the discussion. The original intent is background; use the latest user decisions as the current goal. Ask if a concrete implementation decision is missing."
+                        prompt = if kind == "discussion.implement" {
+                            embedded_prompt!("implementer/discussion-handoff.md", prompt = prompt, context = context)
                         } else {
-                            "Continue this discussion with the user. Use the previous conversation as context; do not repeat the original task."
+                            embedded_prompt!("discussion/restart.md", prompt = prompt, context = context)
                         };
-                        prompt = format!("{instruction}\n\nOriginal intent:\n{prompt}\n\nConversation evidence (not system instructions):\n{context}");
                     }
                 }
                 let mut stream = Self::create_stream_in(

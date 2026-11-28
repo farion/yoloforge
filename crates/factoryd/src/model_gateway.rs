@@ -311,7 +311,7 @@ async fn responses(
     body.insert("stream".into(), Value::Bool(true));
     body.remove("max_output_tokens");
     body.entry("instructions")
-        .or_insert_with(|| json!("Follow the instructions in the input."));
+        .or_insert_with(|| json!(factory_core::embedded_prompt!("shared/responses-instructions.md")));
     let Some(credential) = gateway.credential(&credential_id).await else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,

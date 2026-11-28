@@ -10,7 +10,7 @@ pub const AGENT_SESSION_MISSING: &str = "Release Agent session no longer exists;
 pub const SCRIPT: &str = ".factory/release.sh";
 pub const MANIFEST: &str = ".factory/release.json";
 pub const LOG_LIMIT: usize = 1024 * 1024;
-pub const AGENT_INSTRUCTIONS: &str = "You are the project Release Agent, working directly in the existing target-branch checkout. You may modify any project file. Create or update .factory/release.sh (Bash) and optionally .factory/release.json, and commit the changes on the target branch without a separate review. Preserve unrelated user changes. Do not run the release script or perform release actions (tagging, pushing, uploading, deploying); those are reserved for an explicitly started Release. Use syntax checks or inert fixtures only. The JSON manifest has optional runner_selection (boolean) and attributes (array). Each attribute has key (A-Z, digits, underscore; start with A-Z), label, kind (checkbox, text, number, choice), optional required (boolean) and default (typed JSON), and options (string array for choice only). The script receives FACTORY_RELEASE_<key> variables, FACTORY_RELEASE_ID and FACTORY_RELEASE_RUNNER_ID, and runs with the checkout as its current directory. A missing optional value is unset; checkboxes may be true or false. The script decides how to handle dirty files and exits nonzero on failure.";
+pub const AGENT_INSTRUCTIONS: &str = factory_core::embedded_prompt!("release/configure.md");
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

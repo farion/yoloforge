@@ -13,13 +13,13 @@ export default Plugin.define({
     await ctx.tool.transform((editor) => {
       editor.add({
         name: toolName,
-        description: "Save an Intent in this Direct's YoloForge project. Use enqueue=false for a draft. With enqueue=true the user reviews and confirms the exact Intent in the Direct tab before Factory enqueues it.",
+        description: FACTORY_SAVE_INTENT_DESCRIPTION,
         options: { codemode: false },
         input: {
           type: "object",
           properties: {
             title: { type: "string", minLength: 1, maxLength: 80 },
-            prompt: { type: "string", minLength: 1, maxLength: 12000, description: "Markdown implementation brief, including scope and acceptance criteria." },
+            prompt: { type: "string", minLength: 1, maxLength: 12000, description: FACTORY_INTENT_BRIEF_DESCRIPTION },
             enqueue: { type: "boolean" },
           },
           required: ["title", "prompt", "enqueue"],

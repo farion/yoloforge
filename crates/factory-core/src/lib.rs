@@ -9,6 +9,7 @@ mod images;
 pub use images::*;
 mod project_logo;
 pub use project_logo::*;
+pub mod prompts;
 mod archive_files;
 pub use archive_files::*;
 pub const TASK_IMAGES_CAPABILITY: &str = "task-images-v1";
@@ -417,7 +418,7 @@ pub const REVIEW_CAPABILITY: &str = "git-review-v1";
 pub const PUBLICATION_CONFLICT_PREFIX: &str = "[yoloforge:publication-conflict]";
 pub const PUBLICATION_BLOCKED_PREFIX: &str = "[yoloforge:publication-blocked]";
 pub const MERGER_UNCOMMITTED_RESULT: &str = "Merger changes must be committed before publication";
-pub const INTENT_RECOVERY_PROMPT: &str = "Resume this failed intent from its last safe point. Inspect and preserve existing work. Do not repeat writes or external actions with an uncertain outcome, change permissions or credentials, or discard work. Verify what already happened, then complete only the remaining work or ask for the missing input.";
+pub const INTENT_RECOVERY_PROMPT: &str = embedded_prompt!("implementer/recover-intent.md");
 pub const INTENT_RECOVERY_CAPABILITY: &str = "intent-recovery-v1";
 pub const PUBLICATION_CONFIRMED_PREFIX: &str = "[yoloforge:publication-confirmed]";
 pub const PUBLICATION_PREPARED_PREFIX: &str = "[yoloforge:publication-prepared]";
@@ -697,8 +698,9 @@ pub struct AgentSpec {
     pub profile: ExecutionProfile,
 }
 
-pub const DISCUSSION_INSTRUCTIONS: &str = "Discuss the user's intent collaboratively. Do not implement or change files. For an interview, ask the user one concrete question at a time and wait for their answer. Do not answer on the user's behalf.";
-pub const DISCUSSION_REPOSITORY_INSTRUCTIONS: &str = "For questions about the project, inspect the assigned repository with the read, glob, and grep tools. Do not use the shell.";
+pub const DISCUSSION_INSTRUCTIONS: &str = embedded_prompt!("discussion/opening.md");
+pub const DISCUSSION_REPOSITORY_INSTRUCTIONS: &str =
+    embedded_prompt!("discussion/repository-inspection.md");
 
 pub const FACTORY_SKILL_PREFIX: &str = "yf-catalog-";
 

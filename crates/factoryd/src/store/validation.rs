@@ -458,9 +458,9 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         let previous: RunnerCommand = serde_json::from_str(&previous)?;
         let owner = super::work::stream(tx, previous.stream_id)?;
         let goal = if super::manual_sessions::review_context(tx, &previous, ticket.id)?.is_some() {
-            "Continue the latest goal agreed in this OpenCode conversation, even if it differs from the original intent."
+            embedded_prompt!("implementer/rework-current-goal.md")
         } else {
-            "Continue the original intent in this session."
+            embedded_prompt!("implementer/rework-original-intent.md")
         };
         let pins = super::models::ticket(tx, ticket.id)?;
         let skills = super::skills::for_ticket(tx, ticket.id, project)?;
@@ -473,7 +473,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         let result = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::RunAgent,
-            prompt: Some(format!("{goal} Address only the remaining work identified by the text review; do not repeat completed work or external side effects.\n\n{followup}")),
+            prompt: Some(embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)),
         }, Some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false);
         match result {
             Ok(mut command) => {
