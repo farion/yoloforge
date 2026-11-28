@@ -28,8 +28,11 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
         JOIN validations v ON v.source_id=source.id AND v.retired=0
         JOIN commands reviewer ON reviewer.id=v.reviewer_id
         WHERE source.id=?1 AND source.stream_id=?2 AND source.state='succeeded' AND reviewer.state='succeeded'
-          AND json_extract(CASE WHEN json_valid(json_extract(reviewer.data,'$.result.agent.summary'))
-              THEN json_extract(reviewer.data,'$.result.agent.summary') ELSE '{}' END,'$.action')='approve'",
+          AND (json_extract(CASE WHEN json_valid(json_extract(reviewer.data,'$.result.agent.summary'))
+              THEN json_extract(reviewer.data,'$.result.agent.summary') ELSE '{}' END,'$.action')='approve'
+            OR EXISTS(SELECT 1 FROM events e WHERE e.kind='validation.rework_limit_reached'
+              AND e.aggregate_id=v.ticket_id AND json_extract(e.payload,'$.source_command_id')=source.id
+              AND json_extract(e.payload,'$.reviewer_id')=reviewer.id))",
         params![source.to_string(), command.stream_id.to_string()], |r| r.get(0)).optional()?;
     Ok(raw.map(|raw| serde_json::from_str(&raw).map(|s| (approval, s))).transpose()?)
 }

@@ -88,7 +88,7 @@ python3 -u scripts/smoke-foundation.py
 
 ## Architektur und Planung
 
-Die eingebauten Agent-Prompts liegen unter [`prompts/`](prompts/README.md) und
+Die ausgelagerten Agent-Prompts liegen unter [`prompts/`](prompts/README.md) und
 werden beim Build fest in die jeweiligen Binaries eingebettet.
 
 ![Geplante Architektur](docs/architecture.svg)

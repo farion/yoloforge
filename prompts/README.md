@@ -1,8 +1,9 @@
 # Built-in YoloForge prompts
 
-Each agent has one Markdown file per purpose (`<agent>/<purpose>.md`).
+Migrated prompts have one Markdown file per purpose (`<agent>/<purpose>.md`).
 `shared/` holds cross-role context, fallbacks and tool instructions.
 User prompts, repository instructions, and imported skills are not maintained here.
+The main Reviewer prompt remains inline in `crates/factoryd/src/store/validation.rs`.
 
 Rust selects and embeds these sources at build time with `embedded_prompt!`.
 The installed binaries do not need this directory; changing a prompt requires a rebuild.

@@ -374,7 +374,7 @@ impl Dialog {
                      let status = tab.and_then(|tab| app.snapshot.as_ref().and_then(|s| {
                          let ticket = s.tickets.iter().find(|t| Some(t.id) == tab.intent)?;
                          let status = task_display_status(s, ticket);
-                         Some((status, crate::views::status_color(status)))
+                         Some((crate::overview::intent_status_label(s, ticket), crate::views::status_color(status)))
                      }));
                       let sidebar_action = if sidebar_visible {
                           (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
@@ -384,7 +384,7 @@ impl Dialog {
                       let (close_button, [promote, sidebar]) = design::dialog_header_with_actions(
                           ui, tab.map_or(&title, |tab| &tab.title),
                           [(egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen")), sidebar_action],
-                          status, true,
+                          status.as_ref().map(|(label, color)| (label.as_ref(), *color)), true,
                       );
                       #[cfg(test)]
                       ui.data_mut(|data| {
