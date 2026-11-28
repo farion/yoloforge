@@ -804,7 +804,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     if let Some(id) = task {
-        app.view_task(id);
+        app.view_intent(id);
     }
     if let Some(deadline) = app.factory_flow.deadlines.values()
         .copied()
@@ -1717,11 +1717,11 @@ mod tests {
         click(&mut app, size, header);
         assert!(app.tabs.is_empty(), "A lane heading has no task target");
         click(&mut app, size, second);
-        let Some(Dialog::Task(task)) = app.dialog.take() else {
-            panic!("Task dialog missing")
+        let Some(Dialog::IntentView(root)) = app.dialog else {
+            panic!("Intent dialog missing")
         };
-        assert!(task.read_only);
-        assert_eq!(task.draft.ticket, Some(second_ticket));
+        assert_eq!(app.tabs.iter().find(|tab| tab.root == root).unwrap().intent, Some(second_ticket));
+        assert_eq!(app.active_tab, 0);
         assert!(app.settings.pending.is_empty());
         assert!(app.in_flight.is_empty());
     }

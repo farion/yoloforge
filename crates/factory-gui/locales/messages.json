@@ -1,4 +1,6 @@
 {
+  "Als Tab öffnen": ["Als Tab öffnen", "Open as tab"],
+  "Für diesen Intent gibt es noch keine OpenCode-Session.": ["Für diesen Intent gibt es noch keine OpenCode-Session.", "There is no OpenCode session for this intent yet."],
   "Review-Snapshot wird erneut gesichert": ["Review-Snapshot wird erneut gesichert", "Retrying review snapshot"],
   "Integration wird erneut versucht": ["Integration wird erneut versucht", "Retrying integration"],
   "Android-Push": ["Android-Push", "Android push"],

@@ -37,6 +37,9 @@ impl ToastKind {
 pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<ProjectLogo>);
 
 pub struct SessionTab {
+    pub intent: Option<TicketId>,
+    pub preview: bool,
+    pub awaiting_session: bool,
     pub direct_id: Option<CommandId>,
     pub direct_options: crate::directs::Options,
     pub scroll_to_start: bool,
@@ -55,6 +58,18 @@ pub struct SessionTab {
     pub follow: bool,
     pub show_versions: bool,
     pub next_poll: Instant,
+}
+
+impl SessionTab {
+    pub(crate) fn select_intent(&mut self, intent: TicketId, execution: Option<CommandId>) {
+        if self.intent != Some(intent) || self.selected_execution != execution {
+            self.intent = Some(intent);
+            self.selected_execution = execution;
+            self.follow = true;
+            self.scroll_to_start = false;
+            self.next_poll = Instant::now();
+        }
+    }
 }
 
 pub struct App {
@@ -602,6 +617,7 @@ impl App {
         }
         if let Some(index) = self.tabs.iter().position(|t| t.root == root) {
             let tab = &mut self.tabs[index];
+            tab.preview = false;
             if tab.selected_execution != execution {
                 tab.selected_execution = execution;
                 tab.scroll_to_start = false;
@@ -635,6 +651,9 @@ impl App {
     }
     fn push_session_tab(&mut self, project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) {
         self.tabs.push(SessionTab {
+            intent: None,
+            preview: false,
+            awaiting_session: false,
             direct_id,
             direct_options: Default::default(),
             scroll_to_start: false,
@@ -938,10 +957,88 @@ impl App {
             data.is_some(),
         ));
     }
+
+    pub(crate) fn view_intent(&mut self, id: TicketId) {
+        self.view_intent_run(id, None);
+    }
+
+    pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
+        let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
+            let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == id)?;
+            let command = match execution {
+                Some(id) => snapshot.commands.iter().find(|command| command.id == id
+                    && command.kind == CommandKind::RunAgent
+                    && command_project(snapshot, command) == Some(ticket.project_id)),
+                None => task_session_command(snapshot, ticket),
+            };
+            let session = command
+                .map(|command| (command.session_root(), command.id, session_title(snapshot, command)));
+            Some((ticket.project_id, task_intent_text(ticket), session))
+        }) else {
+            self.notice(crate::tr!("Aufgabe nicht mehr vorhanden."));
+            return;
+        };
+        let previous = self.active_tab;
+        let index = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
+            .position(|tab| tab.project == project && tab.root == *root))
+            .or_else(|| self.tabs.iter().position(|tab| tab.project == project
+                && tab.awaiting_session && tab.intent == Some(id)));
+        let index = index.unwrap_or_else(|| {
+            let (root, title) = session.as_ref().map(|(root, _, title)| (*root, title.clone()))
+                .unwrap_or_else(|| (CommandId::new(), title));
+            self.push_session_tab(project, root, title, None);
+            let tab = self.tabs.last_mut().unwrap();
+            tab.preview = true;
+            self.tabs.len() - 1
+        });
+        let tab = &mut self.tabs[index];
+        tab.awaiting_session = session.is_none();
+        let execution = session.map(|(root, execution, title)| {
+            tab.root = root;
+            tab.title = title;
+            execution
+        });
+        tab.select_intent(id, execution);
+        if tab.preview {
+            self.active_tab = previous;
+            self.dialog = Some(Dialog::IntentView(tab.root));
+        } else {
+            self.active_tab = index + 1;
+            self.dialog = None;
+        }
+        self.discard_intent_previews();
+    }
+
+    pub(crate) fn view_intent_history(&mut self, id: TicketId, parent: Option<CommandId>) {
+        let Some(ticket) = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id)) else { return; };
+        let Dialog::Task(task) = Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false) else { unreachable!() };
+        self.dialog = Some(Dialog::IntentHistory { task, parent });
+    }
+
+    fn discard_intent_previews(&mut self) {
+        let keep = match &self.dialog {
+            Some(Dialog::IntentView(root)) => Some(*root),
+            Some(Dialog::IntentHistory { parent, .. }) => *parent,
+            _ => None,
+        };
+        for index in (0..self.tabs.len()).rev() {
+            if self.tabs[index].preview && Some(self.tabs[index].root) != keep {
+                self.tabs.remove(index);
+                if self.active_tab > index + 1 { self.active_tab -= 1; }
+            }
+        }
+    }
+
     pub(crate) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        self.discard_intent_previews();
         let Some(mut dialog) = self.dialog.take() else { return; };
         let active_tab = self.active_tab;
         let close = dialog.show(ctx, self);
+        if close && self.dialog.is_none() && self.active_tab == active_tab {
+            if let Dialog::IntentHistory { parent: Some(root), .. } = &dialog {
+                self.dialog = Some(Dialog::IntentView(*root));
+            }
+        }
         if let Dialog::Task(task) = &mut dialog {
             if close && self.dialog.is_none() && self.active_tab == active_tab {
                 self.dialog = task.return_to_questions.take().map(|parent| *parent);
@@ -958,6 +1055,7 @@ impl App {
                 self.dialog = Some(dialog);
             }
         }
+        self.discard_intent_previews();
     }
     pub(crate) fn accept_task_edit(&mut self, request: u64, edit: TaskEdit) {
         let ticket = edit.ticket;
@@ -1926,7 +2024,7 @@ impl App {
                     Err(e) => self.notice_error(e),
                 },
                 Event::TaskHistory(dialog, before, result) => {
-                    if let Some(Dialog::Task(task)) = &mut self.dialog {
+                    if let Some(Dialog::Task(task) | Dialog::IntentHistory { task, .. }) = &mut self.dialog {
                         if task.id == dialog {
                             task.receive_history(before, result);
                         }
@@ -2062,12 +2160,12 @@ impl App {
         let Some(snapshot) = &self.snapshot else {
             return;
         };
-        // Only poll the visible tab. Other tabs retain their state and refresh on activation.
-        if let Some(tab) = self
-            .active_tab
-            .checked_sub(1)
-            .and_then(|i| self.tabs.get_mut(i))
-        {
+        // The preview uses the same archive state as a tab, but doesn't activate one.
+        let index = match &self.dialog {
+            Some(Dialog::IntentView(root)) => self.tabs.iter().position(|tab| tab.root == *root),
+            _ => self.active_tab.checked_sub(1),
+        };
+        if let Some(tab) = index.and_then(|index| self.tabs.get_mut(index)).filter(|tab| !tab.awaiting_session) {
             if Instant::now() < tab.next_poll {
                 return;
             }
@@ -2122,16 +2220,17 @@ impl App {
         }
     }
     pub fn clipboard_image_target(&self) -> Option<RequestId> {
-        match &self.dialog {
-            Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => Some(task.id),
+        let tab = match &self.dialog {
+            Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => return Some(task.id),
+            Some(Dialog::IntentView(root)) => self.tabs.iter().find(|tab| tab.root == *root),
             Some(_) => None,
-            None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
-                .filter(|tab| self.snapshot.as_ref().is_some_and(|s|
-                    can_prompt_session(s, tab.project, tab.root) || tab.direct_id.is_some_and(|id|
-                        s.directs.iter().any(|d| d.id == id && d.state == directs::DirectState::Open))))
-                .and_then(|tab| self.session_prompts.get(&tab.direct_id.unwrap_or(tab.root)))
-                .filter(|composer| composer.request.is_none()).map(|composer| composer.id),
-        }
+            None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index)),
+        }?;
+        self.snapshot.as_ref().filter(|s|
+            can_prompt_session(s, tab.project, tab.root) || tab.direct_id.is_some_and(|id|
+                s.directs.iter().any(|d| d.id == id && d.state == directs::DirectState::Open)))?;
+        self.session_prompts.get(&tab.direct_id.unwrap_or(tab.root))
+            .filter(|composer| composer.request.is_none()).map(|composer| composer.id)
     }
 
     pub(crate) fn poll_language_save(&mut self) {

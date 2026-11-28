@@ -3336,7 +3336,8 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
-    assert!(text.iter().any(|s| s == "OpenCode anzeigen"));
+    assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
+    assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     for removed in [
         "0 Anhänge",
         "Tks",
@@ -3354,18 +3355,15 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    let (action, label) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
-        })
+    let action = ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
         .unwrap();
-    assert_eq!(label, "OpenCode anzeigen");
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
     assert!(action.left() >= title.right() && action.right() > 1300.0);
     assert!(title.y_range().intersects(action.y_range()), "{title:?} {action:?}");
-    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"OpenCode action must be a real button, not a text link");
+    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
     let frame = crate::design::task_row_frame();
     assert_eq!(frame.stroke, egui::Stroke::NONE);
     assert_eq!(frame.corner_radius, egui::CornerRadius::same(2));
@@ -3481,7 +3479,7 @@ fn check_intent_trash(state: CommandState) {
 }
 
 #[test]
-fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
+fn every_task_bucket_opens_the_unified_intent_view() {
     for (bucket, draft, success) in [
         (TaskBucket::Current, false, false),
         (TaskBucket::Draft, true, false),
@@ -3524,17 +3522,13 @@ fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
         let view = ctx
             .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
             .unwrap();
-        let primary = ctx
-            .data_mut(|d| {
-                d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new((
-                    "test-task-row-action",
-                    id,
-                )))
-            })
-            .unwrap()
-            .0;
-        assert!(view.right() < primary.left());
-        assert!((view.bottom() - primary.bottom()).abs() < 1.0);
+        if draft {
+            let (edit, _) = ctx.data(|d| d.get_temp::<(egui::Rect, &'static str)>(
+                egui::Id::new(("test-task-row-action", id)),
+            )).unwrap();
+            assert!(view.right() < edit.left());
+            assert!((view.bottom() - edit.bottom()).abs() < 1.0);
+        }
         let pos = view.center();
         let _ = draw(
             &mut app,
@@ -3554,11 +3548,95 @@ fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
                 },
             ],
         );
-        assert!(
-            matches!(&app.dialog,Some(Dialog::Task(task)) if task.read_only && task.request.is_none())
-        );
+        let Some(Dialog::IntentView(root)) = app.dialog else { panic!("Expected the intent preview") };
+        let tab = app.tabs.iter().find(|tab| tab.root == root).unwrap();
+        assert_eq!(tab.intent, Some(id));
+        assert_eq!(tab.awaiting_session, draft);
+        assert!(tab.preview);
+        assert_eq!(app.active_tab, 0);
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.task_drafts.is_empty());
+    }
+}
+
+#[test]
+fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].id;
+        let id = snapshot.tickets[0].id;
+        let mut related = snapshot.tickets[0].clone();
+        related.id = TicketId::new();
+        related.title = "Zweiter Intent".into();
+        snapshot.tickets.push(related);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+        let texts = |output: &egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+
+        app.view_intent(id);
+        let _ = draw(&mut app, vec![]);
+        let bounds = rect("test-intent-preview-bounds");
+        let outer_gap = crate::design::DIALOG_OUTER_GAP;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(outer_gap - 1.0);
+        assert!(screen.contains_rect(bounds), "{size:?}: {bounds:?}");
+        let output = draw(&mut app, vec![]);
+        assert!(texts(&output).iter().any(|text| text == "Zweiter Intent"));
+        assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
+        let history = rect("test-intent-history-button");
+        assert!(bounds.contains_rect(history));
+        assert!(history.top() > bounds.center().y);
+        let _ = draw(&mut app, click_events(history.center()));
+        let Some(Dialog::IntentHistory { task, parent: Some(parent) }) = &app.dialog else {
+            panic!("Expected a separate history dialog");
+        };
+        assert_eq!(*parent, root);
+        let event = crate::backend::Event::TaskHistory(task.id, None, Ok(TaskHistoryPage {
+            next_before: None,
+            entries: vec![TaskHistoryEntry {
+                sequence: 1, created_unix_ms: 0, message: "Intent wurde eingeplant".into(),
+                level: TaskHistoryLevel::Info, command_id: None,
+            }],
+        }));
+        app.backend.emit_for_test(event);
+        app.receive();
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let text = texts(&output);
+        let history_bounds = rect("test-intent-history-bounds");
+        assert!(screen.contains_rect(history_bounds), "{size:?}: {history_bounds:?}");
+        assert!(text.iter().any(|text| text == "Verlauf"));
+        assert!(text.iter().any(|text| text == "Intent wurde eingeplant"));
+        assert!(!text.iter().any(|text| text.contains("Vollständiger Prompt") || text == "Prompten"));
+        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect("test-intent-promote").center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
+        assert!(!app.tabs[0].preview);
+        app.active_tab = 0;
+        app.view_intent(id);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs.len(), 1);
+        app.tabs.clear();
+        app.active_tab = 0;
+        app.view_intent(id);
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
+        assert_eq!(app.active_tab, 0);
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(app.dialog.is_none());
+        assert!(app.tabs.is_empty(), "Closing a preview must not leave a hidden tab");
     }
 }
 
