@@ -3,7 +3,7 @@ use crate::{
     app::{App, BLUE, GREEN, MUTED},
     design,
     model::{
-        command_project, needs_answer, routing_waits_for_session, session_title, task_bucket,
+        command_project, needs_answer, session_title, task_bucket,
         task_command, task_display_status, task_intent_text, task_status, TaskBucket,
     },
 };
@@ -12,6 +12,7 @@ use egui_phosphor::regular as icons;
 use factory_core::*;
 use factory_protocol::models::ModelAccess;
 use factory_protocol::Snapshot;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) fn now_ms() -> u64 {
@@ -178,12 +179,14 @@ impl FlowState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
-    Intake,
     Routing,
     Execution,
     Validation,
-    Merge,
     Result,
+}
+
+fn is_approved_publication(command: &RunnerCommand) -> bool {
+    command.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE)
 }
 
 struct Card<'a> {
@@ -228,16 +231,10 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                     .starts_with("Orchestrator: Lauf fehlgeschlagen"))));
     let stage = if ticket.draft {
         Stage::Routing
-    } else if ticket.status == TicketState::Backlog && command.is_none()
-        && !failed && !retry_wait && !delivery_retry
-        && !routing_waits_for_session(&ticket.routing_note)
-    {
-        Stage::Intake
-    } else if command.is_some_and(|c| crate::model::is_merger(c)
-        || c.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE))
+    } else if command.is_some_and(|c| crate::model::is_merger(c) || is_approved_publication(c))
         || (delivery_retry && ticket.routing_note == INTEGRATION_RETRY_NOTE)
     {
-        Stage::Merge
+        Stage::Validation
     } else if delivery_retry && ticket.routing_note == SNAPSHOT_RETRY_NOTE {
         Stage::Execution
     } else if ticket.status == TicketState::Validating || crate::model::validation_blocked(ticket)
@@ -336,6 +333,27 @@ impl Card<'_> {
     fn status(&self, s: &Snapshot) -> &'static str {
         task_display_status(s, self.ticket)
     }
+
+    fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
+        let status = self.status(s);
+        if self.stage == Stage::Validation && !delivery_retry_pending(self.ticket) {
+            if let Some(command) = self.command {
+                // Pending Merger and publication outcomes already name the step.
+                if crate::model::merger_pending_status(s, command).is_none()
+                    && !command_publication_blocked(command)
+                    && !command_publication_unconfirmed(command)
+                {
+                    if crate::model::is_merger(command) {
+                        return crate::tr!("Merger: {}", status).into();
+                    }
+                    if is_approved_publication(command) {
+                        return crate::tr!("Übernahme: {}", status).into();
+                    }
+                }
+            }
+        }
+        status.into()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,7 +394,7 @@ struct Lane<'a> {
     key: String,
     icon: &'static str,
     title: String,
-    column: usize,
+    stage: Stage,
     cards: Vec<Card<'a>>,
 }
 
@@ -424,48 +442,34 @@ fn orchestration_active(s: &Snapshot, project: Option<ProjectId>) -> bool {
     })
 }
 
-fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> Vec<Lane<'a>> {
-    let mut result = vec![
-        Lane {
-            key: "intake".into(),
-            icon: icons::TRAY,
-            title: crate::tr!("Eingang").into(),
-            column: 0,
-            cards: vec![],
-        },
+fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
+    let mut result = [
         Lane {
             key: "routing".into(),
             icon: icons::ROBOT,
             title: "Orchestrator".into(),
-            column: 1,
+            stage: Stage::Routing,
             cards: vec![],
         },
         Lane {
             key: "implementation".into(),
             icon: icons::ROBOT,
             title: "Implementer".into(),
-            column: 2,
+            stage: Stage::Execution,
             cards: vec![],
         },
         Lane {
             key: "validation".into(),
-            icon: icons::ROBOT,
-            title: "Reviewer".into(),
-            column: 3,
-            cards: vec![],
-        },
-        Lane {
-            key: "merge".into(),
-            icon: icons::ROBOT,
-            title: "Merger".into(),
-            column: 4,
+            icon: icons::SHIELD_CHECK,
+            title: crate::tr!("Validierung").into(),
+            stage: Stage::Validation,
             cards: vec![],
         },
         Lane {
             key: "completed".into(),
             icon: icons::CHECK_CIRCLE,
             title: crate::tr!("Erledigt").into(),
-            column: 5,
+            stage: Stage::Result,
             cards: vec![],
         },
     ];
@@ -486,14 +490,8 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
             continue;
         }
         let c = card(s, ticket);
-        match c.stage {
-            Stage::Intake => result[0].cards.push(c),
-            Stage::Routing => result[1].cards.push(c),
-            Stage::Execution => result[2].cards.push(c),
-            Stage::Validation => result[3].cards.push(c),
-            Stage::Merge => result[4].cards.push(c),
-            Stage::Result if c.success => result[5].cards.push(c),
-            Stage::Result => {}
+        if c.stage != Stage::Result || c.success {
+            result[c.stage as usize].cards.push(c);
         }
     }
     for lane in &mut result {
@@ -576,7 +574,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             text.as_str()
         });
     let orchestrating = orchestration_active(&s, project);
-    let routing_active = orchestrating || lanes[1].cards.iter().any(|c| c.active);
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
     ui.add_space(12.0);
@@ -629,62 +626,30 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 .fold(0.0, f32::max)
                 + CANVAS_TOP + 8.0;
             let (canvas, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
-            let mut placements = Vec::new();
-            for lane in &lanes {
+            let placements = lanes.each_ref().map(|lane| {
                 let origin =
-                    canvas.min + egui::vec2(32.0 + lane.column as f32 * stride, CANVAS_TOP);
-                placements.push((lane, origin, lane_height(lane)));
-            }
+                    canvas.min + egui::vec2(32.0 + lane.stage as usize as f32 * stride, CANVAS_TOP);
+                (lane, origin, lane_height(lane))
+            });
             let clock = app.factory_flow.clock;
             let animate = app.online && app.factory_flow.motion;
-            // Edges connect actual stages and assigned runner branches. Idle edges
+            // Edges connect adjacent stages. Idle edges
             // stay quiet; only observed activity produces moving light packets.
-            let intake = placements[0].1;
-            let routing = placements[1].1;
-            let validation = placements[3].1;
-            let merger = placements[4].1;
-            edge(
-                ui,
-                intake + egui::vec2(card_width, 26.0),
-                routing + egui::vec2(0.0, 26.0),
-                BLUE,
-                animate && routing_active,
-                clock,
-            );
-            let implementation = &placements[2];
-            let starting = implementation.0.cards.iter().any(Card::starting_execution);
-            edge(
-                ui,
-                routing + egui::vec2(card_width, 26.0),
-                implementation.1 + egui::vec2(0.0, 26.0),
-                BLUE,
-                animate && starting,
-                clock,
-            );
-            edge(
-                ui,
-                implementation.1 + egui::vec2(card_width, 26.0),
-                validation + egui::vec2(0.0, 26.0),
-                BLUE,
-                false,
-                clock,
-            );
-            edge(ui, validation + egui::vec2(card_width, 26.0), merger + egui::vec2(0.0, 26.0), BLUE, false, clock);
-            edge(
-                ui,
-                merger + egui::vec2(card_width, 26.0),
-                placements[5].1 + egui::vec2(0.0, 26.0),
-                GREEN,
-                false,
-                clock,
-            );
+            for pair in placements.windows(2) {
+                let [(_, from, _), (next, to, _)] = pair else { unreachable!() };
+                edge(
+                    ui,
+                    *from + egui::vec2(card_width, 26.0),
+                    *to + egui::vec2(0.0, 26.0),
+                    if next.stage == Stage::Result { GREEN } else { BLUE },
+                    animate && next.cards.iter().any(Card::starting_execution),
+                    clock,
+                );
+            }
             for (lane, origin, height) in placements {
                 let header = Rect::from_min_size(origin, egui::vec2(card_width, HEADER_HEIGHT));
-                let active = if lane.column == 1 {
-                    routing_active
-                } else {
-                    lane.cards.iter().any(|c| c.active)
-                };
+                let active = (lane.stage == Stage::Routing && orchestrating)
+                    || lane.cards.iter().any(|c| c.active);
                 ui.painter().rect_filled(
                     header,
                     10,
@@ -998,6 +963,7 @@ fn draw_card(
     };
     let at = |x, y| rect.min + egui::vec2(x, y * rect.height() / layout_rect.height());
     let color = c.color(s);
+    let status = c.status_label(s);
     ui.painter().rect_filled(
         rect,
         10,
@@ -1031,7 +997,7 @@ fn draw_card(
         ui,
         rect,
         &reference,
-        c.status(s),
+        &status,
         color.gamma_multiply(0.45),
         c.status_gear_angle(animate, clock),
     );
@@ -1084,7 +1050,7 @@ fn draw_card(
         ui.set_max_width(440.0);
         ui.strong(&reference);
         ui.label(&title);
-        ui.colored_label(color, c.status(s));
+        ui.colored_label(color, status.as_ref());
         ui.label(project);
         ui.label(&metadata);
         if let Some(activity) = activity {
@@ -1110,7 +1076,7 @@ fn draw_card(
         egui::WidgetInfo::labeled(
             egui::WidgetType::Button,
             true,
-            format!("{} · {} · {}", reference, title, c.status(s)),
+            format!("{reference} · {title} · {status}"),
         )
     });
     #[cfg(test)]
@@ -1320,13 +1286,17 @@ mod tests {
     }
 
     #[test]
-    fn pending_approved_publication_stays_in_merge_and_snapshot_retry_stays_with_implementer() {
+    fn approved_publication_and_integration_retry_stay_in_validation_but_not_snapshot_retry() {
         let mut snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
         snapshot.tickets[0].status = TicketState::InProgress;
         snapshot.tickets[0].execution_command = Some(snapshot.commands[0].id);
         snapshot.commands[0].state = CommandState::Pending;
+        snapshot.commands[0].agent_progress = None;
+        snapshot.questions.clear();
         snapshot.commands[0].agent_spec.as_mut().unwrap().role = APPROVED_PUBLICATION_ROLE.into();
-        assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Merge);
+        let tile = card(&snapshot, &snapshot.tickets[0]);
+        assert_eq!(tile.stage, Stage::Validation);
+        assert_eq!(tile.status_label(&snapshot), crate::tr!("Übernahme: {}", crate::tr!("Wartet auf Start")));
 
         snapshot.commands[0].agent_spec.as_mut().unwrap().role.clear();
         snapshot.commands[0].state = CommandState::Succeeded;
@@ -1337,6 +1307,12 @@ mod tests {
             phase: AgentPhase::Succeeded,
             summary: PUBLICATION_BLOCKED_PREFIX.into(),
         }});
+        snapshot.tickets[0].routing_note = INTEGRATION_RETRY_NOTE.into();
+        let tile = card(&snapshot, &snapshot.tickets[0]);
+        assert_eq!(tile.stage, Stage::Validation);
+        assert!(!tile.failed);
+        assert_eq!(tile.status_label(&snapshot), crate::tr!("Integration wird erneut versucht"));
+
         snapshot.tickets[0].routing_note = SNAPSHOT_RETRY_NOTE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
@@ -1384,7 +1360,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_merger_has_its_own_lane_and_names_the_missing_runner_capability() {
+    fn pending_merger_stays_in_validation_and_names_the_missing_runner_capability() {
         let app = crate::tests::fixture();
         let mut s = (*app.snapshot.unwrap()).clone();
         s.questions.clear();
@@ -1393,14 +1369,14 @@ mod tests {
         c.state = CommandState::Pending;
         s.tickets[0].execution_command = Some(c.id);
         let flow = FlowState::default();
-        let lane = lanes(&s, &flow, None).into_iter().find(|lane| lane.key == "merge").unwrap();
+        let lane = lanes(&s, &flow, None).into_iter().find(|lane| lane.stage == Stage::Validation).unwrap();
         assert_eq!(lane.cards.len(), 1);
-        assert_eq!(lane.cards[0].status(&s), crate::tr!("Runner unterstützt Merger nicht"));
+        assert_eq!(lane.cards[0].status_label(&s), crate::tr!("Runner unterstützt Merger nicht"));
         assert_eq!(lane.cards[0].color(&s), AMBER);
         drop(lane);
         s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
         let queued = card(&s, &s.tickets[0]);
-        assert_eq!(queued.status(&s), crate::tr!("Merger eingereiht"));
+        assert_eq!(queued.status_label(&s), crate::tr!("Merger eingereiht"));
         assert_eq!(queued.color(&s), BLUE);
         for page in [Page::Tasks, Page::Merger] {
             assert_eq!(crate::views::project_navigation_badges(&s, s.tickets[0].project_id, page).0,
@@ -1409,7 +1385,7 @@ mod tests {
     }
 
     #[test]
-    fn manually_completed_intent_leaves_merger_lane_without_resolving_its_shared_stream() {
+    fn manually_completed_intent_leaves_validation_without_resolving_its_shared_stream() {
         let app = crate::tests::fixture();
         let mut s = (*app.snapshot.unwrap()).clone();
         s.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
@@ -1422,16 +1398,18 @@ mod tests {
         s.streams[0].ticket_ids.push(other.id);
         s.tickets.push(other);
         let mut flow = FlowState::default();
-        assert_eq!(lanes(&s, &flow, None)[4].cards.len(), 2);
+        assert_eq!(lanes(&s, &flow, None)[Stage::Validation as usize].cards.len(), 2);
 
         s.tickets[0].status = TicketState::Done;
         s.tickets[0].updated_unix_ms = 200_000;
         flow.observe("test", &s, true, 200_000);
         let visible = lanes(&s, &flow, None);
-        assert_eq!(visible[4].cards.len(), 1);
-        assert_eq!(visible[4].cards[0].ticket.id, still_blocked);
-        assert_eq!(visible[5].cards.len(), 1);
-        assert_eq!(visible[5].cards[0].ticket.id, completed);
+        let blocked = &visible[Stage::Validation as usize].cards;
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].ticket.id, still_blocked);
+        let done = &visible[Stage::Result as usize].cards;
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].ticket.id, completed);
         let result = card(&s, &s.tickets[0]);
         assert_eq!(result.stage, Stage::Result);
         assert!(result.success && !result.failed && !result.waiting && !result.active);
@@ -1479,7 +1457,7 @@ mod tests {
     }
 
     #[test]
-    fn queued_intent_moves_to_orchestrator_lane_when_waiting_for_session() {
+    fn queued_intent_stays_in_orchestrator_when_waiting_for_session() {
         let app = crate::tests::fixture();
         let mut s = (*app.snapshot.unwrap()).clone();
         s.commands.clear();
@@ -1489,8 +1467,9 @@ mod tests {
         s.tickets[0].routing_note = "Wartet auf Orchestrator".into();
         let flow = FlowState::default();
         let visible = lanes(&s, &flow, None);
-        assert_eq!(visible[0].cards.len(), 1);
-        assert!(visible[1].cards.is_empty());
+        let queued = &visible[Stage::Routing as usize].cards;
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].status_label(&s), crate::tr!("Eingereiht"));
 
         for note in [
             "Orchestrator: vorhandene Session. Passende Vorarbeit",
@@ -1500,8 +1479,7 @@ mod tests {
         ] {
             s.tickets[0].routing_note = note.into();
             let visible = lanes(&s, &flow, None);
-            assert!(visible[0].cards.is_empty(), "{note}");
-            let [tile] = visible[1].cards.as_slice() else {
+            let [tile] = visible[Stage::Routing as usize].cards.as_slice() else {
                 panic!("{note}: expected one Orchestrator card");
             };
             assert_eq!(tile.ticket.id, s.tickets[0].id);
@@ -1599,11 +1577,11 @@ mod tests {
         s.tickets[0].updated_unix_ms = 100_500;
         state.observe("test", &s, true, 101_000);
         assert!(state.visible(&s.tickets[0]));
-        assert_eq!(lanes(&s, &state, None)[5].cards.len(), 1);
+        assert_eq!(lanes(&s, &state, None)[Stage::Result as usize].cards.len(), 1);
         state.observe("test", &s, true, 220_499);
-        assert_eq!(lanes(&s, &state, None)[5].cards.len(), 1);
+        assert_eq!(lanes(&s, &state, None)[Stage::Result as usize].cards.len(), 1);
         state.observe("test", &s, true, 220_500);
-        assert!(lanes(&s, &state, None)[5].cards.is_empty());
+        assert!(lanes(&s, &state, None)[Stage::Result as usize].cards.is_empty());
         s.commands[0].state = CommandState::Failed;
         state.observe("test", &s, true, 222_000);
         state.observe("test", &s, true, 999_000);
@@ -1737,7 +1715,7 @@ mod tests {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
         app.factory_flow.motion = false;
-        let size = egui::vec2(1800.0, 1100.0);
+        let size = egui::vec2(1340.0, 1100.0);
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let ticket = s.tickets[0].id;
         let runner = s.commands[0].runner_id;
@@ -1774,12 +1752,10 @@ mod tests {
         assert_eq!(
             lanes.iter().map(|lane| (lane.title.as_str(), lane.icon)).collect::<Vec<_>>(),
             [
-                ("Eingang", icons::TRAY),
                 ("Orchestrator", icons::ROBOT),
                 ("Implementer", icons::ROBOT),
-                ("Reviewer", icons::ROBOT),
-                ("Merger", icons::ROBOT),
-                ("Erledigt", icons::CHECK_CIRCLE),
+                (crate::tr!("Validierung"), icons::SHIELD_CHECK),
+                (crate::tr!("Erledigt"), icons::CHECK_CIRCLE),
             ]
         );
         let execution: Vec<_> = lanes.iter().filter(|lane| lane.key == "implementation").collect();
@@ -1802,10 +1778,10 @@ mod tests {
             egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
             _ => None,
         }).collect();
-        for label in ["Eingang (0)", "Orchestrator (0)", "Implementer (3)", "Reviewer (0)", "Merger (0)", "Erledigt (0)"] {
+        for label in ["Orchestrator (0)", "Implementer (3)", "Validierung (0)", "Erledigt (0)"] {
             assert!(labels.contains(&label), "Missing {label}: {labels:?}");
         }
-        for label in ["Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {
+        for label in ["Eingang (0)", "Reviewer (0)", "Merger (0)", "Verteilung", "Ausführung", "Ergebnis", "Test-Runner (2)", "Idle-Runner (0)"] {
             assert!(!labels.contains(&label), "Redundant column heading: {label}");
         }
         for subtitle in [
@@ -1853,6 +1829,40 @@ mod tests {
         assert_eq!(app.tabs[app.active_tab - 1].root, question_root);
         assert!(app.settings.pending.is_empty());
         assert!(app.in_flight.is_empty());
+    }
+
+    #[test]
+    fn validation_renders_distinct_review_and_merger_statuses_in_one_column() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let command = &mut s.commands[0];
+        command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let merge_id = s.tickets[0].id;
+        let mut review = s.tickets[0].clone();
+        review.id = TicketId::new();
+        review.execution_command = None;
+        review.status = TicketState::Validating;
+        let review_id = review.id;
+        s.tickets.push(review);
+
+        let output = frame(&mut app, egui::vec2(1340.0, 900.0), vec![]);
+        let ctx = app.backend.context().clone();
+        let header = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-lane", "validation")))).unwrap();
+        for (id, status) in [
+            (merge_id, crate::tr!("Merger: {}", crate::tr!("In Bearbeitung"))),
+            (review_id, crate::tr!("In Validierung").into()),
+        ] {
+            let card = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
+            assert_eq!(card.left(), header.left());
+            assert_eq!(card.width(), header.width());
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if card.contains(text.pos) && text.galley.job.text == status
+            )), "Missing status {status}");
+        }
     }
 
     #[test]

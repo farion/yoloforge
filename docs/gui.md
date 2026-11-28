@@ -298,7 +298,10 @@ Die Desktop-Version steht neben dem Zahnrad unten rechts.
 Der Zähler zeigt ungelesene Meldungen; der bisherige Meldungsbutton im Kopfbereich entfällt.
 
 **Overview** ist der erste Eintrag unter FACTORY und zeigt den lebenden Aufgabenfluss:
-Eingang, Orchestrator, Implementer, Reviewer, Merger und Erledigt.
+Orchestrator, Implementer, Validierung und Erledigt. Beim Orchestrator zeigt
+der Kartenstatus, ob ein Intent eingereiht ist, vorbereitet wird oder auf eine
+Session wartet. Unter Validierung unterscheidet der Status zwischen Prüfung und
+Übernahme, ohne Reviewer und Merger im Ablauf zusammenzulegen.
 Standardmäßig werden alle Projekte
 angezeigt; ein Filter beschränkt die Ansicht auf das aktuell ausgewählte Projekt.
 Rechts im Menüeintrag zeigt ein Ladeindikator aktive Arbeit in der gesamten Factory,
