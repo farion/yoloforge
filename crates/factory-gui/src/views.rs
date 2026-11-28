@@ -2601,7 +2601,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
     ].contains(&status) { AMBER }
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
-        crate::tr!("Ergebnis vorhanden"), crate::tr!("Beantwortet"),
+        crate::tr!("Fertig"), crate::tr!("Beantwortet"),
         crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
         crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"),
     ].contains(&status) { GREEN }
