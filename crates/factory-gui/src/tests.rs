@@ -1502,8 +1502,8 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
 
 #[test]
 fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
-    use crate::app::{AMBER, RED};
-    use egui_phosphor::regular::{QUESTION, WARNING};
+    use crate::app::{AMBER, GREEN, RED};
+    use egui_phosphor::regular::{CLOCK, QUESTION, WARNING};
 
     let mut app = fixture();
     let ctx = app.backend.context().clone();
@@ -1520,7 +1520,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         )).unwrap();
         output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
-                if matches!(text.galley.job.text.as_str(), QUESTION | WARNING)
+                if matches!(text.galley.job.text.as_str(), CLOCK | QUESTION | WARNING)
                     && row.contains(text.pos) =>
             {
                 Some((text.galley.job.text.clone(), text.galley.job.sections[0].format.color))
@@ -1537,7 +1537,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     other.execution_command = None;
     other.status = TicketState::Backlog;
     s.tickets.push(other);
-    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), AMBER)]);
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
     assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), RED)]);
@@ -1547,7 +1547,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     for question in &mut s.questions {
         question.state = QuestionState::Answered;
     }
-    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), AMBER)]);
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
 }
 
 #[test]
@@ -1609,6 +1609,7 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     waiting.execution_command = None;
     waiting.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session".into();
     s.tickets.push(waiting.clone());
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
     for (draft, status, project_id) in [
         (true, TicketState::Backlog, project),
         (false, TicketState::Cancelled, project),
@@ -1630,7 +1631,7 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(1, GREEN), (1, AMBER)][..]),
+        (Page::Tasks, &[(2, GREEN), (1, AMBER)][..]),
         (Page::Questions, &[(1, AMBER)][..]),
         (Page::Sessions, &[(1, BLUE), (3, MUTED)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
@@ -5640,10 +5641,10 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         runner_ids: vec![RunnerId::new()], max_parallel: 6,
     }];
     assert_eq!(task_status(&s, &ticket), crate::tr!("Wartend"));
-    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::AMBER);
+    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::AMBER)]);
+        [(1, crate::app::GREEN)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
