@@ -1291,6 +1291,76 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
 }
 
 #[test]
+fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_blocker() {
+    for read_only in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        let s = Store::open(&path).unwrap();
+        let project = s.create_project(CreateProject {
+            logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+            name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+        }).unwrap();
+        configure_models(&s);
+        let (request, report) = if read_only {
+            ("Analyze the Overview without editing it", "The Overview mixes the queue and execution statuses across six columns.")
+        } else {
+            ("Reduce the Overview to four columns", "I would reduce the Overview to four columns. I did not change anything.")
+        };
+        let intent = s.create_ticket(CreateTicket {
+            request_id: RequestId::new(), project_id: project.id, title: request.into(),
+            description: request.into(), acceptance_criteria: String::new(), priority: 1,
+        }).unwrap();
+        let runner = RunnerId::new();
+        s.autostart_runner(runner).unwrap();
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let implementation = s.pending(runner).unwrap().pop().unwrap();
+        assert!(implementation.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
+        agent_reply(&s, &implementation, &format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n\nAgentenergebnis:\n{report}"));
+        s.scheduler_tick().unwrap();
+        prepare(&s, &s.pending(runner).unwrap()[0]);
+        s.scheduler_tick().unwrap();
+        let reviewer = s.pending(runner).unwrap().pop().unwrap();
+        assert!(reviewer.agent_spec.as_ref().unwrap().prompt.contains("a proposal"));
+        agent_reply(&s, &reviewer, r#"{"action":"approve"}"#);
+        s.scheduler_tick().unwrap();
+        let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == intent.id).unwrap();
+        assert_eq!(current().status, TicketState::Validating);
+        assert!(s.pending(runner).unwrap().is_empty(), "No Merger without a justified approval");
+        rusqlite::Connection::open(&path).unwrap().execute(
+            "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=?1 AND step='review'", [intent.id.to_string()],
+        ).unwrap();
+        s.scheduler_tick().unwrap();
+        let reviewer = s.pending(runner).unwrap().pop().unwrap();
+        if read_only {
+            agent_reply(&s, &reviewer, r#"{"action":"approve","no_change_reason":"The report identifies how the six Overview columns mix queue and execution statuses; the request was analysis only."}"#);
+            s.scheduler_tick().unwrap();
+            let merger = s.pending(runner).unwrap().pop().unwrap();
+            assert_eq!(direct_merge_source(&merger), Some(implementation.id));
+            agent_reply(&s, &merger, PUBLICATION_CONFIRMED_PREFIX);
+            assert_eq!(current().status, TicketState::Done);
+        } else {
+            agent_reply(&s, &reviewer, r#"{"action":"uncertain","reason":"No implementation was delivered.","next_step":"Restore access to the Overview source and retry the review."}"#);
+            s.scheduler_tick().unwrap();
+            s.scheduler_tick().unwrap();
+            assert_eq!(current().status, TicketState::Blocked);
+            assert!(s.pending(runner).unwrap().is_empty());
+            let [problem]: [IntentProblem; 1] = s.desktop_snapshot().unwrap().intent_problems.try_into().unwrap();
+            assert_eq!(problem.ticket_id, intent.id);
+            assert!(problem.reason.contains("No implementation was delivered."));
+            assert!(problem.reason.contains("Restore access"));
+            let retried = s.retry_task(intent.id, RetryTask {
+                request_id: RequestId::new(), expected_revision: current().revision,
+                previous_command: implementation.id,
+            }).unwrap();
+            assert_eq!(retried.status, TicketState::Validating);
+            assert_eq!(retried.execution_command, Some(implementation.id));
+        }
+    }
+}
+
+#[test]
 fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
@@ -1383,6 +1453,7 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     assert_eq!(rework.session_id(), first.session_id());
     assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Implement steps two and three."));
+    assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
     assert_eq!(current(&s, intent.id).execution_command, Some(rework.id));
     assert_eq!(current(&s, fresh.id).execution_command, None);
     assert!(rework.agent_spec.as_ref().unwrap().defer_publication);
