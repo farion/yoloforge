@@ -295,6 +295,10 @@ pub struct Snapshot {
     pub editable_tasks: std::collections::BTreeMap<TicketId, Revision>,
     #[serde(default)]
     pub session_titles: std::collections::BTreeMap<String, String>,
+    /// Latest bounded OpenCode text for each displayed intent. An empty value
+    /// means that a session was observed but has not reported displayable activity.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
     /// Desktop metadata transport; binary prompt inputs are fetched on demand.
     #[serde(default)]
     pub payloads_deferred: bool,

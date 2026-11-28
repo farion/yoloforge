@@ -1,4 +1,31 @@
 use super::*;
+
+/// A controller's workspace may serve many intents, so use the exact command
+/// assigned to the ticket, not the latest activity in the workspace/session.
+pub(super) fn intent_activity(tx: &Transaction<'_>) -> Result<std::collections::BTreeMap<TicketId, String>> {
+    let mut stmt = tx.prepare(
+        "SELECT t.id, COALESCE(json_extract(e.data,'$.activity'),'') FROM tickets t
+         LEFT JOIN task_routing r ON r.ticket_id=t.id
+         JOIN excerpts e ON e.command_id=COALESCE(
+             (SELECT v.reviewer_id FROM validations v WHERE v.ticket_id=t.id AND v.retired=0
+                AND v.source_id=json_extract(t.data,'$.execution_command')
+                AND json_extract(t.data,'$.status')='validating' LIMIT 1),
+             CASE WHEN json_extract(r.data,'$.resolved')=0
+                AND json_extract(t.data,'$.status') IN ('backlog','ready')
+                AND json_extract(t.data,'$.execution_command') IS NULL
+                THEN json_extract(r.data,'$.command') END,
+             json_extract(t.data,'$.execution_command'))
+         WHERE COALESCE(json_extract(t.data,'$.draft'),0)=0
+            AND json_extract(t.data,'$.status')<>'cancelled'
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"
+    )?;
+    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    rows.map(|row| {
+        let (id, activity) = row?;
+        Ok((id.parse().map_err(|_| StoreError::Internal)?, activity))
+    }).collect()
+}
+
 impl Store {
     pub fn excerpt(&self, id: CommandId) -> Result<Option<SessionExcerpt>> {
         let db = self.0.lock().map_err(|_| StoreError::Internal)?;
@@ -32,6 +59,12 @@ impl Store {
         let value = body.excerpt;
         if let Some(title) = &value.session_title {
             line(title, 2048)?;
+        }
+        if value.activity.as_ref().is_some_and(|text| {
+            text.chars().count() > SESSION_ACTIVITY_MAX_CHARS
+                || text.chars().any(|c| c.is_control() && c != '\n')
+        }) {
+            return Err(StoreError::Invalid("Invalid session activity"));
         }
         if command.kind != CommandKind::RunAgent || command.state == CommandState::Pending {
             return Err(StoreError::WorkConflict);
