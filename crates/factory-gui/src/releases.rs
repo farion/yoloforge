@@ -1,0 +1,734 @@
+use crate::{
+    app::{App, BLUE, GREEN, MUTED, RED, ToastKind},
+    design,
+    model::{Page, server_supports, timestamp},
+};
+use factory_core::{ProjectId, RequestId, RunnerId};
+use factory_protocol::releases::*;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub overviews: BTreeMap<ProjectId, Overview>,
+    details: BTreeMap<(ProjectId, RequestId), Detail>,
+    selected: BTreeMap<ProjectId, RequestId>,
+    drafts: BTreeMap<ProjectId, Draft>,
+    modal: Option<ProjectId>,
+    cancelling: Option<(ProjectId, RequestId)>,
+    next: Option<Instant>,
+    pending: BTreeMap<u64, Operation>,
+    errors: BTreeSet<Operation>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Operation {
+    Overview(ProjectId),
+    Detail(ProjectId, RequestId),
+    Agent(ProjectId),
+    Start(ProjectId),
+    Cancel(ProjectId, RequestId),
+}
+
+#[derive(Clone)]
+struct Draft {
+    definition: Definition,
+    runner: Option<RunnerId>,
+    input: Values,
+    numbers: BTreeMap<String, String>,
+}
+
+impl Draft {
+    fn new(definition: Definition) -> Self {
+        let mut draft = Self {
+            definition,
+            runner: None,
+            input: Values::new(),
+            numbers: BTreeMap::new(),
+        };
+        for a in &draft.definition.manifest.attributes {
+            let value = a.default.clone().unwrap_or_else(|| match a.kind {
+                AttributeKind::Checkbox => json!(false),
+                AttributeKind::Text => json!(""),
+                _ => Value::Null,
+            });
+            if a.kind == AttributeKind::Number {
+                draft.numbers.insert(
+                    a.key.clone(),
+                    if value.is_null() {
+                        String::new()
+                    } else {
+                        value.to_string()
+                    },
+                );
+            } else {
+                draft.input.insert(a.key.clone(), value);
+            }
+        }
+        draft
+    }
+
+    fn values(&self) -> Option<Values> {
+        let mut values = self.input.clone();
+        for (key, field) in &self.numbers {
+            let text = field.trim();
+            let value = if text.is_empty() {
+                Value::Null
+            } else {
+                let value = serde_json::from_str::<Value>(text).ok()?;
+                if !value.is_number() {
+                    return None;
+                }
+                value
+            };
+            values.insert(key.clone(), value);
+        }
+        self.definition.manifest.values(values.clone()).ok()?;
+        Some(values)
+    }
+}
+
+fn allowed(app: &App) -> bool {
+    app.online
+        && app
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| server_supports(s, CAPABILITY))
+}
+
+fn request(app: &mut App, op: Operation, method: &str, path: String, body: Value) {
+    if !allowed(app) || app.releases.pending.values().any(|entry| *entry == op) {
+        return;
+    }
+    let id = app.next_request;
+    app.next_request += 1;
+    app.releases.pending.insert(id, op);
+    app.backend.request(id, method.into(), path, body);
+}
+
+pub(crate) fn poll(app: &mut App) {
+    if !allowed(app) || app.releases.next.is_some_and(|t| Instant::now() < t) {
+        return;
+    }
+    let current = app
+        .settings
+        .project
+        .filter(|_| app.page() == Page::Releases && app.active_tab == 0);
+    let active_agent = app
+        .active_tab
+        .checked_sub(1)
+        .and_then(|i| app.tabs.get(i))
+        .and_then(|tab| {
+            app.snapshot
+                .as_ref()?
+                .directs
+                .iter()
+                .find(|d| Some(d.id) == tab.direct_id && d.release_agent)
+        })
+        .map(|d| d.project_id);
+    let Some(project) = current.or(active_agent) else {
+        return;
+    };
+    app.releases.next = Some(Instant::now() + Duration::from_secs(1));
+    request(
+        app,
+        Operation::Overview(project),
+        "GET",
+        format!("/v1/projects/{project}/releases"),
+        Value::Null,
+    );
+    if current.is_some() {
+        if let Some(id) = app.releases.selected.get(&project).copied() {
+            let needs_read = app
+                .releases
+                .details
+                .get(&(project, id))
+                .is_none_or(|d| d.release.status == Status::Running);
+            if needs_read {
+                request(
+                    app,
+                    Operation::Detail(project, id),
+                    "GET",
+                    detail_path(project, id),
+                    Value::Null,
+                );
+            }
+        }
+    }
+}
+
+fn detail_path(project: ProjectId, id: RequestId) -> String {
+    format!("/v1/projects/{project}/releases/{id}")
+}
+
+pub(crate) fn response(
+    app: &mut App,
+    id: u64,
+    result: &Result<Value, crate::backend::Failure>,
+) -> bool {
+    let Some(op) = app.releases.pending.remove(&id) else {
+        return false;
+    };
+    let (project, message, received) = match op {
+        Operation::Overview(project) => (
+            project,
+            crate::tr!("Release-Konfiguration konnte nicht geladen werden."),
+            decode(result)
+                .map(|overview| {
+                    app.releases.overviews.insert(project, overview);
+                })
+                .is_some(),
+        ),
+        Operation::Detail(project, release) => (
+            project,
+            crate::tr!("Release-Log konnte nicht geladen werden."),
+            decode(result)
+                .map(|detail| {
+                    app.releases.details.insert((project, release), detail);
+                })
+                .is_some(),
+        ),
+        Operation::Agent(project) => (
+            project,
+            crate::tr!(
+                "Release-Agent nicht verfügbar. Verbinde einen OpenCode-Runner mit einem vorhandenen Zielbranch-Checkout."
+            ),
+            decode::<factory_protocol::directs::Direct>(result).is_some_and(|direct| {
+                if direct.project_id != project || !direct.release_agent {
+                    return false;
+                }
+                if let Some(snapshot) = &mut app.snapshot {
+                    let directs = &mut std::sync::Arc::make_mut(snapshot).directs;
+                    directs.retain(|d| d.id != direct.id);
+                    directs.push(direct.clone());
+                }
+                if app.settings.project == Some(project) && app.page() == Page::Releases {
+                    app.open_direct(&direct);
+                }
+                true
+            }),
+        ),
+        Operation::Start(project) => (
+            project,
+            crate::tr!(
+                "Release-Start nicht bestätigt. Prüfe den Verlauf, den Runner und die Script-Version, bevor du erneut startest."
+            ),
+            decode::<Release>(result).is_some_and(|run| {
+                if run.project != project {
+                    return false;
+                }
+                app.releases.selected.insert(project, run.id);
+                if let Some(overview) = app.releases.overviews.get_mut(&project) {
+                    overview.history.retain(|r| r.id != run.id);
+                    overview.history.insert(0, run);
+                    overview.busy = true;
+                }
+                app.releases.drafts.remove(&project);
+                if app.releases.modal == Some(project) {
+                    app.releases.modal = None;
+                }
+                app.releases.next = None;
+                app.project_notice(
+                    ToastKind::Info,
+                    Some(project),
+                    crate::tr!("Release gestartet."),
+                );
+                true
+            }),
+        ),
+        Operation::Cancel(project, _) => (
+            project,
+            crate::tr!("Release-Abbruch konnte nicht bestätigt werden."),
+            result.is_ok(),
+        ),
+    };
+    if received {
+        app.releases.errors.remove(&op);
+    } else {
+        let is_poll = matches!(op, Operation::Overview(_) | Operation::Detail(..));
+        if !is_poll || app.releases.errors.insert(op) {
+            if let Err(error) = result {
+                app.action_errors
+                    .push((crate::overview::now_ms(), error.message.clone()));
+            }
+            app.project_notice(ToastKind::Error, Some(project), message);
+        }
+        if matches!(op, Operation::Start(_)) {
+            app.releases.next = None;
+        }
+    }
+    true
+}
+
+fn decode<T: serde::de::DeserializeOwned>(
+    result: &Result<Value, crate::backend::Failure>,
+) -> Option<T> {
+    serde_json::from_value(result.as_ref().ok()?.clone()).ok()
+}
+
+fn pill(status: Status) -> (&'static str, egui::Color32) {
+    match status {
+        Status::Running => (crate::tr!("In Ausführung"), BLUE),
+        Status::Succeeded => (crate::tr!("Fertig"), GREEN),
+        Status::Failed => (crate::tr!("Fehlgeschlagen"), RED),
+        Status::Cancelled => (crate::tr!("Abgebrochen"), MUTED),
+    }
+}
+
+fn configuration(r: &AvailableRunner) -> Option<&Definition> {
+    if let Configuration::Ready(def) = &r.configuration {
+        Some(def)
+    } else {
+        None
+    }
+}
+
+fn preferred<'a>(
+    app: &App,
+    project: ProjectId,
+    runners: &'a [AvailableRunner],
+) -> Option<&'a Definition> {
+    let p = app
+        .snapshot
+        .as_ref()?
+        .projects
+        .iter()
+        .find(|p| p.id == project)?;
+    runners.iter().filter_map(|r| Some((r.id, configuration(r)?))).min_by_key(|(id, _)| (
+        !matches!(p.runner_mapping, Some(factory_core::ProjectRunnerMapping::Runner(r)) if r == *id),
+        p.setup.as_ref().is_none_or(|s| s.runner_id != *id), *id,
+    )).map(|(_, def)| def)
+}
+
+pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
+    let Some(project) = app.settings.project else {
+        return;
+    };
+    let online = allowed(app);
+    let overview = app.releases.overviews.get(&project);
+    let def = overview
+        .and_then(|o| preferred(app, project, &o.runners))
+        .cloned();
+    let busy = overview.is_none_or(|o| o.busy);
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(
+                online
+                    && !app
+                        .releases
+                        .pending
+                        .values()
+                        .any(|o| *o == Operation::Agent(project)),
+                egui::Button::new(crate::tr!("Release-Agent")),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            app.releases.next = None;
+            if let Some(direct) = app
+                .snapshot
+                .as_ref()
+                .and_then(|s| {
+                    s.directs
+                        .iter()
+                        .find(|d| d.project_id == project && d.release_agent)
+                })
+                .cloned()
+            {
+                app.open_direct(&direct);
+            } else {
+                request(
+                    app,
+                    Operation::Agent(project),
+                    "POST",
+                    format!("/v1/projects/{project}/release-agent"),
+                    Value::Null,
+                );
+            }
+        }
+        if let Some(definition) = def {
+            let button = ui
+                .add_enabled(
+                    online && !busy,
+                    egui::Button::new(crate::tr!("Neues Release")),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let button = if busy {
+                button.on_disabled_hover_text(crate::tr!(
+                    "Ein Auftrag läuft bereits oder das Projekt ist pausiert."
+                ))
+            } else {
+                button
+            };
+            if button.clicked() {
+                let draft = app
+                    .releases
+                    .drafts
+                    .entry(project)
+                    .or_insert_with(|| Draft::new(definition.clone()));
+                if draft.definition != definition {
+                    *draft = Draft::new(definition);
+                }
+                app.releases.modal = Some(project);
+            }
+        }
+    });
+    let Some(o) = app.releases.overviews.get(&project) else {
+        return;
+    };
+    if o.history.is_empty() {
+        return;
+    }
+    let selected = app.releases.selected.get(&project).copied();
+    let mut picked = None;
+    ui.add_space(12.0);
+    egui::ScrollArea::vertical()
+        .id_salt(("release-list", project))
+        .max_height(ui.available_height() * 0.36)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for release in &o.history {
+                let title = timestamp(release.started_unix_ms);
+                let (status, color) = pill(release.status);
+                if design::navigation_row_with_status(
+                    ui,
+                    &title,
+                    Some(release.id) == selected,
+                    status,
+                    color,
+                )
+                .clicked()
+                {
+                    picked = Some(release.id);
+                }
+            }
+        });
+    if let Some(id) = picked {
+        app.releases.selected.insert(project, id);
+        app.releases.next = None;
+    }
+    let Some(id) = picked.or(selected) else {
+        return;
+    };
+    ui.separator();
+    if let Some(detail) = app.releases.details.get(&(project, id)) {
+        let run = &detail.release;
+        let running = run.status == Status::Running;
+        let runner = app
+            .snapshot
+            .as_ref()
+            .and_then(|s| s.runners.iter().find(|r| r.id == run.runner))
+            .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
+        ui.horizontal_wrapped(|ui| {
+            let (status, color) = pill(run.status);
+            design::compact_status_pill(ui, status, color, 112.0);
+            ui.label(runner);
+            if running
+                && ui
+                    .add_enabled(online, egui::Button::new(crate::tr!("Release abbrechen …")))
+                    .clicked()
+            {
+                app.releases.cancelling = Some((project, id));
+            }
+        });
+        egui::ScrollArea::vertical()
+            .id_salt(("release-log", id))
+            .stick_to_bottom(running)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.label(crate::tr!("Script-Version: {}", run.script));
+                if let Some(commit) = &run.checkout_commit {
+                    ui.label(crate::tr!("Checkout beim Start: {}", commit));
+                    if run.checkout_dirty == Some(true) {
+                        ui.label(crate::tr!("Der Checkout enthielt lokale Änderungen."));
+                    }
+                }
+                for (key, value) in &run.attributes {
+                    ui.label(format!("{key}: {value}"));
+                }
+                ui.separator();
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&detail.log).monospace())
+                        .wrap()
+                        .selectable(true),
+                );
+            });
+    } else if online
+        && !app
+            .releases
+            .errors
+            .contains(&Operation::Detail(project, id))
+    {
+        ui.spinner();
+    }
+}
+
+pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
+    if let Some((project, id)) = app.releases.cancelling {
+        let online = allowed(app);
+        let (close, submit) = compact_dialog(
+            ctx,
+            "cancel-release",
+            crate::tr!("Release abbrechen"),
+            crate::tr!("Release abbrechen"),
+            |ui| {
+                ui.label(crate::tr!(
+                    "Bereits ausgeführte Schritte werden nicht rückgängig gemacht."
+                ));
+                online
+            },
+        );
+        if close || submit {
+            app.releases.cancelling = None;
+        }
+        if submit {
+            request(
+                app,
+                Operation::Cancel(project, id),
+                "DELETE",
+                detail_path(project, id),
+                Value::Null,
+            );
+        }
+        return;
+    }
+    let Some(project) = app.releases.modal else {
+        return;
+    };
+    let online = allowed(app);
+    let pending = app
+        .releases
+        .pending
+        .values()
+        .any(|o| *o == Operation::Start(project));
+    let Some(draft) = app.releases.drafts.get_mut(&project) else {
+        return;
+    };
+    let overview = app.releases.overviews.get(&project);
+    let ready = overview
+        .into_iter()
+        .flat_map(|o| o.runners.iter())
+        .filter(|r| configuration(r) == Some(&draft.definition))
+        .cloned()
+        .collect::<Vec<_>>();
+    let (close, submit) = compact_dialog(
+        ctx,
+        "new-release",
+        crate::tr!("Neues Release"),
+        crate::tr!("Release starten"),
+        |ui| {
+            ui.label(crate::tr!("Script-Version: {}", draft.definition.script));
+            if online && ready.is_empty() {
+                ui.label(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version."));
+            }
+            ui.add_enabled_ui(!pending, |ui| fields(ui, draft, &ready));
+            online
+                && !pending
+                && !ready.is_empty()
+                && overview.is_some_and(|o| !o.busy)
+                && (!draft.definition.manifest.runner_selection
+                    || ready.iter().any(|r| Some(r.id) == draft.runner))
+                && draft.values().is_some()
+        },
+    );
+    if close {
+        app.releases.modal = None;
+    }
+    if submit {
+        let Some(attributes) = draft.values() else {
+            return;
+        };
+        let start = Start {
+            request_id: RequestId::new(),
+            script: draft.definition.script.clone(),
+            manifest_blob: draft.definition.manifest_blob.clone(),
+            runner: draft.runner,
+            attributes,
+        };
+        request(
+            app,
+            Operation::Start(project),
+            "POST",
+            format!("/v1/projects/{project}/releases"),
+            json!(start),
+        );
+    }
+}
+
+fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
+    if draft.definition.manifest.attributes.is_empty()
+        && !draft.definition.manifest.runner_selection
+    {
+        ui.label(crate::tr!(
+            "Das Release-Script wird sofort ausgeführt. Möchtest du fortfahren?"
+        ));
+    }
+    if draft.definition.manifest.runner_selection {
+        design::settings_field(ui, "Runner", |ui| {
+            let name = runners
+                .iter()
+                .find(|r| Some(r.id) == draft.runner)
+                .map_or(crate::tr!("Runner auswählen"), |r| r.name.as_str());
+            egui::ComboBox::from_id_salt("release-runner")
+                .selected_text(name)
+                .show_ui(ui, |ui| {
+                    for runner in runners {
+                        ui.selectable_value(&mut draft.runner, Some(runner.id), &runner.name);
+                    }
+                })
+                .response
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+        });
+    }
+    for a in &draft.definition.manifest.attributes {
+        let label = if a.required {
+            format!("{} *", a.label)
+        } else {
+            a.label.clone()
+        };
+        ui.push_id(&a.key, |ui| match a.kind {
+            AttributeKind::Checkbox => {
+                let mut checked = draft.input[&a.key].as_bool().unwrap_or(false);
+                ui.checkbox(&mut checked, label);
+                draft.input.insert(a.key.clone(), json!(checked));
+                ui.add_space(design::SETTINGS_FIELD_GAP);
+            }
+            AttributeKind::Text => design::settings_field(ui, &label, |ui| {
+                let mut value = draft.input[&a.key].as_str().unwrap_or_default().to_owned();
+                ui.add(design::singleline(&mut value).desired_width(f32::INFINITY));
+                draft.input.insert(a.key.clone(), json!(value));
+            }),
+            AttributeKind::Number => design::settings_field(ui, &label, |ui| {
+                if let Some(value) = draft.numbers.get_mut(&a.key) {
+                    ui.add(design::singleline(value).desired_width(f32::INFINITY));
+                    if !value.trim().is_empty()
+                        && !serde_json::from_str::<Value>(value.trim()).is_ok_and(|v| v.is_number())
+                    {
+                        ui.label(crate::tr!("Bitte eine Zahl eingeben."));
+                    }
+                }
+            }),
+            AttributeKind::Choice => design::settings_field(ui, &label, |ui| {
+                if let Some(value) = draft.input.get_mut(&a.key) {
+                    let name = value.as_str().unwrap_or(crate::tr!("Auswählen"));
+                    egui::ComboBox::from_id_salt("choice")
+                        .selected_text(name)
+                        .show_ui(ui, |ui| {
+                            if !a.required {
+                                ui.selectable_value(
+                                    value,
+                                    Value::Null,
+                                    crate::tr!("Keine Auswahl"),
+                                );
+                            }
+                            for option in &a.options {
+                                ui.selectable_value(value, json!(option), option);
+                            }
+                        })
+                        .response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                }
+            }),
+        });
+    }
+}
+
+fn compact_dialog(
+    ctx: &egui::Context,
+    id: &str,
+    title: &str,
+    action: &str,
+    body: impl FnOnce(&mut egui::Ui) -> bool,
+) -> (bool, bool) {
+    let viewport = ctx.content_rect();
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+    let size = design::dialog_content_size(viewport.size());
+    let mut close = false;
+    let mut submit = false;
+    let modal = egui::Modal::new(egui::Id::new(id))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(size.x.min(440.0));
+            let header = design::dialog_header(ui, title);
+            close = header.clicked();
+            let body_height = (size.y - ui.min_rect().height() - 68.0).max(24.0);
+            let response = egui::ScrollArea::vertical()
+                .max_height(body_height)
+                .min_scrolled_height(0.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let enabled = body(ui);
+                    (enabled, ui.min_rect().bottom())
+                });
+            ui.separator();
+            design::dialog_footer(ui, |ui| {
+                let button = design::accent_button(
+                    ui,
+                    egui::Button::new(action),
+                    response.inner.0,
+                    BLUE.gamma_multiply(0.7),
+                );
+                submit = button.clicked();
+                close |= ui.button(crate::tr!("Schließen")).clicked();
+                #[cfg(test)]
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new("test-release-dialog-gap"),
+                        button.rect.top() - response.inner.1,
+                    )
+                });
+            });
+        });
+    #[cfg(test)]
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new("test-release-dialog-rect"),
+            modal.response.rect,
+        )
+    });
+    (close || modal.should_close(), submit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmation_is_compact_in_small_and_large_windows_on_first_frame() {
+        for size in [egui::vec2(420., 310.), egui::vec2(1440., 900.)] {
+            let ctx = egui::Context::default();
+            crate::app::configure_style(&ctx);
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    compact_dialog(ctx, "fixture", "Neues Release", "Release starten", |ui| {
+                        ui.label(
+                            "Das Release-Script wird sofort ausgeführt. Möchtest du fortfahren?",
+                        );
+                        true
+                    });
+                },
+            );
+            let (rect, gap) = ctx.data_mut(|d| {
+                (
+                    d.get_temp::<egui::Rect>(egui::Id::new("test-release-dialog-rect"))
+                        .unwrap(),
+                    d.get_temp::<f32>(egui::Id::new("test-release-dialog-gap"))
+                        .unwrap(),
+                )
+            });
+            assert!(
+                rect.width() <= size.x - 60.0 && rect.width() <= 490.0,
+                "{rect:?}"
+            );
+            assert!(rect.height() < 210.0, "{rect:?}");
+            assert!((10.0..45.0).contains(&gap), "{gap}");
+        }
+    }
+}

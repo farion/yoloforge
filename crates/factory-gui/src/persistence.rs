@@ -54,6 +54,7 @@ fn retired_sidebar_pages_restore_to_their_replacements() {
         ("Memorizer", Page::ProjectActivity),
         ("Directs", Page::Sessions),
         ("Sessions", Page::Sessions),
+        ("Releases", Page::Releases),
     ] {
         let settings: Settings = serde_json::from_value(serde_json::json!({"page": legacy})).unwrap();
         assert_eq!(settings.page, page);

@@ -461,11 +461,15 @@ impl Store {
         target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
         intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>,
     ) -> Result<RunnerCommand> {
-        let direct = role == factory_protocol::directs::ROLE;
+        let direct = factory_protocol::directs::is_manual_role(role);
+        let release_agent = role == factory_protocol::releases::AGENT_ROLE;
         let publication = role == MERGER_ROLE
             && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
+        if super::releases::locked(tx, owner.project_id)? {
+            return Err(StoreError::WorkConflict);
+        }
         if super::manual_sessions::held(tx, id)? != manual_turn {
             return Err(StoreError::WorkConflict);
         }
@@ -553,7 +557,15 @@ impl Store {
                 |r| r.get(0),
             )?;
             let project: Project = serde_json::from_str(&data)?;
-            let setup = if let Some(mut setup) = project.setup.clone() {
+            let setup = if release_agent {
+                let checkout = super::releases::checkout(&project, owner.runner_id)
+                    .ok_or(StoreError::Invalid("Release Agent requires an existing target checkout"))?;
+                let mut setup = project.setup.clone().ok_or(StoreError::WorkConflict)?;
+                setup.runner_id = owner.runner_id;
+                setup.repository_path = checkout.path;
+                setup.service_registration = project.runner_bindings[&owner.runner_id].service_registration.clone();
+                Some(setup)
+            } else if let Some(mut setup) = project.setup.clone() {
                 let binding = project.runner_bindings.get(&owner.runner_id);
                 let from_checkpoint = if let Some(import) = &owner.checkpoint {
                     super::checkpoints::load(tx, import.command_id)?
@@ -585,7 +597,7 @@ impl Store {
                 setup,
                 checkpoint: owner.checkpoint.clone(),
                 project_id: project.id,
-                branch: owner.branch.clone(),
+                branch: if release_agent { factory_protocol::releases::AGENT_WORKSPACE.into() } else { owner.branch.clone() },
                 base_branch: project.base_branch,
             })
         } else {

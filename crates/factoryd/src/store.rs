@@ -3,6 +3,7 @@ use factory_core::*;
 use factory_protocol::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
+pub(crate) mod releases;
 use sha2::{Digest, Sha256};
 use std::{
     path::Path,
@@ -20,7 +21,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 52;
+pub const SCHEMA_VERSION: u32 = 53;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -36,6 +37,7 @@ impl From<serde_json::Error> for StoreError {
 pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
+    pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     pub manual_sessions: Vec<CommandId>,
     pub draft_resets: Vec<DraftReset>,
@@ -255,6 +257,11 @@ impl Store {
                 tx.execute_batch(include_str!("../migrations/052_discussion.sql"))?;
             }
         }
+        if version < 53 {
+            tx.execute_batch(include_str!("../migrations/053_releases.sql"))?;
+        }
+        releases::fail_active(&tx, None)
+            .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
         tx.commit()?;
         // Connection-local view centralizes fencing of removed projects without
         // changing or discarding the historical rows or the database schema version.
@@ -405,6 +412,7 @@ impl Store {
             &body,
             |tx| {
                 tasks::require_no_publication_recovery(tx, id)?;
+                if releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
                 let data: Option<String> = tx
                     .query_row(
                         "SELECT data FROM active_projects WHERE id=?1",
@@ -728,8 +736,10 @@ impl Store {
             }).collect::<Result<_>>()?
         };
         let manual_sessions = manual_sessions::list(&tx)?;
+        let release_failures = releases::failure_notices(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            release_failures,
             intent_routing_commands,
             manual_sessions,
             draft_resets,

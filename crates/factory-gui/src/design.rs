@@ -1006,11 +1006,26 @@ pub fn navigation_row_with_status_icon(
     .on_hover_text(status_label)
 }
 
+pub fn navigation_row_with_status(
+    ui: &mut egui::Ui, title: &str, selected: bool, status: &str, color: Color32,
+) -> egui::Response {
+    navigation_row_layout(ui, None, title, selected, &[], None, None, LIST_ROW_HEIGHT, Some((status, color)))
+        .on_hover_text(format!("{title} · {status}"))
+}
+
 fn navigation_row_content(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
     counts: &[(usize, Color32)], activity_angle: Option<f32>,
     status_icon: Option<(&str, Color32)>,
     height: f32,
+) -> egui::Response {
+    navigation_row_layout(ui, icon, title, selected, counts, activity_angle, status_icon, height, None)
+}
+
+fn navigation_row_layout(
+    ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
+    counts: &[(usize, Color32)], activity_angle: Option<f32>, status_icon: Option<(&str, Color32)>,
+    height: f32, status: Option<(&str, Color32)>,
 ) -> egui::Response {
     const BADGE_MIN_WIDTH: f32 = 24.0;
     let (rect, response) = ui.allocate_exact_size(
@@ -1022,7 +1037,8 @@ fn navigation_row_content(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             selected,
-            activity_angle.map_or_else(|| title.to_owned(), |_| format!("{title} · {}", crate::tr!("Factory arbeitet"))),
+            activity_angle.map_or_else(|| status.map_or_else(|| title.to_owned(), |(text, _)| format!("{title} · {text}")),
+                |_| format!("{title} · {}", crate::tr!("Factory arbeitet"))),
         )
     });
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
@@ -1049,8 +1065,9 @@ fn navigation_row_content(
     } else {
         crate::app::MUTED
     };
-    let badges: Vec<_> = counts.iter().copied().filter(|(n, _)| *n > 0).map(|(n, color)| {
-        let text = ui.painter().layout_no_wrap(n.to_string(), egui::FontId::proportional(14.0), color);
+    let badges: Vec<_> = counts.iter().copied().filter(|(n, _)| *n > 0).map(|(n, color)| (n.to_string(), color))
+        .chain(status.map(|(text, color)| (text.to_owned(), color))).map(|(label, color)| {
+        let text = ui.painter().layout_no_wrap(label, egui::FontId::proportional(14.0), color);
         let size = egui::vec2((text.size().x + 14.0).max(BADGE_MIN_WIDTH), 22.0);
         (text, size, color)
     }).collect();

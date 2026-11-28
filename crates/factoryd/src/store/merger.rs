@@ -316,7 +316,7 @@ pub(super) fn owns_conflict(original: &RunnerCommand, owner: &Workstream) -> boo
             !spec.read_only
                 && !spec.defer_publication
                 && spec.role != MERGER_ROLE
-                && spec.role != factory_protocol::directs::ROLE
+                && !factory_protocol::directs::is_manual_role(&spec.role)
         })
         && matches!(&original.result, Some(CommandOutput::Agent { agent })
             if agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX))

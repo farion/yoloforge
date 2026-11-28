@@ -5,6 +5,52 @@ use reqwest::{Client, StatusCode};
 const TOKEN: &str = "test-only-credential-0123456789abcdef";
 
 #[tokio::test]
+async fn releases_dispatch_only_to_registered_waiting_runner() {
+    use factory_protocol::{client::FactoryClient, releases as rel};
+    use serde_json::{json, Value};
+    let http = server().await;
+    let client = FactoryClient::new(&http.url, TOKEN).unwrap();
+    let mut runner = runner();
+    runner.capabilities.push(rel::CAPABILITY.into());
+    let registration = client.register(&runner).await.unwrap().registration_id;
+    let project: Project = serde_json::from_value(client.management_request("POST", "/v1/projects", &json!({
+        "request_id": RequestId::new(), "name": "Release fixture", "repository": "/fixture/repo",
+        "base_branch": "main", "runner_mapping": ProjectRunnerMapping::Runner(runner.id)
+    })).await.unwrap()).unwrap();
+    let [checkout] = client.release_checkouts(runner.id, registration).await.unwrap().try_into().unwrap();
+    let script = "a".repeat(40);
+    let path = format!("/v1/projects/{}/releases", project.id);
+    let body = json!(rel::Start { request_id: RequestId::new(), script: script.clone(),
+        manifest_blob: None, runner: None, attributes: rel::Values::new() });
+    assert!(client.management_request("POST", &path, &body).await.is_err());
+    let observations = [rel::Observation { checkout, configuration: rel::Configuration::Ready(rel::Definition {
+        script, manifest_blob: None, manifest: rel::Manifest::default(),
+    }) }];
+    let listening = async { client.listen_for_release(runner.id, registration, &observations).await.unwrap().unwrap() };
+    let dispatch = async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let overview: rel::Overview = serde_json::from_value(client.management_request("GET", &path, &Value::Null).await.unwrap()).unwrap();
+                if !overview.runners.is_empty() { break; }
+                tokio::task::yield_now().await;
+            }
+            serde_json::from_value::<rel::Release>(client.management_request("POST", &path, &body).await.unwrap()).unwrap()
+        }).await.unwrap()
+    };
+    let (job, release) = tokio::join!(listening, dispatch);
+    assert_eq!(release.id, job.run.id);
+    let detail = format!("{path}/{}", release.id);
+    client.management_request("DELETE", &detail, &Value::Null).await.unwrap();
+    assert_eq!(client.update_release(runner.id, registration, release.id, &rel::Update::default()).await.unwrap(), rel::Directive::Cancel);
+    client.update_release(runner.id, registration, release.id, &rel::Update {
+        finish: Some(rel::Status::Cancelled), log: "Stopped\n".into(), ..Default::default()
+    }).await.unwrap();
+    let detail: rel::Detail = serde_json::from_value(client.management_request("GET", &detail, &Value::Null).await.unwrap()).unwrap();
+    assert_eq!(detail.release.status, rel::Status::Cancelled);
+    assert_eq!(detail.log, "Stopped\n");
+}
+
+#[tokio::test]
 async fn desktop_versions_and_server_features_are_reported_without_inventing_legacy_client_versions() {
     let server = server().await;
     let id = RequestId::new();

@@ -34,6 +34,7 @@ pub mod model_gateway;
 mod model_routes;
 pub mod remote_mcp;
 mod review_routes;
+mod releases;
 mod scheduler_routes;
 mod skill_routes;
 mod supervisor_routes;
@@ -65,6 +66,7 @@ struct App {
     store: Store,
     stopping: Arc<std::sync::atomic::AtomicBool>,
     mcp_probes: Arc<tokio::sync::Mutex<mcp_probe::Probes>>,
+    releases: Arc<tokio::sync::Mutex<releases::Runners>>,
 }
 
 pub fn router(token: &str, store: Store) -> Router {
@@ -86,6 +88,7 @@ pub fn router_with_shutdown(
         store,
         stopping,
         mcp_probes: Default::default(),
+        releases: Default::default(),
     };
     Router::new()
         .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
@@ -241,6 +244,12 @@ pub fn router_with_shutdown(
         .route("/v1/notifications", get(desktop::notifications))
         .route("/v1/notifications/read", post(desktop::mark_notifications))
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
+        .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))
+        .route("/v1/projects/{id}/release-agent", post(releases::agent))
+        .route("/v1/projects/{project}/releases/{id}", get(releases::detail).delete(releases::cancel))
+        .route("/v1/runners/{runner}/releases/checkouts", get(releases::checkouts))
+        .route("/v1/runners/{runner}/releases/listen", post(releases::listen))
+        .route("/v1/runners/{runner}/releases/{id}", post(releases::update))
         .route("/v1/directs", post(direct_routes::create))
         .route("/v1/directs/{id}/prompt", post(direct_routes::prompt))
         .route("/v1/commands/{id}/manual", post(review_routes::set_session_manual))
@@ -898,12 +907,13 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
     };
     let registry = app.registry.read().await;
     Json(Snapshot {
+        release_failures: durable.release_failures,
         intent_routing_commands: durable.intent_routing_commands,
         manual_sessions: durable.manual_sessions,
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
         directs: durable.directs,
-        server_capabilities: vec![DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into()],
+        server_capabilities: vec![DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
         command_failed_unix_ms: durable.command_failed_unix_ms,

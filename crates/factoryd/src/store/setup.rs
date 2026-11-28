@@ -60,6 +60,7 @@ impl Store {
             }
             if let Some(config)=&b.setup.harness {if !config.is_object() || serde_json::to_vec(config)?.len()>32768 {return Err(StoreError::Invalid("Harness must be a JSON object up to 32 KiB"));}}
             let mut project=if let Some(id)=b.project_id {
+                if super::releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
                 let data:Option<String>=tx.query_row("SELECT data FROM active_projects WHERE id=?1",[id.to_string()],|r|r.get(0)).optional()?;
                 let mut p:Project=serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
                 if p.revision!=b.expected_revision{return Err(StoreError::RevisionConflict(p.revision));}

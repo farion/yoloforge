@@ -1,6 +1,7 @@
 //! Factory v1 wire contract, separate from the OpenCode API contract.
 use factory_core::*;
 pub mod directs;
+pub mod releases;
 
 pub const DELETE_TASK_CAPABILITY: &str = "delete-intent-v2";
 
@@ -274,6 +275,8 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub release_failures: Vec<releases::FailureNotice>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

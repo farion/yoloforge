@@ -1,0 +1,640 @@
+use super::*;
+use factory_protocol::releases::*;
+
+const LEASE_MS: u64 = 7_000;
+
+fn project(db: &Connection, id: ProjectId) -> Result<Project> {
+    let raw: String = db
+        .query_row(
+            "SELECT data FROM active_projects WHERE id=?1",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?;
+    Ok(serde_json::from_str(&raw)?)
+}
+
+pub(super) fn checkout(project: &Project, runner: RunnerId) -> Option<Checkout> {
+    let binding = project.runner_bindings.get(&runner)?;
+    let path = if !binding.repository_path.is_empty() {
+        &binding.repository_path
+    } else {
+        &project.setup.as_ref()?.repository_source
+    };
+    if !(Path::new(path).is_absolute()
+        || path.as_bytes().get(1) == Some(&b':')
+        || path.starts_with("\\\\"))
+    {
+        return None;
+    }
+    Some(Checkout {
+        project: project.id,
+        branch: project.base_branch.clone(),
+        path: path.clone(),
+    })
+}
+
+pub(super) fn locked(db: &Connection, id: ProjectId) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_releases WHERE project_id=?1 AND active=1)",
+        [id.to_string()],
+        |r| r.get(0),
+    )?)
+}
+
+pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
+    let mut stmt = db.prepare("SELECT sequence, json_extract(payload,'$.project') FROM events
+        WHERE kind='release.finished' AND json_extract(payload,'$.status')='failed' ORDER BY sequence DESC LIMIT 40")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
+    rows.map(|row| {
+        let (sequence, project) = row?;
+        Ok(FailureNotice {
+            sequence,
+            project: project.parse().map_err(|_| StoreError::Internal)?,
+        })
+    })
+    .collect()
+}
+
+fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
+    Ok(locked(db, id)? || db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+         WHERE s.project_id=?1 AND (c.state IN ('pending','accepted') OR
+            COALESCE(json_extract(c.data,'$.result.agent.phase'),json_extract(c.data,'$.agent_progress.phase'))='unknown'))
+         OR EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=?1 AND d.completed=0)
+         OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=?1 AND r.state<>'stopped')",
+        [id.to_string()], |r| r.get(0))?)
+}
+
+impl Store {
+    pub(crate) fn release_checkouts(&self, runner: RunnerId) -> Result<Vec<Checkout>> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut stmt =
+            db.prepare("SELECT data FROM active_projects WHERE json_extract(data,?1) IS NOT NULL")?;
+        let rows = stmt.query_map([format!("$.runner_bindings.\"{runner}\"")], |r| {
+            r.get::<_, String>(0)
+        })?;
+        rows.filter_map(|row| {
+            match row
+                .map_err(StoreError::from)
+                .and_then(|raw| Ok(serde_json::from_str::<Project>(&raw)?))
+            {
+                Ok(p) => checkout(&p, runner).map(Ok),
+                Err(e) => Some(Err(e)),
+            }
+        })
+        .collect()
+    }
+
+    pub(crate) fn release_overview(
+        &self,
+        id: ProjectId,
+        runners: Vec<AvailableRunner>,
+    ) -> Result<Overview> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let p = project(&db, id)?;
+        let mut stmt = db
+            .prepare("SELECT data FROM project_releases WHERE project_id=?1 ORDER BY rowid DESC")?;
+        let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
+        Ok(Overview {
+            busy: p.paused || busy(&db, id)?,
+            runners: runners
+                .into_iter()
+                .filter(|r| checkout(&p, r.id).as_ref() == Some(&r.checkout))
+                .collect(),
+            history: rows
+                .map(|row| Ok(serde_json::from_str(&row?)?))
+                .collect::<Result<_>>()?,
+        })
+    }
+
+    pub(crate) fn release_detail(&self, project_id: ProjectId, id: RequestId) -> Result<Detail> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        project(&db, project_id)?;
+        detail(&db, project_id, id)
+    }
+
+    pub(crate) fn start_release(
+        &self,
+        id: ProjectId,
+        body: &Start,
+        candidates: Vec<(RegistrationId, AvailableRunner)>,
+    ) -> Result<(Release, Option<(RegistrationId, Job)>)> {
+        let mut dispatch = None;
+        let release = self.mutate(body.request_id, &format!("release.start/{id}"), body, |tx| {
+            let p = project(tx, id)?;
+            super::tasks::require_no_publication_recovery(tx, id)?;
+            if p.paused || busy(tx, id)? { return Err(StoreError::WorkConflict); }
+            let mut candidates = candidates.into_iter().filter_map(|(reg, candidate)| {
+                let runner = candidate.id;
+                let Configuration::Ready(def) = candidate.configuration else { return None; };
+                if def.script != body.script || def.manifest_blob != body.manifest_blob
+                    || def.manifest.runner_selection != body.runner.is_some()
+                    || body.runner.is_some_and(|r| r != runner) { return None; }
+                let bound = checkout(&p, runner)?;
+                if bound != candidate.checkout { return None; }
+                Some((runner, reg, def, bound))
+            }).collect::<Vec<_>>();
+            candidates.sort_by_key(|(runner, _, _, _)| (
+                !matches!(p.runner_mapping, Some(ProjectRunnerMapping::Runner(id)) if id == *runner),
+                p.setup.as_ref().is_none_or(|s| s.runner_id != *runner), *runner,
+            ));
+            for (runner, registration, definition, checkout) in candidates {
+                let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=?1 AND expires_ms>?2)",
+                    params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
+                if held { continue; }
+                definition.manifest.validate().map_err(StoreError::Invalid)?;
+                let run = Release { id: body.request_id, project: id, runner, status: Status::Running,
+                    started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: None,
+                    checkout_dirty: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
+                tx.execute("INSERT INTO project_releases(id,project_id,registration,active,lease_until,data) VALUES(?1,?2,?3,1,?4,?5)",
+                    params![run.id.to_string(), id.to_string(), registration.to_string(), run.started_unix_ms + LEASE_MS, serde_json::to_string(&run)?])?;
+                event(tx, "release.started", run.id.to_string(), &run)?;
+                dispatch = Some((registration, Job { run: run.clone(), checkout, definition }));
+                return Ok(run);
+            }
+            Err(StoreError::Invalid("No available runner has this release version; refresh the configuration or connect a runner"))
+        })?;
+        Ok((release, dispatch))
+    }
+
+    pub(crate) fn cancel_release(&self, project_id: ProjectId, id: RequestId) -> Result<()> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        project(&db, project_id)?;
+        detail(&db, project_id, id)?;
+        db.execute(
+            "UPDATE project_releases SET cancelled=1 WHERE project_id=?1 AND id=?2 AND active=1",
+            params![project_id.to_string(), id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn update_release(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        id: RequestId,
+        update: Update,
+    ) -> Result<Directive> {
+        if update.log.len() > 64 * 1024
+            || update.finish == Some(Status::Running)
+            || update
+                .checkout
+                .as_ref()
+                .is_some_and(|(hash, _)| !valid_object(hash))
+        {
+            return Err(StoreError::Invalid("Invalid release update"));
+        }
+        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, String, bool)> = tx.query_row(
+            "SELECT data,log,cancelled FROM project_releases WHERE id=?1 AND registration=?2 AND active=1 AND lease_until>?3",
+            params![id.to_string(), registration.to_string(), crate::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?;
+        let Some((raw, mut log, cancel)) = row else {
+            return Ok(Directive::Stop);
+        };
+        let mut release: Release = serde_json::from_str(&raw)?;
+        if release.runner != runner {
+            return Err(StoreError::NotFound);
+        }
+        if release.checkout_commit.is_none() {
+            if let Some((commit, dirty)) = update.checkout {
+                release.checkout_commit = Some(commit);
+                release.checkout_dirty = Some(dirty);
+            }
+        }
+        append(&mut log, &update.log);
+        if let Some(finish) = update.finish {
+            if finish == Status::Cancelled && !cancel {
+                return Err(StoreError::Invalid("Release was not cancelled"));
+            }
+            release.status = finish;
+        }
+        save(&tx, &release, &log)?;
+        tx.commit()?;
+        if release.status != Status::Running {
+            self.wake_scheduler();
+        }
+        Ok(if cancel {
+            Directive::Cancel
+        } else {
+            Directive::Continue
+        })
+    }
+
+    pub fn expire_releases(&self) -> Result<()> {
+        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = fail_active(&tx, Some(crate::unix_ms()))?;
+        tx.commit()?;
+        if changed {
+            self.wake_scheduler();
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Result<bool> {
+    let mut stmt = tx.prepare(
+        "SELECT data,log FROM project_releases WHERE active=1 AND (?1 IS NULL OR lease_until<=?1)",
+    )?;
+    let rows = stmt
+        .query_map([expired_at], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let changed = !rows.is_empty();
+    for (release, mut log) in rows {
+        let mut release: Release = serde_json::from_str(&release)?;
+        release.status = Status::Failed;
+        let reason = if expired_at.is_some() {
+            "Runner connection lost."
+        } else {
+            "Factory restarted."
+        };
+        append(
+            &mut log,
+            &format!("\n{reason} The release script may still be running.\n"),
+        );
+        save(tx, &release, &log)?;
+    }
+    Ok(changed)
+}
+
+pub(crate) fn valid_object(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn detail(db: &Connection, project: ProjectId, id: RequestId) -> Result<Detail> {
+    let (raw, log): (String, _) = db
+        .query_row(
+            "SELECT data,log FROM project_releases WHERE project_id=?1 AND id=?2",
+            params![project.to_string(), id.to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or(StoreError::NotFound)?;
+    Ok(Detail {
+        release: serde_json::from_str(&raw)?,
+        log,
+    })
+}
+
+fn append(log: &mut String, chunk: &str) {
+    log.push_str(chunk);
+    if log.len() > LOG_LIMIT {
+        let notice = "[Earlier output truncated]\n";
+        let mut boundary = log.len() - LOG_LIMIT + notice.len();
+        while !log.is_char_boundary(boundary) {
+            boundary += 1;
+        }
+        log.replace_range(..boundary, notice);
+    }
+}
+
+fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
+    let active = run.status == Status::Running;
+    tx.execute(
+        "UPDATE project_releases SET active=?1,lease_until=?2,data=?3,log=?4 WHERE id=?5",
+        params![
+            active,
+            crate::unix_ms() + LEASE_MS,
+            serde_json::to_string(run)?,
+            log,
+            run.id.to_string()
+        ],
+    )?;
+    if !active {
+        event(tx, "release.finished", run.id.to_string(), run)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn releases_fence_project_work_and_never_redispatch() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("factory.db")).unwrap();
+        let runner = RunnerId::new();
+        let registration = RegistrationId::new();
+        let project = store
+            .create_project(CreateProject {
+                request_id: RequestId::new(),
+                key: None,
+                logo: None,
+                name: "Releases".into(),
+                repository: "/fixture/repository".into(),
+                base_branch: "main".into(),
+                runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
+            })
+            .unwrap();
+        let def = Definition {
+            script: "a".repeat(40),
+            manifest_blob: None,
+            manifest: Manifest::default(),
+        };
+        let candidate = AvailableRunner {
+            id: runner,
+            name: "test runner".into(),
+            agent_ready: true,
+            checkout: checkout(&project, runner).unwrap(),
+            configuration: Configuration::Ready(def.clone()),
+        };
+        let candidates = || vec![(registration, candidate.clone())];
+        let start = || Start {
+            request_id: RequestId::new(),
+            script: def.script.clone(),
+            manifest_blob: None,
+            runner: None,
+            attributes: Values::new(),
+        };
+        let stale = AvailableRunner {
+            checkout: Checkout {
+                branch: "old".into(),
+                ..candidate.checkout.clone()
+            },
+            ..candidate.clone()
+        };
+        assert!(
+            store
+                .start_release(project.id, &start(), vec![(registration, stale)])
+                .is_err()
+        );
+        assert!(store.start_release(project.id, &start(), vec![]).is_err());
+        let agent = store
+            .release_agent(project.id, vec![candidate.clone()])
+            .unwrap();
+        assert!(agent.release_agent);
+        assert_eq!(
+            store.release_agent(project.id, vec![]).unwrap().id,
+            agent.id
+        );
+        let request = start();
+        let (run, dispatch) = store
+            .start_release(project.id, &request, candidates())
+            .unwrap();
+        assert_eq!(dispatch.unwrap().1.run.id, run.id);
+        assert!(
+            store
+                .start_release(project.id, &request, vec![])
+                .unwrap()
+                .1
+                .is_none()
+        );
+        assert!(matches!(
+            store.start_release(project.id, &start(), candidates()),
+            Err(StoreError::WorkConflict)
+        ));
+        assert!(store.hold_runner_restart(runner, RequestId::new()).is_err());
+        let owner = store
+            .create_stream(CreateStream {
+                request_id: RequestId::new(),
+                project_id: project.id,
+                goal: "Other work".into(),
+                runner_id: runner,
+                ticket_ids: vec![],
+            })
+            .unwrap();
+        let enqueue = || {
+            store.enqueue(
+                owner.id,
+                EnqueueCommand {
+                    request_id: RequestId::new(),
+                    expected_revision: owner.revision,
+                    kind: CommandKind::PrepareWorkspace,
+                    prompt: None,
+                },
+            )
+        };
+        assert!(matches!(enqueue(), Err(StoreError::WorkConflict)));
+        assert_eq!(
+            store
+                .update_release(runner, RegistrationId::new(), run.id, Update::default())
+                .unwrap(),
+            Directive::Stop
+        );
+        let update = |update| {
+            store
+                .update_release(runner, registration, run.id, update)
+                .unwrap()
+        };
+        assert_eq!(
+            update(Update {
+                log: "first\n".into(),
+                checkout: Some(("b".repeat(40), true)),
+                finish: None
+            }),
+            Directive::Continue
+        );
+        assert_eq!(
+            store.release_detail(project.id, run.id).unwrap().log,
+            "first\n"
+        );
+        store.cancel_release(project.id, run.id).unwrap();
+        assert_eq!(update(Update::default()), Directive::Cancel);
+        update(Update {
+            finish: Some(Status::Cancelled),
+            ..Default::default()
+        });
+        let cancelled = store.release_detail(project.id, run.id).unwrap().release;
+        assert_eq!(cancelled.status, Status::Cancelled);
+        assert_eq!(cancelled.checkout_dirty, Some(true));
+        let (retry, _) = store
+            .start_release(project.id, &start(), candidates())
+            .unwrap();
+        assert_ne!(retry.id, run.id);
+        store
+            .0
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE project_releases SET lease_until=0 WHERE id=?1",
+                [retry.id.to_string()],
+            )
+            .unwrap();
+        store.expire_releases().unwrap();
+        assert_eq!(
+            store
+                .release_detail(project.id, retry.id)
+                .unwrap()
+                .release
+                .status,
+            Status::Failed
+        );
+        assert_eq!(
+            store.snapshot().unwrap().release_failures[0].project,
+            project.id
+        );
+        enqueue().unwrap();
+        assert!(matches!(
+            store.start_release(project.id, &start(), candidates()),
+            Err(StoreError::WorkConflict)
+        ));
+    }
+
+    #[test]
+    fn release_agent_reuses_its_session_and_rotates_only_after_missing_receipt() {
+        use factory_protocol::directs::{DirectSelection, PromptDirect};
+        let store = Store::open(Path::new(":memory:")).unwrap();
+        let runner = RunnerId::new();
+        let project = store
+            .create_project(CreateProject {
+                request_id: RequestId::new(),
+                key: None,
+                logo: None,
+                name: "Configuration".into(),
+                repository: "/fixture/repo".into(),
+                base_branch: "main".into(),
+                runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
+            })
+            .unwrap();
+        store
+            .update_profile(
+                project.id,
+                UpdateProfile {
+                    request_id: RequestId::new(),
+                    expected_revision: project.revision,
+                    profile: ExecutionProfile {
+                        provider_id: "provider".into(),
+                        model_id: "model".into(),
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+        let direct = store
+            .release_agent(
+                project.id,
+                vec![AvailableRunner {
+                    id: runner,
+                    name: "Runner".into(),
+                    agent_ready: true,
+                    checkout: checkout(&project, runner).unwrap(),
+                    configuration: Configuration::Missing,
+                }],
+            )
+            .unwrap();
+        let prompt = |selection, text: &str| {
+            store
+                .prompt_direct(
+                    direct.id,
+                    PromptDirect {
+                        request_id: RequestId::new(),
+                        prompt: text.into(),
+                        selection,
+                        images: vec![],
+                        files: vec![],
+                    },
+                )
+                .unwrap()
+        };
+        let ack = |c: &RunnerCommand| {
+            store
+                .acknowledge(
+                    runner,
+                    c.id,
+                    AckCommand {
+                        request_id: RequestId::new(),
+                        ownership_epoch: c.ownership_epoch,
+                    },
+                )
+                .unwrap()
+        };
+        let complete = |c: &RunnerCommand, result| {
+            store
+                .complete(
+                    runner,
+                    c.id,
+                    CommandResult {
+                        request_id: RequestId::new(),
+                        ownership_epoch: c.ownership_epoch,
+                        result,
+                    },
+                )
+                .unwrap()
+        };
+        let agent_result = |c: &RunnerCommand, phase, summary: &str| CommandOutput::Agent {
+            agent: AgentProgress {
+                session_id: c.session_id(),
+                message_id: agent_message_id(c.id),
+                summary: summary.into(),
+                phase,
+            },
+        };
+        let next = || store.pending(runner).unwrap().pop().unwrap();
+        prompt(
+            Some(DirectSelection {
+                runner_id: runner,
+                model: None,
+                optional_mcps: None,
+            }),
+            "Configure releases",
+        );
+        let prep = next();
+        assert_eq!(
+            prep.workspace_spec.as_ref().unwrap().branch,
+            AGENT_WORKSPACE
+        );
+        ack(&prep);
+        complete(
+            &prep,
+            CommandOutput::Workspace {
+                workspace: Workspace {
+                    path: "/fixture/repo".into(),
+                    branch: AGENT_WORKSPACE.into(),
+                    base_commit: "a".repeat(40),
+                },
+            },
+        );
+        let first = next();
+        let spec = first.agent_spec.as_ref().unwrap();
+        assert_eq!(spec.role, AGENT_ROLE);
+        assert!(!spec.read_only);
+        assert!(spec.prompt.starts_with(AGENT_INSTRUCTIONS));
+        ack(&first);
+        store
+            .report_archive(
+                runner,
+                first.id,
+                ReportArchive {
+                    ownership_epoch: first.ownership_epoch,
+                    batch: ArchiveBatch {
+                        session_id: first.session_id(),
+                        revision: 1,
+                        captured_unix_ms: 1,
+                        final_scan_complete: true,
+                        messages: vec![],
+                    },
+                },
+            )
+            .unwrap();
+        complete(&first, agent_result(&first, AgentPhase::Succeeded, "Done"));
+        prompt(None, "Refine the script");
+        let continuation = next();
+        assert_eq!(continuation.session_id(), first.session_id());
+        ack(&continuation);
+        complete(
+            &continuation,
+            agent_result(&continuation, AgentPhase::Failed, AGENT_SESSION_MISSING),
+        );
+        let replacement = next();
+        assert_ne!(replacement.session_id(), first.session_id());
+        assert!(
+            replacement
+                .agent_spec
+                .unwrap()
+                .prompt
+                .contains("Refine the script")
+        );
+        assert_eq!(
+            store.release_agent(project.id, vec![]).unwrap().id,
+            direct.id
+        );
+        assert!(store.snapshot().unwrap().tickets.is_empty());
+    }
+}

@@ -1,5 +1,6 @@
 use super::*;
 use factory_protocol::{directs::*, models::ModelSelection};
+use factory_protocol::releases as release_protocol;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Turn {
@@ -18,22 +19,22 @@ impl Store {
     pub fn create_direct(&self, body: CreateDirect) -> Result<Direct> {
         self.mutate(body.request_id, "direct.create", &body, |tx| {
             project(tx, body.project_id)?;
-            let direct = Direct {
-                id: CommandId::new(),
-                project_id: body.project_id,
-                state: DirectState::Open,
-                created_unix_ms: super::super::unix_ms(),
-                stream_id: None,
-                selection: None,
-                root_command_id: None,
-                current_command_id: None,
-                preparation_failed: false,
-            };
-            tx.execute(
-                "INSERT INTO directs(id,project_id,data) VALUES(?1,?2,?3)",
-                params![direct.id.to_string(), direct.project_id.to_string(), serde_json::to_string(&direct)?],
-            )?;
-            event(tx, "direct.created", direct.id.to_string(), &direct)?;
+            insert(tx, body.project_id, false)
+        })
+    }
+
+    pub(crate) fn release_agent(&self, project_id: ProjectId, candidates: Vec<release_protocol::AvailableRunner>) -> Result<Direct> {
+        self.mutate(RequestId::new(), "release.agent", &project_id, |tx| {
+            let p = project(tx, project_id)?;
+            let id: Option<String> = tx.query_row("SELECT direct_id FROM release_agents WHERE project_id=?1",
+                [project_id.to_string()], |r| r.get(0)).optional()?;
+            if let Some(id) = id { return load(tx, id.parse().map_err(|_| StoreError::Internal)?); }
+            if !candidates.into_iter().any(|r| super::releases::checkout(&p, r.id).as_ref() == Some(&r.checkout)) {
+                return Err(StoreError::Invalid("Connect an OpenCode runner with an existing target-branch checkout"));
+            }
+            let direct = insert(tx, project_id, true)?;
+            tx.execute("INSERT INTO release_agents(project_id,direct_id) VALUES(?1,?2)",
+                params![project_id.to_string(), direct.id.to_string()])?;
             Ok(direct)
         })
     }
@@ -64,6 +65,9 @@ impl Store {
                 if !project.runner_bindings.contains_key(&selection.runner_id) {
                     return Err(StoreError::Invalid("Runner is not bound to the project"));
                 }
+                if direct.release_agent && super::releases::checkout(&project, selection.runner_id).is_none() {
+                    return Err(StoreError::Invalid("Runner requires an existing target-branch checkout"));
+                }
                 let model = match &selection.model {
                     Some(model) => Some(model.clone()),
                     None => super::models::role_selection(tx, project.id, "implementer")?,
@@ -89,7 +93,7 @@ impl Store {
                 let owner = Store::create_stream_in(tx, &CreateStream {
                     request_id: body.request_id,
                     project_id: project.id,
-                    goal: "Direct".into(),
+                    goal: if direct.release_agent { "Release Agent" } else { "Direct" }.into(),
                     runner_id: selection.runner_id,
                     ticket_ids: vec![],
                 })?;
@@ -114,7 +118,7 @@ impl Store {
                 let prepare = Store::enqueue_role(tx, stream_id, &EnqueueCommand {
                     request_id: body.request_id, expected_revision: owner.revision,
                     kind: CommandKind::PrepareWorkspace, prompt: None,
-                }, None, ROLE)?;
+                }, None, role(&direct))?;
                 direct.current_command_id = Some(prepare.id);
                 direct.preparation_failed = false;
                 tx.execute("UPDATE directs SET pending_turn=?1 WHERE id=?2",
@@ -131,6 +135,7 @@ impl Store {
     pub fn set_direct_archived(&self, id: CommandId, body: SetDirectArchived) -> Result<Direct> {
         self.mutate(body.request_id, &format!("direct.archive/{id}"), &body, |tx| {
             let mut direct = load(tx, id)?;
+            if direct.release_agent { return Err(StoreError::Invalid("Release Agent cannot be archived here")); }
             direct.state = if !body.archived {
                 DirectState::Open
             } else if busy(tx, &direct)? {
@@ -143,6 +148,20 @@ impl Store {
             Ok(direct)
         })
     }
+}
+
+fn role(direct: &Direct) -> &'static str {
+    if direct.release_agent { release_protocol::AGENT_ROLE } else { ROLE }
+}
+
+fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> Result<Direct> {
+    let direct = Direct { id: CommandId::new(), project_id, release_agent, state: DirectState::Open,
+        created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
+        current_command_id: None, preparation_failed: false };
+    tx.execute("INSERT INTO directs(id,project_id,data) VALUES(?1,?2,?3)",
+        params![direct.id.to_string(), project_id.to_string(), serde_json::to_string(&direct)?])?;
+    event(tx, "direct.created", direct.id.to_string(), &direct)?;
+    Ok(direct)
 }
 
 pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Direct>> {
@@ -211,12 +230,16 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     } else {
         turn.mcps.ok_or(StoreError::Internal)?
     };
+    let prompt = if turn.prompt.trim().is_empty() { "See attached files.".into() } else { turn.prompt };
+    let prompt = if direct.release_agent && previous.is_none() && !prompt.starts_with(release_protocol::AGENT_INSTRUCTIONS) {
+        format!("{}\n\n{prompt}", release_protocol::AGENT_INSTRUCTIONS)
+    } else { prompt };
     let mut command = Store::enqueue_with_pins(tx, stream_id, &EnqueueCommand {
         request_id: RequestId::new(),
         expected_revision: owner.revision,
         kind: CommandKind::RunAgent,
-        prompt: Some(if turn.prompt.trim().is_empty() { "See attached files.".into() } else { turn.prompt }),
-    }, previous, ROLE, selection.model.as_ref(), Some((&skills, &mcps)), None, false)?;
+        prompt: Some(prompt),
+    }, previous, role(direct), selection.model.as_ref(), Some((&skills, &mcps)), None, false)?;
     let agent = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     agent.files = turn.files;
     agent.images = turn.images;
@@ -254,6 +277,25 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
         }
         if !direct.preparation_failed {
             tx.execute("UPDATE directs SET pending_turn=NULL WHERE id=?1", [direct.id.to_string()])?;
+        }
+    }
+    if direct.release_agent && matches!(&command.result, Some(CommandOutput::Agent { agent })
+        if agent.summary == release_protocol::AGENT_SESSION_MISSING) {
+        let spec = command.agent_spec.as_ref().ok_or(StoreError::Internal)?;
+        let turn = Turn { prompt: spec.prompt.clone(), images: spec.images.clone(), files: spec.files.clone(),
+            mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) };
+        direct.root_command_id = None;
+        tx.execute_batch("SAVEPOINT release_agent_reopen")?;
+        match enqueue_turn(tx, &mut direct, turn) {
+            Ok(()) => tx.execute_batch("RELEASE release_agent_reopen")?,
+            Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
+                tx.execute_batch("ROLLBACK TO release_agent_reopen; RELEASE release_agent_reopen")?;
+                direct.preparation_failed = true;
+                tx.execute("UPDATE directs SET pending_turn=?1 WHERE id=?2",
+                    params![serde_json::to_string(&Turn { prompt: spec.prompt.clone(), images: spec.images.clone(), files: spec.files.clone(),
+                        mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) })?, direct.id.to_string()])?;
+            }
+            Err(e) => return Err(e),
         }
     }
     if direct.state == DirectState::Archiving && !busy(tx, &direct)? {

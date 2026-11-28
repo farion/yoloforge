@@ -170,6 +170,7 @@ mod client_tests {
     #[tokio::test]
     async fn client_registry_is_bounded_expires_and_excludes_runner_credentials() {
         let app = App {
+            releases: Default::default(),
             registry: Arc::default(),
             token_hash: None,
             boot_id: BootId::new(),
