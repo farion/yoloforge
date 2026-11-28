@@ -4618,6 +4618,80 @@ fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() 
 }
 
 #[test]
+fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
+    for size in [egui::vec2(600.0, 400.0), egui::vec2(1440.0, 900.0)] {
+        let mut app = fixture();
+        app.online = true;
+        let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+        ticket.draft = true;
+        let ticket = ticket.clone();
+        let ctx = app.backend.context().clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let scrim = egui::Color32::from_black_alpha(200);
+        let button = std::cell::Cell::new(egui::Rect::NOTHING);
+        let clicks = std::cell::Cell::new(0);
+        let draw = |app: &mut App, events| {
+            ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let response = ui.button("Underlying action");
+                    button.set(response.rect);
+                    if response.clicked() { clicks.set(clicks.get() + 1); }
+                });
+                app.draw_dialog(ctx);
+            })
+        };
+        draw(&mut app, vec![]);
+        app.edit_task(ticket.id);
+        let request = app.settings.pending[0].clone();
+        let output = draw(&mut app, vec![]);
+        let cover = output.shapes.iter().position(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.rect == screen && rect.fill == scrim
+        )).expect("the scrim covers the window on the first frame");
+        assert!(output.shapes[cover + 1..].iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Path(path) if !path.points.is_empty() && path.points.iter().all(|point|
+                (point.distance(screen.center()) - 14.0).abs() < 0.1)
+        )), "the spinner is centered in the window");
+        let mut text = vec![];
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(text, ["Underlying action"], "no loading dialog or inline text");
+
+        let mut events = click_events(button.get().center());
+        events.push(egui::Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        draw(&mut app, events);
+        assert!(matches!(app.dialog, Some(Dialog::TaskEditing { .. })));
+
+        let detail = "Technical reservation failure";
+        app.backend.emit_for_test(crate::backend::Event::Request(request.id, Err(crate::backend::Failure {
+            message: detail.into(), uncertain: true,
+        })));
+        app.receive();
+        let output = draw(&mut app, vec![]);
+        assert!(app.dialog.is_none());
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Rect(rect) if rect.fill == scrim
+        )));
+        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!("Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.")));
+        assert!(app.action_errors.iter().any(|(_, message)| message.contains(detail)));
+        assert_eq!(clicks.get(), 0, "the action behind the overlay must not receive the click");
+        draw(&mut app, click_events(button.get().center()));
+        assert_eq!(clicks.get(), 1, "the window is interactive again after a failure");
+
+        app.edit_task(ticket.id);
+        assert_eq!(app.settings.pending.len(), 1);
+        assert_eq!(app.settings.pending[0].id, request.id);
+        let edit_token = serde_json::from_value(request.body["request_id"].clone()).unwrap();
+        app.backend.emit_for_test(crate::backend::Event::Request(request.id, Ok(json!(TaskEdit {
+            ticket, edit_token, local_mcps: vec![],
+        }))));
+        app.receive();
+        assert!(matches!(app.dialog, Some(Dialog::Task(_))));
+    }
+}
+
+#[test]
 fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed() {
     let mut app = fixture();
     app.online = true;

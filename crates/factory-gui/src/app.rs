@@ -1634,6 +1634,15 @@ impl App {
                                 _=>result=Err(Failure {message:crate::tr!("Reservierung nicht eindeutig bestätigt. Bitte dieselbe gespeicherte Anfrage abgleichen; keinen neuen Bearbeitungsversuch erzeugen.").into(),uncertain:true}),
                             }
                         }
+                        if let Err(error) = &result {
+                            self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                crate::tr!("Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.")
+                            } else {
+                                crate::tr!("Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.")
+                            });
+                            self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
+                            if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                        }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
                         && r.server == self.server && r.path.starts_with("/v1/projects/")

@@ -102,6 +102,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   zeigt nur offene, nicht beendete Sessions mit ihrem OpenCode-Titel statt IDs.
   Während der Übertragung deckt ein Overlay den gesamten Dialog ab und zeigt
   einen mittigen Spinner. Keine Inline-Ladeanzeige.
+  Beim Öffnen zur Bearbeitung blockiert bis zur Serverantwort ein Overlay das
+  gesamte Fenster. Nur ein mittiger Spinner, kein Zwischendialog.
   Im Promptfeld löst Enter die aktuelle Sendeaktion aus; Shift+Enter fügt
   einen Zeilenumbruch ein. Das gilt auch für die OpenCode-Session-Promptleiste.
   Das geöffnete Zuordnungsmenü nutzt gleich breite, mehrzeilige Auswahlzeilen:

@@ -1045,13 +1045,13 @@
     "Entfernen",
     "Remove"
   ],
-  "Die Aufgabe wird serverseitig gegen Einplanung gesichert. Erst nach Bestätigung öffnet sich der Editor mit allen Anhängen.": [
-    "Der Intent wird serverseitig gegen Einplanung gesichert. Erst nach Bestätigung öffnet sich der Editor mit allen Anhängen.",
-    "The Intent is reserved on the server to prevent scheduling. The editor opens with all attachments only after confirmation."
+  "Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.": [
+    "Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.",
+    "Editing was not confirmed. Reconcile the same request under “Check deliveries” in the log."
   ],
-  "Beim Schließen bleibt die Aufgabe als Draft gesichert. Erst „Einreihen“ gibt sie wieder frei.": [
-    "Beim Schließen bleibt der Intent als Draft gesichert. Erst „Einreihen“ gibt ihn wieder frei.",
-    "Closing keeps the Intent reserved as a draft. Only “Queue” releases it."
+  "Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.": [
+    "Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.",
+    "Could not open the Intent for editing. See the log for details."
   ],
   "Aufgabe {id}": [
     "Intent {id}",

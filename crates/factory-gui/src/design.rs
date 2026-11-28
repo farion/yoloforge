@@ -1231,12 +1231,31 @@ pub(crate) fn server_compatibility_tooltip(response: egui::Response, incompatibl
 
 /// Paint on the dialog's layer without affecting its size or position.
 pub fn dialog_loading_overlay(dialog: &egui::Response, corner_radius: egui::CornerRadius) {
+    paint_loading_overlay(&dialog.ctx, dialog.id, dialog.layer_id, dialog.rect, corner_radius);
+}
+
+/// Block the window without opening a visible intermediate dialog.
+pub(crate) fn window_loading_overlay(ctx: &egui::Context, id: egui::Id) {
+    let response = egui::Modal::new(id)
+        .frame(egui::Frame::NONE)
+        .backdrop_color(Color32::TRANSPARENT)
+        .show(ctx, |_| ());
+    // Paint independently of Area's initial invisible sizing pass.
+    paint_loading_overlay(ctx, id, response.response.layer_id, ctx.content_rect(), egui::CornerRadius::ZERO);
+}
+
+fn paint_loading_overlay(
+    ctx: &egui::Context,
+    id: egui::Id,
+    layer_id: egui::LayerId,
+    rect: egui::Rect,
+    corner_radius: egui::CornerRadius,
+) {
     const SPINNER_SIZE: f32 = 32.0;
-    let rect = dialog.rect;
     let mut ui = egui::Ui::new(
-        dialog.ctx.clone(),
-        dialog.id.with("loading-overlay"),
-        egui::UiBuilder::new().layer_id(dialog.layer_id).max_rect(rect),
+        ctx.clone(),
+        id.with("loading-overlay"),
+        egui::UiBuilder::new().layer_id(layer_id).max_rect(rect),
     );
     ui.painter().rect_filled(rect, corner_radius, DIALOG_LOADING_SCRIM);
     let spinner = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(SPINNER_SIZE));
