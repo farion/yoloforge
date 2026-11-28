@@ -461,14 +461,6 @@
     "Der Intent wurde inzwischen geändert. Bitte den aktuellen Stand prüfen; lokale Entwürfe bleiben erhalten.",
     "The Intent has changed. Check the current state; local drafts are preserved."
   ],
-  "Lokaler Entwurf basiert auf einem anderen Serverstand. Bitte vor dem Speichern vergleichen.": [
-    "Lokaler Entwurf basiert auf einem anderen Serverstand. Bitte vor dem Speichern vergleichen.",
-    "The local draft is based on a different server state. Compare before saving."
-  ],
-  "Serverstand wurde während der Reservierung geändert. Entwurf und Reservierung bleiben erhalten; bitte vergleichen.": [
-    "Serverstand wurde während der Reservierung geändert. Entwurf und Reservierung bleiben erhalten; bitte vergleichen.",
-    "The server state changed during reservation. The draft and reservation are preserved; please compare."
-  ],
   "Bildvorschau nicht verfügbar": [
     "Bildvorschau nicht verfügbar",
     "Image preview unavailable"
@@ -1179,9 +1171,9 @@
     "{} · vollständige Anhangdaten noch nicht verfügbar",
     "{} · full attachment data not available yet"
   ],
-  "Der Serverstand hat sich geändert. Eigene Eingaben bleiben erhalten; vor dem Speichern vergleichen.": [
-    "Der Serverstand hat sich geändert. Eigene Eingaben bleiben erhalten; vor dem Speichern vergleichen.",
-    "The server state has changed. Your input is preserved; compare before saving."
+  "Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten.": [
+    "Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten.",
+    "Open ‘Compare server state’ first. Your draft is preserved."
   ],
   "Serverstand vergleichen": [
     "Serverstand vergleichen",

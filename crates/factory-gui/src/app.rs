@@ -1136,22 +1136,17 @@ impl App {
                 .iter()
                 .find(|d| d.server == self.server && d.ticket == Some(ticket.id))
             {
-                 task.draft = draft.clone();
+                task.draft = draft.clone();
                 if task.draft.revision == ticket.revision
                     || (task.draft.edit_token.is_none()
                         && task.draft.revision.0.checked_add(1) == Some(ticket.revision.0))
                 {
                     task.draft.revision = ticket.revision;
-                } else {
-                    task.error=Some(crate::tr!("Lokaler Entwurf basiert auf einem anderen Serverstand. Bitte vor dem Speichern vergleichen.").into());
                 }
             }
             task.draft.edit_token = Some(edit.edit_token);
             if task.draft.local_mcps.is_none() {
                 task.draft.local_mcps = Some(edit.local_mcps);
-            }
-            if newer.is_some() {
-                task.error=Some(crate::tr!("Serverstand wurde während der Reservierung geändert. Entwurf und Reservierung bleiben erhalten; bitte vergleichen.").into());
             }
             task.persist(self);
         }

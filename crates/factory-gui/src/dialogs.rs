@@ -107,6 +107,7 @@ pub struct TaskDialog {
     pub dirty: bool,
     pub error: Option<String>,
     pub request: Option<u64>,
+    compare_before_submit: bool,
     submit_action: TaskSubmitAction,
     history: TaskHistory,
     model: crate::model_settings::Load<Option<factory_protocol::models::TaskModels>>,
@@ -200,6 +201,7 @@ impl Dialog {
             dirty: false,
             error: None,
             request: None,
+            compare_before_submit: false,
             submit_action: TaskSubmitAction::Queue,
             history: TaskHistory::default(),
             model: Default::default(),
@@ -1120,7 +1122,9 @@ impl TaskDialog {
             return false;
         }
         if self.history.loading {
-            ui.label(crate::tr!("Verlauf wird geladen …"));
+            if self.read_only {
+                ui.label(crate::tr!("Verlauf wird geladen …"));
+            }
         } else if self.history.error.is_some() {
             if ui.button(crate::tr!("Verlauf erneut laden")).clicked() {
                 self.history.error = None;
@@ -1383,6 +1387,15 @@ impl TaskDialog {
         }
         app.settings_dirty = true;
     }
+    fn conflicting_ticket<'a>(&self, app: &'a App) -> Option<&'a Ticket> {
+        if !app.online || self.draft.server != app.server || self.draft.edit_token.is_none() {
+            return None;
+        }
+        app.snapshot.as_ref()?.tickets.iter().find(|ticket| {
+            Some(ticket.id) == self.draft.ticket && ticket.revision != self.draft.revision
+        })
+    }
+
     fn show_body(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
         ui.spacing_mut().item_spacing.y = 6.0;
         if !self.read_only && !self.session_prompt && app.online {
@@ -1391,14 +1404,8 @@ impl TaskDialog {
         if self.read_only {
             return self.show_read_only_body(ui, app);
         }
-        if self.draft.edit_token.is_some() && self.request.is_none() {
-            if let Some(current) = app
-                .snapshot
-                .as_ref()
-                .and_then(|s| s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket))
-                .filter(|t| t.revision != self.draft.revision)
-            {
-                ui.colored_label(AMBER,crate::tr!("Der Serverstand hat sich geändert. Eigene Eingaben bleiben erhalten; vor dem Speichern vergleichen."));
+        if self.compare_before_submit && self.request.is_none() {
+            if let Some(current) = self.conflicting_ticket(app) {
                 ui.collapsing(crate::tr!("Serverstand vergleichen"), |ui| {
                     ui.add(
                         egui::Label::new(current.prompt.as_deref().unwrap_or(&current.description))
@@ -1409,10 +1416,12 @@ impl TaskDialog {
                         .clicked()
                     {
                         self.draft.revision = current.revision;
+                        self.compare_before_submit = false;
                         self.dirty = true;
-                        self.error = None;
                     }
                 });
+            } else {
+                self.compare_before_submit = false;
             }
         }
         let locked = self.request.is_some();
@@ -1580,6 +1589,16 @@ impl TaskDialog {
             return;
         }
         self.error = None;
+        if self.conflicting_ticket(app).is_some() {
+            self.compare_before_submit = true;
+            app.project_notice(
+                app::ToastKind::Warning,
+                Some(self.draft.project),
+                crate::tr!("Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten."),
+            );
+            return;
+        }
+        self.compare_before_submit = false;
         self.submit_action = action;
         let body = SubmitTask {
             edit_token: self.draft.edit_token,

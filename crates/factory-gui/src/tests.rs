@@ -1519,6 +1519,74 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
 }
 
 #[test]
+fn draft_editor_refreshes_history_and_compares_revisions_only_on_submit() {
+    for size in [egui::vec2(938.0, 470.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        app.online = true;
+        app.settings.task_as_draft = true;
+        let mut reserved = app.snapshot.as_ref().unwrap().tickets[0].clone();
+        reserved.draft = true;
+        reserved.revision.0 += 1;
+        let mut dialog = Dialog::task(app.server.clone(), reserved.project_id, Some(&reserved));
+        let Dialog::Task(task) = &mut dialog else { unreachable!() };
+        task.draft.edit_token = Some(RequestId::new());
+        task.draft.prompt = "Mein ungespeicherter Entwurf".into();
+        let id = task.id;
+        let ctx = app.backend.context().clone();
+        let draw = |dialog: &mut Dialog, app: &mut App, events| {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            }, |ctx| { dialog.show(ctx, app); });
+            let mut text = Vec::new();
+            for shape in output.shapes {
+                shape_text(&shape.shape, &mut text);
+            }
+            text
+        };
+        let loading = crate::tr!("Verlauf wird geladen …");
+        let compare = crate::tr!("Serverstand vergleichen");
+        for _ in 0..4 {
+            let text = draw(&mut dialog, &mut app, vec![]);
+            assert!(!text.iter().any(|t| t == loading || t == compare));
+        }
+
+        let Dialog::Task(task) = &mut dialog else { unreachable!() };
+        task.receive_history(None, Ok(TaskHistoryPage {
+            next_before: None,
+            entries: vec![TaskHistoryEntry {
+                sequence: 1,
+                created_unix_ms: 1795510043691,
+                message: "Vorhandener Verlaufseintrag".into(),
+                level: TaskHistoryLevel::Info,
+                command_id: None,
+            }],
+        }));
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.event_cursor += 1;
+        snapshot.tickets[0].revision.0 = reserved.revision.0 + 1;
+        let text = draw(&mut dialog, &mut app, vec![]);
+        assert!(text.iter().any(|t| t == "Vorhandener Verlaufseintrag"));
+        assert!(!text.iter().any(|t| t == loading || t == compare));
+        assert!(app.notices.is_empty(), "A background refresh must be silent");
+        let submit = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-task-action", id, false)),
+        )).unwrap();
+        draw(&mut dialog, &mut app, click_events(submit.center()));
+        let text = draw(&mut dialog, &mut app, vec![]);
+        assert!(text.iter().any(|t| t == compare));
+        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!(
+            "Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten."
+        )));
+        assert!(app.settings.pending.is_empty(), "Do not overwrite a different revision");
+        let Dialog::Task(task) = &dialog else { unreachable!() };
+        assert_eq!(task.draft.prompt, "Mein ungespeicherter Entwurf");
+        assert_eq!(task.draft.revision, reserved.revision);
+    }
+}
+
+#[test]
 fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
     use crate::app::{AMBER, BLUE};
 
