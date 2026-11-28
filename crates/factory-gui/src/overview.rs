@@ -400,6 +400,7 @@ struct Lane<'a> {
 
 const HEADER_HEIGHT: f32 = 54.0;
 const CANVAS_TOP: f32 = 12.0;
+const CANVAS_SIDE_INSET: f32 = 32.0;
 
 fn header_fill(active: bool, animate: bool, clock: u64) -> Color32 {
     if !active {
@@ -582,19 +583,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .id_salt("factory-flow")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let base_width = ui
+            let reserved_width = 2.0 * CANVAS_SIDE_INSET + design::FLOW_COLUMN_GAP * gaps;
+            let width = ui
                 .available_width()
-                .max(design::FLOW_MIN_CARD_WIDTH * columns + design::FLOW_COLUMN_GAP * gaps + 64.0);
-            let card_width = ((base_width - 64.0 - design::FLOW_COLUMN_GAP * gaps) / columns)
-                .min(design::FLOW_CARD_SIZE.x);
+                .max(design::FLOW_MIN_CARD_WIDTH * columns + reserved_width);
+            let card_width = (width - reserved_width) / columns;
+            let stride = card_width + design::FLOW_COLUMN_GAP;
             let preview_height = activity_height(ui);
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
                     + if activity(card.ticket.id).is_some() { preview_height } else { 0.0 }))
                 .collect();
-            let stride = (base_width - 64.0 - card_width) / gaps;
-            let width = base_width;
             let layout = (project, width.round() as u32);
             if app.factory_flow.layout != Some(layout) {
                 app.factory_flow.positions.clear();
@@ -627,8 +627,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 + CANVAS_TOP + 8.0;
             let (canvas, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
             let placements = lanes.each_ref().map(|lane| {
-                let origin =
-                    canvas.min + egui::vec2(32.0 + lane.stage as usize as f32 * stride, CANVAS_TOP);
+                let origin = canvas.min + egui::vec2(
+                    CANVAS_SIDE_INSET + lane.stage as usize as f32 * stride,
+                    CANVAS_TOP,
+                );
                 (lane, origin, lane_height(lane))
             });
             let clock = app.factory_flow.clock;
@@ -1711,6 +1713,39 @@ mod tests {
     }
 
     #[test]
+    fn overview_widens_cards_without_stretching_connectors() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
+        let ctx = app.backend.context().clone();
+        let mut render = |width| {
+            frame(&mut app, egui::vec2(width, 900.0), vec![]);
+            let (headers, card) = ctx.data(|d| {
+                let headers = ["routing", "implementation", "validation", "completed"].map(|key| {
+                    d.get_temp::<Rect>(egui::Id::new(("test-flow-lane", key))).unwrap()
+                });
+                let card = d.get_temp::<Rect>(egui::Id::new(("test-flow-task", ticket))).unwrap();
+                (headers, card)
+            });
+            let column_width = headers[0].width();
+            assert!((card.width() - column_width).abs() < 0.01);
+            for pair in headers.windows(2) {
+                assert!((pair[1].width() - column_width).abs() < 0.01);
+                let gap = pair[1].left() - pair[0].right();
+                assert!((gap - design::FLOW_COLUMN_GAP).abs() < 0.01);
+            }
+            column_width
+        };
+
+        assert_eq!(render(800.0), design::FLOW_MIN_CARD_WIDTH);
+        let medium = render(1340.0);
+        let wide = render(2000.0);
+        assert!(wide > design::FLOW_CARD_SIZE.x);
+        assert!((4.0 * (wide - medium) - (2000.0 - 1340.0)).abs() < 1.0);
+    }
+
+    #[test]
     fn overview_uses_one_implementation_lane_and_keeps_intents_clickable() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
@@ -1799,10 +1834,11 @@ mod tests {
         let card = |id| ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
         let first = card(ticket);
         let second = card(second_ticket);
-        assert!((design::FLOW_MIN_CARD_WIDTH..=design::FLOW_CARD_SIZE.x).contains(&first.width()));
-        assert_eq!(first.width(), header.width());
+        assert!(first.width() >= design::FLOW_MIN_CARD_WIDTH - 0.01);
+        assert!((first.width() - header.width()).abs() < 0.01);
         assert!((92.0..=design::FLOW_CARD_SIZE.y).contains(&first.height()));
-        assert_eq!(second.size(), first.size());
+        assert!((second.width() - first.width()).abs() < 0.01);
+        assert_eq!(second.height(), first.height());
         assert_eq!(header.left(), first.left());
         assert_eq!(first.left(), second.left());
         assert!(header.bottom() < first.top() && first.bottom() < second.top());
@@ -1858,7 +1894,7 @@ mod tests {
         ] {
             let card = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
             assert_eq!(card.left(), header.left());
-            assert_eq!(card.width(), header.width());
+            assert!((card.width() - header.width()).abs() < 0.01);
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Text(text) if card.contains(text.pos) && text.galley.job.text == status
             )), "Missing status {status}");
