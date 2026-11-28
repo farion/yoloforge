@@ -265,9 +265,14 @@ impl Dialog {
             }
         }
         let mut close = false;
-        let mut content_size = design::dialog_content_size(ctx.content_rect().size());
-        if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings | Self::IntentView(_)) {
-            content_size.x = (ctx.content_rect().width()
+        let viewport = ctx.content_rect();
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+        let mut content_size = design::dialog_content_size(viewport.size());
+        if matches!(self, Self::IntentView(_)) {
+            content_size = (viewport.size() - egui::Vec2::splat(2.0 * design::DIALOG_OUTER_GAP)
+                - frame.total_margin().sum()).max(egui::Vec2::splat(80.0));
+        } else if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings) {
+            content_size.x = (viewport.width()
                 - 2.0 * (design::DIALOG_OUTER_GAP + design::DIALOG_PADDING as f32))
                 .clamp(80.0, 1100.0);
         }
@@ -341,10 +346,13 @@ impl Dialog {
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
             _ => egui::Id::new("factory-dialog"),
         };
-        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
         let mut modal = egui::Modal::new(modal_id).frame(frame);
         if matches!(self, Self::IntentView(_)) {
-            modal = modal.area(egui::Modal::default_area(modal_id).default_size(content_size + frame.total_margin().sum()));
+            // Keep the margins stable even while resizing, regardless of the Area's previous size.
+            modal = modal.area(egui::Modal::default_area(modal_id)
+                .anchor(egui::Align2::LEFT_TOP, egui::Vec2::splat(design::DIALOG_OUTER_GAP))
+                .constrain(false)
+                .default_size(content_size + frame.total_margin().sum()));
         }
         let response = modal.show(ctx, |ui| {
                 ui.set_width(width);
@@ -357,39 +365,50 @@ impl Dialog {
                      ui.disable();
                  }
                 let header_top = ui.cursor().top();
-                 let action = matches!(self, Self::IntentView(_)).then(|| (
-                     egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen"),
-                 ));
-                 let (close_button, action_button) = if let Self::IntentView(root) = self {
-                     let tab = app.tabs.iter().find(|tab| tab.root == *root);
+                  if let Self::IntentView(root) = self {
+                      let sidebar_id = egui::Id::new("intent-preview-sidebar-visible");
+                      let mut sidebar_visible = ui.data(|data| data.get_temp::<bool>(sidebar_id)).unwrap_or(true);
+                      let tab = app.tabs.iter().find(|tab| tab.root == *root);
                      let status = tab.and_then(|tab| app.snapshot.as_ref().and_then(|s| {
                          let ticket = s.tickets.iter().find(|t| Some(t.id) == tab.intent)?;
                          let status = task_display_status(s, ticket);
                          Some((status, crate::views::status_color(status)))
                      }));
-                     design::dialog_header_with_status(ui, tab.map_or(&title, |tab| &tab.title),
-                         action, status, true)
-                 } else {
-                     design::dialog_header_with_action(ui, &title, action)
-                 };
-                 header_close = close_button.clicked();
-                  ui.separator();
-                  let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
-                  if let Self::IntentView(root) = self {
+                      let sidebar_action = if sidebar_visible {
+                          (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
+                      } else {
+                          (egui_phosphor::regular::SIDEBAR_SIMPLE, crate::tr!("Sidebar einblenden"))
+                      };
+                      let (close_button, [promote, sidebar]) = design::dialog_header_with_actions(
+                          ui, tab.map_or(&title, |tab| &tab.title),
+                          [(egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen")), sidebar_action],
+                          status, true,
+                      );
+                      #[cfg(test)]
+                      ui.data_mut(|data| {
+                          data.insert_temp(egui::Id::new("test-intent-promote"), promote.rect);
+                          data.insert_temp(egui::Id::new("test-intent-sidebar-toggle"), sidebar.rect);
+                      });
                       let Some(index) = app.tabs.iter().position(|tab| tab.root == *root) else { close = true; return; };
-                      if let Some(button) = action_button {
-                          #[cfg(test)]
-                          ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-promote"), button.rect));
-                          if button.clicked() {
-                              app.tabs[index].preview = false;
-                              app.active_tab = index + 1;
-                              close = true;
-                              return;
-                          }
+                      if promote.clicked() {
+                          app.tabs[index].preview = false;
+                          app.active_tab = index + 1;
+                          close = true;
+                          return;
                       }
-                      app.intent_preview(ui, index, body_height);
+                      if sidebar.clicked() {
+                          sidebar_visible = !sidebar_visible;
+                          ui.data_mut(|data| data.insert_temp(sidebar_id, sidebar_visible));
+                      }
+                      header_close = close_button.clicked();
+                      ui.separator();
+                      let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
+                      app.intent_preview(ui, index, body_height, sidebar_visible);
                       return;
                   }
+                  header_close = design::dialog_header(ui, &title).clicked();
+                  ui.separator();
+                  let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
                   if let Self::IntentHistory { task, .. } = self {
                       close = egui::ScrollArea::vertical().max_height(body_height).show(ui, |ui| {
                           task.show_history_body(ui, app, true)

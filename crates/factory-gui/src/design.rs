@@ -1345,19 +1345,17 @@ pub fn settings_save_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response 
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
-    dialog_header_with_action(ui, title, None).0
+    dialog_header_with_actions(ui, title, [], None, false).0
 }
 
-pub fn dialog_header_with_action(ui: &mut egui::Ui, title: &str, action: Option<(&str, &str)>) -> (egui::Response, Option<egui::Response>) {
-    dialog_header_with_status(ui, title, action, None, false)
-}
-
-pub fn dialog_header_with_status(ui: &mut egui::Ui, title: &str, action: Option<(&str, &str)>,
+/// Header actions are ordered from the close button toward the title.
+pub fn dialog_header_with_actions<const N: usize>(
+    ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
     status: Option<(&str, Color32)>, single_line: bool,
-) -> (egui::Response, Option<egui::Response>) {
+) -> (egui::Response, [egui::Response; N]) {
     let width = ui.available_width();
-    let controls = if action.is_some() { 2.0 } else { 1.0 };
-    let available = (width - controls * (ICON_BUTTON_SIZE + ui.spacing().item_spacing.x)).max(1.0);
+    let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
+    let available = (width - (N + 1) as f32 * control_step).max(1.0);
     let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
         .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), color)
         .size().x + 13.0).min(available * 0.45));
@@ -1429,9 +1427,10 @@ pub fn dialog_header_with_status(ui: &mut egui::Ui, title: &str, action: Option<
     #[cfg(test)]
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
-    let extra = action.map(|(glyph, label)| {
-        let rect = close_rect.translate(egui::vec2(-ICON_BUTTON_SIZE - ui.spacing().item_spacing.x, 0.0));
-        let response = ui.interact(rect, id.with("header-action"), egui::Sense::click());
+    let extra = std::array::from_fn(|index| {
+        let (glyph, label) = actions[index];
+        let rect = close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0));
+        let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
         if response.hovered() || response.has_focus() {
             ui.painter().rect_filled(rect, 4, HOVER_FILL);
