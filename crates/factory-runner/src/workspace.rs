@@ -62,6 +62,10 @@ pub(crate) fn git_env(repository: &Path, args: &[&str], env: &[(&str, &str)]) ->
 pub(crate) fn git_network(repository: &Path, args: &[&str]) -> Result<String> {
     git_with_timeout(repository, args, &[], Duration::from_secs(60))
 }
+pub(crate) fn git_blob(repository: &Path, object: &str) -> Result<String> {
+    // `cat-file blob` preserves the committed bytes including final newlines.
+    git(repository, &["cat-file", "blob", object])
+}
 fn git_with_timeout(
     repository: &Path,
     args: &[&str],
@@ -230,7 +234,7 @@ fn git_status(
         text.len() <= 1_048_576,
         "Git output exceeds inspection limit"
     );
-    Ok((success, if args.contains(&"-z") { text } else { text.trim().to_string() }))
+    Ok((success, if args.contains(&"-z") || args.starts_with(&["cat-file", "blob"]) { text } else { text.trim().to_string() }))
 }
 
 pub(crate) fn common_dir(repository: &Path) -> Result<PathBuf> {

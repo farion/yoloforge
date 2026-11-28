@@ -28,6 +28,7 @@ mod presence;
 mod publication;
 mod questions;
 mod recovery;
+mod releases;
 mod setup;
 mod termination;
 mod target_git;
@@ -485,7 +486,7 @@ async fn commands(
                         .command
                         .agent_spec
                         .as_ref()
-                        .is_some_and(|s| !s.read_only && s.role != factory_protocol::directs::ROLE)
+                        .is_some_and(|s| !s.read_only && !factory_protocol::directs::is_manual_role(&s.role))
                 {
                     let planned_git = record.command.requires_target_git();
                     let review_first = implementer_needs_review_snapshot(&record.command)
@@ -879,6 +880,7 @@ async fn run(mut args: Args) -> Result<()> {
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
+    let mut release_listener = releases::Listener::default();
     loop {
         if let Some(child) = &mut managed_child {
             anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
@@ -924,11 +926,18 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(REVIEWED_MERGER_CAPABILITY.into());
             input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
             input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
+            if args.containment.is_none() {
+                input.capabilities.push(factory_protocol::releases::CAPABILITY.into());
+            }
             if args.managed_opencode.is_some() {
                 input.capabilities.push(DRAFT_RESET_CAPABILITY.into());
                 input.capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
             }
             let mut result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
+                input.capabilities.retain(|cap| cap != factory_protocol::releases::CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|capability| capability != REVIEWED_PUBLICATION_CAPABILITY);
                 result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
@@ -979,6 +988,9 @@ async fn run(mut args: Args) -> Result<()> {
                     println!("Runner {} connected; boot {}", args.id, current.boot_id);
                 }
                 was_connected = true;
+                if args.containment.is_none() {
+                    release_listener.start(&client, args.id, current.registration_id);
+                }
                  if std::time::Instant::now() >= next_presence {
                      if args.managed_opencode.is_some() && mcp_probe.as_ref().is_none_or(|task| task.is_finished()) {
                          let client = client.clone();

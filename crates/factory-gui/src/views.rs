@@ -279,7 +279,7 @@ impl App {
                             ui.add_space(10.0);
                               for page in [
                                   Page::Tasks, Page::Questions,
-                                  Page::Sessions, Page::ProjectActivity,
+                                  Page::Sessions, Page::Releases, Page::ProjectActivity,
                               ] {
                                  let (badges, hint) = if page == Page::Tasks && !self.online {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
@@ -294,7 +294,7 @@ impl App {
                                              s, project, page, &self.settings.archived_orchestrator_failures),
                                      )
                                  };
-                                  let row = ui.add_enabled_ui(self.online || page == Page::Tasks, |ui| design::navigation_row_with_badges(
+                                  let row = ui.add_enabled_ui(self.online || matches!(page, Page::Tasks | Page::Releases), |ui| design::navigation_row_with_badges(
                                     ui,
                                     Some(page.icon()),
                                     page.title(),
@@ -424,7 +424,11 @@ impl App {
                     .inner_margin(24),
             )
             .show(ctx, |ui| {
-                if !self.online {
+                 if self.page() == Page::Releases && self.active_tab == 0 && self.settings.project.is_some() {
+                     crate::releases::show(ui, self);
+                     return;
+                 }
+                 if !self.online {
                     crate::offline::show(ui, self);
                     return;
                 }
@@ -460,7 +464,8 @@ impl App {
                     return;
                 }
                 match self.page() {
-                    Page::Tasks => self.tasks(ui),
+                     Page::Tasks => self.tasks(ui),
+                     Page::Releases => {},
                     Page::Questions => self.questions(ui),
                     Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => {
                         self.session_list(ui, self.page())
@@ -1356,7 +1361,7 @@ impl App {
         let previous_filter = filter;
         let mut sessions = sessions_for_page(&s, project, filter);
         let mut manual: Vec<_> = s.directs.iter()
-            .filter(|d| page == Page::Sessions && d.project_id == project)
+             .filter(|d| page == Page::Sessions && d.project_id == project && !d.release_agent)
             .collect();
         let manual_archived = |d: &factory_protocol::directs::Direct| d.state == factory_protocol::directs::DirectState::Archived;
         let can_create = crate::directs::can_create(self, &s);
@@ -2646,7 +2651,7 @@ fn project_navigation_badges_with_archive(
                 count((crate::tr!("Arbeitende Sessions"), GREEN));
             }
             for _ in s.directs.iter()
-                .filter(|d| d.project_id == project && d.state != factory_protocol::directs::DirectState::Archived)
+                .filter(|d| d.project_id == project && !d.release_agent && d.state != factory_protocol::directs::DirectState::Archived)
                 .filter(|d| d.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
                     .is_some_and(working))
             {

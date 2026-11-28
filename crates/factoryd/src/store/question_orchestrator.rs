@@ -80,7 +80,7 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
     if super::manual_sessions::held(tx, target.stream_id)? {
         return Ok(false);
     }
-    if target.agent_spec.as_ref().is_none_or(|spec| spec.read_only || spec.role == MERGER_ROLE || spec.role == factory_protocol::directs::ROLE) {
+    if target.agent_spec.as_ref().is_none_or(|spec| spec.read_only || spec.role == MERGER_ROLE || factory_protocol::directs::is_manual_role(&spec.role)) {
         return Ok(false);
     }
     let enabled = tx.query_row(

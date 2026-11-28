@@ -1,0 +1,511 @@
+use crate::workspace::{git, git_blob, git_path};
+use anyhow::{Context, Result, ensure};
+use factory_core::*;
+use factory_protocol::{client::FactoryClient, releases::*};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::{Child, Command},
+    sync::mpsc,
+};
+
+#[derive(Default)]
+pub struct Listener(Option<(RegistrationId, tokio::task::JoinHandle<()>)>);
+
+impl Listener {
+    pub fn start(
+        &mut self,
+        client: &FactoryClient,
+        runner: RunnerId,
+        registration: RegistrationId,
+    ) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(|(id, task)| *id == registration && !task.is_finished())
+        {
+            return;
+        }
+        if let Some((_, task)) = self.0.take() {
+            task.abort();
+        }
+        let client = client.clone();
+        self.0 = Some((
+            registration,
+            tokio::spawn(listen(client, runner, registration)),
+        ));
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if let Some((_, task)) = self.0.take() {
+            task.abort();
+        }
+    }
+}
+
+async fn listen(client: FactoryClient, runner: RunnerId, registration: RegistrationId) {
+    loop {
+        if let Ok(checkouts) = client.release_checkouts(runner, registration).await {
+            let observations = tokio::task::spawn_blocking(move || {
+                checkouts
+                    .iter()
+                    .filter_map(|c| {
+                        let (path, commit) = checked_checkout(c).ok()?;
+                        let config = definition(&path, &commit).unwrap_or(Configuration::Invalid);
+                        Some(Observation {
+                            checkout: c.clone(),
+                            configuration: config,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            match client
+                .listen_for_release(runner, registration, &observations)
+                .await
+            {
+                Ok(Some(job)) => execute(&client, runner, registration, job).await,
+                Ok(None) => continue,
+                Err(_) => {}
+            }
+        }
+        // Also covers rolling upgrades against servers without the endpoint.
+        tokio::time::sleep(Duration::from_secs(3)).await;
+    }
+}
+
+pub(crate) fn checked_checkout(checkout: &Checkout) -> Result<(PathBuf, String)> {
+    let raw = Path::new(&checkout.path);
+    ensure!(
+        raw.is_absolute(),
+        "Release requires a runner-local checkout"
+    );
+    let path = raw.canonicalize()?;
+    ensure!(
+        Path::new(&git(&path, &["rev-parse", "--show-toplevel"])?).canonicalize()? == path,
+        "Release requires the root of an existing checkout"
+    );
+    ensure!(
+        git(&path, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{}", checkout.branch),
+        "The project target branch is not checked out"
+    );
+    let commit = git(&path, &["rev-parse", "--verify", "HEAD"])?;
+    Ok((path, commit))
+}
+
+fn blob(path: &Path, commit: &str, file: &str) -> Result<Option<String>> {
+    let output = git(path, &["ls-tree", "-z", commit, "--", file])?;
+    if output.is_empty() {
+        return Ok(None);
+    }
+    let (meta, name) = output
+        .strip_suffix('\0')
+        .and_then(|s| s.split_once('\t'))
+        .context("Invalid release file")?;
+    let mut fields = meta.split(' ');
+    ensure!(
+        matches!(fields.next(), Some("100644" | "100755"))
+            && fields.next() == Some("blob")
+            && name == file,
+        "Release files must be ordinary tracked files"
+    );
+    Ok(Some(
+        fields.next().context("Release blob missing")?.to_owned(),
+    ))
+}
+
+fn definition(path: &Path, commit: &str) -> Result<Configuration> {
+    let Some(script) = blob(path, commit, SCRIPT)? else {
+        return Ok(Configuration::Missing);
+    };
+    let manifest_blob = blob(path, commit, MANIFEST)?;
+    let manifest: Manifest = if let Some(id) = &manifest_blob {
+        serde_json::from_str(&git_blob(path, id)?)?
+    } else {
+        Manifest::default()
+    };
+    manifest.validate().map_err(anyhow::Error::msg)?;
+    Ok(Configuration::Ready(Definition {
+        script,
+        manifest_blob,
+        manifest,
+    }))
+}
+
+pub(crate) fn agent_workspace(spec: &WorkspaceSpec) -> Result<Workspace> {
+    let checkout = Checkout {
+        project: spec.project_id,
+        branch: spec.base_branch.clone(),
+        path: spec
+            .setup
+            .as_ref()
+            .context("Project checkout is missing")?
+            .repository_path
+            .clone(),
+    };
+    let (path, base_commit) = checked_checkout(&checkout)?;
+    Ok(Workspace {
+        path: git_path(&path)?.into_owned(),
+        branch: checkout.branch,
+        base_commit,
+    })
+}
+
+struct Process {
+    child: Child,
+    #[cfg(unix)]
+    group: Option<i32>,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Some(group) = self.group {
+            // Own process group, created as part of spawning the script below.
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+impl Process {
+    async fn cancel(&mut self) -> Result<()> {
+        #[cfg(unix)]
+        if let Some(group) = self.group.take() {
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+        #[cfg(windows)]
+        if let Some(pid) = self.child.id() {
+            let _ = tokio::time::timeout(
+                Duration::from_secs(2),
+                Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .output(),
+            )
+            .await;
+        }
+        if self.child.try_wait()?.is_none() {
+            self.child.kill().await?;
+        }
+        Ok(())
+    }
+}
+
+fn prepare(job: &Job) -> Result<(PathBuf, String, bool, tempfile::NamedTempFile)> {
+    let (path, commit) = checked_checkout(&job.checkout)?;
+    ensure!(
+        definition(&path, &commit)? == Configuration::Ready(job.definition.clone()),
+        "Release configuration changed; confirm a new release"
+    );
+    let values = job
+        .definition
+        .manifest
+        .attributes
+        .iter()
+        .map(|a| {
+            (
+                a.key.clone(),
+                job.run
+                    .attributes
+                    .get(&a.key)
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
+            )
+        })
+        .collect();
+    ensure!(
+        job.definition
+            .manifest
+            .values(values)
+            .map_err(anyhow::Error::msg)?
+            == job.run.attributes,
+        "Release attribute values changed"
+    );
+    let script = git_blob(&path, &job.definition.script)?;
+    let mut file = tempfile::Builder::new()
+        .prefix("factory-release-")
+        .suffix(".sh")
+        .tempfile()?;
+    file.write_all(script.as_bytes())?;
+    let dirty = !git(&path, &["status", "--porcelain", "-z"])?.is_empty();
+    Ok((path, commit, dirty, file))
+}
+
+async fn execute(client: &FactoryClient, runner: RunnerId, registration: RegistrationId, job: Job) {
+    let id = job.run.id;
+    let report = |update| async move {
+        client
+            .update_release(runner, registration, id, &update)
+            .await
+    };
+    let result = execute_inner(&job, report).await;
+    if let Err(error) = result {
+        eprintln!("Release {id}: {error:#}");
+        let log = format!("\nRelease failed: {error}\n");
+        let _ = report(Update {
+            log,
+            finish: Some(Status::Failed),
+            ..Default::default()
+        })
+        .await;
+    }
+}
+
+async fn execute_inner<F, Fut>(job: &Job, report: F) -> Result<()>
+where
+    F: Fn(Update) -> Fut,
+    Fut: std::future::Future<Output = Result<Directive, factory_protocol::client::ClientError>>,
+{
+    let inspect = job.clone();
+    let (path, commit, dirty, file) =
+        tokio::task::spawn_blocking(move || prepare(&inspect)).await??;
+    match report(Update {
+        checkout: Some((commit.clone(), dirty)),
+        ..Default::default()
+    })
+    .await?
+    {
+        Directive::Stop => return Ok(()),
+        Directive::Cancel => {
+            report(Update {
+                finish: Some(Status::Cancelled),
+                ..Default::default()
+            })
+            .await?;
+            return Ok(());
+        }
+        Directive::Continue => {}
+    }
+    let checkout = job.checkout.clone();
+    let current = tokio::task::spawn_blocking(move || checked_checkout(&checkout)).await??;
+    ensure!(
+        current == (path.clone(), commit),
+        "Checkout changed before script launch; start a new release"
+    );
+    let mut command = Command::new("bash");
+    command
+        .arg("--")
+        .arg(git_path(file.path())?.as_ref())
+        .current_dir(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for (key, _) in std::env::vars_os() {
+        let name = key.to_string_lossy().to_ascii_uppercase();
+        if name.starts_with("FACTORY_RELEASE_")
+            || matches!(
+                name.as_str(),
+                "FACTORY_TOKEN" | "FACTORY_TOKEN_FILE" | "BASH_ENV" | "ENV"
+            )
+        {
+            command.env_remove(key);
+        }
+    }
+    command
+        .env("FACTORY_RELEASE_ID", job.run.id.to_string())
+        .env("FACTORY_RELEASE_RUNNER_ID", job.run.runner.to_string());
+    for (key, value) in &job.run.attributes {
+        command.env(
+            format!("FACTORY_RELEASE_{key}"),
+            value
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| value.to_string()),
+        );
+    }
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = command
+        .spawn()
+        .context("Could not start Bash; install Bash on this runner")?;
+    let mut process = Process {
+        #[cfg(unix)]
+        group: child.id().map(|id| id as i32),
+        child,
+    };
+    let (tx, mut rx) = mpsc::channel(8);
+    let out = tokio::spawn(copy_output(
+        process.child.stdout.take().unwrap(),
+        tx.clone(),
+    ));
+    let err = tokio::spawn(copy_output(process.child.stderr.take().unwrap(), tx));
+    let _drain = Drain([out, err]);
+    let mut interval = tokio::time::interval(Duration::from_millis(500));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut log = String::new();
+    let mut status = None;
+    let mut output_done = false;
+    let mut finishing = None;
+    loop {
+        tokio::select! {
+            piece = rx.recv(), if !output_done && log.len() < 24 * 1024 => {
+                if let Some(piece) = piece { log.push_str(&piece); } else { output_done = true; }
+            }
+            result = process.child.wait(), if status.is_none() => {
+                status = Some(result?);
+                finishing = Some(tokio::time::Instant::now());
+            }
+            _ = interval.tick() => {
+                if let Some(status) = status.filter(|_| output_done || finishing.is_some_and(|since| since.elapsed() > Duration::from_secs(2))) {
+                    let finish = if status.success() { Status::Succeeded } else { Status::Failed };
+                    log.push_str(&format!("\n{status}\n"));
+                    report(Update { log, finish: Some(finish), ..Default::default() }).await?;
+                    return Ok(());
+                }
+                match report(Update { log: std::mem::take(&mut log), ..Default::default() }).await? {
+                    Directive::Continue => {}
+                    Directive::Stop => { process.cancel().await?; return Ok(()); }
+                    Directive::Cancel => {
+                        process.cancel().await?;
+                        report(Update { log: "\nRelease cancelled; completed steps were not rolled back.\n".into(),
+                            finish: Some(Status::Cancelled), ..Default::default() }).await?;
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct Drain([tokio::task::JoinHandle<()>; 2]);
+impl Drop for Drain {
+    fn drop(&mut self) {
+        for task in &self.0 {
+            task.abort();
+        }
+    }
+}
+
+async fn copy_output(mut pipe: impl AsyncRead + Unpin, tx: mpsc::Sender<String>) {
+    let mut buf = [0; 4096];
+    let mut tail = Vec::new();
+    while let Ok(n) = pipe.read(&mut buf).await {
+        if n == 0 {
+            break;
+        }
+        tail.extend_from_slice(&buf[..n]);
+        let mut end = tail.len();
+        for i in (end.saturating_sub(3)..end).rev() {
+            if std::str::from_utf8(&tail[i..])
+                .is_err_and(|e| e.valid_up_to() == 0 && e.error_len().is_none())
+            {
+                end = i;
+                break;
+            }
+        }
+        if end > 0
+            && tx
+                .send(String::from_utf8_lossy(&tail[..end]).into_owned())
+                .await
+                .is_err()
+        {
+            return;
+        }
+        tail.drain(..end);
+    }
+    if !tail.is_empty() {
+        let _ = tx.send(String::from_utf8_lossy(&tail).into_owned()).await;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn releases_run_committed_script_with_literal_attributes_in_dirty_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        git(path, &["init", "-b", "main"]).unwrap();
+        std::fs::create_dir(path.join(".factory")).unwrap();
+        std::fs::write(
+            path.join(SCRIPT),
+            "printf '%s\\n' \"$FACTORY_RELEASE_NOTE\"\nprintf '%s\\n' stderr >&2\n",
+        )
+        .unwrap();
+        std::fs::write(
+            path.join(MANIFEST),
+            r#"{"attributes":[{"key":"NOTE","label":"Note","kind":"text","required":true}]}"#,
+        )
+        .unwrap();
+        git(path, &["add", ".factory"]).unwrap();
+        git(
+            path,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-m",
+                "Fixture",
+            ],
+        )
+        .unwrap();
+        std::fs::write(path.join(SCRIPT), "exit 99\n").unwrap();
+        let project = ProjectId::new();
+        let checkout = Checkout {
+            project,
+            branch: "main".into(),
+            path: path.to_str().unwrap().into(),
+        };
+        let (_, commit) = checked_checkout(&checkout).unwrap();
+        assert!(
+            checked_checkout(&Checkout {
+                branch: "other".into(),
+                ..checkout.clone()
+            })
+            .is_err()
+        );
+        let Configuration::Ready(definition) = definition(path, &commit).unwrap() else {
+            panic!("Expected a release script");
+        };
+        let literal = "$(touch not-executed)";
+        let run = Release {
+            id: RequestId::new(),
+            project,
+            runner: RunnerId::new(),
+            status: Status::Running,
+            started_unix_ms: 0,
+            script: definition.script.clone(),
+            checkout_commit: None,
+            checkout_dirty: None,
+            attributes: Values::from([("NOTE".into(), serde_json::json!(literal))]),
+        };
+        let job = Job {
+            run,
+            checkout,
+            definition,
+        };
+        let updates = Mutex::new(Vec::<Update>::new());
+        execute_inner(&job, |update| {
+            updates.lock().unwrap().push(update);
+            std::future::ready(Ok(Directive::Continue))
+        })
+        .await
+        .unwrap();
+        let updates = updates.into_inner().unwrap();
+        assert_eq!(updates[0].checkout, Some((commit, true)));
+        assert_eq!(updates.last().unwrap().finish, Some(Status::Succeeded));
+        let log: String = updates.iter().map(|u| u.log.as_str()).collect();
+        assert!(log.contains(literal) && log.contains("stderr"));
+        assert!(!path.join("not-executed").exists());
+        assert_eq!(
+            std::fs::read_to_string(path.join(SCRIPT)).unwrap(),
+            "exit 99\n"
+        );
+    }
+}

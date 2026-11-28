@@ -42,6 +42,7 @@ pub enum Page {
     Questions,
     #[serde(alias = "Directs")]
     Sessions,
+    Releases,
     ProjectActivity,
     Reviewer,
     Orchestrator,
@@ -64,6 +65,7 @@ impl Page {
             Self::Tasks => icons::LIST_CHECKS,
             Self::Questions => icons::TRAY,
             Self::Sessions => icons::TERMINAL_WINDOW,
+            Self::Releases => icons::PACKAGE,
             Self::ProjectActivity => icons::PULSE,
             Self::Reviewer => icons::CLIPBOARD_TEXT,
             Self::Orchestrator => icons::FLOW_ARROW,
@@ -82,6 +84,7 @@ impl Page {
             Self::Tasks => crate::tr!("Intents"),
             Self::Questions => crate::tr!("Inbox"),
             Self::Sessions => crate::tr!("Sessions"),
+            Self::Releases => crate::tr!("Releases"),
             Self::ProjectActivity => crate::tr!("Projektaktivität"),
             Self::Reviewer => "Reviewer",
             Self::Orchestrator => "Orchestrator",
@@ -757,7 +760,7 @@ pub fn sessions(s: &Snapshot, project: ProjectId, controller: bool) -> Vec<Runne
 }
 
 pub fn is_direct(command: &RunnerCommand) -> bool {
-    command.agent_spec.as_ref().is_some_and(|a| a.role == factory_protocol::directs::ROLE)
+    command.agent_spec.as_ref().is_some_and(|a| factory_protocol::directs::is_manual_role(&a.role))
 }
 
 pub fn is_merger(command: &RunnerCommand) -> bool {

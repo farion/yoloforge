@@ -56,6 +56,20 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn release_checkouts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<releases::Checkout>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/checkouts", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(4)).send().await).await
+    }
+
+    pub async fn listen_for_release(&self, runner: RunnerId, registration: RegistrationId, observations: &[releases::Observation]) -> Result<Option<releases::Job>, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/listen", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(5)).json(observations).send().await).await
+    }
+
+    pub async fn update_release(&self, runner: RunnerId, registration: RegistrationId, id: RequestId, update: &releases::Update) -> Result<releases::Directive, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/releases/{id}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(2)).json(update).send().await).await
+    }
     pub async fn factory_skill_bundle(
         &self, runner: RunnerId, registration: RegistrationId, command: CommandId, skill: &FactorySkillRef,
     ) -> Result<skills::FactorySkillBundle, ClientError> {

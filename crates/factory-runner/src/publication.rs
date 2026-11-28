@@ -154,6 +154,9 @@ fn prepare_merger(j: &Journal, record: &Record, source: CommandId) -> Result<()>
 }
 
 pub(crate) fn execution_workspace(j: &Journal, r: &Record, args: &Args, prepare: bool) -> Result<Workspace> {
+    if let Some(spec) = r.command.workspace_spec.as_ref().filter(|s| s.branch == factory_protocol::releases::AGENT_WORKSPACE) {
+        return crate::releases::agent_workspace(spec);
+    }
     let root = args.workspace_root.as_deref().context("Workspace root missing")?;
     let Some(source) = merger_parent(r)? else {
         return workspace::existing(j, &r.command, args.repositories.as_deref(), root);
