@@ -44,6 +44,7 @@ pub struct DurableSnapshot {
     pub command_failed_unix_ms: std::collections::BTreeMap<CommandId, u64>,
     pub editable_tasks: std::collections::BTreeMap<TicketId, Revision>,
     pub session_titles: std::collections::BTreeMap<String, String>,
+    pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
     pub session_closures: Vec<SessionClosure>,
     pub compactions: Vec<Compaction>,
     pub runtime_terminations: Vec<RuntimeTermination>,
@@ -692,6 +693,11 @@ impl Store {
         } else {
             ObservedTokenTotals::default()
         };
+        let intent_session_activity = if include_usage {
+            excerpts::intent_activity(&tx)?
+        } else {
+            Default::default()
+        };
         let directs = directs::list(&tx, None)?;
         tx.commit()?;
         Ok(DurableSnapshot {
@@ -703,6 +709,7 @@ impl Store {
             command_failed_unix_ms,
             editable_tasks,
             session_titles,
+            intent_session_activity,
             session_closures,
             compactions,
             runtime_terminations,

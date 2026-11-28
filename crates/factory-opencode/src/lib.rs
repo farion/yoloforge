@@ -307,7 +307,8 @@ impl OpenCodeClient {
     pub async fn excerpt(
         &self,
         session: &str,
-    ) -> Result<(Vec<factory_core::ExcerptMessage>, bool)> {
+        prompt_id: &str,
+    ) -> Result<(Vec<factory_core::ExcerptMessage>, bool, Option<String>)> {
         safe_id(session)?;
         let mut response = self
             .client
@@ -330,7 +331,13 @@ impl OpenCodeClient {
             );
             bytes.extend_from_slice(&chunk);
         }
-        excerpt::project(serde_json::from_slice(&bytes)?)
+        let page = serde_json::from_slice(&bytes)?;
+        let older_prompt_confirmed = excerpt::prompt_may_be_on_older_page(&page)
+            && self.message(session, prompt_id).await.ok().flatten()
+                .is_some_and(|message| message["id"] == prompt_id && message["type"] == "user");
+        let activity = excerpt::activity(&page, prompt_id, older_prompt_confirmed);
+        let (messages, older_omitted) = excerpt::project(page)?;
+        Ok((messages, older_omitted, activity))
     }
     pub async fn interrupt(&self, session: &str) -> Result<()> {
         safe_id(session)?;

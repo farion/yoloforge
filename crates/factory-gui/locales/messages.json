@@ -1716,6 +1716,9 @@
     "Via the Runner's SSH profile"
   ],
   "Bearbeitung": ["Bearbeitung", "Working"],
+  "OpenCode-Aktivität": ["OpenCode-Aktivität", "OpenCode activity"],
+  "Aktuellen Session-Text in den Kacheln anzeigen": ["Aktuellen Session-Text in den Kacheln anzeigen", "Show current session text on cards"],
+  "Noch kein Session-Text": ["Noch kein Session-Text", "No session text yet"],
   "In Bearbeitung": [
     "In Bearbeitung",
     "In progress"

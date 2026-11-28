@@ -519,6 +519,7 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
 
 pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let _right = ui.available_rect_before_wrap().right();
+    let mut show_activity = !app.settings.hide_overview_session_activity;
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
         egui::Layout::right_to_left(egui::Align::Center),
@@ -526,12 +527,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let _animation = ui
                 .checkbox(&mut app.factory_flow.motion, "Animation")
                 .on_hover_text(crate::tr!("Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten"));
+            let activity = ui.checkbox(&mut show_activity, crate::tr!("OpenCode-Aktivität"))
+                .on_hover_text(crate::tr!("Aktuellen Session-Text in den Kacheln anzeigen"));
+            if activity.changed() {
+                app.settings.hide_overview_session_activity = !show_activity;
+                app.settings_dirty = true;
+                app.factory_flow.positions.clear();
+            }
             let _filter = ui.add_enabled(
                 app.settings.project.is_some(),
                 egui::Checkbox::new(&mut app.factory_flow.project_only, crate::tr!("Nur aktuelles Projekt")),
             );
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
+                d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
                 d.insert_temp(
                     egui::Id::new("test-flow-checkboxes"),
                     (_filter.rect, _animation.rect, _right),
@@ -560,6 +569,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
+    let activity = |id: TicketId| show_activity.then(|| s.intent_session_activity.get(&id))
+        .flatten().map(|text| if text.trim().is_empty() {
+            crate::tr!("Noch kein Session-Text")
+        } else {
+            text.as_str()
+        });
     let orchestrating = orchestration_active(&s, project);
     let routing_active = orchestrating || lanes[1].cards.iter().any(|c| c.active);
     let gaps = (lanes.len() - 1) as f32;
@@ -575,9 +590,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 .max(design::FLOW_MIN_CARD_WIDTH * columns + design::FLOW_COLUMN_GAP * gaps + 64.0);
             let card_width = ((base_width - 64.0 - design::FLOW_COLUMN_GAP * gaps) / columns)
                 .min(design::FLOW_CARD_SIZE.x);
+            let preview_height = activity_height(ui);
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
-                .map(|card| (card.ticket.id, card_height(ui, card, card_width)))
+                .map(|card| (card.ticket.id, card_height(ui, card, card_width)
+                    + if activity(card.ticket.id).is_some() { preview_height } else { 0.0 }))
                 .collect();
             let stride = (base_width - 64.0 - card_width) / gaps;
             let width = base_width;
@@ -731,7 +748,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::vec2(card_width, card_heights[&c.ticket.id]),
                     );
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-                    if draw_card(ui, &s, c, accesses, rect, animate, clock).clicked() {
+                    if draw_card(ui, &s, c, accesses, rect, activity(c.ticket.id), animate, clock).clicked() {
                         task = Some(c.ticket.id);
                     }
                 }
@@ -931,12 +948,26 @@ fn card_border_color(
     color.gamma_multiply(intensity)
 }
 
+const ACTIVITY_ROWS: usize = 3;
+const ACTIVITY_PADDING: f32 = 6.0;
+const ACTIVITY_BOTTOM_MARGIN: f32 = 12.0;
+
+fn activity_font() -> FontId {
+    FontId::monospace(11.0)
+}
+
+fn activity_height(ui: &egui::Ui) -> f32 {
+    let row_height = ui.fonts_mut(|fonts| fonts.row_height(&activity_font()));
+    ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + ACTIVITY_BOTTOM_MARGIN
+}
+
 fn draw_card(
     ui: &mut egui::Ui,
     s: &Snapshot,
     c: &Card<'_>,
     accesses: &[ModelAccess],
     layout_rect: Rect,
+    activity: Option<&str>,
     animate: bool,
     clock: u64,
 ) -> egui::Response {
@@ -1011,14 +1042,27 @@ fn draw_card(
             .map(|project| &project.profile));
     let model = profile.and_then(|profile| card_model_label(profile, accesses));
     let metadata = model.as_ref().map_or_else(|| actor.clone(), |model| format!("{actor} · {model}"));
+    let activity_height = if activity.is_some() { activity_height(ui) } else { 0.0 };
+    let body_height = layout_rect.height() - activity_height;
     text(
         ui,
-        at(12.0, rect.height() - 23.0),
+        at(12.0, body_height - 23.0),
         &metadata,
         10.5,
         MUTED,
         rect.width() - 24.0,
     );
+    if let Some(activity) = activity {
+        let panel = Rect::from_min_max(at(12.0, body_height),
+            at(rect.width() - 12.0, layout_rect.height() - ACTIVITY_BOTTOM_MARGIN));
+        ui.painter().rect_filled(panel, 5, Color32::BLACK);
+        let inner = panel.shrink(ACTIVITY_PADDING);
+        let painter = ui.painter().with_clip_rect(panel);
+        let galley = painter.layout_job(design::elided_text_job(
+            activity.to_owned(), activity_font(), Color32::LIGHT_GRAY, inner.width(), ACTIVITY_ROWS,
+        ));
+        painter.galley(inner.min, galley, Color32::LIGHT_GRAY);
+    }
     let project = s
         .projects
         .iter()
@@ -1031,6 +1075,9 @@ fn draw_card(
         ui.colored_label(color, c.status(s));
         ui.label(project);
         ui.label(&metadata);
+        if let Some(activity) = activity {
+            ui.monospace(activity);
+        }
         if !c.ticket.routing_note.is_empty() {
             let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(&c.ticket.routing_note);
             ui.colored_label(crate::design::history_color(
@@ -1187,7 +1234,7 @@ mod tests {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let rect = Rect::from_min_size(ui.cursor().min, design::FLOW_CARD_SIZE);
-                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, false, 0);
+                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, None, false, 0);
             });
         });
         let mut text = vec![];
@@ -1965,6 +2012,47 @@ mod tests {
         assert!(app.factory_flow.motion);
         assert!(app.settings.pending.is_empty());
     }
+    #[test]
+    fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
+        let description = "Erste Prüfungen\nEin Tool läuft\nLetzte Ausgabe\nNicht mehr sichtbar";
+        let ctx = app.backend.context().clone();
+        let card = || ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", ticket))).unwrap());
+        for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
+            let read = |output: &egui::FullOutput| output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == Color32::BLACK && card().contains_rect(r.rect) => Some(r.rect),
+                _ => None,
+            });
+            frame(&mut app, size, vec![]);
+            let compact = card();
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.insert(ticket, description.into());
+            let visible = frame(&mut app, size, vec![]);
+            let panel = read(&visible).expect("Black activity panel inside the card");
+            assert!(card().height() > compact.height());
+            let text = visible.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.job.text == description => Some(t),
+                _ => None,
+            }).unwrap();
+            assert_eq!(text.galley.rows.len(), 3);
+            assert!(text.galley.elided);
+            assert!(panel.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.insert(ticket, "Neue Tool-Aktivität".into());
+            let live = frame(&mut app, size, vec![]);
+            assert!(live.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "Neue Tool-Aktivität")));
+            let checkbox = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new("test-flow-session-activity")).unwrap());
+            click(&mut app, size, checkbox);
+            let hidden = frame(&mut app, size, vec![]);
+            assert!(app.settings.hide_overview_session_activity && read(&hidden).is_none());
+            assert_eq!(card().height(), compact.height());
+            click(&mut app, size, checkbox);
+            assert!(!app.settings.hide_overview_session_activity);
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.clear();
+        }
+    }
+
     #[test]
     fn tile_motion_distinguishes_waiting_draft_running_and_finished() {
         let base = Rect::from_min_size(Pos2::ZERO, design::FLOW_CARD_SIZE);
