@@ -1,6 +1,54 @@
 use anyhow::{ensure, Context, Result};
-use factory_core::ExcerptMessage;
+use factory_core::{ExcerptMessage, SESSION_ACTIVITY_MAX_CHARS};
 use serde_json::Value;
+
+pub(super) fn prompt_may_be_on_older_page(page: &Value) -> bool {
+    page["cursor"]["next"].is_string()
+        && page["data"].as_array().is_some_and(|items| {
+            !items.is_empty() && items.iter().all(|item| item["type"] != "user")
+        })
+}
+
+/// The current turn only. Do not expose prompts, reasoning, tool inputs or outputs.
+pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bool) -> Option<String> {
+    let items = page["data"].as_array()?;
+    let mut turn = items.iter().take_while(|item| item["type"] != "user");
+    // A continuation may initially return the previous turn. Require proof that
+    // the current prompt exists even when it has paged out of the excerpt.
+    let belongs_to_turn = items.iter().find(|item| item["type"] == "user")
+        .map_or(older_prompt_confirmed, |user| user["id"] == prompt_id);
+    if !belongs_to_turn {
+        return None;
+    }
+    turn.find_map(|item| {
+        if item["type"] != "assistant" {
+            return None;
+        }
+        let brief = |text: &str| {
+            let mut chars = text.trim().chars().filter(|c| !c.is_control() || *c == '\n');
+            let mut text: String = chars.by_ref().take(SESSION_ACTIVITY_MAX_CHARS - 1).collect();
+            if chars.next().is_some() {
+                text.push('…');
+            }
+            (!text.trim().is_empty()).then_some(text)
+        };
+        item["content"].as_array().and_then(|parts| parts.iter().rev().find_map(|part| {
+            match part["type"].as_str()? {
+                "text" => brief(part["text"].as_str()?),
+                "tool" => {
+                    let name = part["name"].as_str()?;
+                    if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
+                        return None;
+                    }
+                    let status = part["state"]["status"].as_str()
+                        .filter(|status| matches!(*status, "running" | "streaming" | "completed" | "error"));
+                    Some(status.map_or_else(|| format!("Tool: {name}"), |status| format!("Tool: {name} · {status}")))
+                }
+                _ => None,
+            }
+        })).or_else(|| brief(item["text"].as_str()?))
+    })
+}
 
 pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
     let items = value["data"]
@@ -110,6 +158,32 @@ pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn activity_reports_the_latest_part_in_the_current_turn_without_tool_payloads() {
+        let mut page = json!({"cursor":{"next":null},"data":[
+            {"id":"new", "type":"assistant", "content":[
+                {"type":"text", "text":"Preparing checks"},
+                {"type":"tool", "name":"shell", "state":{"status":"running", "input":"secret input", "content":[{"type":"text", "text":"private output"}]}},
+                {"type":"reasoning", "text":"private reasoning"}
+            ]},
+            {"id":"prompt", "type":"user", "text":"private prompt"},
+            {"id":"old", "type":"assistant", "text":"Earlier turn"}
+        ]});
+        assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Tool: shell · running"));
+        assert_eq!(activity(&page, "other-prompt", false), None);
+        page["data"][0]["content"].as_array_mut().unwrap().push(json!({"type":"text", "text":"Checks passed"}));
+        assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Checks passed"));
+        page["data"][0]["content"][3]["text"] = json!("ä".repeat(SESSION_ACTIVITY_MAX_CHARS + 1));
+        let preview = activity(&page, "prompt", false).unwrap();
+        assert_eq!(preview.chars().count(), SESSION_ACTIVITY_MAX_CHARS);
+        assert!(preview.ends_with('…'));
+        page["data"].as_array_mut().unwrap().truncate(1);
+        page["cursor"]["next"] = json!("older");
+        assert!(prompt_may_be_on_older_page(&page));
+        assert_eq!(activity(&page, "prompt", false), None);
+        assert_eq!(activity(&page, "prompt", true), Some(preview));
+    }
+
     #[test]
     fn projects_tool_text_without_provider_state_and_bounds_unicode() {
         let (messages,older)=project(json!({"cursor":{"next":"older"},"data":[

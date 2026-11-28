@@ -1327,7 +1327,19 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     s.scheduler_tick().unwrap();
     let first = s.pending(runner).unwrap().pop().unwrap();
     assert!(first.agent_spec.as_ref().unwrap().defer_publication);
+    let sample = |s: &Store, command: &RunnerCommand, revision, text: &str| {
+        s.report_excerpt(command.runner_id, command.id, ReportExcerpt {
+            ownership_epoch: command.ownership_epoch,
+            excerpt: SessionExcerpt {
+                session_title: None, session_id: command.session_id(), revision: Revision(revision),
+                captured_unix_ms: revision, older_omitted: false, messages: vec![], activity: Some(text.into()),
+            },
+        }).unwrap();
+    };
     agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n\nAgentenergebnis:\nI implemented step one."));
+    sample(&s, &first, 1, "Implementer response");
+    assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Implementer response");
+    assert!(s.snapshot().unwrap().intent_session_activity.is_empty());
     let current = |s: &Store, id| s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == id).unwrap();
     assert_eq!(current(&s, intent.id).status, TicketState::Validating);
     let owner = s.snapshot().unwrap().streams.into_iter().find(|w| w.id == first.stream_id).unwrap();
@@ -1342,7 +1354,12 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     assert!(spec.prompt.contains("Implement all three steps"));
     assert!(spec.prompt.contains("I implemented step one."));
     assert!(spec.prompt.contains("\"runner_reports_unchanged_git_tree\":true"));
+    assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
     agent_reply(&s, &review, r#"{"action":"clarify","question":"Are steps two and three required?"}"#);
+    sample(&s, &review, 1, "Review in progress");
+    assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review in progress");
+    sample(&s, &review, 2, "Review update");
+    assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review update");
     s.scheduler_tick().unwrap();
     assert_eq!(current(&s, intent.id).status, TicketState::Blocked);
     let [question]: [Question; 1] = s.snapshot().unwrap().questions.try_into().unwrap();

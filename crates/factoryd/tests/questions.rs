@@ -157,6 +157,7 @@ fn excerpts_survive_restart_and_reject_stale_foreign_and_oversized_samples() {
     let body = ReportExcerpt {
         ownership_epoch: 1,
         excerpt: SessionExcerpt {
+            activity: Some("Compiling the project".into()),
             session_title: Some("OpenCode: Farben abstimmen".into()),
             session_id: agent_session_id(cmd.id),
             revision: Revision(1),

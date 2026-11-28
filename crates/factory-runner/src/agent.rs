@@ -214,7 +214,7 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
             && session["location"]["directory"] == execution.workspace.path,
         "Session identity changed"
     );
-    let (messages, older_omitted) = client.excerpt(&id).await?;
+    let (messages, older_omitted, activity) = client.excerpt(&id, &agent_message_id(record.command.id)).await?;
     if messages.is_empty() {
         return Ok(());
     }
@@ -228,6 +228,7 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
     record.excerpt = Some(SessionExcerpt {
+        activity,
         session_title: session["title"]
             .as_str()
             .map(|v| {

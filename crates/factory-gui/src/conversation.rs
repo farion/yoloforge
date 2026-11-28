@@ -541,6 +541,7 @@ impl ExecutionOutcome {
 pub(crate) fn execution_outcome(
     command: &RunnerCommand,
     entries: &[std::sync::Arc<ArchivedMessage>],
+    published: bool,
 ) -> Option<ExecutionOutcome> {
     let progress = match &command.result {
         Some(CommandOutput::Agent { agent }) => Some(agent),
@@ -548,6 +549,7 @@ pub(crate) fn execution_outcome(
     };
     let (label, color) = match command.state {
         CommandState::Pending | CommandState::Accepted => return None,
+        CommandState::Succeeded if published => (crate::tr!("Abgeschlossen"), GREEN),
         _ if command_publication_blocked(command) => (crate::tr!("Übernahme blockiert"), RED),
         _ if command_publication_unconfirmed(command) => (crate::tr!("Übernahme nicht bestätigt"), AMBER),
         _ if progress.is_some_and(|p| p.phase == AgentPhase::Interrupted) => (crate::tr!("Unterbrochen"), AMBER),
@@ -558,7 +560,14 @@ pub(crate) fn execution_outcome(
     // The result and the transcript arrive separately. Use the confirmed answer
     // until the same completed assistant text is available in the archive.
     let fallback = progress.filter(|p| command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded)
-        .map(|p| p.summary.trim())
+        .map(|p| {
+            let summary = p.summary.trim();
+            if published && summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
+                summary.split_once("\n\nAgentenergebnis:\n").map_or("", |(_, answer)| answer.trim())
+            } else {
+                summary
+            }
+        })
         .filter(|summary| !summary.is_empty() && !entries.iter().any(|entry| {
             let message = &entry.message;
             if message["type"].as_str().or(message["role"].as_str()) != Some("assistant")

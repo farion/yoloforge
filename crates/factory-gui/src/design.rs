@@ -28,10 +28,8 @@ pub const FLOW_HEADER_BUSY_HIGH: Color32 = Color32::from_rgb(32, 55, 83);
 // Task identity is always blue. Status colors belong to the separate status
 // pill, never to the ticket number.
 pub const FLOW_TASK_FILL: Color32 = Color32::from_rgb(32, 51, 75);
-pub const FLOW_TASK_ACCENT: Color32 = Color32::from_rgb(112, 179, 255);
 pub const FLOW_ID_FILL: Color32 = Color32::from_rgb(36, 77, 121);
 pub const FLOW_ID_TEXT: Color32 = Color32::from_rgb(173, 216, 255);
-pub const FLOW_DRAFT_COLOR: Color32 = Color32::from_rgb(190, 169, 255);
 pub const FLOW_STATUS_TEXT: Color32 = Color32::from_rgb(235, 243, 255);
 
 /// egui 0.33 exposes interact_cursor but does not apply it to all controls.
@@ -1383,8 +1381,13 @@ pub fn settings_save_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response 
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
+    dialog_header_with_action(ui, title, None).0
+}
+
+pub fn dialog_header_with_action(ui: &mut egui::Ui, title: &str, action: Option<(&str, &str)>) -> (egui::Response, Option<egui::Response>) {
     let width = ui.available_width();
-    let title_width = (width - ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(1.0);
+    let controls = if action.is_some() { 2.0 } else { 1.0 };
+    let title_width = (width - controls * (ICON_BUTTON_SIZE + ui.spacing().item_spacing.x)).max(1.0);
     let galley = egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
         ui, Some(egui::TextWrapMode::Wrap), title_width, egui::TextStyle::Heading,
     );
@@ -1435,9 +1438,20 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
     #[cfg(test)]
     ui.ctx()
         .data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
-    response
+    let extra = action.map(|(glyph, label)| {
+        let rect = close_rect.translate(egui::vec2(-ICON_BUTTON_SIZE - ui.spacing().item_spacing.x, 0.0));
+        let response = ui.interact(rect, id.with("header-action"), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(rect, 4, HOVER_FILL);
+        }
+        let icon = ui.painter().layout_no_wrap(glyph.into(), egui::FontId::proportional(20.0), Color32::PLACEHOLDER);
+        ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    });
+    (response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label)
+        .on_hover_text(label), extra)
 }
 
 #[cfg(test)]
@@ -1714,7 +1728,7 @@ mod tests {
                         session_choice(
                             ui,
                             title,
-                            Some(("Ergebnis vorhanden", crate::app::GREEN)),
+                            Some((crate::tr!("Fertig"), crate::app::GREEN)),
                             false,
                         );
                         session_choice(

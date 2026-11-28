@@ -1448,6 +1448,65 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
 }
 
 #[test]
+fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
+    use crate::app::{AMBER, BLUE};
+
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let ticket = s.tickets[0].id;
+    s.tickets[0].prompt = Some("Kurzer Test-Intent".into());
+    let command = &mut s.commands[0];
+    command.state = CommandState::Pending;
+    command.agent_progress = None;
+    command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    let command_id = command.id;
+    let runner = command.runner_id;
+    s.tickets[0].execution_command = Some(command_id);
+
+    app.view_task(ticket);
+    let mut dialog = app.dialog.take().unwrap();
+    let Dialog::Task(task) = &mut dialog else { unreachable!() };
+    task.receive_history(None, Ok(TaskHistoryPage {
+        next_before: None,
+        entries: vec![TaskHistoryEntry {
+            sequence: 1,
+            created_unix_ms: 1795510043691,
+            message: "Merger eingereiht".into(),
+            level: TaskHistoryLevel::Info,
+            command_id: Some(command_id),
+        }],
+    }));
+
+    let ctx = app.backend.context().clone();
+    let mut check_color = |app: &mut App, label: &str, expected| {
+        let mut render = || ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| { dialog.show(ctx, app); });
+        render();
+        let output = render();
+        let color = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                Some(text.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        });
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(color, Some(expected), "{label}: {text:?}");
+    };
+
+    check_color(&mut app, crate::tr!("Runner unterstützt Merger nicht"), AMBER);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.iter_mut()
+        .find(|r| r.id == runner).unwrap().capabilities.push(MERGER_CAPABILITY.into());
+    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+
+    // The history event still uses the queue color after its command is gone.
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
+    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+}
+
+#[test]
 fn overview_navigation_gear_rotates_only_during_factory_activity() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
@@ -1501,10 +1560,13 @@ fn overview_navigation_gear_rotates_only_during_factory_activity() {
 }
 
 #[test]
-fn overview_navigation_warns_for_waiting_and_blocked_intents() {
+fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents() {
+    use crate::app::{AMBER, GREEN, RED};
+    use egui_phosphor::regular::{CLOCK, QUESTION, WARNING};
+
     let mut app = fixture();
     let ctx = app.backend.context().clone();
-    let warning_color = |app: &mut App| {
+    let status_icons = |app: &mut App| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1515,25 +1577,41 @@ fn overview_navigation_warns_for_waiting_and_blocked_intents() {
         let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
             egui::Id::new(("test-factory-navigation", Page::Overview)),
         )).unwrap();
-        output.shapes.iter().find_map(|shape| match &shape.shape {
+        output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
-                if text.galley.job.text == egui_phosphor::regular::WARNING
+                if matches!(text.galley.job.text.as_str(), CLOCK | QUESTION | WARNING)
                     && row.contains(text.pos) =>
             {
-                Some(text.galley.job.sections[0].format.color)
+                Some((text.galley.job.text.clone(), text.galley.job.sections[0].format.color))
             }
             _ => None,
-        })
+        }).collect::<Vec<_>>()
     };
 
-    assert_eq!(warning_color(&mut app), Some(crate::app::AMBER));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::Blocked;
-    assert_eq!(warning_color(&mut app), Some(crate::app::RED));
+    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut other = s.tickets[0].clone();
+    other.id = TicketId::new();
+    other.execution_command = None;
+    other.status = TicketState::Backlog;
+    s.tickets.push(other);
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), RED)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets.pop();
+    for question in &mut s.questions {
+        question.state = QuestionState::Answered;
+    }
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
 }
 
 #[test]
-fn sidebar_renders_all_current_status_colors_for_every_project_page() {
-    use crate::app::{AMBER, BLUE, GREEN, MUTED};
+fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
+    use crate::app::{AMBER, BLUE, GREEN};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1590,10 +1668,12 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     waiting.execution_command = None;
     waiting.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session".into();
     s.tickets.push(waiting.clone());
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
+    s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Validating, ..waiting.clone() });
     for (draft, status, project_id) in [
         (true, TicketState::Backlog, project),
         (false, TicketState::Cancelled, project),
-        (false, TicketState::Backlog, ProjectId::new()),
+        (false, TicketState::Validating, ProjectId::new()),
     ] {
         s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
     }
@@ -1611,9 +1691,9 @@ fn sidebar_renders_all_current_status_colors_for_every_project_page() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(1, GREEN), (1, AMBER)][..]),
+        (Page::Tasks, &[(2, GREEN), (1, BLUE), (1, AMBER)][..]),
         (Page::Questions, &[(1, AMBER)][..]),
-        (Page::Sessions, &[(1, BLUE), (3, MUTED)][..]),
+        (Page::Sessions, &[(1, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-project-navigation", page)))).unwrap();
@@ -1776,7 +1856,7 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
 }
 
 #[test]
-fn session_and_intent_lists_show_neutral_observed_token_badges() {
+fn session_lists_show_neutral_observed_token_badges_but_intents_do_not() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let worker = snapshot.commands[0].clone();
@@ -1805,10 +1885,10 @@ fn session_and_intent_lists_show_neutral_observed_token_badges() {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
-        assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
+        assert_eq!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::epaint::Shape::Text(text) if text.galley.job.text == label
                 && text.galley.job.sections[0].format.color == crate::app::MUTED)),
-            "Missing {label} on {page:?}");
+            page != Page::Tasks, "Unexpected visibility of {label} on {page:?}");
     }
     assert_eq!(crate::design::token_label(None), "— Tks");
 }
@@ -2023,19 +2103,17 @@ fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
     };
     let ticket_rect = pill_rect(egui::Color32::from_rgb(42, 47, 56));
     assert!(ticket_rect.contains(number.pos));
-    let icon_center = output.shapes.iter().find_map(|shape| match &shape.shape {
-        egui::epaint::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::TARGET
-            && (0.0..40.0).contains(&(ticket_rect.left() - text.pos.x))
-            && (text.pos.y - ticket_rect.top()).abs() < 24.0 =>
-            Some(text.pos.y + text.galley.mesh_bounds.center().y),
-        _ => None,
-    }).expect("Expected a visible Intent icon");
-    assert!((icon_center - ticket_rect.center().y).abs() <= 1.0, "{icon_center}, {ticket_rect:?}");
     let title=ctx.data_mut(|d|d.get_temp::<egui::Rect>(
-        egui::Id::new(("test-task-row-heading",original.id)),
+        egui::Id::new(("test-task-row-title",original.id)),
     )).unwrap();
     assert!(number.pos.x<title.left(),"Ticket pill must precede task text");
-    let title_center = title.center().y;
+    let summary = task_text(app.snapshot.as_ref().unwrap(), &original);
+    let title_center = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::epaint::Shape::Text(text) if text.galley.job.text == summary => {
+            Some(text.pos.y + text.galley.size().y / 2.0)
+        }
+        _ => None,
+    }).expect("Expected a visible task title");
     assert!(
         (title_center - ticket_rect.center().y).abs() <= 1.0,
         "Title and reference must be vertically centered: {title_center}, {ticket_rect:?}"
@@ -3316,9 +3394,6 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
 fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     let mut app = fixture();
     app.online = true;
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    let execution = snapshot.tickets[0].execution_command.unwrap();
-    snapshot.token_totals.by_execution.insert(execution, 96_181);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         ctx.run(
@@ -3341,10 +3416,11 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
-    assert!(text.iter().any(|s| s == "OpenCode anzeigen"));
-    assert!(text.iter().any(|s| s == "96.181 Tks"));
+    assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
+    assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     for removed in [
         "0 Anhänge",
+        "Tks",
         &timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms),
         "Details",
         "Zur Frage",
@@ -3359,22 +3435,15 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    let (action, label) = ctx
-        .data_mut(|d| {
-            d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
-        })
+    let action = ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
         .unwrap();
-    assert_eq!(label, "OpenCode anzeigen");
     let title = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
-    let view: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-view", id)))).unwrap();
-    assert!(title.bottom() < action.top() && view.right() < action.left(), "{title:?} {action:?}");
-    let pill: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-status", id)))).unwrap();
-    assert!(pill.bottom() < action.top() && action.right() < pill.right(), "{pill:?} {action:?}");
-    assert!(title.top() >= pill.bottom() + 8.0, "{title:?} {pill:?}");
-    assert!(action.top() >= title.bottom() + 8.0, "{title:?} {action:?}");
-    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"OpenCode action must be a real button, not a text link");
+    assert!(action.left() >= title.right() && action.right() > 1300.0);
+    assert!(title.y_range().intersects(action.y_range()), "{title:?} {action:?}");
+    assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
     let frame = crate::design::task_row_frame();
     assert_eq!(frame.stroke, egui::Stroke::NONE);
     assert_eq!(frame.corner_radius, egui::CornerRadius::same(2));
@@ -3386,7 +3455,6 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     ticket.execution_command = None;
     ticket.status = TicketState::Backlog;
     ticket.draft = true;
-    ticket.prompt = Some("Ein längerer Intent braucht genügend Platz für eine lesbare Vorschau. ".repeat(25));
     s.editable_tasks.clear();
     app.task_filter = TaskBucket::Draft.index();
     for _ in 0..3 {
@@ -3397,6 +3465,7 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
+    assert!(!text.iter().any(|s| s == crate::tr!("Entwurf")));
     assert!(text.iter().any(|s| s == "Bearbeiten"));
     let (action, _) = ctx
         .data_mut(|d| {
@@ -3404,11 +3473,7 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
         })
         .unwrap();
     let title: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-title", id)))).unwrap();
-    let pill: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-status", id)))).unwrap();
-    assert!(pill.bottom() < title.top() && title.bottom() < action.top());
-    assert!(title.height() > 45.0, "Preview should wrap: {title:?}");
-    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::epaint::Shape::Text(t)
-        if t.galley.job.text.starts_with("Ein längerer Intent") && t.galley.elided && t.galley.rows.len() == 3)));
+    assert!(action.left() >= title.right() && title.y_range().intersects(action.y_range()));
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),
@@ -3417,7 +3482,7 @@ fn task_list_is_flat_summary_only_with_draft_and_contextual_actions() {
 }
 
 #[test]
-fn failed_intent_trash_is_right_of_view_and_opens_confirmation_without_sending() {
+fn failed_intent_trash_is_left_of_view_and_opens_confirmation_without_sending() {
     check_intent_trash(CommandState::Failed);
 }
 
@@ -3467,7 +3532,7 @@ fn check_intent_trash(state: CommandState) {
     for _ in 0..3 { let _ = draw(&mut app, vec![]); }
     let rect = |which| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new((which, id)))).unwrap();
     let trash = rect("test-task-row-delete");
-    assert!(trash.left() > rect("test-task-row-view").right());
+    assert!(trash.right() < rect("test-task-row-view").left());
     if state == CommandState::Failed {
         assert_server_compatibility_tooltip(&ctx, trash.center(), |events| draw(&mut app, events));
         let _ = draw(&mut app, click_events(trash.center()));
@@ -3494,7 +3559,7 @@ fn check_intent_trash(state: CommandState) {
 }
 
 #[test]
-fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
+fn every_task_bucket_opens_the_unified_intent_view() {
     for (bucket, draft, success) in [
         (TaskBucket::Current, false, false),
         (TaskBucket::Draft, true, false),
@@ -3537,17 +3602,13 @@ fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
         let view = ctx
             .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
             .unwrap();
-        let primary = ctx
-            .data_mut(|d| {
-                d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new((
-                    "test-task-row-action",
-                    id,
-                )))
-            })
-            .unwrap()
-            .0;
-        assert!(view.right() < primary.left());
-        assert!((view.bottom() - primary.bottom()).abs() < 1.0);
+        if draft {
+            let (edit, _) = ctx.data(|d| d.get_temp::<(egui::Rect, &'static str)>(
+                egui::Id::new(("test-task-row-action", id)),
+            )).unwrap();
+            assert!(view.right() < edit.left());
+            assert!((view.bottom() - edit.bottom()).abs() < 1.0);
+        }
         let pos = view.center();
         let _ = draw(
             &mut app,
@@ -3567,11 +3628,95 @@ fn every_task_bucket_has_a_read_only_view_button_left_of_the_primary_action() {
                 },
             ],
         );
-        assert!(
-            matches!(&app.dialog,Some(Dialog::Task(task)) if task.read_only && task.request.is_none())
-        );
+        let Some(Dialog::IntentView(root)) = app.dialog else { panic!("Expected the intent preview") };
+        let tab = app.tabs.iter().find(|tab| tab.root == root).unwrap();
+        assert_eq!(tab.intent, Some(id));
+        assert_eq!(tab.awaiting_session, draft);
+        assert!(tab.preview);
+        assert_eq!(app.active_tab, 0);
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.task_drafts.is_empty());
+    }
+}
+
+#[test]
+fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].id;
+        let id = snapshot.tickets[0].id;
+        let mut related = snapshot.tickets[0].clone();
+        related.id = TicketId::new();
+        related.title = "Zweiter Intent".into();
+        snapshot.tickets.push(related);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+        let texts = |output: &egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+
+        app.view_intent(id);
+        let _ = draw(&mut app, vec![]);
+        let bounds = rect("test-intent-preview-bounds");
+        let outer_gap = crate::design::DIALOG_OUTER_GAP;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(outer_gap - 1.0);
+        assert!(screen.contains_rect(bounds), "{size:?}: {bounds:?}");
+        let output = draw(&mut app, vec![]);
+        assert!(texts(&output).iter().any(|text| text == "Zweiter Intent"));
+        assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
+        let history = rect("test-intent-history-button");
+        assert!(bounds.contains_rect(history));
+        assert!(history.top() > bounds.center().y);
+        let _ = draw(&mut app, click_events(history.center()));
+        let Some(Dialog::IntentHistory { task, parent: Some(parent) }) = &app.dialog else {
+            panic!("Expected a separate history dialog");
+        };
+        assert_eq!(*parent, root);
+        let event = crate::backend::Event::TaskHistory(task.id, None, Ok(TaskHistoryPage {
+            next_before: None,
+            entries: vec![TaskHistoryEntry {
+                sequence: 1, created_unix_ms: 0, message: "Intent wurde eingeplant".into(),
+                level: TaskHistoryLevel::Info, command_id: None,
+            }],
+        }));
+        app.backend.emit_for_test(event);
+        app.receive();
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let text = texts(&output);
+        let history_bounds = rect("test-intent-history-bounds");
+        assert!(screen.contains_rect(history_bounds), "{size:?}: {history_bounds:?}");
+        assert!(text.iter().any(|text| text == "Verlauf"));
+        assert!(text.iter().any(|text| text == "Intent wurde eingeplant"));
+        assert!(!text.iter().any(|text| text.contains("Vollständiger Prompt") || text == "Prompten"));
+        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect("test-intent-promote").center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
+        assert!(!app.tabs[0].preview);
+        app.active_tab = 0;
+        app.view_intent(id);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs.len(), 1);
+        app.tabs.clear();
+        app.active_tab = 0;
+        app.view_intent(id);
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
+        assert_eq!(app.active_tab, 0);
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(app.dialog.is_none());
+        assert!(app.tabs.is_empty(), "Closing a preview must not leave a hidden tab");
     }
 }
 
@@ -3765,10 +3910,10 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
         text
     };
     app.query = "eindeutiges suchwort".into();
-    assert!(!draw(&mut app).iter().any(|text| text.contains("Ergebnis der Arbeit") || text == "Originalauftrag mit Details"));
+    assert!(!draw(&mut app).iter().any(|text| text.contains("Ergebnis der Arbeit") || text == "Originalauftrag…"));
     app.query = "mit details".into();
     let text = draw(&mut app);
-    assert!(text.iter().any(|text| text == "Originalauftrag mit Details"));
+    assert!(text.iter().any(|text| text == "Originalauftrag…"));
     assert!(!text.iter().any(|text| text.contains("Ergebnis der Arbeit")));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else { unreachable!() };
@@ -3778,7 +3923,7 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     let questions = std::mem::take(&mut snapshot.questions);
     app.task_filter = TaskBucket::Archive.index();
     let text = draw(&mut app);
-    assert!(text.iter().any(|text| text == "Originalauftrag mit Details"), "{text:?}");
+    assert!(text.iter().any(|text| text == "Originalauftrag…"), "{text:?}");
     assert!(!text.iter().any(|text| text.contains(PUBLICATION_CONFIRMED_PREFIX) || text.contains("interne Details")));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else { unreachable!() };
@@ -5634,10 +5779,10 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         runner_ids: vec![RunnerId::new()], max_parallel: 6,
     }];
     assert_eq!(task_status(&s, &ticket), crate::tr!("Wartend"));
-    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::AMBER);
+    assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::AMBER)]);
+        [(1, crate::app::GREEN)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
@@ -6787,6 +6932,160 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
     });
     let _ = frame(&mut app);
     assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
+}
+
+#[test]
+fn published_intent_opens_the_complete_implementer_session_and_can_prompt_it() {
+    use crate::backend::{ArchiveRead, Event};
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.clear();
+    let root = s.commands[0].id;
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    for n in 1..10 {
+        let mut command = s.commands[0].clone();
+        command.id = CommandId::new();
+        command.created_unix_ms = n;
+        command.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+            root_command_id: root, previous_command_id: s.commands.last().unwrap().id,
+        });
+        s.commands.push(command);
+    }
+    let mut delivery = s.commands[0].clone();
+    delivery.id = CommandId::new();
+    let last = s.commands.last_mut().unwrap();
+    let source = last.id;
+    let mut source_result = last.agent_progress.clone().unwrap();
+    source_result.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot für den Review gesichert.\n\nAgentenergebnis:\nAntwort aus Ausführung 10.");
+    last.result = Some(CommandOutput::Agent { agent: source_result });
+    let spec = delivery.agent_spec.as_mut().unwrap();
+    spec.role = MERGER_ROLE.into();
+    spec.prompt = format!("{DIRECT_MERGE_PREFIX}{source}");
+    let mut agent = delivery.agent_progress.clone().unwrap();
+    agent.summary = format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt.");
+    delivery.result = Some(CommandOutput::Agent { agent });
+    s.tickets[0].execution_command = Some(delivery.id);
+    s.tickets[0].status = TicketState::Done;
+    let ticket = s.tickets[0].id;
+    let executions = s.commands.iter().map(|c| c.id).collect::<Vec<_>>();
+    s.commands.push(delivery.clone());
+
+    app.task_filter = TaskBucket::Archive.index();
+    let ctx = app.backend.context().clone();
+    let input = |events| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 1080.0))),
+        events, ..Default::default()
+    };
+    let render = |app: &mut App, events| {
+        let mut text = vec![];
+        for shape in ctx.run(input(events), |ctx| {
+            app.draw_shell(ctx);
+            app.draw_dialog(ctx);
+        }).shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        text
+    };
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let button_id = egui::Id::new(("test-task-row-view", ticket));
+    let pos = ctx.data(|d| d.get_temp::<egui::Rect>(button_id)).unwrap().center();
+    let _ = render(&mut app, click_events(pos));
+    assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+    assert!(app.tabs[0].preview);
+    assert_eq!(app.tabs[0].selected_execution, None);
+    let before_archive = render(&mut app, vec![]);
+    assert!(before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
+    assert!(!before_archive.iter().any(|s| s.contains(PUBLICATION_PREPARED_PREFIX)), "{before_archive:?}");
+
+    for _ in 0..3 {
+        app.tabs[0].next_poll = std::time::Instant::now();
+        app.poll_tabs();
+        for (&id, &request) in &app.tabs[0].loading {
+            let sequence = 1 + executions.iter().position(|c| *c == id).unwrap() as u64;
+            app.backend.emit_for_test(Event::Archive(id, request, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+                status: Some(ArchiveStatus { session_id: agent_session_id(root), revision: 1,
+                    captured_unix_ms: sequence, final_scan_complete: true }),
+                entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence,
+                    message: json!({"id":format!("msg_{sequence}"),"type":"assistant","finish":"stop",
+                        "text":format!("Antwort aus Ausführung {sequence}.")}) }],
+                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false,
+            }))));
+        }
+        app.receive();
+    }
+    assert_eq!(app.tabs[0].archives.len(), executions.len());
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let promote = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-promote"))).unwrap();
+    let _ = render(&mut app, click_events(promote.center()));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.active_tab, 1);
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let text = render(&mut app, vec![]);
+    for sequence in 1..=executions.len() {
+        assert!(text.contains(&format!("Antwort aus Ausführung {sequence}.")), "{text:?}");
+    }
+    assert!(text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
+    let prompt = "Bitte in derselben Session weitermachen.";
+    app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
+    let editor = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
+    ctx.memory_mut(|m| m.request_focus(editor));
+    let text = render(&mut app, enter_events(egui::Modifiers::NONE));
+    assert_eq!(app.settings.pending[0].path, format!("/v1/commands/{root}/prompt"));
+    assert!(text.iter().any(|s| s == prompt), "{text:?}");
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut merger = delivery.clone();
+    merger.id = CommandId::new();
+    merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}\nResolve conflict", delivery.id);
+    s.tickets[0].execution_command = Some(merger.id);
+    s.commands.push(merger);
+    assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
+    assert!(!can_prompt_session(s, project, root));
+    let text = render(&mut app, vec![]);
+    assert!(text.iter().any(|s| s == crate::tr!("Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch.")), "{text:?}");
+
+    app.view_intent_run(ticket, Some(source));
+    assert_eq!(app.tabs[0].selected_execution, Some(source));
+    app.view_intent(ticket);
+    assert_eq!(app.tabs[0].selected_execution, None);
+}
+
+#[test]
+fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Succeeded;
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    let root = command.id;
+    app.open_session(app.settings.project.unwrap(), root);
+    app.tabs[0].archives.insert(root, (1..=30).map(|sequence| Arc::new(ArchivedMessage {
+        sequence, sample_revision: 1, captured_unix_ms: sequence,
+        message: json!({"id":format!("answer-{sequence}"),"type":"assistant","finish":"stop","text":format!("Antwort {sequence}")}),
+    })).collect());
+    let ctx = app.backend.context().clone();
+    let frame = |app: &mut App| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 650.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..4 { let _ = frame(&mut app); }
+    let output = frame(&mut app);
+    let panel = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+    let (status_bottom, line_height, clip_bottom) = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Abgeschlossen")
+            && text.pos.x >= panel.left() => {
+            let height = text.galley.size().y;
+            Some((text.pos.y + height, height, shape.clip_rect.bottom()))
+        }
+        _ => None,
+    }).expect("Completion status should be visible at the bottom of the transcript");
+    assert!((clip_bottom - panel.top()).abs() <= 4.0, "Transcript clip: {clip_bottom}, prompt panel: {panel:?}");
+    let gap = panel.top() - status_bottom;
+    assert!((gap - line_height).abs() <= 2.0, "Expected one line ({line_height} pt), got {gap} pt");
 }
 
 #[test]

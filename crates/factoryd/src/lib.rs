@@ -903,6 +903,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
         command_failed_unix_ms: durable.command_failed_unix_ms,
         editable_tasks: durable.editable_tasks,
         session_titles: durable.session_titles,
+        intent_session_activity: durable.intent_session_activity,
         payloads_deferred: compact,
         session_closures: durable.session_closures,
         compactions: durable.compactions,

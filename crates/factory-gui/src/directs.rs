@@ -175,6 +175,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sessions_badge_counts_working_manual_sessions_only_in_their_project() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let s = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let command = &mut s.commands[0];
+        command.agent_spec.as_mut().unwrap().role = ROLE.into();
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let manual = Direct {
+            id: CommandId::new(), project_id: project, state: DirectState::Open,
+            created_unix_ms: 1, stream_id: Some(command.stream_id), selection: None,
+            root_command_id: Some(command.id), current_command_id: Some(command.id), preparation_failed: false,
+        };
+        s.directs.extend([
+            manual.clone(),
+            Direct { id: CommandId::new(), state: DirectState::Archived, ..manual.clone() },
+            Direct { id: CommandId::new(), project_id: ProjectId::new(), ..manual },
+        ]);
+        let badges = |s: &Snapshot| crate::views::project_navigation_badges(s, project, Page::Sessions).0;
+        assert_eq!(badges(s), [(1, GREEN)]);
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
+        assert!(badges(s).is_empty());
+    }
+
+    #[test]
     fn sessions_lists_manual_and_automatic_work_and_plus_opens_the_confirmed_session() {
         let mut app = crate::tests::fixture();
         let project = app.settings.project.unwrap();

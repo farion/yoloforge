@@ -175,9 +175,42 @@ pub fn task_tokens(s: &Snapshot, t: &Ticket) -> Option<u64> {
 }
 
 pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
-    task_command(s, t).filter(|c| {
+    let command = task_command(s, t)?;
+    let command = if t.status == TicketState::Done {
+        publication_session_source(s, command).unwrap_or(command)
+    } else {
+        command
+    };
+    Some(command).filter(|c| {
         !t.draft && c.kind == CommandKind::RunAgent
             && (c.agent_progress.is_some() || matches!(&c.result, Some(CommandOutput::Agent { .. })))
+    })
+}
+
+/// Delivery can repoint a ticket at a separate Git or Merger run. Follow its
+/// explicit ancestry, not the latest Implementer (which may belong to another intent).
+fn publication_session_source<'a>(s: &'a Snapshot, mut command: &'a RunnerCommand) -> Option<&'a RunnerCommand> {
+    let stream = command.stream_id;
+    for _ in 0..s.commands.len() {
+        let spec = command.agent_spec.as_ref()?;
+        let parent = match spec.role.as_str() {
+            MERGER_ROLE => direct_merge_source(command).or_else(||
+                spec.prompt.lines().next()?.strip_prefix(MERGE_PARENT_PREFIX)?.parse().ok()),
+            APPROVED_PUBLICATION_ROLE => spec.prompt.parse().ok(),
+            _ => return is_implementer(command).then_some(command),
+        }?;
+        command = s.commands.iter().find(|c| c.id == parent && c.stream_id == stream)?;
+    }
+    None
+}
+
+pub fn execution_was_published(s: &Snapshot, command: &RunnerCommand) -> bool {
+    s.tickets.iter().filter(|t| t.status == TicketState::Done).any(|t| {
+        let Some(delivery) = t.execution_command.filter(|id| *id != command.id)
+            .and_then(|id| s.commands.iter().find(|c| c.id == id && c.stream_id == command.stream_id)) else { return false; };
+        delivery.state == CommandState::Succeeded
+            && matches!(&delivery.result, Some(CommandOutput::Agent { agent }) if publication_was_confirmed(&agent.summary))
+            && publication_session_source(s, delivery).is_some_and(|source| source.id == command.id)
     })
 }
 
@@ -191,7 +224,7 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
             AgentPhase::WaitingInput => crate::tr!("Braucht Antwort"),
             AgentPhase::Finalizing => crate::tr!("Wird abgeschlossen"),
             AgentPhase::Unknown => crate::tr!("Zustand ungeklärt"),
-            AgentPhase::Succeeded => crate::tr!("Ergebnis vorhanden"),
+            AgentPhase::Succeeded => crate::tr!("Fertig"),
             AgentPhase::Failed => crate::tr!("Fehlgeschlagen"),
             AgentPhase::Interrupted => crate::tr!("Unterbrochen"),
         };
@@ -268,7 +301,7 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
         }
         TicketState::InProgress => crate::tr!("In Bearbeitung"),
         TicketState::Blocked => crate::tr!("Blockiert"),
-        TicketState::Review => crate::tr!("Ergebnis vorhanden"),
+        TicketState::Review => crate::tr!("Fertig"),
         TicketState::Done => crate::tr!("Abgeschlossen"),
         TicketState::Cancelled => crate::tr!("Abgebrochen"),
         TicketState::Validating | TicketState::ReworkQueued => unreachable!(),
@@ -343,6 +376,13 @@ pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {
     })
 }
 
+pub(crate) fn routing_waits_for_session(note: &str) -> bool {
+    note.starts_with("Wartet auf erfolgreichen Abschluss")
+        || note.starts_with("Session wartet")
+        || note.starts_with("Fortsetzung wartet")
+        || note.starts_with("Orchestrator: vorhandene Session")
+}
+
 /// The existing server protocol records the orchestration stage in routing_note.
 /// Keep older servers and already queued tickets readable without a migration.
 fn task_routing_status(note: &str) -> Option<&'static str> {
@@ -367,11 +407,7 @@ fn task_routing_status(note: &str) -> Option<&'static str> {
         Some(crate::tr!("Runner hat keinen Zugriff auf den Projektpfad"))
     } else if note.starts_with("Orchestrator wartet:") {
         Some(crate::tr!("Orchestrator wartet"))
-    } else if note.starts_with("Wartet auf erfolgreichen Abschluss")
-        || note.starts_with("Session wartet")
-        || note.starts_with("Fortsetzung wartet")
-        || note.starts_with("Orchestrator: vorhandene Session")
-    {
+    } else if routing_waits_for_session(note) {
         Some(crate::tr!("Wartet auf Session"))
     } else {
         None
@@ -997,10 +1033,19 @@ pub fn can_prompt_session(s: &Snapshot, project: ProjectId, root: CommandId) -> 
         && closure.reason == DISCARDED_SESSION_REASON)
         && s.commands.iter().any(|c| c.kind == CommandKind::RunAgent && !is_direct(c) && !is_merger(c) && c.session_root() == root
         && command_project(s, c) == Some(project)
-        && !s.commands.iter().any(|v| v.stream_id == c.stream_id && is_merger(v))
+        && !session_requires_new_worktree(s, root)
         && c.agent_spec.as_ref().is_some_and(|agent| !agent.read_only))
         && !s.runtime_terminations.iter().any(|termination| s.commands.iter().any(|c|
             c.id == termination.command_id && c.session_root() == root))
+}
+
+/// A Git-only publication leaves the original session reusable. A Merger
+/// that worked on a conflict requires a new worktree, as enforced by factoryd.
+pub fn session_requires_new_worktree(s: &Snapshot, root: CommandId) -> bool {
+    s.commands.iter().find(|c| c.id == root).is_some_and(|source| {
+        s.commands.iter().any(|c| c.stream_id == source.stream_id && is_merger(c)
+            && c.agent_spec.as_ref().is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX)))
+    })
 }
 
 pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
