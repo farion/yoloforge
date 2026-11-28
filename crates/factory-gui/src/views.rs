@@ -608,13 +608,16 @@ impl App {
     }
 
     pub fn new_task(&mut self) {
+        if let Some(project) = self.settings.project {
+            self.new_task_in(project);
+        }
+    }
+
+    fn new_task_in(&mut self, p: ProjectId) {
         if self.online && self.models.needs_setup() {
             self.dialog = Some(Dialog::ModelSetupRequired);
             return;
         }
-        let Some(p) = self.settings.project else {
-            return;
-        };
         let mut dialog = Dialog::task(self.server.clone(), p, None);
         if let Some(draft) = self
             .settings
@@ -2124,10 +2127,14 @@ impl App {
             title.clone(),egui::FontId::monospace(20.0),ui.visuals().text_color(),
             ui.available_width(),1,
         ))).on_hover_text(&title);
-        let blocked = self.snapshot.as_ref().is_some_and(|s| s.commands.iter().rev()
-            .find(|c| c.kind == CommandKind::RunAgent && c.session_root() == root
-                && self.tabs[index].selected_execution.is_none_or(|id| id == c.id))
-            .is_some_and(command_publication_blocked));
+        let selected = self.tabs[index].selected_execution;
+        let (execution, published) = self.snapshot.as_ref().map_or((None, false), |s| {
+            let execution = viewed_execution(s, root, selected);
+            (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
+        });
+        let blocked = !published && execution.is_some_and(command_publication_blocked);
+        let outcome = execution.and_then(|command| conversation::execution_outcome(command,
+            self.tabs[index].archives.get(&command.id).map_or(&[], Vec::as_slice), published));
         if blocked {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(RED));
@@ -2151,13 +2158,21 @@ impl App {
                 });
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
+        } else if self.snapshot.as_ref().is_some_and(|s| session_requires_new_worktree(s, root)
+            && s.commands.iter().any(|c| c.id == root && is_implementer(c)))
+        {
+            egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root))).show_inside(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(crate::tr!("Nach einem Merger-Lauf braucht weitere Arbeit einen neuen Intent auf dem Zielbranch."));
+                    if ui.button(crate::tr!("Neue Aufgabe")).clicked() {
+                        self.new_task_in(project);
+                    }
+                });
+            });
         }
         let jump_to_start = self.tabs[index].scroll_to_start;
         self.tabs[index].scroll_to_start = false;
         let tab = &self.tabs[index];
-        let outcome = self.snapshot.as_ref()
-            .and_then(|s| viewed_execution(s, root, tab.selected_execution))
-            .and_then(|command| conversation::execution_outcome(command, tab.archives.get(&command.id).map_or(&[], Vec::as_slice)));
         let working = self.online && self.snapshot.as_ref().is_some_and(|s| {
             let preparing = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
                 .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
