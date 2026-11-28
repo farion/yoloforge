@@ -11,6 +11,7 @@ use factory_protocol::*;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    net::{IpAddr, SocketAddr},
     sync::Arc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -574,12 +575,9 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
             "Device role does not permit this route",
         );
     }
-    let ip = observed_ip(&request);
-    let trusted_proxy = std::env::var("YOLOFORGE_TRUSTED_CLIENT_PROXY").ok()
-        .and_then(|value| value.parse::<std::net::IpAddr>().ok());
-    desktop::observe_client(&app, &principal, request.headers(),
-        client_presence_ip(ip, trusted_proxy, request.headers())).await;
-    request.extensions_mut().insert(ObservedIp(ip));
+    let addresses = ObservedAddresses::from_request(&request);
+    desktop::observe_client(&app, &principal, request.headers(), addresses.public_client).await;
+    request.extensions_mut().insert(addresses);
     request.extensions_mut().insert(principal);
     next.run(request).await
 }
@@ -599,46 +597,60 @@ fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
 fn valid_text(s: &str, max: usize) -> bool {
     !s.trim().is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
+/// The exact socket peer allowed to supply an overwritten `X-Real-IP` header.
 #[derive(Clone, Copy)]
-struct ObservedIp(Option<std::net::IpAddr>);
+pub struct TrustedClientProxy(pub IpAddr);
 
-fn observed_ip(request: &Request) -> Option<std::net::IpAddr> {
-    request
-        .extensions()
-        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|peer| peer.0.ip().to_canonical())
+#[derive(Clone, Copy)]
+struct ObservedAddresses {
+    peer: Option<IpAddr>,
+    public_client: Option<IpAddr>,
 }
 
-fn client_presence_ip(peer: Option<std::net::IpAddr>, trusted_proxy: Option<std::net::IpAddr>, headers: &HeaderMap) -> Option<std::net::IpAddr> {
-    if peer.is_some() && peer == trusted_proxy.map(|ip| ip.to_canonical()) {
-        // The trusted proxy must overwrite this header, not pass it through.
-        return headers.get("x-real-ip").and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse::<std::net::IpAddr>().ok()).map(|ip| ip.to_canonical());
+impl ObservedAddresses {
+    fn from_request(request: &Request) -> Self {
+        let peer = request
+            .extensions()
+            .get::<axum::extract::ConnectInfo<SocketAddr>>()
+            .map(|peer| peer.0.ip().to_canonical());
+        let trusted_proxy = request.extensions().get::<TrustedClientProxy>();
+        let client = if trusted_proxy.is_some_and(|proxy| peer == Some(proxy.0.to_canonical())) {
+            // The proxy must overwrite this header. Accept exactly one IP, not a chain.
+            let mut values = request.headers().get_all("x-real-ip").iter();
+            let value = values.next().and_then(|value| value.to_str().ok());
+            if values.next().is_none() {
+                value
+                    .and_then(|value| value.parse::<IpAddr>().ok())
+                    .map(|ip| ip.to_canonical())
+            } else {
+                None
+            }
+        } else {
+            peer
+        };
+        Self {
+            peer,
+            public_client: client.filter(|ip| network::public_peer(*ip)),
+        }
     }
-    peer
-}
 
-#[test]
-fn client_presence_only_uses_the_configured_proxy_header() {
-    let proxy = "192.168.64.4".parse().ok();
-    let other = "192.168.64.5".parse().ok();
-    let mut headers = HeaderMap::new();
-    assert_eq!(client_presence_ip(proxy, proxy, &headers), None);
-    headers.insert("x-real-ip", "198.51.100.12".parse().unwrap());
-    assert_eq!(client_presence_ip(proxy, proxy, &headers), "198.51.100.12".parse().ok());
-    assert_eq!(client_presence_ip(other, proxy, &headers), other);
-    assert_eq!(client_presence_ip(proxy, None, &headers), proxy);
+    fn for_runner(self, location: RunnerLocation) -> Option<IpAddr> {
+        match location {
+            RunnerLocation::Local => self.public_client,
+            RunnerLocation::Server => self.peer,
+        }
+    }
 }
 
 fn local_project_source(
     principal: &Principal, runner: RunnerId, location: RunnerLocation,
-    capable: bool, peer: ObservedIp,
+    capable: bool, peer: Option<IpAddr>,
 ) -> bool {
     // Native desktop sources are reached over HTTPS too. A device
     // credential bound to this runner is stronger than proxy topology.
     capable && location == RunnerLocation::Local
         && ((principal.role == DeviceRole::Runner && principal.runner_id == Some(runner))
-            || peer.0.is_some_and(|ip| ip.is_loopback()))
+            || peer.is_some_and(|ip| ip.is_loopback()))
 }
 
 #[cfg(test)]
@@ -646,7 +658,7 @@ fn local_project_source(
 fn enrolled_desktop_can_supply_a_project_checkpoint_over_https() {
     let runner = RunnerId::new();
     let principal = Principal { role: DeviceRole::Runner, runner_id: Some(runner), device_id: None };
-    let remote = ObservedIp(Some("192.0.2.10".parse().unwrap()));
+    let remote = Some("192.0.2.10".parse().unwrap());
     assert!(local_project_source(&principal, runner, RunnerLocation::Local, true, remote));
     assert!(!local_project_source(&principal, RunnerId::new(), RunnerLocation::Local, true, remote));
     assert!(!local_project_source(&principal, runner, RunnerLocation::Server, true, remote));
@@ -656,7 +668,7 @@ fn enrolled_desktop_can_supply_a_project_checkpoint_over_https() {
 async fn register(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,
-    axum::Extension(peer): axum::Extension<ObservedIp>,
+    axum::Extension(addresses): axum::Extension<ObservedAddresses>,
     headers: HeaderMap,
     body: Result<Json<RegisterRunner>, JsonRejection>,
 ) -> Response {
@@ -723,7 +735,8 @@ async fn register(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(body.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. });
-        let local_source = local_project_source(&principal, runner, body.location, local, peer);
+        let local_source =
+            local_project_source(&principal, runner, body.location, local, addresses.peer);
         let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = body.location == RunnerLocation::Server;
         let native_boot = (checkpoint && body.location == RunnerLocation::Local
@@ -750,7 +763,7 @@ async fn register(
     registry.entries.insert(
         body.id,
         Entry {
-            ip: peer.0,
+            ip: addresses.for_runner(body.location),
             input: body,
             registration: id,
             seen: now,
@@ -763,7 +776,7 @@ async fn register(
 async fn heartbeat(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,
-    axum::Extension(peer): axum::Extension<ObservedIp>,
+    axum::Extension(addresses): axum::Extension<ObservedAddresses>,
     Path(id): Path<String>,
     body: Result<Json<Heartbeat>, JsonRejection>,
 ) -> Response {
@@ -798,7 +811,7 @@ async fn heartbeat(
     }
     entry.seen = Instant::now();
     entry.unix_ms = unix_ms();
-    entry.ip = peer.0;
+    entry.ip = addresses.for_runner(entry.input.location);
     entry.input.opencode = body.opencode;
     if entry
         .input
@@ -825,7 +838,8 @@ async fn heartbeat(
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(entry.input.opencode, OpenCodeStatus::Ready { .. });
         let ready = matches!(entry.input.opencode, OpenCodeStatus::Ready { .. });
-        let local_source = local_project_source(&principal, id, entry.input.location, local, peer);
+        let local_source =
+            local_project_source(&principal, id, entry.input.location, local, addresses.peer);
         let checkpoint = entry.input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = entry.input.location == RunnerLocation::Server;
         if !matches!(

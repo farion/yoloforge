@@ -43,6 +43,7 @@ pub const VERSION_HEADER: &str = "x-factory-protocol";
 pub const RUNNER_HEADER: &str = "x-factory-runner-registration";
 mod desktop;
 pub use desktop::*;
+pub mod network;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -195,7 +196,7 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerView {
-    /// Peer IP observed by the Factory (may be a proxy or tunnel endpoint).
+    /// Public address observed for a local runner; socket peer for a server runner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ip: Option<std::net::IpAddr>,
     #[serde(default)]

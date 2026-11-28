@@ -6,6 +6,7 @@ pub struct ClientPresence {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u16>,
+    /// Public client address observed by the Factory, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ip: Option<std::net::IpAddr>,
     pub id: String,

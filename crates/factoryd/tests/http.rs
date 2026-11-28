@@ -242,6 +242,108 @@ async fn client_observations_are_authenticated_distinct_and_ephemeral() {
 }
 
 #[tokio::test]
+async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
+    let srv = server_with_proxy(Some(factoryd::TrustedClientProxy(
+        "127.0.0.1".parse().unwrap(),
+    )))
+    .await;
+    let http = Client::new();
+    let clients_path = "/v1/desktop/clients";
+    let client_id = RequestId::new().to_string();
+    let desktop = || {
+        request(&http, &srv, reqwest::Method::GET, clients_path)
+            .header("x-factory-client-id", &client_id)
+            .header("x-factory-client-kind", "desktop")
+    };
+    let clients = desktop()
+        .header("x-real-ip", "::ffff:8.8.8.8")
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Vec<ClientPresence>>()
+        .await
+        .unwrap();
+    assert_eq!(clients.len(), 1);
+    assert_eq!(clients[0].ip, "8.8.8.8".parse().ok());
+    for headers in [
+        &[][..],
+        &["invalid"],
+        &["10.0.0.1"],
+        &["8.8.8.8", "1.1.1.1"],
+    ] {
+        let mut request = desktop().header("x-forwarded-for", "8.8.4.4");
+        for &value in headers {
+            request = request.header("x-real-ip", value);
+        }
+        let clients = request
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Vec<ClientPresence>>()
+            .await
+            .unwrap();
+        assert_eq!(clients[0].ip, None);
+    }
+
+    let mut server_runner = runner();
+    server_runner.location = RunnerLocation::Server;
+    for (runner, before, after) in [
+        (runner(), "1.1.1.1", "2606:4700::42"),
+        (server_runner, "127.0.0.1", "127.0.0.1"),
+    ] {
+        let registration = request(&http, &srv, reqwest::Method::POST, "/v1/runners/register")
+            .header("x-real-ip", "1.1.1.1")
+            .json(&runner)
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap()
+            .json::<Registration>()
+            .await
+            .unwrap();
+        let read_ip = || async {
+            request(&http, &srv, reqwest::Method::GET, "/v1/desktop/snapshot")
+                .send()
+                .await
+                .unwrap()
+                .error_for_status()
+                .unwrap()
+                .json::<Snapshot>()
+                .await
+                .unwrap()
+                .runners
+                .into_iter()
+                .find(|r| r.id == runner.id)
+                .unwrap()
+                .ip
+        };
+        assert_eq!(read_ip().await, before.parse().ok());
+        request(
+            &http,
+            &srv,
+            reqwest::Method::POST,
+            &format!("/v1/runners/{}/heartbeat", runner.id),
+        )
+        .header("x-real-ip", "2606:4700::42")
+        .json(&Heartbeat {
+            registration_id: registration.registration_id,
+            opencode: runner.opencode.clone(),
+        })
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+        assert_eq!(read_ip().await, after.parse().ok());
+    }
+}
+
+#[tokio::test]
 async fn project_deletion_management_client_is_confirmed_and_replayed() {
     let server = server().await;
     let client = factory_protocol::client::FactoryClient::new(&server.url, TOKEN).unwrap();
@@ -493,15 +595,23 @@ impl Drop for Server {
     }
 }
 async fn server() -> Server {
+    server_with_proxy(None).await
+}
+async fn server_with_proxy(proxy: Option<factoryd::TrustedClientProxy>) -> Server {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let task = tokio::spawn(async move {
+        let router = factoryd::router(
+            TOKEN,
+            factoryd::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        );
+        let router = match proxy {
+            Some(proxy) => router.layer(axum::Extension(proxy)),
+            None => router,
+        };
         axum::serve(
             listener,
-            factoryd::router(
-                TOKEN,
-                factoryd::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
-            ),
+            router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .await
         .unwrap();

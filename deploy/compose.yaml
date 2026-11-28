@@ -6,6 +6,7 @@ services:
       - "127.0.0.1:${FACTORY_PORT:-7432}:7432"
     environment:
       FACTORY_TOKEN_FILE: /run/secrets/bootstrap
+      YOLOFORGE_TRUSTED_CLIENT_PROXY: "${YOLOFORGE_TRUSTED_CLIENT_PROXY:-}"
     secrets:
       - bootstrap
     volumes:

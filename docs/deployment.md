@@ -86,6 +86,7 @@ mit seinem eigenen Ansible. Factory benötigt keinen Docker-Socket.
 | `FACTORY_IMAGE` | konkreter GHCR-Tag plus Digest; lokal `yoloforge-server:development` |
 | `FACTORY_PORT` | Host-Loopback-Port, Standard 7432 |
 | `FACTORY_BOOTSTRAP_FILE` | absoluter Hostpfad, lesbar durch Container-UID/GID 10001, z.B. Eigentümer 10001 und Modus 0400 |
+| `YOLOFORGE_TRUSTED_CLIENT_PROXY` | optional: einzelne Quell-IP des vertrauenswürdigen HTTPS-Reverse-Proxys, wie `factoryd` sie als TCP-Gegenstelle sieht |
 | Daten | Compose-Volume `factory-data`, im Container `/data`, UID/GID 10001, Verzeichnis 0700 |
 | Readiness | `GET /healthz`, 200 nach Initialisierung/Migration und erfolgreichem DB-Lesezugriff |
 | Shutdown | SIGTERM; SSE und Long-Polls werden beendet; laufende OpenCode-Agenten bleiben unabhängig |
@@ -108,7 +109,28 @@ beschreibbarem Datenvolume. Nur der Container bindet `0.0.0.0`; Compose veröffe
 den Port ausschließlich auf `127.0.0.1`. Außerhalb des Containers bleibt die
 Loopback-Bindung Standard; eine andere Bindung verlangt ausdrücklich
 `--allow-container-network`. TLS am Factory-Prozess ist nicht implementiert;
-Remotezugriff läuft durch SSH.
+Remotezugriff läuft über einen SSH-Tunnel oder einen HTTPS-Reverse-Proxy.
+
+### Öffentliche Client-IP im Overview
+
+GUI-Clients und lokale Runner zeigen die öffentliche Quell-IP der Verbindung.
+Direktverbindungen verwenden die vom Server beobachtete Adresse. Hinter einem
+HTTPS-Reverse-Proxy muss der Betreiber zwei Dinge konfigurieren:
+
+1. Der Proxy **überschreibt** `X-Real-IP` mit der von ihm beobachteten Client-IP
+   (z. B. bei einem direkt internetseitigen Nginx im Factory-`location`-Block:
+   `proxy_set_header X-Real-IP $remote_addr;`). Er darf einen gleichnamigen
+   eingehenden Header nicht weiterreichen.
+2. `YOLOFORGE_TRUSTED_CLIENT_PROXY` in der Compose-Umgebung (z. B. in `.env`)
+   auf die IP setzen, von der die Proxy-Verbindungen tatsächlich bei `factoryd`
+   ankommen. Das ist nicht zwingend die öffentliche IP des Proxys. Nur eine
+   Adresse vertrauen, von der ausschließlich der Proxy den Backend-Port erreicht:
+   Eine gemeinsam genutzte Docker-Gateway- oder Loopback-Adresse ist ungeeignet,
+   wenn auch andere Verbindungen unter derselben Adresse ankommen können.
+
+Ohne feststellbare öffentliche IP (z. B. bei einem reinen SSH-Tunnel, einem
+nicht konfigurierten Proxy oder einer LAN-Verbindung) steht dort „IP unbekannt“.
+Server-Runner zeigen weiterhin die direkte Gegenstelle, auch wenn sie intern ist.
 
 ## Zugangsschlüssel und Rollen
 

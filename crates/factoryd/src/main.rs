@@ -24,6 +24,16 @@ struct Args {
 #[tokio::main]
 async fn main() -> Result<()> {
     let args = Args::parse();
+    let trusted_client_proxy = match env::var("YOLOFORGE_TRUSTED_CLIENT_PROXY") {
+        Ok(value) if value.is_empty() => None,
+        Ok(value) => Some(factoryd::TrustedClientProxy(
+            value
+                .parse()
+                .context("YOLOFORGE_TRUSTED_CLIENT_PROXY must be a single IP address")?,
+        )),
+        Err(env::VarError::NotPresent) => None,
+        Err(error) => return Err(error).context("Cannot read YOLOFORGE_TRUSTED_CLIENT_PROXY"),
+    };
     let push_config = args
         .push_config
         .as_deref()
@@ -144,11 +154,15 @@ async fn main() -> Result<()> {
         }
     });
     let stopping_on_signal = stopping.clone();
+    let router = factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
+        .layer(axum::Extension(mcp_gateway));
+    let router = match trusted_client_proxy {
+        Some(proxy) => router.layer(axum::Extension(proxy)),
+        None => router,
+    };
     let serving = axum::serve(
         listener,
-        factoryd::router_with_model_gateway(&token, store, stopping.clone(), Some(gateway))
-            .layer(axum::Extension(mcp_gateway))
-            .into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        router.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
         shutdown.await;

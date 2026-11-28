@@ -215,18 +215,37 @@ mod client_tests {
     }
 
     #[test]
-    fn peer_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
+    fn public_client_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
         let mut request = axum::http::Request::builder()
-            .header("x-forwarded-for", "192.0.2.99")
-            .header("forwarded", "for=192.0.2.98")
-            .body(axum::body::Body::empty()).unwrap();
-        assert_eq!(observed_ip(&request), None);
+            .header("x-real-ip", "1.1.1.1")
+            .header("x-forwarded-for", "1.0.0.1")
+            .header("forwarded", "for=8.8.4.4")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        request
+            .extensions_mut()
+            .insert(TrustedClientProxy("10.0.0.5".parse().unwrap()));
+        assert_eq!(ObservedAddresses::from_request(&request).public_client, None);
         request.extensions_mut().insert(axum::extract::ConnectInfo(
-            "[::ffff:192.0.2.10]:1234".parse::<std::net::SocketAddr>().unwrap()));
-        assert_eq!(observed_ip(&request), Some("192.0.2.10".parse().unwrap()));
+            "[::ffff:8.8.8.8]:1234".parse::<SocketAddr>().unwrap(),
+        ));
+        assert_eq!(
+            ObservedAddresses::from_request(&request).public_client,
+            "8.8.8.8".parse().ok()
+        );
         request.extensions_mut().insert(axum::extract::ConnectInfo(
-            "[2001:db8::42]:1234".parse::<std::net::SocketAddr>().unwrap()));
-        assert_eq!(observed_ip(&request), Some("2001:db8::42".parse().unwrap()));
+            "[2606:4700::42]:1234".parse::<SocketAddr>().unwrap(),
+        ));
+        assert_eq!(
+            ObservedAddresses::from_request(&request).public_client,
+            "2606:4700::42".parse().ok()
+        );
+        request.extensions_mut().insert(axum::extract::ConnectInfo(
+            "10.0.0.6:1234".parse::<SocketAddr>().unwrap(),
+        ));
+        let observed = ObservedAddresses::from_request(&request);
+        assert_eq!(observed.public_client, None);
+        assert_eq!(observed.peer, "10.0.0.6".parse().ok());
     }
 }
 #[derive(serde::Deserialize)]
