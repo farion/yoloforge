@@ -224,7 +224,7 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
             AgentPhase::WaitingInput => crate::tr!("Braucht Antwort"),
             AgentPhase::Finalizing => crate::tr!("Wird abgeschlossen"),
             AgentPhase::Unknown => crate::tr!("Zustand ungeklärt"),
-            AgentPhase::Succeeded => crate::tr!("Ergebnis vorhanden"),
+            AgentPhase::Succeeded => crate::tr!("Fertig"),
             AgentPhase::Failed => crate::tr!("Fehlgeschlagen"),
             AgentPhase::Interrupted => crate::tr!("Unterbrochen"),
         };
@@ -301,7 +301,7 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
         }
         TicketState::InProgress => crate::tr!("In Bearbeitung"),
         TicketState::Blocked => crate::tr!("Blockiert"),
-        TicketState::Review => crate::tr!("Ergebnis vorhanden"),
+        TicketState::Review => crate::tr!("Fertig"),
         TicketState::Done => crate::tr!("Abgeschlossen"),
         TicketState::Cancelled => crate::tr!("Abgebrochen"),
         TicketState::Validating | TicketState::ReworkQueued => unreachable!(),

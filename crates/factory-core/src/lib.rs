@@ -177,12 +177,15 @@ pub struct Device {
 pub struct SessionExcerpt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
     pub session_id: String,
     pub revision: Revision,
     pub captured_unix_ms: u64,
     pub older_omitted: bool,
     pub messages: Vec<ExcerptMessage>,
 }
+pub const SESSION_ACTIVITY_MAX_CHARS: usize = 600;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ExcerptMessage {
     pub id: String,

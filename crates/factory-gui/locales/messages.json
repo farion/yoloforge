@@ -1,5 +1,7 @@
 {
   "Arbeitende Sessions": ["Arbeitende Sessions", "Working sessions"],
+  "Als Tab öffnen": ["Als Tab öffnen", "Open as tab"],
+  "Für diesen Intent gibt es noch keine OpenCode-Session.": ["Für diesen Intent gibt es noch keine OpenCode-Session.", "There is no OpenCode session for this intent yet."],
   "Review-Snapshot wird erneut gesichert": ["Review-Snapshot wird erneut gesichert", "Retrying review snapshot"],
   "Integration wird erneut versucht": ["Integration wird erneut versucht", "Retrying integration"],
   "Android-Push": ["Android-Push", "Android push"],
@@ -1714,6 +1716,9 @@
     "Via the Runner's SSH profile"
   ],
   "Bearbeitung": ["Bearbeitung", "Working"],
+  "OpenCode-Aktivität": ["OpenCode-Aktivität", "OpenCode activity"],
+  "Aktuellen Session-Text in den Kacheln anzeigen": ["Aktuellen Session-Text in den Kacheln anzeigen", "Show current session text on cards"],
+  "Noch kein Session-Text": ["Noch kein Session-Text", "No session text yet"],
   "In Bearbeitung": [
     "In Bearbeitung",
     "In progress"
@@ -2836,9 +2841,9 @@
     "Wird gestartet",
     "Starting"
   ],
-  "Ergebnis vorhanden": [
-    "Ergebnis vorhanden",
-    "Result available"
+  "Fertig": [
+    "Fertig",
+    "Finished"
   ],
   "Eingereiht": [
     "Eingereiht",
