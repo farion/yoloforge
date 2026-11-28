@@ -3,8 +3,8 @@ use crate::{
     app::{App, BLUE, GREEN, MUTED},
     design,
     model::{
-        command_project, needs_answer, session_title, task_bucket, task_command,
-        task_display_status, task_intent_text, task_status, TaskBucket,
+        command_project, needs_answer, routing_waits_for_session, session_title, task_bucket,
+        task_command, task_display_status, task_intent_text, task_status, TaskBucket,
     },
 };
 use egui::{Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -230,6 +230,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         Stage::Routing
     } else if ticket.status == TicketState::Backlog && command.is_none()
         && !failed && !retry_wait && !delivery_retry
+        && !routing_waits_for_session(&ticket.routing_note)
     {
         Stage::Intake
     } else if command.is_some_and(|c| crate::model::is_merger(c)
@@ -1409,6 +1410,38 @@ mod tests {
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Result);
         assert!(tile.success);
+    }
+
+    #[test]
+    fn queued_intent_moves_to_orchestrator_lane_when_waiting_for_session() {
+        let app = crate::tests::fixture();
+        let mut s = (*app.snapshot.unwrap()).clone();
+        s.commands.clear();
+        s.questions.clear();
+        s.tickets[0].status = TicketState::Backlog;
+        s.tickets[0].execution_command = None;
+        s.tickets[0].routing_note = "Wartet auf Orchestrator".into();
+        let flow = FlowState::default();
+        let visible = lanes(&s, &flow, None);
+        assert_eq!(visible[0].cards.len(), 1);
+        assert!(visible[1].cards.is_empty());
+
+        for note in [
+            "Orchestrator: vorhandene Session. Passende Vorarbeit",
+            "Wartet auf erfolgreichen Abschluss der ausgewaehlten Session",
+            "Session wartet auf Abschluss/Archiv",
+            "Fortsetzung wartet auf Tokenbudget",
+        ] {
+            s.tickets[0].routing_note = note.into();
+            let visible = lanes(&s, &flow, None);
+            assert!(visible[0].cards.is_empty(), "{note}");
+            let [tile] = visible[1].cards.as_slice() else {
+                panic!("{note}: expected one Orchestrator card");
+            };
+            assert_eq!(tile.ticket.id, s.tickets[0].id);
+            assert_eq!(tile.status(&s), crate::tr!("Wartet auf Session"));
+            assert!(!tile.active);
+        }
     }
 
     #[test]

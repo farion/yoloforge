@@ -343,6 +343,13 @@ pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {
     })
 }
 
+pub(crate) fn routing_waits_for_session(note: &str) -> bool {
+    note.starts_with("Wartet auf erfolgreichen Abschluss")
+        || note.starts_with("Session wartet")
+        || note.starts_with("Fortsetzung wartet")
+        || note.starts_with("Orchestrator: vorhandene Session")
+}
+
 /// The existing server protocol records the orchestration stage in routing_note.
 /// Keep older servers and already queued tickets readable without a migration.
 fn task_routing_status(note: &str) -> Option<&'static str> {
@@ -367,11 +374,7 @@ fn task_routing_status(note: &str) -> Option<&'static str> {
         Some(crate::tr!("Runner hat keinen Zugriff auf den Projektpfad"))
     } else if note.starts_with("Orchestrator wartet:") {
         Some(crate::tr!("Orchestrator wartet"))
-    } else if note.starts_with("Wartet auf erfolgreichen Abschluss")
-        || note.starts_with("Session wartet")
-        || note.starts_with("Fortsetzung wartet")
-        || note.starts_with("Orchestrator: vorhandene Session")
-    {
+    } else if routing_waits_for_session(note) {
         Some(crate::tr!("Wartet auf Session"))
     } else {
         None
