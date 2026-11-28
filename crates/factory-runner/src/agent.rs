@@ -546,7 +546,6 @@ async fn advance(
                     && previous.command.runner_id == command.runner_id
                     && previous.command.ownership_epoch == command.ownership_epoch
                     && previous.command.session_root() == command.session_root()
-                    && previous.archive.finished
                     && (matches!(previous.result,Some(CommandOutput::Agent {ref agent}) if matches!(agent.phase, AgentPhase::Succeeded | AgentPhase::Interrupted))
                         || session_stopped_without_result(&previous.result)
                         || recovering_failure)
@@ -555,6 +554,19 @@ async fn advance(
                     && prior.runtime == execution.runtime,
                 "Continuation predecessor identity or completion differs"
             );
+            if !previous.archive.finished && spec.discussion && spec.manual_turn
+                // Older journals did not persist the discussion flag. The
+                // server validates it on the pinned predecessor at admission.
+                && previous.command.agent_spec.as_ref().is_some_and(|prior| prior.read_only)
+                && matches!(&previous.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Succeeded)
+            {
+                if let Some((factory, registration)) = factory {
+                    crate::archive::backfill_record(factory, journal, args, registration, previous).await?;
+                }
+                return Ok(progress(&command, AgentPhase::Starting,
+                    "Antwort eingereiht; die vorherige Antwort wird noch archiviert."));
+            }
+            ensure!(previous.archive.finished, "Continuation predecessor archive is incomplete");
             ensure!(
                 !client.active(&session_id).await?,
                 "Session already active before continuation"

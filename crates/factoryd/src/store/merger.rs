@@ -138,7 +138,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         super::delivery::defer(tx, ticket.id, "integration")?;
         let merge = summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
             || reviewed_merger(&latest);
-        let (role, model, prompt) = if merge {
+        let (model, prompt) = if merge {
             let model = match super::models::role_selection(tx, owner.project_id, MERGER_ROLE) {
                 Ok(model) => model,
                 Err(StoreError::Invalid(_)) => continue,
@@ -152,22 +152,23 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 Read the conflicting files, adapt the patch and run the relevant tests. Commit a real resolution \
                 in the assigned worktree. Never edit the project checkout, push, discard the reviewed intent, \
                 or ask the operator to solve Git conflicts. Do not report completion until committed.", approval.id);
-            (MERGER_ROLE, model, prompt)
+            (model, prompt)
         } else {
-            (MERGER_ROLE, None, format!("{DIRECT_MERGE_PREFIX}{}", source.id))
+            (None, format!("{DIRECT_MERGE_PREFIX}{}", source.id))
         };
         tx.execute_batch("SAVEPOINT reviewed_delivery")?;
-        match Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
+        match Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent, prompt: Some(prompt),
-        }, None, role, model.as_ref(), Some((&Default::default(), &McpProfile::default())), None, !merge) {
+        }, model.as_ref(), &source) {
             Ok(mut next) => {
                 if merge {
                     next.agent_spec.as_mut().ok_or(StoreError::Internal)?.prompt.push_str(&format!(
                         "\nReviewed snapshot: refs/yoloforge/publication-snapshots/{}\nTarget pin: refs/yoloforge/merger-targets/{}",
                         approval.id, next.id));
                 }
-                next.workspace_spec = source.workspace_spec;
-                super::work::save_command(tx, &next, "pending")?;
+                if merge {
+                    super::work::save_command(tx, &next, "pending")?;
+                }
                 tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2 AND agent_id=?3",
                     params![next.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                 ticket.execution_command = Some(next.id);
@@ -179,8 +180,10 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                     "checkout_recovery_source": retry_with_fresh_pin.then_some(source.id),
                 }))?;
             }
-            Err(StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_)) =>
-                tx.execute_batch("ROLLBACK TO reviewed_delivery")?,
+            Err(error @ (StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_))) => {
+                tx.execute_batch("ROLLBACK TO reviewed_delivery")?;
+                eprintln!("Reviewed delivery deferred for {} ({}): {error:?}", ticket.key, latest.id);
+            }
             Err(error) => return Err(error),
         }
         tx.execute_batch("RELEASE reviewed_delivery")?;

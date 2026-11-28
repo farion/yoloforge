@@ -928,7 +928,14 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
     assert_eq!(followup.session_root(), first.id);
     assert!(followup.agent_spec.as_ref().unwrap().discussion);
     agent_reply(&store, &followup, "The outcome is JSON import.");
+    let next = store.prompt_manual_session(first.id, PromptSession {
+        request_id: RequestId::new(), prompt: "Use UTF-8.".into(), files: vec![], images: vec![],
+    }).unwrap();
+    assert_eq!(next.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, followup.id);
+    assert_eq!(next.state, CommandState::Pending);
     final_archive(&store, &followup);
+    agent_reply(&store, &next, "Agreed.");
+    final_archive(&store, &next);
     assert_eq!(action(DiscussionAction::Implement).unwrap().status, TicketState::Backlog);
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);

@@ -241,12 +241,13 @@ impl Store {
             &body,
             |tx| {
                 let (previous, owner, mut ticket) = context(tx, root)?;
-                if held(tx, owner.id)? && ticket.routing_note == DISCUSSION_OPEN_NOTE
-                    && previous.state == CommandState::Succeeded && !idle(tx, &previous)?
-                {
-                    return Err(StoreError::Invalid(DISCUSSION_ARCHIVE_PENDING));
-                }
-                if !held(tx, owner.id)? || !idle(tx, &previous)? {
+                let discussion_reply = ticket.routing_note == DISCUSSION_OPEN_NOTE
+                    && previous.state == CommandState::Succeeded
+                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
+                    && !tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
+                        AND json_extract(data,'$.state') IN ('pending','answer_queued','rejected'))",
+                        [previous.id.to_string()], |row| row.get::<_, bool>(0))?;
+                if !held(tx, owner.id)? || (!discussion_reply && !idle(tx, &previous)?) {
                     return Err(StoreError::WorkConflict);
                 }
                 if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty()

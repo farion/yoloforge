@@ -395,7 +395,22 @@ impl Store {
         target_git: Option<TargetGitPlan>,
         verbatim: bool,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false)
+        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false, None)
+    }
+
+    pub(super) fn enqueue_reviewed_delivery(
+        tx: &Transaction<'_>, owner: &Workstream, body: &EnqueueCommand,
+        model: Option<&factory_protocol::models::ModelSelection>,
+        source: &RunnerCommand,
+    ) -> Result<RunnerCommand> {
+        let workspace = source.workspace_spec.as_ref().ok_or(StoreError::Invalid("Reviewed workspace is missing"))?;
+        if source.stream_id != owner.id || source.runner_id != owner.runner_id
+            || source.ownership_epoch != owner.ownership_epoch || workspace.project_id != owner.project_id
+        {
+            return Err(StoreError::WorkConflict);
+        }
+        Self::enqueue_with_result_origin(tx, owner.id, body, None, MERGER_ROLE, model,
+            Some((&Default::default(), &McpProfile::default())), None, None, model.is_none(), false, false, Some(workspace))
     }
 
     pub(super) fn enqueue_manual_turn(
@@ -403,7 +418,7 @@ impl Store {
         pinned: &factory_protocol::models::ModelSelection,
         integrations: (&super::skills::SkillProfile, &McpProfile),
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, true, true)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, true, true, None)
     }
 
     pub(super) fn enqueue_intent_recovery(
@@ -411,7 +426,7 @@ impl Store {
         pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: (&super::skills::SkillProfile, &McpProfile),
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false, None)
     }
 
     pub(super) fn enqueue_portable_result(
@@ -420,7 +435,7 @@ impl Store {
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::Checkpoint, prompt: None,
-        }, None, "", None, None, None, Some(origin), false, false, false)
+        }, None, "", None, None, None, Some(origin), false, false, false, None)
     }
 
     pub(super) fn enqueue_portable_return(
@@ -444,7 +459,7 @@ impl Store {
         role: &str, pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
         target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
-        intent_recovery: bool, manual_turn: bool,
+        intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>,
     ) -> Result<RunnerCommand> {
         let direct = role == factory_protocol::directs::ROLE;
         let publication = role == MERGER_ROLE
@@ -521,7 +536,9 @@ impl Store {
         if busy {
             return Err(StoreError::WorkConflict);
         }
-        let mut workspace_spec = if matches!(
+        let mut workspace_spec = if let Some(workspace) = reviewed_workspace {
+            Some(workspace.clone())
+        } else if matches!(
             body.kind,
             CommandKind::PrepareWorkspace
                 | CommandKind::RunAgent
@@ -574,7 +591,7 @@ impl Store {
         } else {
             None
         };
-        if workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
+        if reviewed_workspace.is_none() && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
             let prepared:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=?1 AND state='succeeded' AND json_extract(data,'$.kind')='prepare_workspace' AND json_extract(data,'$.ownership_epoch')=?2 ORDER BY rowid DESC LIMIT 1",params![id.to_string(),owner.ownership_epoch],|r|r.get(0)).optional()?;
             if let Some(data) = prepared {
                 let c: RunnerCommand = serde_json::from_str(&data)?;
@@ -704,7 +721,9 @@ impl Store {
                     return Err(StoreError::WorkConflict);
                 }
                 let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",[previous.to_string()],|r|r.get(0))?;
-                if !archived {
+                let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
+                    && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
+                if !archived && !queued_discussion_reply {
                     return Err(StoreError::WorkConflict);
                 }
                 Some(SessionContinuation {

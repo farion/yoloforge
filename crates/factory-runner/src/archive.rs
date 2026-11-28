@@ -32,7 +32,7 @@ pub struct Cursor {
     pub(crate) finished: bool,
     pending: Option<ArchiveBatch>,
 }
-/// Repair historical, already reported executions in idle runner slots only.
+/// Repair historical, already reported executions.
 /// Existing final archives remain immutable; the normal outbox handles uncertain uploads.
 pub async fn backfill(
     factory: &FactoryClient,
@@ -43,9 +43,22 @@ pub async fn backfill(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
-    let Some(mut record) = tokio::task::block_in_place(|| journal.archive_backfill(now))? else {
+    let Some(record) = tokio::task::block_in_place(|| journal.archive_backfill(now))? else {
         return Ok(());
     };
+    backfill_record(factory, journal, args, registration, record).await
+}
+
+pub(crate) async fn backfill_record(
+    factory: &FactoryClient, journal: &Journal, args: &Args,
+    registration: RegistrationId, mut record: Record,
+) -> Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis() as u64;
+    if !record.reported || record.archive.retry_after_ms > now {
+        return Ok(());
+    }
     let outcome = match crate::setup::effective(args, &record.command) {
         Ok(effective) => match step(factory, journal, &mut record, &effective, registration).await {
             Ok(done) => archive_decision(journal, &mut record, &effective).await.map(|_| done),
