@@ -1330,12 +1330,26 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
 }
 
 pub fn dialog_header_with_action(ui: &mut egui::Ui, title: &str, action: Option<(&str, &str)>) -> (egui::Response, Option<egui::Response>) {
+    dialog_header_with_status(ui, title, action, None, false)
+}
+
+pub fn dialog_header_with_status(ui: &mut egui::Ui, title: &str, action: Option<(&str, &str)>,
+    status: Option<(&str, Color32)>, single_line: bool,
+) -> (egui::Response, Option<egui::Response>) {
     let width = ui.available_width();
     let controls = if action.is_some() { 2.0 } else { 1.0 };
-    let title_width = (width - controls * (ICON_BUTTON_SIZE + ui.spacing().item_spacing.x)).max(1.0);
-    let galley = egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
+    let available = (width - controls * (ICON_BUTTON_SIZE + ui.spacing().item_spacing.x)).max(1.0);
+    let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
+        .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), color)
+        .size().x + 13.0).min(available * 0.45));
+    let gap = if status.is_some() { 10.0 } else { 0.0 };
+    let title_width = (available - status_width - gap).max(1.0);
+    let galley = if single_line {
+        ui.painter().layout_job(elided_text_job(title.to_owned(), egui::FontId::monospace(20.0),
+            ui.visuals().text_color(), title_width, 1))
+    } else { egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
         ui, Some(egui::TextWrapMode::Wrap), title_width, egui::TextStyle::Heading,
-    );
+    ) };
     // The visible X ends at the content edge, not at the center of an
     // inset button. Keep the larger click target independently of the glyph.
     let icon = ui.painter().layout_no_wrap(
@@ -1366,7 +1380,20 @@ pub fn dialog_header_with_action(ui: &mut egui::Ui, title: &str, action: Option<
     let title_pos = row.left_top() + egui::vec2(0.0, title_y);
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
+        .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
+    if let Some((text, color)) = status {
+        let origin = egui::pos2(title_rect.right() + gap, row.top() + 3.0);
+        let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
+            .max_rect(egui::Rect::from_min_size(origin, egui::vec2(status_width, height))));
+        let _response = compact_status_pill(&mut pill, text, color, status_width).on_hover_text(text);
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title-pill"), _response.rect));
+    }
+    #[cfg(test)]
+    if single_line {
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title"), title_rect));
+    }
 
     let response = ui.interact(close_rect, id.with("close"), egui::Sense::click());
     let label = crate::tr!("Dialog schließen · Entwürfe behalten");

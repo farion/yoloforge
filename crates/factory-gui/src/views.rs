@@ -2018,8 +2018,6 @@ impl App {
         if let Some(id) = selected.filter(|id| !tickets.iter().any(|ticket| ticket.id == *id)) {
             tickets.extend(snapshot.tickets.iter().find(|ticket| ticket.id == id));
         }
-        ui.strong(crate::tr!("Intents"));
-        ui.add_space(10.0);
         egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             for ticket in tickets {
@@ -2128,10 +2126,14 @@ impl App {
             ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
             return;
         }
+        if !self.tabs[index].preview {
         let _title = ui.add(egui::Label::new(design::elided_text_job(
             title.clone(),egui::FontId::monospace(20.0),ui.visuals().text_color(),
             ui.available_width(),1,
         ))).on_hover_text(&title);
+        #[cfg(test)]
+        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-opencode-title"),_title.rect));
+        }
         let selected = self.tabs[index].selected_execution;
         let (execution, published) = self.snapshot.as_ref().map_or((None, false), |s| {
             let execution = viewed_execution(s, root, selected);
@@ -2152,8 +2154,6 @@ impl App {
             snapshot.tickets.iter().find(|ticket| ticket.execution_command == Some(command.id)
                 && retryable_task(snapshot, ticket)).cloned()
         });
-        #[cfg(test)]
-        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-opencode-title"),_title.rect));
         let mut new_prompt = None;
         if can_prompt {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))

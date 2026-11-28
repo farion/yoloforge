@@ -3478,6 +3478,7 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         snapshot.manual_sessions.push(root);
         snapshot.commands[0].state = CommandState::Succeeded;
         let id = snapshot.tickets[0].id;
+        snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
         let mut related = snapshot.tickets[0].clone();
         related.id = TicketId::new();
         related.title = "Zweiter Intent".into();
@@ -3502,6 +3503,11 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         assert!(screen.contains_rect(bounds), "{size:?}: {bounds:?}");
         let output = draw(&mut app, vec![]);
         assert!(texts(&output).iter().any(|text| text == "Zweiter Intent"));
+        assert!(!texts(&output).iter().any(|text| text == "Intents"));
+        let title = rect("test-intent-title");
+        let pill = rect("test-intent-title-pill");
+        assert!(title.right() < pill.left() && pill.right() < rect("test-intent-promote").left());
+        assert!(title.y_range().intersects(pill.y_range()));
         assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
         let history = rect("test-intent-history-button");
         assert!(bounds.contains_rect(history));

@@ -353,7 +353,18 @@ impl Dialog {
                  let action = matches!(self, Self::IntentView(_)).then(|| (
                      egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen"),
                  ));
-                 let (close_button, action_button) = design::dialog_header_with_action(ui, &title, action);
+                 let (close_button, action_button) = if let Self::IntentView(root) = self {
+                     let tab = app.tabs.iter().find(|tab| tab.root == *root);
+                     let status = tab.and_then(|tab| app.snapshot.as_ref().and_then(|s| {
+                         let ticket = s.tickets.iter().find(|t| Some(t.id) == tab.intent)?;
+                         let status = task_display_status(s, ticket);
+                         Some((status, crate::views::status_color(status)))
+                     }));
+                     design::dialog_header_with_status(ui, tab.map_or(&title, |tab| &tab.title),
+                         action, status, true)
+                 } else {
+                     design::dialog_header_with_action(ui, &title, action)
+                 };
                  header_close = close_button.clicked();
                   ui.separator();
                   let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
