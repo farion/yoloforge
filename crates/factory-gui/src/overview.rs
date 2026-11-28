@@ -1337,9 +1337,16 @@ mod tests {
         let lane = lanes(&s, &flow, None).into_iter().find(|lane| lane.key == "merge").unwrap();
         assert_eq!(lane.cards.len(), 1);
         assert_eq!(lane.cards[0].status(&s), crate::tr!("Runner unterstützt Merger nicht"));
+        assert_eq!(lane.cards[0].color(&s), AMBER);
         drop(lane);
         s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
-        assert_eq!(card(&s, &s.tickets[0]).status(&s), crate::tr!("Merger eingereiht"));
+        let queued = card(&s, &s.tickets[0]);
+        assert_eq!(queued.status(&s), crate::tr!("Merger eingereiht"));
+        assert_eq!(queued.color(&s), BLUE);
+        for page in [Page::Tasks, Page::Merger] {
+            assert_eq!(crate::views::project_navigation_badges(&s, s.tickets[0].project_id, page).0,
+                [(1, BLUE)], "{page:?}");
+        }
     }
 
     #[test]

@@ -1448,6 +1448,65 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
 }
 
 #[test]
+fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
+    use crate::app::{AMBER, BLUE};
+
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let ticket = s.tickets[0].id;
+    s.tickets[0].prompt = Some("Kurzer Test-Intent".into());
+    let command = &mut s.commands[0];
+    command.state = CommandState::Pending;
+    command.agent_progress = None;
+    command.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    let command_id = command.id;
+    let runner = command.runner_id;
+    s.tickets[0].execution_command = Some(command_id);
+
+    app.view_task(ticket);
+    let mut dialog = app.dialog.take().unwrap();
+    let Dialog::Task(task) = &mut dialog else { unreachable!() };
+    task.receive_history(None, Ok(TaskHistoryPage {
+        next_before: None,
+        entries: vec![TaskHistoryEntry {
+            sequence: 1,
+            created_unix_ms: 1795510043691,
+            message: "Merger eingereiht".into(),
+            level: TaskHistoryLevel::Info,
+            command_id: Some(command_id),
+        }],
+    }));
+
+    let ctx = app.backend.context().clone();
+    let mut check_color = |app: &mut App, label: &str, expected| {
+        let mut render = || ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            ..Default::default()
+        }, |ctx| { dialog.show(ctx, app); });
+        render();
+        let output = render();
+        let color = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == label => {
+                Some(text.galley.job.sections[0].format.color)
+            }
+            _ => None,
+        });
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(color, Some(expected), "{label}: {text:?}");
+    };
+
+    check_color(&mut app, crate::tr!("Runner unterstützt Merger nicht"), AMBER);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.iter_mut()
+        .find(|r| r.id == runner).unwrap().capabilities.push(MERGER_CAPABILITY.into());
+    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+
+    // The history event still uses the queue color after its command is gone.
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
+    check_color(&mut app, crate::tr!("Merger eingereiht"), BLUE);
+}
+
+#[test]
 fn overview_navigation_gear_rotates_only_during_factory_activity() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
