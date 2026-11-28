@@ -631,7 +631,7 @@ pub(crate) fn execution_outcome(
             let summary = p.summary.trim();
             if command_publication_blocked(command) {
                 summary.lines().skip_while(|line| line.starts_with("[yoloforge:")).collect::<Vec<_>>().join("\n").into()
-            } else if published && summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
+            } else if summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
                 std::borrow::Cow::Borrowed(summary.split_once("\n\nAgentenergebnis:\n").map_or("", |(_, answer)| answer.trim()))
             } else {
                 std::borrow::Cow::Borrowed(summary)
@@ -661,7 +661,8 @@ pub(crate) fn execution_outcome(
             ).into(),
             _ => summary.into_owned(),
         });
-    let hide_label = label == crate::tr!("Abgeschlossen");
+    // The assistant footer already reports whether the worktree was integrated.
+    let hide_label = label == crate::tr!("Abgeschlossen") || command_publication_unconfirmed(command);
     if hide_label && fallback.is_none() { return None; }
     Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label })
 }
@@ -880,9 +881,20 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
         let safe = markdown_without_images(text);
         let viewer = |ui: &mut egui::Ui, app: &mut App, text: &str| {
             if !text.trim().is_empty() {
-                egui_commonmark::CommonMarkViewer::new()
-                    .explicit_image_uri_scheme(true)
-                    .show(ui, &mut app.markdown_cache, text);
+                // CommonMark lays out some inline spans as separate widgets.
+                // A long path, URL or padded log line can widen the entire
+                // transcript. Render that chunk as selectable wrapped text.
+                if markdown_needs_plain_wrap(ui, text) {
+                    let text = text.trim_end();
+                    // A fenced block inside a quote leaves its opening quote
+                    // marker in the preceding source slice.
+                    let text = text.strip_suffix("\n>").unwrap_or(text).trim_end();
+                    read_text(ui, text, true);
+                } else {
+                    egui_commonmark::CommonMarkViewer::new()
+                        .explicit_image_uri_scheme(true)
+                        .show(ui, &mut app.markdown_cache, text);
+                }
             }
         };
         let mut start = 0;
@@ -911,6 +923,13 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
         }
         viewer(ui, app, &safe[start..]);
     }
+}
+
+fn markdown_needs_plain_wrap(ui: &egui::Ui, text: &str) -> bool {
+    let cell = ui.fonts_mut(|fonts| fonts.glyph_width(&FontId::monospace(CLI_FONT_SIZE), 'M'));
+    let columns = ((ui.available_width() - 24.0) / cell.max(1.0)).max(1.0) as usize;
+    text.lines().any(|line| line.split_whitespace().any(|word| word.chars().count() > columns)
+        || line.as_bytes().windows(8).any(|run| run == b"        ") && line.chars().count() > columns)
 }
 
 fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, String)> {
@@ -1841,6 +1860,31 @@ mod tests {
             vec![Part::Text("Noch einmal"), Part::Text("Noch einmal")]
         );
     }
+    #[test]
+    fn transcript_wraps_long_paths_and_padded_log_lines_inside_the_row() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let text = format!("Start /workspace/{}\n{}Compiling crate\nEnd", "a".repeat(300), " ".repeat(200));
+        for width in [360.0, 800.0] {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+                ..Default::default()
+            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                let bounds = ui.available_rect_before_wrap();
+                assert!(markdown_needs_plain_wrap(ui, &text));
+                markdown(ui, &mut app, &text);
+                assert!(ui.min_rect().right() <= bounds.right() + 1.0);
+            }); });
+            let galley = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text.contains("/workspace/") => Some(&text.galley),
+                _ => None,
+            }).unwrap();
+            assert!(galley.rows.len() > 3);
+            assert!(galley.size().x <= width);
+        }
+    }
+
     #[test]
     fn markdown_image_references_do_not_read_local_files_or_fetch_remote_images() {
         let text = "![lokal](file:///secret.png)\n\n![remote](https://example.org/tracker.png)\n\n```md\n![unverändertes Codebeispiel](x.png)\n```";

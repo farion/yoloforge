@@ -492,6 +492,10 @@ impl Card<'_> {
     }
 }
 
+pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static, str> {
+    card(s, ticket).status_label(s)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CardMotion {
     Hop,
