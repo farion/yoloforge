@@ -255,14 +255,21 @@ fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<(
     // `stash create` does not capture untracked or ignored files. Never
     // describe the preview as clean when one would be overwritten by checkout.
     let new_paths = git(target, &["diff", "--no-renames", "--name-only", "-z", parent, reviewed, "--"])?;
-    let new_paths = new_paths.split_terminator('\0').map(str::to_lowercase).collect::<Vec<_>>();
-    let untracked = git(target, &["ls-files", "--others", "-z"])?;
-    for path in untracked.split_terminator('\0') {
-        let local = path.to_lowercase();
-        ensure!(!new_paths.iter().any(|result| *result == local
-            || result.strip_prefix(&local).is_some_and(|rest| rest.starts_with('/'))
-            || local.strip_prefix(result).is_some_and(|rest| rest.starts_with('/'))),
-            "Konflikt mit einer nicht getrackten Datei: {path:?}");
+    for path in new_paths.split_terminator('\0') {
+        // Include ignored files, but do not enumerate unrelated ignored
+        // directories (e.g. the entire Cargo build tree). --directory also
+        // bounds output when a directory obstructs an incoming file.
+        let pathspec = format!(":(literal,icase){path}");
+        let obstruction = git(target, &["ls-files",
+            "--others", "--directory", "-z", "--", &pathspec])?;
+        ensure!(obstruction.is_empty(), "Konflikt mit einer nicht getrackten Datei: {path:?}");
+        for ancestor in Path::new(path).ancestors().skip(1).filter(|p| !p.as_os_str().is_empty()) {
+            if fs::symlink_metadata(target.join(ancestor)).is_ok_and(|m| !m.is_dir()) {
+                let ancestor = ancestor.to_str().context("Invalid checkout path")?;
+                ensure!(!git(target, &["--literal-pathspecs", "ls-files", "-z", "--", ancestor])?.is_empty(),
+                    "Konflikt mit einer nicht getrackten Datei: {ancestor:?}");
+            }
+        }
     }
     // `stash create` creates objects only; unlike `stash push` it does not
     // clean the working tree or move the shared stash ref.
@@ -1074,8 +1081,18 @@ pub(crate) fn recover_prepared(
         if plan.published || head != plan.parent { return Ok(None); }
         target_at(&plan.target, &plan.branch, &plan.parent)?;
         safe_checkout_filters(&plan.target)?;
-        let state = git(&plan.target, &["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"])?;
-        let fingerprint = format!("{head}:{:x}", Sha256::digest(state.as_bytes()));
+        let state = git(&plan.target, &["status", "--porcelain", "-z", "--untracked-files=normal", "--ignored=matching"])?;
+        // Editing a conflicting hunk need not change porcelain status at all.
+        // Include both layers so the pinned publication can be retried after
+        // the overlap becomes compatible, without asking for another merge.
+        let staged = git(&plan.target, &["diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", "--"])?;
+        let unstaged = git(&plan.target, &["diff", "--binary", "--no-ext-diff", "--no-textconv", "--"])?;
+        let mut digest = Sha256::new();
+        for layer in [&state, &staged, &unstaged] {
+            digest.update(layer.len().to_le_bytes());
+            digest.update(layer.as_bytes());
+        }
+        let fingerprint = format!("{head}:{:x}", digest.finalize());
         if plan.recovery_failed_at.as_deref() == Some(&fingerprint) { return Ok(None); }
         if let Err(error) = promote_local(&plan.target, &plan.repository, &plan, &reference, false,
             is_approved_publication(&record.command) || reviewed_merger(&record.command)) {
@@ -1260,6 +1277,15 @@ mod tests {
             &git(&f.target, &["write-tree"]).unwrap(), "-p", &base, "-m", "Reviewed intent"]).unwrap();
         let staged = content.replace("line 12", "private staged edit");
         let working = staged.replace("line 25", "private unstaged edit");
+        // A large ignored build directory must not consume the Git output
+        // budget when inspecting an unrelated tracked file.
+        fs::create_dir(f.target.join("build-cache")).unwrap();
+        fs::write(f.target.join(".git/info/exclude"), "/build-cache/\n").unwrap();
+        for i in 0..4500 {
+            fs::write(f.target.join("build-cache").join(format!("{i:04}-{}", "x".repeat(230))), "").unwrap();
+        }
+        assert!(git(&f.target, &["ls-files", "--others", "-z"]).unwrap_err()
+            .to_string().contains("inspection limit"));
         fs::write(&path, &staged).unwrap();
         git(&f.target, &["add", "layers.txt"]).unwrap();
         fs::write(&path, &working).unwrap();

@@ -284,6 +284,9 @@ async fn commands(
     for record in outbox {
         report(client, journal, registration, record, args).await?;
     }
+    // Run before dispatch: active agents and several other command paths
+    // return early and must not starve completed discussions' final scans.
+    archive::backfill(client, journal, args, registration).await?;
     // Process one command per poll in round-robin order.
     let pending = client.pending_wait(args.id, registration, 10).await?;
     let selected = if pending.is_empty() {
@@ -644,7 +647,6 @@ async fn commands(
         }
         report(client, journal, registration, record, args).await?;
     }
-    archive::backfill(client, journal, args, registration).await?;
     Ok(had_command)
 }
 async fn opencode_status(path: &Option<PathBuf>) -> OpenCodeStatus {

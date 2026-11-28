@@ -175,7 +175,14 @@ pub fn task_tokens(s: &Snapshot, t: &Ticket) -> Option<u64> {
 }
 
 pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
-    let command = intent_routing_command(s, t).or_else(|| task_command(s, t))?;
+    let command = intent_routing_command(s, t).or_else(|| {
+        if t.execution_command.is_none() && t.requested_session.is_none()
+            && matches!(t.status, TicketState::Backlog | TicketState::Ready)
+        {
+            return None;
+        }
+        task_command(s, t)
+    })?;
     let command = publication_session_source(s, command).unwrap_or(command);
     Some(command).filter(|c| {
         !t.draft && c.kind == CommandKind::RunAgent

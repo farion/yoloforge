@@ -6740,6 +6740,29 @@ fn retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued() {
 }
 
 #[test]
+fn fresh_retry_receipt_replaces_the_failed_preview_with_the_queue() {
+    let mut app = fixture();
+    app.online = true;
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.commands[0].state = CommandState::Failed;
+    let mut ticket = snapshot.tickets[0].clone();
+    app.view_intent(ticket.id);
+    app.requeue_task(&ticket);
+    let request = app.settings.pending.last().unwrap().id;
+    ticket.revision.0 += 1;
+    ticket.status = TicketState::Backlog;
+    ticket.execution_command = None;
+    ticket.requested_session = None;
+    ticket.routing_note = "Wartet auf Orchestrator".into();
+    app.backend.emit_for_test(crate::backend::Event::Request(request,
+        Ok(serde_json::to_value(ticket).unwrap())));
+    app.receive();
+    assert!(app.settings.pending.is_empty());
+    let Some(Dialog::IntentView(root)) = app.dialog else { panic!("Missing intent preview") };
+    assert!(app.tabs.iter().any(|tab| tab.root == root && tab.awaiting_session));
+}
+
+#[test]
 fn opencode_session_view_shows_automatic_answers_without_native_messages() {
     let mut app = fixture();
     app.online = true;

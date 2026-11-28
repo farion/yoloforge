@@ -10,12 +10,17 @@ pub(super) fn report_intent_problem(
     let Some(command_id) = ticket.execution_command.or_else(||
         (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
     else { return Ok(()); };
+    let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution };
     let existing: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE kind=?1 AND aggregate_id=?2 AND json_extract(payload,'$.command_id')=?3)",
-        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string()], |row| row.get(0),
+        "SELECT COALESCE((SELECT json_extract(payload,'$.solution') IS json_extract(?4,'$.solution')
+             OR json_extract(?4,'$.solution') IS NULL
+             FROM events WHERE kind=?1 AND aggregate_id=?2 AND json_extract(payload,'$.command_id')=?3
+             ORDER BY sequence DESC LIMIT 1),0)",
+        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(),
+            serde_json::to_string(&problem)?],
+        |row| row.get(0),
     )?;
     if existing { return Ok(()); }
-    let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution };
     event(tx, INTENT_ATTENTION_EVENT, ticket.id.to_string(), &problem)
 }
 
@@ -40,6 +45,9 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
          JOIN active_projects p ON p.id=t.project_id
          WHERE e.kind=?1
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+           AND NOT EXISTS(SELECT 1 FROM events newer WHERE newer.kind=e.kind
+               AND newer.aggregate_id=e.aggregate_id AND newer.sequence>e.sequence
+               AND json_extract(newer.payload,'$.command_id')=json_extract(e.payload,'$.command_id'))
          ORDER BY e.sequence DESC",
     )?;
     let rows = query.query_map([INTENT_ATTENTION_EVENT], |row| row.get::<_, String>(0))?;

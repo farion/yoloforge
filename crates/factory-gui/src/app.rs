@@ -1456,6 +1456,20 @@ impl App {
                         || !s.questions.iter().any(|q| q.id == draft.question && q.state == QuestionState::Answered));
                     self.settings_dirty |= self.settings.question_drafts.len() != before;
                     self.snapshot = Some(std::sync::Arc::new(s));
+                    let assigned_intent = match &self.dialog {
+                        Some(Dialog::IntentView(root)) => self.tabs.iter()
+                            .find(|tab| tab.root == *root && tab.awaiting_session)
+                            .and_then(|tab| tab.intent)
+                            .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
+                                .find(|ticket| ticket.id == *id)
+                                .and_then(|ticket| ticket.execution_command)
+                                .is_some_and(|command| s.commands.iter().any(|c|
+                                    c.id == command && c.kind == CommandKind::RunAgent)))),
+                        _ => None,
+                    };
+                    if let Some(id) = assigned_intent {
+                        self.view_intent(id);
+                    }
                     if direct_preparation_failed {
                         self.notice(crate::tr!("Manuelle Session konnte nicht gestartet werden. Details stehen im Log."));
                     }
@@ -1729,15 +1743,24 @@ impl App {
                                 Ok(ticket) if request.path == format!("/v1/tasks/{}/{action}", ticket.id)
                                     && ((ticket.execution_command.is_some()
                                         && serde_json::to_value(ticket.execution_command).ok().as_ref() != Some(&request.body["previous_command"]))
-                                        || (accept && !ticket.draft && ticket.execution_command.is_none()
+                                        || (!ticket.draft && ticket.execution_command.is_none()
                                             && ticket.requested_session.is_none()
-                                            && matches!(ticket.status, TicketState::Backlog | TicketState::Ready))) =>
+                                            && matches!(ticket.status, TicketState::Backlog | TicketState::Ready))
+                                        || (accept && ticket.routing_note == INTEGRATION_CHECKOUT_RESUME_NOTE
+                                            && ticket.status == TicketState::InProgress
+                                            && serde_json::to_value(ticket.execution_command).ok().as_ref() == Some(&request.body["previous_command"]))) =>
                                 {
                                     if request.server == self.server {
+                                        let intent = ticket.id;
                                         if let Some(snapshot) = &mut self.snapshot {
                                             if let Some(current) = std::sync::Arc::make_mut(snapshot).tickets.iter_mut()
-                                                .find(|t| t.id == ticket.id && t.revision.0 <= ticket.revision.0)
+                                                .find(|t| t.id == intent && t.revision.0 <= ticket.revision.0)
                                             { *current = ticket; }
+                                        }
+                                        if !accept && matches!(&self.dialog, Some(Dialog::IntentView(root))
+                                            if self.tabs.iter().any(|tab| tab.root == *root && tab.intent == Some(intent)))
+                                        {
+                                            self.view_intent(intent);
                                         }
                                     }
                                     task_notice = Some(if accept { crate::tr!("Lösung angenommen.") } else { crate::tr!("Intent erneut eingereiht.") }.into());

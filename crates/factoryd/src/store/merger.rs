@@ -96,8 +96,27 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             super::delivery::clear(tx, ticket.id, "integration")?;
             continue;
         }
-        let retry_checkout = ticket.routing_note == INTEGRATION_CHECKOUT_RESUME_NOTE;
-        if summary.contains(LOCAL_PUBLICATION_OVERLAP) && !retry_checkout {
+        let checkout_overlap = summary.contains(LOCAL_PUBLICATION_OVERLAP);
+        // A prepared resolution is pinned to a particular target commit. If
+        // publication was interrupted, give the Merger one fresh target pin
+        // instead of parking that resolution indefinitely. The reviewed source
+        // bounds the retry across successor commands and daemon restarts.
+        let retry_with_fresh_pin = checkout_overlap
+            && (reviewed_merger(&latest) || summary.contains("Git output exceeds inspection limit"))
+            && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM events WHERE kind='publication.retry_queued'
+                    AND aggregate_id=?1 AND json_extract(payload,'$.checkout_recovery_source')=?2)",
+                params![ticket.id.to_string(), source.id.to_string()],
+                |row| row.get::<_, bool>(0),
+            )?;
+        let retry_checkout = ticket.routing_note == INTEGRATION_CHECKOUT_RESUME_NOTE || retry_with_fresh_pin;
+        if retry_with_fresh_pin && ticket.routing_note != INTEGRATION_CHECKOUT_RESUME_NOTE {
+            ticket.status = TicketState::InProgress;
+            ticket.routing_note = INTEGRATION_CHECKOUT_RESUME_NOTE.into();
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            super::delivery::clear(tx, ticket.id, "integration")?;
+        }
+        if checkout_overlap && !retry_checkout {
             if ticket.status != TicketState::Blocked || ticket.routing_note != INTEGRATION_CHECKOUT_BLOCKED_NOTE {
                 ticket.status = TicketState::Blocked;
                 ticket.routing_note = INTEGRATION_CHECKOUT_BLOCKED_NOTE.into();
@@ -157,6 +176,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 super::scheduler::save_ticket(tx, &mut ticket)?;
                 event(tx, "publication.retry_queued", ticket.id.to_string(), &serde_json::json!({
                     "previous_command":latest.id, "command_id":next.id, "source_command_id":source.id, "merger":merge,
+                    "checkout_recovery_source": retry_with_fresh_pin.then_some(source.id),
                 }))?;
             }
             Err(StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_)) =>

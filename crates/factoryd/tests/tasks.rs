@@ -1033,6 +1033,22 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.merger_tick().unwrap();
             let merger = s.pending(runner).unwrap().into_iter()
                 .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
+            agent_reply(&s, &merger, &format!(
+                "{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: Git output exceeds inspection limit"));
+            s.merger_tick().unwrap();
+            let retry = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.id != merger.id && direct_merge_source(c) == Some(turn.id)).unwrap();
+            agent_reply(&s, &retry, &format!(
+                "{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: Git output exceeds inspection limit"));
+            s.merger_tick().unwrap();
+            assert!(s.pending(runner).unwrap().is_empty(), "The same approval must not loop");
+            let blocked = s.task_payload(intent.id).unwrap();
+            s.accept_intent_solution(intent.id, AcceptIntentSolution {
+                request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: retry.id,
+            }).unwrap();
+            s.merger_tick().unwrap();
+            let merger = s.pending(runner).unwrap().into_iter()
+                .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
             let reopened = s.set_discussion(intent.id, SetDiscussion {
                 request_id: RequestId::new(), action: DiscussionAction::Resume,
