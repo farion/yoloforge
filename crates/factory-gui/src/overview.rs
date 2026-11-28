@@ -990,24 +990,12 @@ fn draw_card(
     } else {
         c.ticket.key.clone()
     };
-    let status = c.status(s);
-    let status_width = pill_width(ui, status, rect.width() * 0.54, c.status_gear_angle(animate, clock));
-    pill(
+    draw_card_pills(
         ui,
-        at(12.0, 12.0),
+        rect,
         &reference,
-        design::FLOW_ID_TEXT,
-        design::FLOW_ID_FILL,
-        (rect.width() - status_width - 36.0).max(48.0),
-        None,
-    );
-    pill(
-        ui,
-        at(rect.width() - status_width - 12.0, 12.0),
-        status,
-        design::FLOW_STATUS_TEXT,
+        c.status(s),
         color.gamma_multiply(0.45),
-        status_width,
         c.status_gear_angle(animate, clock),
     );
     let title = task_intent_text(c.ticket);
@@ -1122,44 +1110,60 @@ fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
     }
 }
 
-fn pill(
+fn draw_card_pills(
     ui: &egui::Ui,
-    position: Pos2,
-    value: &str,
-    color: Color32,
-    fill: Color32,
-    max_width: f32,
+    card: Rect,
+    reference: &str,
+    status: &str,
+    status_fill: Color32,
     gear_angle: Option<f32>,
 ) {
-    let width = pill_width(ui, value, max_width, gear_angle);
-    let icon_space = if gear_angle.is_some() { 19.0 } else { 0.0 };
-    let galley = ui.painter().layout_job(design::elided_text_job(
-        value.to_owned(),
-        FontId::proportional(12.0),
-        color,
-        width - 16.0 - icon_space,
-        1,
-    ));
-    let rect = Rect::from_min_size(position, egui::vec2(width, 24.0));
-    ui.painter().rect_filled(rect, 6, fill);
-    if let Some(angle) = gear_angle {
-        design::paint_gear(ui, rect.left_center() + egui::vec2(15.0, 0.0), 14.0, color, angle);
-    }
-    ui.painter().galley(
-        position + egui::vec2(8.0 + icon_space, (24.0 - galley.size().y) * 0.5),
-        galley,
-        color,
+    const INSET: f32 = 12.0;
+    const PADDING: f32 = 6.0;
+    const GAP: f32 = 6.0;
+    const FONT_SIZE: f32 = 10.5;
+    let status = if status == crate::tr!("In Bearbeitung") {
+        crate::tr!("Bearbeitung")
+    } else {
+        status
+    };
+    let available = card.width() - 2.0 * INSET;
+    let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
+    let layout = |value: &str, color, space: f32| {
+        let mut size = FONT_SIZE;
+        loop {
+            let galley = ui.painter().layout_no_wrap(value.to_owned(), FontId::proportional(size), color);
+            let width = galley.size().x.ceil() + 2.0 * PADDING + space;
+            if width <= available || size <= 6.0 {
+                break (galley, width);
+            }
+            size -= 0.5;
+        }
+    };
+    let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0);
+    let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space);
+    // Give long references and statuses separate rows without growing the tile.
+    let stacked = reference_width + GAP + status_width > available;
+    let (reference_y, status_y, height) = if stacked { (8.0, 28.0, 18.0) } else { (12.0, 12.0, 22.0) };
+    let reference_rect = Rect::from_min_size(
+        card.left_top() + egui::vec2(INSET, reference_y), egui::vec2(reference_width, height),
     );
-}
-
-fn pill_width(ui: &egui::Ui, value: &str, max_width: f32, gear_angle: Option<f32>) -> f32 {
-    let icon_space = if gear_angle.is_some() { 19.0 } else { 0.0 };
-    let text_width = ui.painter().layout_no_wrap(
-        value.to_owned(),
-        FontId::proportional(12.0),
-        Color32::WHITE,
-    ).size().x;
-    (text_width + 16.0 + icon_space).min(max_width.max(16.0))
+    let status_rect = Rect::from_min_size(
+        card.right_top() + egui::vec2(-INSET - status_width, status_y), egui::vec2(status_width, height),
+    );
+    let paint = |rect: Rect, galley: std::sync::Arc<egui::Galley>, fill, color, space| {
+        ui.painter().rect_filled(rect, 6, fill);
+        ui.painter().galley(
+            egui::pos2(rect.left() + PADDING + space, rect.center().y - galley.size().y * 0.5),
+            galley,
+            color,
+        );
+    };
+    paint(reference_rect, reference, design::FLOW_ID_FILL, design::FLOW_ID_TEXT, 0.0);
+    paint(status_rect, status, status_fill, design::FLOW_STATUS_TEXT, icon_space);
+    if let Some(angle) = gear_angle {
+        design::paint_gear(ui, status_rect.left_center() + egui::vec2(12.0, 0.0), 12.0, design::FLOW_STATUS_TEXT, angle);
+    }
 }
 
 #[cfg(test)]
@@ -1202,6 +1206,54 @@ mod tests {
         assert!(!text.iter().any(|value| value.contains("factory-openai")));
         assert!(!text.iter().any(|value| value.contains("Project name only in tooltip")));
         assert_eq!(design::FLOW_CARD_SIZE.y, 124.0);
+    }
+
+    #[test]
+    fn card_pills_fit_without_truncating_the_reference_or_status() {
+        use crate::i18n::{Language, set_language};
+
+        let app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let status_fill = design::FLOW_TASK_ACCENT.gamma_multiply(0.45);
+        for (language, working) in [(Language::German, "Bearbeitung"), (Language::English, "Working")] {
+            set_language(language);
+            for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x] {
+                for (reference, status, expected, gear, stacked) in [
+                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3), false),
+                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3), true),
+                    ("88888888-8888-8888-8888-888888888888", crate::tr!("Review-Snapshot wird erneut gesichert"),
+                        crate::tr!("Review-Snapshot wird erneut gesichert"), None, true),
+                ] {
+                    let mut tile = Rect::NOTHING;
+                    let output = ctx.run(egui::RawInput::default(), |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
+                            draw_card_pills(ui, tile, reference, status, status_fill, gear);
+                        });
+                    });
+                    let pill = |fill| output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
+                        _ => None,
+                    }).unwrap();
+                    let id_pill = pill(design::FLOW_ID_FILL);
+                    let status_pill = pill(status_fill);
+                    assert_eq!(status_pill.top() > id_pill.top(), stacked);
+                    assert!(if stacked { id_pill.bottom() < status_pill.top() }
+                        else { id_pill.right() < status_pill.left() });
+                    for (pill, label) in [(id_pill, reference), (status_pill, expected)] {
+                        assert!(tile.shrink(1.0).contains_rect(pill));
+                        assert!(pill.bottom() < tile.top() + 48.0, "Pills must stay above the title");
+                        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
+                            egui::Shape::Text(t) if t.galley.job.text == label => Some(t),
+                            _ => None,
+                        }).unwrap();
+                        assert!(!text.galley.elided && text.galley.rows.len() == 1);
+                        assert!(pill.contains_rect(text.galley.rect.translate(text.pos.to_vec2())), "{label} at width {width}");
+                    }
+                }
+            }
+        }
+        set_language(Language::German);
     }
 
     #[test]
