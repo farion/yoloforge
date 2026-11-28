@@ -230,7 +230,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     } else {
         turn.mcps.ok_or(StoreError::Internal)?
     };
-    let prompt = if turn.prompt.trim().is_empty() { "See attached files.".into() } else { turn.prompt };
+    let prompt = if turn.prompt.trim().is_empty() { embedded_prompt!("shared/direct-attachments.md").into() } else { turn.prompt };
     let prompt = if direct.release_agent && previous.is_none() && !prompt.starts_with(release_protocol::AGENT_INSTRUCTIONS) {
         format!("{}\n\n{prompt}", release_protocol::AGENT_INSTRUCTIONS)
     } else { prompt };

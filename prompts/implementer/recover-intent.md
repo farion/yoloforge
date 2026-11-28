@@ -1,0 +1,1 @@
+Resume this failed intent from its last safe point. Inspect and preserve existing work. Do not repeat writes or external actions with an uncertain outcome, change permissions or credentials, or discard work. Verify what already happened, then complete only the remaining work or ask for the missing input.

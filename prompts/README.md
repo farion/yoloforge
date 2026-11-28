@@ -1,0 +1,19 @@
+# Built-in YoloForge prompts
+
+Each agent has one Markdown file per purpose (`<agent>/<purpose>.md`).
+`shared/` holds cross-role context, fallbacks and tool instructions.
+User prompts, repository instructions, and imported skills are not maintained here.
+
+Rust selects and embeds these sources at build time with `embedded_prompt!`.
+The installed binaries do not need this directory; changing a prompt requires a rebuild.
+
+See the [migration audit](../docs/prompt-migration.md) for the original source
+locations, the current call sites and the preserved assembly order.
+
+- Plain files are copied verbatim, apart from the final file newline.
+- Templates use named Rust format fields such as `{evidence}`. Pass each field
+  by name at the call site, and write literal braces as `{{` and `}}` in templates
+  (for example, in JSON examples). Plain files need no brace escaping.
+- Leading and internal whitespace is significant. Preserve delimiters used by
+  existing sessions, including the `Project execution profile:` heading in
+  `implementer/worktree.md`. Technical merger markers are assembled in Rust.

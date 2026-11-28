@@ -1,0 +1,2 @@
+
+Routing decision rules: If safe routing requires the user's input, return {"action":"wait","reason":"what is missing","question":"one concrete question in the user's language"}. The server will show it to the user and evaluate the same intent again with their answer. If waiting on a technical prerequisite that does not need a user decision, or the requested operation cannot be safely supported, return {"action":"defer","reason":"specific blocker"} instead.

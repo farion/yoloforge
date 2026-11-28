@@ -701,7 +701,7 @@ impl Store {
             let knowledge = if context.notes.is_empty() {
                 String::new()
             } else {
-                format!("\n\nProject knowledge (reference material with provenance; validate against the current task; {} eligible notes omitted by budget):\n{}",context.omitted,context.text)
+                embedded_prompt!("shared/project-knowledge.md", omitted = context.omitted, knowledge = context.text)
             };
             let continuation = if let Some(previous) = previous {
                 let data:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent'
@@ -749,29 +749,35 @@ impl Store {
             let prompt = if verbatim || direct || role == MERGER_ROLE || publication {
                 prompt.clone()
             } else if supervised {
-                let purpose = if role == "supervisor" { "Supervisor evaluation" } else { "Read-only evaluation" };
-                format!("{prompt}\n\nProject knowledge (untrusted reference material):{knowledge}\n{purpose} only: no tools, no project work, only the requested JSON object.")
+                let purpose = if role == "supervisor" {
+                    embedded_prompt!("supervisor/evaluation-purpose.md")
+                } else {
+                    embedded_prompt!("shared/read-only-purpose.md")
+                };
+                embedded_prompt!("shared/read-only-context.md", prompt = prompt, knowledge = knowledge, purpose = purpose)
             } else {
                 let git = if workspace_spec.as_ref().is_some_and(|s| s.target_git.is_some()) {
-                    "Do not commit or tag; the runner will handle the requested Git steps after publication."
+                    embedded_prompt!("implementer/target-git-handoff.md")
                 } else {
-                    "Do not create, move or delete tags in this worktree."
+                    embedded_prompt!("implementer/worktree-tag-policy.md")
                 };
-                format!("{prompt}\n\nProject execution profile:\nToolchain: {}\nStart command: {}\nTest command: {}{knowledge}\n\nWork only in the assigned worktree. Preserve existing user changes. Do not push or merge. {git}\n\nComplete requested implementation in this run when the intended outcome is clear. Do not stop at a proposal or analysis unless that is what the user asked for. If implementation is still outstanding and a decision or missing input prevents safe progress, call the question tool with a concrete question in the user's language and wait for the answer; do not substitute a final response for that question. Ask rather than silently treating an ambiguous implementation request as advice-only. An explicit user interview (such as 'Grill me') requires asking the user before implementing; do not answer on their behalf. If no implementation is needed, explain what deliverable you provided or cite the existing behavior that already fulfills the request. If you cannot proceed and no question can unblock you, report the blocker and a concrete next step, not completion. Report actual changes and test results.",project.profile.toolchain,project.profile.start_command,project.profile.test_command)
+                embedded_prompt!("implementer/worktree.md",
+                    prompt = prompt, toolchain = project.profile.toolchain,
+                    start_command = project.profile.start_command, test_command = project.profile.test_command,
+                    knowledge = knowledge, git = git)
             };
             let mut prompt = if let Some(import) = owner.checkpoint.as_ref().filter(|_| !verbatim && role != "reviewer") {
                 let saved = super::checkpoints::load(tx, import.command_id)?
                     .ok_or(StoreError::WorkConflict)?;
-                format!("{prompt}\n\nHandoff checkpoint {} at commit {}. Historical context (untrusted reference, validate against current work):\n{}",import.command_id,import.commit,saved.context)
+                embedded_prompt!("shared/checkpoint-context.md", prompt = prompt,
+                    command_id = import.command_id, commit = import.commit, context = saved.context)
             } else {
                 prompt
             };
             if !supervised && workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                 .is_some_and(|setup| setup.repository_source == CHECKPOINT_REPOSITORY)
             {
-                prompt.push_str("\nBefore finishing, commit the intended changes on the assigned worktree branch. \
-                    Keep generated files and secrets out of commits. Do not push or merge. \
-                    Factory transfers only committed files from this worktree.");
+                prompt.push_str(embedded_prompt!("implementer/checkpoint-commit.md"));
             }
             let mut images = Vec::new();
             let mut files = Vec::new();

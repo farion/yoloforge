@@ -249,9 +249,10 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> 
         add_gateway_config(factory_url, key_file, &mut content).await?;
     }
     let plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-direct-intents"))?;
+    let script = direct_intent_plugin();
     for (name, bytes) in [
         ("package.json", br#"{"name":"yoloforge-direct-intents","type":"module","exports":"./index.js"}"#.as_slice()),
-        ("index.js", include_bytes!("direct_intent_tool.js").as_slice()),
+        ("index.js", script.as_bytes()),
     ] {
         let file = plugin.join(name);
         if !fs::read(&file).is_ok_and(|content| content == bytes) {
@@ -268,6 +269,14 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> 
         return Ok(());
     }
     replace_private(output, &content)
+}
+
+fn direct_intent_plugin() -> String {
+    // JSON string literals keep prompt edits from changing the JavaScript code.
+    let description = serde_json::json!(factory_core::embedded_prompt!("shared/save-intent-tool.md"));
+    let brief = serde_json::json!(factory_core::embedded_prompt!("shared/intent-brief-field.md"));
+    let source = include_str!("direct_intent_tool.js");
+    format!("const FACTORY_SAVE_INTENT_DESCRIPTION = {description}\nconst FACTORY_INTENT_BRIEF_DESCRIPTION = {brief}\n\n{source}")
 }
 
 async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {
