@@ -1991,17 +1991,22 @@ impl App {
         self.session_content(ui, index);
     }
 
-    pub(crate) fn intent_preview(&mut self, ui: &mut egui::Ui, index: usize, height: f32) {
+    pub(crate) fn intent_preview(&mut self, ui: &mut egui::Ui, index: usize, height: f32, sidebar_visible: bool) {
         let width = ui.available_width();
         let (_, bounds) = ui.allocate_space(egui::vec2(width, height));
-        let sidebar_width = (width * 0.34).min(360.0);
-        let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
-        let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
-            .max_rect(left.with_max_x(left.right() - 12.0)));
-        sidebar.shrink_clip_rect(left);
-        self.intent_list(&mut sidebar, index);
-        let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(right));
-        session.shrink_clip_rect(right);
+        let session_bounds = if sidebar_visible {
+            let sidebar_width = (width * 0.34).min(360.0);
+            let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
+            let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
+                .max_rect(left.with_max_x(left.right() - 12.0)));
+            sidebar.shrink_clip_rect(left);
+            self.intent_list(&mut sidebar, index);
+            right
+        } else {
+            bounds
+        };
+        let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(session_bounds));
+        session.shrink_clip_rect(session_bounds);
         self.session_content(&mut session, index);
     }
 

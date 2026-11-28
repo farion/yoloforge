@@ -3569,6 +3569,61 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
 }
 
 #[test]
+fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let root = snapshot.commands[0].id;
+    let ticket = &mut snapshot.tickets[0];
+    ticket.execution_command = Some(root);
+    ticket.key = "TEST-42".into();
+    let ticket = ticket.id;
+    app.view_intent(ticket);
+    let ctx = app.backend.context().clone();
+    let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+    let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
+        egui::Id::new("test-opencode-scroll"),
+    )).unwrap();
+    let sidebar_is_drawn = |output: &egui::FullOutput| {
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        text.iter().any(|text| text == "TEST-42")
+    };
+
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1920.0, 1080.0), egui::vec2(820.0, 560.0)] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(screen), events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let _ = draw(&mut app, vec![]);
+        let bounds = rect("test-intent-preview-bounds");
+        let expected = screen.shrink(crate::design::DIALOG_OUTER_GAP);
+        assert!((bounds.min - expected.min).length() <= 1.0 && (bounds.max - expected.max).length() <= 1.0,
+            "Expected dialog {expected:?}, got {bounds:?}");
+        let output = draw(&mut app, vec![]);
+        assert!(sidebar_is_drawn(&output));
+        let (transcript_id, visible) = transcript();
+        let toggle = rect("test-intent-sidebar-toggle");
+        assert!(toggle.right() < rect("test-intent-promote").left());
+
+        let output = draw(&mut app, click_events(toggle.center()));
+        assert!(!sidebar_is_drawn(&output));
+        let (expanded_id, expanded) = transcript();
+        assert_eq!(expanded_id, transcript_id);
+        assert!(expanded.left() < visible.left() - 100.0);
+        assert!((expanded.left() - (bounds.left() + crate::design::DIALOG_PADDING as f32)).abs() <= 1.0);
+        assert!((expanded.right() - visible.right()).abs() <= 1.0);
+        assert_eq!(rect("test-intent-sidebar-toggle"), toggle);
+
+        let output = draw(&mut app, click_events(toggle.center()));
+        assert!(sidebar_is_drawn(&output));
+        assert_eq!(transcript(), (transcript_id, visible));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        assert_eq!(app.tabs[0].intent, Some(ticket));
+    }
+}
+
+#[test]
 fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
