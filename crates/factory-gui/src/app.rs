@@ -122,6 +122,7 @@ pub struct App {
     pub latest_notification: u64,
     pub events: Vec<FactoryEvent>,
     pub event_cursor: u64,
+    confirmed_intent_deletions: BTreeSet<TicketId>,
     pub events_loading: bool,
     pub event_before: Option<u64>,
     pub next_events_poll: Instant,
@@ -248,6 +249,7 @@ impl App {
             latest_notification: 0,
             events: vec![],
             event_cursor: 0,
+            confirmed_intent_deletions: BTreeSet::new(),
             events_loading: false,
             event_before: None,
             next_events_poll: Instant::now(),
@@ -372,6 +374,7 @@ impl App {
         self.client_error = None;
         self.previews.clear();
         self.task_payloads.clear();
+        self.confirmed_intent_deletions.clear();
         self.task_loading.clear();
         self.task_errors.clear();
         self.lists.clear();
@@ -594,7 +597,6 @@ impl App {
     pub(crate) fn submitted_session_prompts(&mut self, index: usize) -> BTreeMap<u64, (crate::conversation::SubmittedPrompt, &'static str, Color32)> {
         let tab = &self.tabs[index];
         let mut prompts = BTreeMap::new();
-        if tab.selected_execution.is_some() { return prompts; }
 
         let path = format!("/v1/commands/{}/prompt", tab.root);
         let manual_path = format!("/v1/commands/{}/manual-prompt", tab.root);
@@ -1368,6 +1370,9 @@ impl App {
             match envelope.event {
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    // A poll started before a successful DELETE can arrive
+                    // after its receipt. It must not resurrect the intent.
+                    s.tickets.retain(|ticket| !self.confirmed_intent_deletions.contains(&ticket.id));
                     if let Some(previous) = &self.snapshot {
                         for runner in &s.runners {
                             if previous.runners.iter().any(|old| old.id == runner.id && old.connection != runner.connection) {
@@ -1934,13 +1939,14 @@ impl App {
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                         }
                     }
-                    if let Some(ticket_id) = self.settings.pending.iter().find(|r| r.id == id && r.method == "DELETE")
+                    if let Some(ticket_id) = self.settings.pending.iter().find(|r| r.id == id && r.method == "DELETE" && r.server == self.server)
                         .and_then(|r| r.path.strip_prefix("/v1/tasks/"))
                         .and_then(|raw| raw.strip_suffix("/intent").or_else(|| raw.strip_suffix("/inactive")).unwrap_or(raw).parse::<TicketId>().ok())
                     {
                         if result.as_ref().is_ok_and(|value|
                             value["id"] == serde_json::json!(ticket_id) && value["status"] == "cancelled")
                         {
+                            self.confirmed_intent_deletions.insert(ticket_id);
                             self.task_payloads.remove(&ticket_id);
                             if let Some(snapshot) = &mut self.snapshot {
                                 std::sync::Arc::make_mut(snapshot).tickets.retain(|t| t.id != ticket_id);
@@ -2320,7 +2326,6 @@ impl App {
             let mut commands = snapshot.commands.iter().rev().filter(|c|
                 c.kind == CommandKind::RunAgent && c.session_root() == tab.root
                     && c.state != CommandState::Pending
-                    && tab.selected_execution.is_none_or(|id| c.id == id)
                     && !tab.loading.contains_key(&c.id)
                     && !tab.statuses.get(&c.id).is_some_and(|s| s.final_scan_complete)
             ).map(|c| c.id).collect::<Vec<_>>();

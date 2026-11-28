@@ -96,8 +96,21 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             super::delivery::clear(tx, ticket.id, "integration")?;
             continue;
         }
+        let retry_checkout = ticket.routing_note == INTEGRATION_CHECKOUT_RESUME_NOTE;
+        if summary.contains(LOCAL_PUBLICATION_OVERLAP) && !retry_checkout {
+            if ticket.status != TicketState::Blocked || ticket.routing_note != INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+                ticket.status = TicketState::Blocked;
+                ticket.routing_note = INTEGRATION_CHECKOUT_BLOCKED_NOTE.into();
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+            }
+            super::delivery::clear(tx, ticket.id, "integration")?;
+            super::desktop::report_intent_problem(tx, &ticket,
+                "Der Zielbranch ist im lokalen Projektordner ausgecheckt und hat überlappende Änderungen. Der geprüfte Snapshot ist erhalten. Verwende ein separates Ziel-Repository für Factory oder wechsle den betroffenen Checkout bewusst auf einen anderen Branch und starte den Merge erneut.",
+                Some(IntentSolution::RetryIntegration))?;
+            continue;
+        }
         let note = INTEGRATION_RETRY_NOTE;
-        if ticket.status != TicketState::InProgress || ticket.routing_note != note {
+        if !retry_checkout && (ticket.status != TicketState::InProgress || ticket.routing_note != note) {
             ticket.status = TicketState::InProgress;
             ticket.routing_note = note.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;

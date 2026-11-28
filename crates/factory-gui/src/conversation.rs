@@ -528,6 +528,7 @@ pub(crate) struct ExecutionOutcome {
     color: Color32,
     fallback: Option<String>,
     factory_failure: bool,
+    hide_label: bool,
 }
 
 impl ExecutionOutcome {
@@ -547,7 +548,8 @@ impl ExecutionOutcome {
                         let height = line_height(ui);
                         ui.add_space(height);
                         if ui.add_enabled(app.online && !pending,
-                            egui::Button::new(RichText::new(crate::tr!("Erneut einreihen")).monospace()))
+                            egui::Button::new(RichText::new(crate::tr!("Erneut einreihen")).monospace())
+                                .min_size(egui::vec2(0.0, height + 14.0)))
                             .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                         {
                             app.requeue_task(ticket);
@@ -562,7 +564,9 @@ impl ExecutionOutcome {
                 let height = line_height(ui);
                 ui.add_space(height);
             }
-            ui.label(RichText::new(self.label).monospace().color(self.color));
+            if !self.hide_label {
+                ui.label(RichText::new(self.label).monospace().color(self.color));
+            }
         });
     }
 }
@@ -588,22 +592,24 @@ pub(crate) fn execution_outcome(
     };
     // The result and the transcript arrive separately. Use the confirmed answer
     // until the same completed assistant text is available in the archive.
-    let failure = command.state == CommandState::Failed || progress.is_some_and(|p|
+    let failure = command_publication_blocked(command) || command.state == CommandState::Failed || progress.is_some_and(|p|
         matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted));
     let fallback = progress.filter(|p| failure || (command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded))
         .map(|p| {
             let summary = p.summary.trim();
-            if published && summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
-                summary.split_once("\n\nAgentenergebnis:\n").map_or("", |(_, answer)| answer.trim())
+            if command_publication_blocked(command) {
+                summary.lines().skip_while(|line| line.starts_with("[yoloforge:")).collect::<Vec<_>>().join("\n").into()
+            } else if published && summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
+                std::borrow::Cow::Borrowed(summary.split_once("\n\nAgentenergebnis:\n").map_or("", |(_, answer)| answer.trim()))
             } else {
-                summary
+                std::borrow::Cow::Borrowed(summary)
             }
         })
         .filter(|summary| !summary.is_empty() && !entries.iter().any(|entry| {
             let message = &entry.message;
             if failure {
-                return !message["error"].is_null() && (error_message(&message["error"]) == *summary
-                    || message["error"]["message"].as_str() == Some(*summary));
+                return !message["error"].is_null() && (error_message(&message["error"]) == summary.as_ref()
+                    || message["error"]["message"].as_str() == Some(summary.as_ref()));
             }
             if message["type"].as_str().or(message["role"].as_str()) != Some("assistant")
                 || message["finish"] != "stop" || !message["error"].is_null()
@@ -615,15 +621,16 @@ pub(crate) fn execution_outcome(
                 _ => None,
             }).collect::<Vec<_>>().join("\n");
             let text = text.trim();
-            !text.is_empty() && (summary.contains(text) || text.starts_with(summary))
+            !text.is_empty() && (summary.contains(text) || text.starts_with(summary.as_ref()))
         }))
-        .map(|summary| match summary {
+        .map(|summary| match summary.as_ref() {
             WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                 "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet."
             ).into(),
-            _ => summary.to_owned(),
+            _ => summary.into_owned(),
         });
-    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback })
+    if published && fallback.is_none() { return None; }
+    Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label: published })
 }
 
 pub fn empty_assistant(message: &Value) -> bool {
@@ -765,6 +772,40 @@ fn response_footer(message: &Value, content: &[Part<'_>]) -> Option<String> {
         }
     }
     Some(fields.join(" · "))
+}
+
+pub(crate) fn fold_publication_into_footer(
+    entries: &mut Vec<(CommandId, std::sync::Arc<ArchivedMessage>)>,
+    snapshot: Option<&factory_protocol::Snapshot>,
+) {
+    let mut footers = std::collections::BTreeMap::new();
+    let mut integrated = std::collections::BTreeMap::new();
+    for (index, (command, entry)) in entries.iter().enumerate() {
+        let message = &entry.message;
+        if response_footer(message, &parts(message)).is_some() {
+            footers.insert(*command, index);
+        }
+        if message["type"] != PUBLICATION_ARCHIVE_TYPE || message["id"] != format!("factory_publication_{command}") {
+            continue;
+        }
+        if let Ok(notice) = serde_json::from_value::<PublicationNotice>(message["publication"].clone()) {
+            integrated.insert(*command, matches!(notice.outcome, PublicationOutcome::Local | PublicationOutcome::Managed));
+        }
+    }
+    let mut folded = std::collections::BTreeSet::new();
+    for (command, index) in footers {
+        let published = snapshot.is_some_and(|s| s.commands.iter().any(|delivery|
+            retired_worktree_after_publication(delivery) && crate::model::publication_session_source(s, delivery)
+                .is_some_and(|source| source.id == command)));
+        if let Some(status) = if published { Some(true) } else { integrated.get(&command).copied() } {
+            std::sync::Arc::make_mut(&mut entries[index].1).message["_factory_footer_integrated"] = serde_json::json!(status);
+            folded.insert(command);
+        }
+    }
+    entries.retain(|(command, entry)| entry.message["type"] != PUBLICATION_ARCHIVE_TYPE
+        || !folded.contains(command)
+        || matches!(serde_json::from_value::<PublicationNotice>(entry.message["publication"].clone()),
+            Ok(PublicationNotice { outcome: PublicationOutcome::Blocked, .. })));
 }
 
 pub fn transcript_style(ui: &mut egui::Ui) {
@@ -963,7 +1004,7 @@ fn message_content(
     let user = role == "user";
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
-        return publication_notice(ui, command, value);
+        return publication_notice(ui, app, command, value);
     }
     if role == "idle" {
         let failure = matches!(value["outcome"].as_str(), Some("error" | "failed"));
@@ -1045,12 +1086,18 @@ fn message_content(
                 }
                 attachments(ui, app, command, entry);
                 if !versions {
-                    if let Some(footer) = response_footer(value, &content) {
+                    if let Some(mut footer) = response_footer(value, &content) {
+                        if let Some(integrated) = value["_factory_footer_integrated"].as_bool() {
+                            footer.push_str(" · ");
+                            footer.push_str(if integrated { crate::tr!("Worktree integriert") }
+                                else { crate::tr!("Worktree nicht integriert") });
+                        }
                         let height = line_height(ui);
                         ui.add_space(height);
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0))
                             .show(ui, |ui| {
-                                ui.add(egui::Label::new(RichText::new(footer).monospace().color(MUTED)).wrap());
+                                ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
+                                    .truncate()).on_hover_text(footer);
                             });
                     }
                 }
@@ -1082,25 +1129,75 @@ fn design_error_line(error: &Value) -> String {
     crate::tr!("Fehler: {}", crate::design::elide_first_line(error_message(error), 240))
 }
 
-fn publication_notice(ui: &mut egui::Ui, command: CommandId, value: &Value) -> egui::Response {
+fn publication_notice(ui: &mut egui::Ui, app: &App, command: CommandId, value: &Value) -> egui::Response {
     let width = ui.available_width();
     egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
         ui.set_min_width((width - 44.0).max(1.0));
         if value["id"] != format!("factory_publication_{command}") { return; }
         let Ok(notice) = serde_json::from_value::<PublicationNotice>(value["publication"].clone()) else { return; };
-        let (label, color, icon) = match notice.outcome {
-            PublicationOutcome::Local => (crate::tr!("In den Projektordner übernommen"), crate::app::GREEN, egui_phosphor::regular::CHECK_CIRCLE),
-            PublicationOutcome::Managed => (crate::tr!("Auf dem Factory-Basisbranch veröffentlicht"), crate::app::GREEN, egui_phosphor::regular::CHECK_CIRCLE),
-            PublicationOutcome::Blocked => (crate::tr!("Übernahme blockiert · Details im Log"), AMBER, egui_phosphor::regular::WARNING_CIRCLE),
-            PublicationOutcome::NotPublished => (crate::tr!("Keine direkte Übernahme am ausführenden Runner"), MUTED, egui_phosphor::regular::INFO),
+        let merger = app.snapshot.as_ref().filter(|_| matches!(notice.outcome, PublicationOutcome::NotPublished))
+            .and_then(|s| s.commands.iter().rev().find(|c| c.id != command
+                && c.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE)
+                && crate::model::publication_session_source(s, c).is_some_and(|source| source.id == command)));
+        let merge = merger.filter(|c| retired_worktree_after_publication(c));
+        let (label, color, icon): (String, _, _) = match (notice.outcome, merge) {
+            (_, Some(merge)) => {
+                let label = merge.workspace_spec.as_ref().map_or_else(
+                    || crate::tr!("In den Zielbranch gemergt").to_owned(),
+                    |workspace| crate::tr!("In `{branch}` gemergt", branch = workspace.base_branch));
+                (label, GREEN, egui_phosphor::regular::CHECK_CIRCLE)
+            }
+            (PublicationOutcome::Local, _) => (crate::tr!("In den Projektordner übernommen").into(), GREEN, egui_phosphor::regular::CHECK_CIRCLE),
+            (PublicationOutcome::Managed, _) => (crate::tr!("Auf dem Factory-Basisbranch veröffentlicht").into(), GREEN, egui_phosphor::regular::CHECK_CIRCLE),
+            (PublicationOutcome::Blocked, _) => (crate::tr!("Übernahme blockiert · Details im Log").into(), AMBER, egui_phosphor::regular::WARNING_CIRCLE),
+            (PublicationOutcome::NotPublished, _) => {
+                let Some(snapshot) = app.snapshot.as_deref() else { return; };
+                let Some(source) = snapshot.commands.iter().find(|c| c.id == command) else { return; };
+                let report = match &source.result {
+                    Some(CommandOutput::Agent { agent }) => agent.summary.as_str(),
+                    _ => "",
+                };
+                let reason = if let Some(merger) = merger.filter(|c| c.state == CommandState::Failed
+                    || command_publication_blocked(c)) {
+                    let Some(CommandOutput::Agent { agent }) = &merger.result else { return; };
+                    let Some(reason) = agent.summary.lines().map(str::trim)
+                        .find(|line| !line.is_empty() && !line.starts_with("[yoloforge:")) else { return; };
+                    publication_error(ui, crate::tr!("Merge fehlgeschlagen: {reason}", reason = reason), RED);
+                    return;
+                } else if report.lines().take(2).any(|line| line == NO_GIT_CHANGES_MARKER) {
+                    crate::tr!("Keine Codeänderungen zu mergen")
+                } else if merger.is_some_and(|c| c.state == CommandState::Accepted) {
+                    crate::tr!("Merger arbeitet")
+                } else if merger.is_some_and(|c| c.state == CommandState::Pending) {
+                    crate::tr!("Merger steht in der Warteschlange")
+                } else if snapshot.tickets.iter().any(|t| t.execution_command == Some(command)
+                    && t.status == TicketState::Validating) {
+                    crate::tr!("Wartet auf Review")
+                } else {
+                    // This archived event describes only the local runner.
+                    // It isn't evidence for a delivery state or failure reason.
+                    return;
+                };
+                (reason.into(), MUTED, egui_phosphor::regular::INFO)
+            }
         };
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
             ui.label(RichText::new(icon).size(15.0).color(color));
             ui.label(RichText::new(label).monospace().color(color));
-            ui.label(RichText::new(timestamp(notice.unix_ms)).monospace().size(12.0).color(MUTED));
+            // The original timestamp records the Implementer, not the Merger.
+            if merge.is_none() {
+                ui.label(RichText::new(timestamp(notice.unix_ms)).monospace().size(12.0).color(MUTED));
+            }
         });
     }).response
+}
+
+fn publication_error(ui: &mut egui::Ui, label: String, color: Color32) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(egui_phosphor::regular::WARNING_CIRCLE).size(15.0).color(color));
+        ui.add(egui::Label::new(RichText::new(label).monospace().color(color)).wrap());
+    });
 }
 
 /// Harness results arrive as synthetic text, not as native OpenCode tool parts.
@@ -1315,7 +1412,7 @@ mod tests {
                 ui.push_id(sequence,|ui| {message(ui,&mut app,command,&ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:1,message:value},false);});
             }
             ExecutionOutcome { label: "Fehlgeschlagen", color: RED, fallback: Some("Fehlergrund".into()),
-                factory_failure: true }.show(ui, &mut app, None);
+                factory_failure: true, hide_label: false }.show(ui, &mut app, None);
         });});
         fn collect(shape: &egui::epaint::Shape, rects: &mut Vec<(egui::Rect, Color32)>) {
             match shape {
@@ -1866,6 +1963,41 @@ mod tests {
             assert!(text.contains(&timestamp(at)), "{text:?}");
             assert!(!text.iter().any(|line| line == "Not assistant text"));
         }
+    }
+
+    #[test]
+    fn implementer_notice_shows_the_confirmed_merger_target_in_monospace() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut merger = snapshot.commands[0].clone();
+        let command = merger.id;
+        merger.id = CommandId::new();
+        merger.state = CommandState::Succeeded;
+        let spec = merger.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{command}");
+        merger.workspace_spec = Some(serde_json::from_value(json!({
+            "project_id": snapshot.projects[0].id, "branch": "factory/test", "base_branch": "main"
+        })).unwrap());
+        let mut agent = merger.agent_progress.clone().unwrap();
+        agent.summary = PUBLICATION_CONFIRMED_PREFIX.into();
+        merger.result = Some(CommandOutput::Agent { agent });
+        snapshot.commands.push(merger);
+        let at = 1_760_000_000_000;
+        let entry = json!({"id":format!("factory_publication_{command}"),
+            "publication":PublicationNotice {unix_ms: at, outcome: PublicationOutcome::NotPublished}});
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                publication_notice(ui, &app, command, &entry);
+            });
+        });
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+            if text.galley.job.text == "In `main` gemergt"
+                && text.galley.job.sections[0].format.font_id.family == FontFamily::Monospace)));
+        let mut text = vec![];
+        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert!(!text.contains(&timestamp(at)));
     }
 
     #[test]

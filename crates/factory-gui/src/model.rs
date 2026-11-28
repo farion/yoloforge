@@ -176,11 +176,7 @@ pub fn task_tokens(s: &Snapshot, t: &Ticket) -> Option<u64> {
 
 pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
     let command = task_command(s, t)?;
-    let command = if t.status == TicketState::Done {
-        publication_session_source(s, command).unwrap_or(command)
-    } else {
-        command
-    };
+    let command = publication_session_source(s, command).unwrap_or(command);
     Some(command).filter(|c| {
         !t.draft && c.kind == CommandKind::RunAgent
             && (c.agent_progress.is_some() || matches!(&c.result, Some(CommandOutput::Agent { .. })))
@@ -189,7 +185,7 @@ pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a Runne
 
 /// Delivery can repoint a ticket at a separate Git or Merger run. Follow its
 /// explicit ancestry, not the latest Implementer (which may belong to another intent).
-fn publication_session_source<'a>(s: &'a Snapshot, mut command: &'a RunnerCommand) -> Option<&'a RunnerCommand> {
+pub(crate) fn publication_session_source<'a>(s: &'a Snapshot, mut command: &'a RunnerCommand) -> Option<&'a RunnerCommand> {
     let stream = command.stream_id;
     for _ in 0..s.commands.len() {
         let spec = command.agent_spec.as_ref()?;
@@ -240,6 +236,9 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
 pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if t.status == TicketState::Cancelled {
         return crate::tr!("Abgebrochen");
+    }
+    if t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        return crate::tr!("Merge blockiert: lokale Änderungen");
     }
     if t.draft {
         return crate::tr!("Entwurf");
@@ -313,6 +312,9 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
 
 /// Canonical user-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
+    if t.status == TicketState::Blocked && t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        return task_status(s, t);
+    }
     if manually_completed_merger(s, t) {
         return crate::tr!("Abgeschlossen");
     }

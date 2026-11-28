@@ -1070,7 +1070,10 @@ impl Store {
                         if publication_was_confirmed(&agent.summary))));
                 if merger || approved_publication {
                     let (state, note) = if publication_blocked {
-                        if approved_publication || reviewed_merge {
+                        if matches!(&value.result, Some(CommandOutput::Agent { agent })
+                            if agent.summary.contains(LOCAL_PUBLICATION_OVERLAP)) {
+                            (TicketState::Blocked, INTEGRATION_CHECKOUT_BLOCKED_NOTE)
+                        } else if approved_publication || reviewed_merge {
                             (TicketState::InProgress, INTEGRATION_RETRY_NOTE)
                         } else {
                             (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")

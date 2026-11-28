@@ -232,6 +232,7 @@ pub struct IntentProblem {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IntentSolution {
+    RetryIntegration,
     ContinueSession,
     RetryWorkspace,
     ReassignSession,

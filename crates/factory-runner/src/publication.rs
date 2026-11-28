@@ -231,16 +231,65 @@ fn protect_local_edits(target: &Path, parent: &str, commit: &str) -> Result<()> 
         &["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
         let local = git(target, args)?;
-        for local in local.split_terminator('\0').map(str::to_lowercase) {
+        for path in local.split_terminator('\0') {
+            let local = path.to_lowercase();
             ensure!(
                 !changed.iter().any(|result| *result == local
                     || result.strip_prefix(&local).is_some_and(|rest| rest.starts_with('/'))
                     || local.strip_prefix(result).is_some_and(|rest| rest.starts_with('/'))),
-                "Lokale Änderungen überschneiden sich mit dem Ergebnis; die Übernahme bleibt vorbereitet, nichts wurde überschrieben."
+                "{LOCAL_PUBLICATION_OVERLAP}: {}. Der geprüfte Snapshot ist erhalten; nichts wurde überschrieben.",
+                format!("{path:?}")
             );
         }
     }
     Ok(())
+}
+
+/// Calculate both checkout layers without changing HEAD, the index contents, or
+/// the working files. The reviewed commit must never contain either layer.
+/// The caller still needs a recoverable checkout update before publishing them.
+fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<(String, String)> {
+    safe_checkout_filters(target)?;
+    ensure!(git(target, &["ls-files", "--unmerged"])?.is_empty(),
+        "Der lokale Index enthält bereits ungelöste Konflikte.");
+    // `stash create` does not capture untracked or ignored files. Never
+    // describe the preview as clean when one would be overwritten by checkout.
+    let new_paths = git(target, &["diff", "--no-renames", "--name-only", "-z", parent, reviewed, "--"])?;
+    let new_paths = new_paths.split_terminator('\0').map(str::to_lowercase).collect::<Vec<_>>();
+    let untracked = git(target, &["ls-files", "--others", "-z"])?;
+    for path in untracked.split_terminator('\0') {
+        let local = path.to_lowercase();
+        ensure!(!new_paths.iter().any(|result| *result == local
+            || result.strip_prefix(&local).is_some_and(|rest| rest.starts_with('/'))
+            || local.strip_prefix(result).is_some_and(|rest| rest.starts_with('/'))),
+            "Konflikt mit einer nicht getrackten Datei: {path:?}");
+    }
+    // `stash create` creates objects only; unlike `stash push` it does not
+    // clean the working tree or move the shared stash ref.
+    let work = git(target, &["stash", "create", "Factory checkout preview"])?;
+    let reviewed_tree = || git(target, &["rev-parse", &format!("{reviewed}^{{tree}}")]);
+    if work.is_empty() {
+        let tree = reviewed_tree()?;
+        return Ok((tree.clone(), tree));
+    }
+    let stash_base = git(target, &["rev-parse", &format!("{work}^1")])?;
+    ensure!(stash_base == parent, "Der Zielcommit hat sich während der Vorschau geändert.");
+    let index = git(target, &["rev-parse", &format!("{work}^2")])?;
+    let merge_layer = |base: &str, new_base: &str, local: &str, layer: &str| -> Result<String> {
+        let (clean, output) = workspace::merge_tree(target, base, new_base, local)?;
+        if !clean {
+            let paths = output.lines().skip(1).take(4).collect::<Vec<_>>().join(", ");
+            anyhow::bail!("Konflikt in {layer}: {paths}");
+        }
+        Ok(output.lines().next().context("Git hat keinen Ergebnisbaum geliefert")?.to_owned())
+    };
+    let staged = merge_layer(parent, reviewed, &index, "gestagten Änderungen")?;
+    // merge-tree expects commits as inputs. This temporary commit has no ref
+    // on main and contains only the staged preview, not a publication result.
+    let staged_base = managed_commit(target, &["commit-tree", &staged, "-p", reviewed,
+        "-m", "Factory staged checkout preview"])?;
+    let unstaged = merge_layer(&index, &staged_base, &work, "ungestagten Änderungen")?;
+    Ok((staged, unstaged))
 }
 fn safe_checkout_filters(target: &Path) -> Result<()> {
     ensure!(!git(target, &["config", "--list", "--name-only"])?.lines()
@@ -813,7 +862,15 @@ fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str,
             if explicit_git {
                 unchanged_target(target, &plan.branch, &plan.parent)?;
             } else {
-                protect_local_edits(target, &plan.parent, &plan.commit)?;
+                if let Err(overlap) = protect_local_edits(target, &plan.parent, &plan.commit) {
+                    if reviewed && overlap.to_string().contains(LOCAL_PUBLICATION_OVERLAP) {
+                        match preview_local_layers(target, &plan.parent, &plan.commit) {
+                            Ok(_) => anyhow::bail!("{overlap} Git kann die getrackten Änderungen getrennt zusammenführen; der Checkout wurde nicht verändert."),
+                            Err(error) => anyhow::bail!("{overlap} {error}"),
+                        }
+                    }
+                    return Err(overlap);
+                }
             }
             git(
                 target,
@@ -1175,6 +1232,44 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn checkout_preview_keeps_staged_and_unstaged_edits_out_of_the_reviewed_commit() {
+        let f = fixture().await;
+        let path = f.target.join("layers.txt");
+        let content = (0..30).map(|i| format!("line {i:02}\n")).collect::<String>();
+        fs::write(&path, &content).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        let base = managed_commit(&f.target, &["commit-tree",
+            &git(&f.target, &["write-tree"]).unwrap(), "-p",
+            &git(&f.target, &["rev-parse", "HEAD"]).unwrap(), "-m", "Base layers"]).unwrap();
+        git(&f.target, &["merge", "--ff-only", &base]).unwrap();
+        let intent = content.replace("line 02", "intent result");
+        fs::write(&path, &intent).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        let reviewed = managed_commit(&f.target, &["commit-tree",
+            &git(&f.target, &["write-tree"]).unwrap(), "-p", &base, "-m", "Reviewed intent"]).unwrap();
+        let staged = content.replace("line 12", "private staged edit");
+        let working = staged.replace("line 25", "private unstaged edit");
+        fs::write(&path, &staged).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        fs::write(&path, &working).unwrap();
+        let (new_index, new_work) = preview_local_layers(&f.target, &base, &reviewed).unwrap();
+        assert_eq!(git(&f.target, &["show", &format!("{new_index}:layers.txt")]).unwrap(),
+            staged.replace("line 02", "intent result").trim_end());
+        assert_eq!(git(&f.target, &["show", &format!("{new_work}:layers.txt")]).unwrap(),
+            working.replace("line 02", "intent result").trim_end());
+        assert_eq!(git(&f.target, &["show", &format!("{reviewed}:layers.txt")]).unwrap(), intent.trim_end());
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(), staged.trim_end());
+        assert_eq!(fs::read_to_string(&path).unwrap(), working);
+        fs::write(&path, working.replace("line 02", "overlapping private edit")).unwrap();
+        let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
+        assert!(error.contains("Konflikt in ungestagten Änderungen") && error.contains("layers.txt"), "{error}");
+        git(&f.target, &["add", "layers.txt"]).unwrap();
+        let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
+        assert!(error.contains("Konflikt in gestagten Änderungen") && error.contains("layers.txt"), "{error}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn dirty_target_does_not_prevent_review_and_merge_uses_only_the_reviewed_snapshot() {
         let mut f = fixture().await;
         let before = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
@@ -1218,13 +1313,15 @@ mod tests {
             "profile": ExecutionProfile::default()
         })).unwrap());
         let merge = f.journal.receive(command).unwrap();
-        assert!(publish_approved(&f.journal, &merge, &f.args).is_err());
+        let failure = publish_approved(&f.journal, &merge, &f.args).unwrap_err().to_string();
+        assert!(failure.contains(LOCAL_PUBLICATION_OVERLAP) && failure.contains("result.txt"), "{failure}");
         assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "local edit");
-        fs::remove_file(f.target.join("result.txt")).unwrap();
+        git(&f.target, &["switch", "-c", "personal-work"]).unwrap();
         fs::write(f.work.join("result.txt"), "post-review edit").unwrap();
         publish_approved(&f.journal, &merge, &f.args).unwrap();
         publish_approved(&f.journal, &merge, &f.args).unwrap();
-        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "result");
+        assert_eq!(git(&f.target, &["show", "main:result.txt"]).unwrap(), "result");
+        assert_eq!(fs::read_to_string(f.target.join("result.txt")).unwrap(), "local edit");
         assert_eq!(fs::read_to_string(f.work.join("result.txt")).unwrap(), "post-review edit");
     }
 

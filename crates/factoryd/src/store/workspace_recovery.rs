@@ -117,6 +117,14 @@ impl Store {
             }
             let failed = command(tx, body.previous_command)?;
             match problem.solution {
+                Some(IntentSolution::RetryIntegration) if ticket.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE
+                    && super::merger::reviewed_source(tx, &failed)?.is_some() =>
+                {
+                    ticket.status = TicketState::InProgress;
+                    ticket.routing_note = INTEGRATION_CHECKOUT_RESUME_NOTE.into();
+                    super::delivery::clear(tx, ticket.id, "integration")?;
+                    super::scheduler::save_ticket(tx, &mut ticket)?;
+                }
                 Some(IntentSolution::ContinueSession) => super::tasks::continue_failed_agent(tx, &mut ticket, &failed)?,
                 Some(IntentSolution::RetryWorkspace) if failed.kind == CommandKind::PrepareWorkspace
                     || matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE) =>

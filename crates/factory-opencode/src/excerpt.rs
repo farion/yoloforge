@@ -12,7 +12,7 @@ pub(super) fn prompt_may_be_on_older_page(page: &Value) -> bool {
 /// The current turn only. Do not expose prompts, reasoning, tool inputs or outputs.
 pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bool) -> Option<String> {
     let items = page["data"].as_array()?;
-    let mut turn = items.iter().take_while(|item| item["type"] != "user");
+    let turn = items.iter().take_while(|item| item["type"] != "user");
     // A continuation may initially return the previous turn. Require proof that
     // the current prompt exists even when it has paged out of the excerpt.
     let belongs_to_turn = items.iter().find(|item| item["type"] == "user")
@@ -20,34 +20,57 @@ pub(super) fn activity(page: &Value, prompt_id: &str, older_prompt_confirmed: bo
     if !belongs_to_turn {
         return None;
     }
-    turn.find_map(|item| {
-        if item["type"] != "assistant" {
-            return None;
-        }
-        let brief = |text: &str| {
-            let mut chars = text.trim().chars().filter(|c| !c.is_control() || *c == '\n');
-            let mut text: String = chars.by_ref().take(SESSION_ACTIVITY_MAX_CHARS - 1).collect();
+    const ROWS: usize = 3;
+    let mut rows = Vec::new();
+    let mut text_rows = |text: &str| {
+        for line in text.lines().rev().map(str::trim).filter(|line| !line.is_empty()) {
+            let mut chars = line.chars().filter(|c| !c.is_control());
+            let mut row: String = chars.by_ref().take(SESSION_ACTIVITY_MAX_CHARS).collect();
             if chars.next().is_some() {
-                text.push('…');
+                row.pop();
+                row.push('…');
             }
-            (!text.trim().is_empty()).then_some(text)
-        };
-        item["content"].as_array().and_then(|parts| parts.iter().rev().find_map(|part| {
-            match part["type"].as_str()? {
-                "text" => brief(part["text"].as_str()?),
-                "tool" => {
-                    let name = part["name"].as_str()?;
+            if !row.trim().is_empty() { rows.push(row); }
+            if rows.len() == ROWS { break; }
+        }
+        rows.len() == ROWS
+    };
+    'turn: for item in turn.filter(|item| item["type"] == "assistant") {
+        let mut content_text = false;
+        for part in item["content"].as_array().into_iter().flatten().rev() {
+            match part["type"].as_str() {
+                Some("text") => {
+                    if let Some(text) = part["text"].as_str().filter(|t| !t.trim().is_empty()) {
+                        content_text = true;
+                        if text_rows(text) { break 'turn; }
+                    }
+                }
+                Some("tool") => {
+                    let Some(name) = part["name"].as_str() else { continue; };
                     if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
-                        return None;
+                        continue;
                     }
                     let status = part["state"]["status"].as_str()
                         .filter(|status| matches!(*status, "running" | "streaming" | "completed" | "error"));
-                    Some(status.map_or_else(|| format!("Tool: {name}"), |status| format!("Tool: {name} · {status}")))
+                    let line = status.map_or_else(|| format!("Tool: {name}"), |status| format!("Tool: {name} · {status}"));
+                    if text_rows(&line) { break 'turn; }
                 }
-                _ => None,
+                _ => {}
             }
-        })).or_else(|| brief(item["text"].as_str()?))
-    })
+        }
+        if !content_text && item["text"].as_str().is_some_and(&mut text_rows) { break; }
+    }
+    if rows.is_empty() { return None; }
+    let limit = (SESSION_ACTIVITY_MAX_CHARS + 1) / rows.len() - 1;
+    for row in &mut rows {
+        if let Some((end, _)) = row.char_indices().nth(limit) {
+            row.truncate(end);
+            row.pop();
+            row.push('…');
+        }
+    }
+    rows.reverse();
+    Some(rows.join("\n"))
 }
 
 pub(super) fn project(value: Value) -> Result<(Vec<ExcerptMessage>, bool)> {
@@ -159,7 +182,7 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
-    fn activity_reports_the_latest_part_in_the_current_turn_without_tool_payloads() {
+    fn activity_reports_the_latest_three_lines_in_the_current_turn_without_tool_payloads() {
         let mut page = json!({"cursor":{"next":null},"data":[
             {"id":"new", "type":"assistant", "content":[
                 {"type":"text", "text":"Preparing checks"},
@@ -169,19 +192,31 @@ mod tests {
             {"id":"prompt", "type":"user", "text":"private prompt"},
             {"id":"old", "type":"assistant", "text":"Earlier turn"}
         ]});
-        assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Tool: shell · running"));
+        assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Preparing checks\nTool: shell · running"));
         assert_eq!(activity(&page, "other-prompt", false), None);
         page["data"][0]["content"].as_array_mut().unwrap().push(json!({"type":"text", "text":"Checks passed"}));
-        assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Checks passed"));
+        assert_eq!(activity(&page, "prompt", false).as_deref(), Some("Preparing checks\nTool: shell · running\nChecks passed"));
         page["data"][0]["content"][3]["text"] = json!("ä".repeat(SESSION_ACTIVITY_MAX_CHARS + 1));
         let preview = activity(&page, "prompt", false).unwrap();
-        assert_eq!(preview.chars().count(), SESSION_ACTIVITY_MAX_CHARS);
+        assert!(preview.chars().count() <= SESSION_ACTIVITY_MAX_CHARS);
         assert!(preview.ends_with('…'));
         page["data"].as_array_mut().unwrap().truncate(1);
         page["cursor"]["next"] = json!("older");
         assert!(prompt_may_be_on_older_page(&page));
         assert_eq!(activity(&page, "prompt", false), None);
         assert_eq!(activity(&page, "prompt", true), Some(preview));
+    }
+
+    #[test]
+    fn activity_rolls_across_assistant_messages_but_never_into_the_previous_turn() {
+        let page = json!({"data":[
+            {"type":"assistant","content":[{"type":"text","text":"Fourth activity"}]},
+            {"type":"assistant","content":[{"type":"text","text":"First activity\nSecond activity\nThird activity"}]},
+            {"type":"user","id":"prompt","text":"not an activity"},
+            {"type":"assistant","text":"Previous turn"}
+        ]});
+        assert_eq!(activity(&page, "prompt", false).as_deref(),
+            Some("Second activity\nThird activity\nFourth activity"));
     }
 
     #[test]

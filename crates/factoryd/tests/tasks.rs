@@ -1019,6 +1019,20 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             let merger = s.pending(runner).unwrap().pop().unwrap();
             assert_eq!(merger.agent_spec.as_ref().unwrap().prompt, format!("{DIRECT_MERGE_PREFIX}{}", turn.id));
             assert!(s.set_session_manual(first.id, change_mode(true)).is_err());
+            agent_reply(&s, &merger, &format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}"));
+            for _ in 0..2 { s.merger_tick().unwrap(); }
+            let blocked = s.task_payload(intent.id).unwrap();
+            assert_eq!(blocked.status, TicketState::Blocked);
+            assert_eq!(blocked.routing_note, INTEGRATION_CHECKOUT_BLOCKED_NOTE);
+            assert!(s.pending(runner).unwrap().is_empty());
+            assert!(s.snapshot().unwrap().intent_problems.iter()
+                .any(|p| p.ticket_id == intent.id && p.solution == Some(IntentSolution::RetryIntegration)));
+            s.accept_intent_solution(intent.id, AcceptIntentSolution {
+                request_id: RequestId::new(), expected_revision: blocked.revision, previous_command: merger.id,
+            }).unwrap();
+            s.merger_tick().unwrap();
+            let merger = s.pending(runner).unwrap().into_iter()
+                .find(|c| direct_merge_source(c) == Some(turn.id)).unwrap();
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
             let reopened = s.set_discussion(intent.id, SetDiscussion {
                 request_id: RequestId::new(), action: DiscussionAction::Resume,

@@ -4728,6 +4728,27 @@ fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_ed
 }
 
 #[test]
+fn a_snapshot_in_flight_cannot_resurrect_a_deleted_intent() {
+    let mut app = fixture();
+    let before = app.snapshot.as_ref().unwrap().as_ref().clone();
+    let ticket = before.tickets[0].id;
+    let request = app.write("Intent löschen", "DELETE", format!("/v1/tasks/{ticket}"),
+        json!({"request_id": RequestId::new()}));
+    app.backend.emit_for_test(crate::backend::Event::Request(request,
+        Ok(json!({"id": ticket, "status": "cancelled"}))));
+    app.receive();
+    assert!(!app.snapshot.as_ref().unwrap().tickets.iter().any(|t| t.id == ticket));
+    let mut after = before.clone();
+    after.tickets.retain(|t| t.id != ticket);
+    after.event_cursor += 1;
+    for snapshot in [before.clone(), after, before] {
+        app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
+        app.receive();
+        assert!(!app.snapshot.as_ref().unwrap().tickets.iter().any(|t| t.id == ticket));
+    }
+}
+
+#[test]
 fn navigation_restores_project_scoped_search_and_filter_without_stale_details() {
     let mut app = fixture();
     let project = app.settings.project;
@@ -6906,9 +6927,15 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
         sequence: 1, sample_revision: 1, captured_unix_ms: 1,
         message: json!({"id":"answer","type":"assistant","finish":"stop","text":answer}),
     })]);
+    app.tabs[0].archives.insert(followup_id, vec![Arc::new(ArchivedMessage {
+        sequence: 2, sample_revision: 1, captured_unix_ms: 2,
+        message: json!({"id":"followup-input","type":"user","text":"Ein weiterer Prompt derselben Session"}),
+    })]);
     let text = frame(&mut app);
     // One copy in the Intent sidebar, one in the transcript; no extra fallback.
     assert_eq!(text.iter().filter(|s| s.as_str() == answer).count(), 2, "{text:?}");
+    assert!(text.iter().any(|s| s == "Ein weiterer Prompt derselben Session"), "{text:?}");
+    assert!(!text.iter().any(|s| s == "Gesamte Session anzeigen"));
 
     app.open_session(project, root);
     let _ = frame(&mut app);
@@ -6998,7 +7025,9 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
                     captured_unix_ms: sequence, final_scan_complete: true }),
                 entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence,
                     message: json!({"id":format!("msg_{sequence}"),"type":"assistant","finish":"stop",
-                        "text":format!("Antwort aus Ausführung {sequence}.")}) }],
+                        "text":format!("Antwort aus Ausführung {sequence}."),
+                        "model":{"id":"gpt-test"}, "time":{"created":0,"completed":4200},
+                        "tokens":{"output":181}}) }],
                 next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false,
             }))));
         }
@@ -7015,8 +7044,8 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     for sequence in 1..=executions.len() {
         assert!(text.contains(&format!("Antwort aus Ausführung {sequence}.")), "{text:?}");
     }
-    assert!(text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
-    assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
+    assert!(text.iter().any(|s| s.starts_with("gpt-test · 4.2s · ") && s.ends_with(" · Worktree integriert")), "{text:?}");
+    assert!(!text.iter().any(|s| s == crate::tr!("Abgeschlossen") || s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
     assert!(!app.session_prompts.contains_key(&root));
     assert!(app.settings.pending.is_empty());
 
@@ -7035,6 +7064,19 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     assert_eq!(app.tabs[0].selected_execution, Some(source));
     app.view_intent(ticket);
     assert_eq!(app.tabs[0].selected_execution, None);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets[0].status = TicketState::Blocked;
+    s.tickets[0].routing_note = INTEGRATION_CHECKOUT_BLOCKED_NOTE.into();
+    let Some(CommandOutput::Agent { agent }) = &mut s.commands.last_mut().unwrap().result else { panic!("Missing Merger result") };
+    agent.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: test.rs");
+    assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
+    app.view_intent(ticket);
+    let text = render(&mut app, vec![]);
+    assert!(text.iter().any(|s| s.contains("Antwort aus Ausführung 10.")), "{text:?}");
+    assert!(text.iter().any(|s| s.contains("test.rs")), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains(PUBLICATION_BLOCKED_PREFIX)
+        || s.contains("Änderungen liegen im Worktree, nicht im Zielbranch.")), "{text:?}");
 }
 
 #[test]
@@ -7141,9 +7183,9 @@ fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status()
         }
         _ => None,
     }).expect("Completion status should be visible at the bottom of the transcript");
-    assert!((clip_bottom - panel.top()).abs() <= 4.0, "Transcript clip: {clip_bottom}, prompt panel: {panel:?}");
+    assert!((clip_bottom - panel.top()).abs() <= 1.0, "Transcript clip: {clip_bottom}, prompt panel: {panel:?}");
     let gap = panel.top() - status_bottom;
-    assert!((gap - line_height).abs() <= 2.0, "Expected one line ({line_height} pt), got {gap} pt");
+    assert!((gap - line_height - 8.0).abs() <= 2.0, "Expected one line and padding, got {gap} pt");
 }
 
 #[test]

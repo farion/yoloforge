@@ -1243,6 +1243,7 @@ impl App {
                             IntentSolution::ContinueSession => crate::tr!("Vorschlag: In derselben Session fortsetzen"),
                             IntentSolution::RetryWorkspace => crate::tr!("Vorschlag: Worktree erneut vorbereiten"),
                             IntentSolution::ReassignSession => crate::tr!("Vorschlag: Andere Session wählen lassen"),
+                            IntentSolution::RetryIntegration => crate::tr!("Merge erneut starten"),
                         });
                         if let Some(suggestion) = suggestion { ui.label(suggestion); }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -2127,14 +2128,6 @@ impl App {
             ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
             return;
         }
-        if self.tabs[index].selected_execution.is_some()
-            && ui.button(crate::tr!("Gesamte Session anzeigen")).clicked()
-        {
-            let tab = &mut self.tabs[index];
-            tab.selected_execution = None;
-            tab.follow = true;
-            tab.next_poll = std::time::Instant::now();
-        }
         let _title = ui.add(egui::Label::new(design::elided_text_job(
             title.clone(),egui::FontId::monospace(20.0),ui.visuals().text_color(),
             ui.available_width(),1,
@@ -2144,21 +2137,21 @@ impl App {
             let execution = viewed_execution(s, root, selected);
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
-        let blocked = !published && execution.is_some_and(command_publication_blocked);
-        let outcome = execution.and_then(|command| conversation::execution_outcome(command,
-            self.tabs[index].archives.get(&command.id).map_or(&[], Vec::as_slice), published));
+        let outcome = execution.and_then(|command| {
+            let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
+                .filter_map(|t| t.execution_command)
+                .filter_map(|id| s.commands.iter().find(|c| c.id == id))
+                .find(|c| c.id != command.id && command_publication_blocked(c)
+                    && publication_session_source(s, c).is_some_and(|source| source.id == command.id)));
+            let shown = delivery.unwrap_or(command);
+            conversation::execution_outcome(shown,
+                self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
+        });
         let retry = execution.and_then(|command| {
             let snapshot = self.snapshot.as_ref()?;
             snapshot.tickets.iter().find(|ticket| ticket.execution_command == Some(command.id)
                 && retryable_task(snapshot, ticket)).cloned()
         });
-        if blocked {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(egui_phosphor::regular::WARNING_CIRCLE).color(RED));
-                ui.label(RichText::new(crate::tr!("Übernahme blockiert")).strong().color(RED));
-                ui.label(crate::tr!("Änderungen liegen im Worktree, nicht im Zielbranch."));
-            });
-        }
         #[cfg(test)]
         ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-opencode-title"),_title.rect));
         let mut new_prompt = None;
@@ -2192,10 +2185,6 @@ impl App {
         let mut entries = tab
             .archives
             .iter()
-            .filter(|(id, _)| {
-                tab.selected_execution
-                    .is_none_or(|selected| selected == **id)
-            })
             .flat_map(|(id, values)| values.iter().map(move |v| (*id, v)))
             .collect::<Vec<_>>();
         entries.sort_by_key(|(_, e)| e.sequence);
@@ -2240,6 +2229,9 @@ impl App {
             .iter()
             .map(|(id, e)| (*id, (*e).clone()))
             .collect::<Vec<_>>();
+        if !tab.show_versions {
+            conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
+        }
         if let Some((command, ticket)) = self.snapshot.as_ref().and_then(|s| {
             let command = viewed_execution(s, root, tab.selected_execution)?;
             let ticket = s.tickets.iter().find(|t| t.execution_command == Some(command.id)
@@ -2257,13 +2249,13 @@ impl App {
         }
         let follow = tab.follow;
         let show_versions = tab.show_versions;
-        let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, tab.selected_execution);
+        let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if let Some(direct) = direct.as_ref() {
             crate::directs::tab_controls(ui, self, index, direct, prompt_blocked);
         }
         let submitted = self.submitted_session_prompts(index);
-        let restored = if submitted.is_empty() && self.tabs[index].selected_execution.is_none() {
+        let restored = if submitted.is_empty() {
             self.queued_session_entries(index)
         } else {
             vec![]
@@ -2282,7 +2274,7 @@ impl App {
             ),
         );
         let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(("session-archive", root, self.tabs[index].selected_execution))
+            .id_salt(("session-archive", root))
             // egui applies the stored offset even on a disabled scroll axis.
             .horizontal_scroll_offset(0.0)
             .auto_shrink([false, false])
@@ -2295,13 +2287,11 @@ impl App {
         let transcript_right = ui.available_rect_before_wrap().right();
         let background = ui.painter().add(egui::Shape::Noop);
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
-            // On a disabled axis egui inherits the parent's clip, which can
-            // extend beyond the transcript into the surrounding panel.
-            let mut clip = ui.clip_rect();
-            let left = ui.max_rect().left() + viewport.left();
-            clip.min.x = clip.left().max(left);
-            clip.max.x = clip.right().min(left + viewport.width());
-            ui.set_clip_rect(clip);
+            // Cut content at the black viewport on both axes, without egui's
+            // extra clip margin leaking scrolling text into the header.
+            let visible = viewport.translate(ui.max_rect().min.to_vec2());
+            ui.set_clip_rect(ui.clip_rect().intersect(visible));
+            egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
             conversation::transcript_style(ui);
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 use conversation::{DisplayRow, TranscriptRow};
@@ -2370,6 +2360,7 @@ impl App {
             if new_prompt.is_some() || jump_to_end {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
             }
+            });
         });
         // Paint behind the scrollbar gutter too, up to the prompt's edge.
         let mut background_rect = scroll.inner_rect;
@@ -2392,8 +2383,7 @@ impl App {
             && (jump_to_start || !self.tabs[index].follow || (over_transcript && wheel > 0.0))
         {
             if let Some((command,before)) = self.tabs[index].older.iter()
-                .filter(|(id,_)| !self.tabs[index].loading.contains_key(id)
-                    && self.tabs[index].selected_execution.is_none_or(|selected| selected == **id))
+                .filter(|(id,_)| !self.tabs[index].loading.contains_key(id))
                 .find_map(|(id,before)|before.map(|before|(*id,before)))
             {
                 let request = self.next_request;

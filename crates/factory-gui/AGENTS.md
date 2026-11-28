@@ -12,6 +12,11 @@ oder Zustellungsbereiche. Geräte zeigen aktive Zugänge ohne technische Rohdate
 Widerrufen erfolgt am Eintrag mit Bestätigung. Der technische Zustellungsabgleich
 bleibt in der Diagnose erreichbar.
 
+Statusmeldungen nennen das tatsächliche Ergebnis, den nächsten laufenden
+Schritt oder den konkreten Blocker. Keine leeren Formulierungen wie
+„Merge nicht bestätigt“; wenn ein Ereignis keinen dieser Zustände belegt,
+keinen Merge-Status daraus ableiten.
+
 Die vom Nutzer festgelegten Regeln gelten für alle neuen und überarbeiteten
 Oberflächen dieser Crate. Bestehendes Dark Theme erhalten. Die gesamte GUI
 unterstützt English und Deutsch über `src/i18n.rs` und `locales/messages.json`;

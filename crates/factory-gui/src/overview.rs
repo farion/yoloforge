@@ -568,12 +568,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
-    let activity = |id: TicketId| show_activity.then(|| s.intent_session_activity.get(&id))
-        .flatten().map(|text| if text.trim().is_empty() {
-            crate::tr!("Noch kein Session-Text")
-        } else {
-            text.as_str()
-        });
+    let activity = |id: TicketId| if show_activity {
+        s.intent_session_activity.get(&id).map(String::as_str).filter(|text| !text.trim().is_empty())
+    } else { None };
     let orchestrating = orchestration_active(&s, project);
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
@@ -1038,10 +1035,18 @@ fn draw_card(
         ui.painter().rect_filled(panel, 5, Color32::BLACK);
         let inner = panel.shrink(ACTIVITY_PADDING);
         let painter = ui.painter().with_clip_rect(panel);
-        let galley = painter.layout_job(design::elided_text_job(
-            activity.to_owned(), activity_font(), Color32::LIGHT_GRAY, inner.width(), ACTIVITY_ROWS,
-        ));
-        painter.galley(inner.min, galley, Color32::LIGHT_GRAY);
+        let lines: Vec<_> = activity.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+        let lines = &lines[lines.len().saturating_sub(ACTIVITY_ROWS)..];
+        let rows = if lines.len() == 1 { ACTIVITY_ROWS } else { 1 };
+        let mut position = inner.min;
+        for line in lines {
+            let galley = painter.layout_job(design::elided_text_job(
+                (*line).to_owned(), activity_font(), Color32::LIGHT_GRAY, inner.width(), rows,
+            ));
+            let height = galley.size().y;
+            painter.galley(position, galley, Color32::LIGHT_GRAY);
+            position.y += height;
+        }
     }
     let project = s
         .projects
@@ -2088,7 +2093,7 @@ mod tests {
         app.settings.page = Page::Overview;
         app.factory_flow.motion = false;
         let ticket = app.snapshot.as_ref().unwrap().tickets[0].id;
-        let description = "Erste Prüfungen\nEin Tool läuft\nLetzte Ausgabe\nNicht mehr sichtbar";
+        let description = "Nicht mehr sichtbar\nEin Tool läuft\nLetzte Ausgabe\nNeue Zeile";
         let ctx = app.backend.context().clone();
         let card = || ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", ticket))).unwrap());
         for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
@@ -2102,13 +2107,12 @@ mod tests {
             let visible = frame(&mut app, size, vec![]);
             let panel = read(&visible).expect("Black activity panel inside the card");
             assert!(card().height() > compact.height());
-            let text = visible.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.job.text == description => Some(t),
+            let lines: Vec<_> = visible.shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if panel.contains_rect(t.galley.rect.translate(t.pos.to_vec2())) =>
+                    Some((t.galley.job.text.as_str(), t.galley.rows.len())),
                 _ => None,
-            }).unwrap();
-            assert_eq!(text.galley.rows.len(), 3);
-            assert!(text.galley.elided);
-            assert!(panel.contains_rect(text.galley.rect.translate(text.pos.to_vec2())));
+            }).collect();
+            assert_eq!(lines, [("Ein Tool läuft", 1), ("Letzte Ausgabe", 1), ("Neue Zeile", 1)]);
             Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.insert(ticket, "Neue Tool-Aktivität".into());
             let live = frame(&mut app, size, vec![]);
             assert!(live.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == "Neue Tool-Aktivität")));
@@ -2119,7 +2123,8 @@ mod tests {
             assert_eq!(card().height(), compact.height());
             click(&mut app, size, checkbox);
             assert!(!app.settings.hide_overview_session_activity);
-            Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.clear();
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.insert(ticket, " \n ".into());
+            assert!(read(&frame(&mut app, size, vec![])).is_none());
         }
     }
 

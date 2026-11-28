@@ -478,6 +478,9 @@ pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
 }
 pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
 pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
+pub const LOCAL_PUBLICATION_OVERLAP: &str = "Lokale Änderungen überschneiden sich mit dem Ergebnis";
+pub const INTEGRATION_CHECKOUT_BLOCKED_NOTE: &str = "Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
+pub const INTEGRATION_CHECKOUT_RESUME_NOTE: &str = "Merge erneut angefordert.";
 
 pub fn retired_worktree_after_publication(command: &RunnerCommand) -> bool {
     command.state == CommandState::Succeeded
