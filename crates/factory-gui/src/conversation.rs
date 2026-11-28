@@ -9,6 +9,7 @@ use crate::{
 use egui::{self, Color32, FontFamily, FontId, RichText};
 use factory_core::*;
 use serde_json::Value;
+use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 use std::ops::Range;
 
 pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
@@ -87,6 +88,36 @@ pub struct Activity<'a> {
     part: Option<usize>,
     value: &'a Value,
     kind: ActivityKind,
+}
+
+/// Use the latest revision of each message, in conversation rather than update order.
+pub fn ordered_messages(
+    entries: impl Iterator<Item = (CommandId, Arc<ArchivedMessage>)>,
+    versions: bool,
+    message_positions: Option<&BTreeMap<String, u64>>,
+) -> Vec<(CommandId, Arc<ArchivedMessage>)> {
+    let mut entries: Vec<_> = entries.collect();
+    entries.sort_by_key(|(_, entry)| entry.sequence);
+    if versions { return entries; }
+    let mut latest = BTreeMap::new();
+    let mut first_seen = BTreeMap::new();
+    for (command, entry) in entries {
+        let key = entry.message["id"].as_str().unwrap_or("").to_owned();
+        first_seen.entry(key.clone()).or_insert_with(|| {
+            message_positions.and_then(|positions| positions.get(&key)).copied().unwrap_or(entry.sequence)
+        });
+        latest.insert(key, (command, entry));
+    }
+    let mut ordered: Vec<_> = latest.into_iter().map(|(key, entry)| (first_seen[&key], entry)).collect();
+    ordered.sort_by_key(|(sequence, _)| *sequence);
+    let mut entries: Vec<_> = ordered.into_iter().map(|(_, entry)| entry).collect();
+    let assistant_errors: BTreeSet<_> = entries.iter()
+        .filter(|(_, e)| e.message["type"] == "assistant" && !e.message["error"].is_null())
+        .map(|(id, _)| *id).collect();
+    entries.retain(|(id, e)| !empty_assistant(&e.message) && (e.message["type"] != "idle"
+        || (!assistant_errors.contains(id) && matches!(e.message["outcome"].as_str(), Some("error" | "failed")))));
+    entries.sort_by_key(|(_, e)| (e.message["time"]["created"].as_u64().unwrap_or(e.captured_unix_ms), e.sequence));
+    entries
 }
 
 #[derive(Clone, Copy)]
@@ -973,20 +1004,98 @@ pub fn message(
     entry: &ArchivedMessage,
     versions: bool,
 ) -> egui::Response {
-    message_content(ui, app, command, entry, versions, None, true)
+    message_content(ui, app, command, entry, versions, None, true, false)
 }
 
-pub fn message_slice(
+/// Draw the same transcript row in the session and in the passive text preview.
+pub fn show_display_row(
     ui: &mut egui::Ui,
     app: &mut App,
-    command: CommandId,
-    entry: &ArchivedMessage,
-    range: Range<usize>,
-    tail: bool,
-) {
-    ui.push_id(("slice", entry.message["id"].as_str(), range.start), |ui| {
-        message_content(ui, app, command, entry, false, Some(range), tail);
-    });
+    row: &DisplayRow<'_>,
+    versions: bool,
+    preview: bool,
+) -> bool {
+    match row {
+        DisplayRow::Original(TranscriptRow::Message(command, entry)) => {
+            let row_id = if versions { format!("revision/{}", entry.sequence) }
+                else { format!("message/{}", entry.message["id"].as_str().unwrap_or("")) };
+            ui.push_id(row_id, |ui| {
+                message_content(ui, app, *command, entry, versions, None, true, preview);
+            });
+        }
+        DisplayRow::Original(TranscriptRow::Question(q)) => {
+            ui.push_id(("question", q.id), |ui| question(ui, q, (!preview).then_some(app)));
+        }
+        DisplayRow::MessageSlice(command, entry, range, tail) => {
+            ui.push_id(("slice", entry.message["id"].as_str(), range.start), |ui| {
+                message_content(ui, app, *command, entry, false, Some(range.clone()), *tail, preview);
+            });
+        }
+        DisplayRow::Activity(items) => return activity_group(ui, items).clicked(),
+    }
+    false
+}
+
+/// Project painted transcript text instead of maintaining a second set of
+/// Markdown, tool, and message formatting rules for the Overview.
+pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> String {
+    fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
+    let rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
+    let rows = display_rows(&rows, false);
+    let ctx = egui::Context::default();
+    crate::app::configure_style(&ctx);
+    let session_markdown_cache = std::mem::take(&mut app.markdown_cache);
+    let mut lines = Vec::new();
+    for row in rows.iter().rev() {
+        let output = ctx.run(egui::RawInput {
+            // Collect logical lines, not wraps at the width of the Overview card.
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(160_000.0, 80_000.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.disable();
+                transcript_style(ui);
+                show_display_row(ui, app, row, false, true);
+            });
+        });
+        let mut fragments = Vec::new();
+        for shape in output.shapes {
+            if let egui::Shape::Text(text) = shape.shape {
+                for row in &text.galley.rows {
+                    let content = row.text();
+                    if !content.trim().is_empty() && !content.chars().all(|c| ('\u{e000}'..='\u{f8ff}').contains(&c)) {
+                        fragments.push((row.rect().translate(text.pos.to_vec2()), content));
+                    }
+                }
+            }
+        }
+        fragments.sort_by(|(a, _), (b, _)| a.center().y.total_cmp(&b.center().y));
+        let mut rendered: Vec<Vec<(egui::Rect, String)>> = Vec::new();
+        for (rect, content) in fragments {
+            if let Some(line) = rendered.last_mut().filter(|line| (rect.center().y - line[0].0.center().y).abs() <= 2.0) {
+                line.push((rect, content));
+            } else {
+                rendered.push(vec![(rect, content)]);
+            }
+        }
+        lines.extend(rendered.into_iter().rev().take(count - lines.len()).map(|mut parts| {
+            parts.sort_by(|(a, _), (b, _)| a.left().total_cmp(&b.left()));
+            let mut line = String::new();
+            let mut right = f32::INFINITY;
+            for (rect, text) in parts {
+                if rect.left() > right + 1.0 && !line.ends_with(char::is_whitespace) && !text.starts_with(char::is_whitespace) {
+                    line.push(' ');
+                }
+                line.push_str(&text);
+                right = rect.right();
+            }
+            line
+        }));
+        if lines.len() == count { break; }
+    }
+    app.markdown_cache = session_markdown_cache;
+    lines.reverse();
+    lines.join("\n")
 }
 
 fn message_content(
@@ -997,6 +1106,7 @@ fn message_content(
     versions: bool,
     range: Option<Range<usize>>,
     tail: bool,
+    preview: bool,
 ) -> egui::Response {
     let value = &entry.message;
     let role = value["type"]
@@ -1086,7 +1196,7 @@ fn message_content(
                     let message = design_error_line(error);
                     ui.add(egui::Label::new(RichText::new(message).monospace().color(RED)).wrap());
                 }
-                attachments(ui, app, command, entry);
+                attachments(ui, app, command, entry, preview);
                 if !versions {
                     if let Some(mut footer) = response_footer(value, &content) {
                         if let Some(integrated) = value["_factory_footer_integrated"].as_bool() {
@@ -1348,7 +1458,7 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
     });
 }
 
-fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage) {
+fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &ArchivedMessage, preview: bool) {
     let mut files = archive_inline_files(&entry.message);
     if let Some(value) = entry.message.get(ARCHIVE_FILES_KEY) {
         if let Ok(captured) = serde_json::from_value::<Vec<ArchiveFile>>(value.clone()) {
@@ -1359,7 +1469,7 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
         ui.push_id(("attachment", index), |ui| {
             if file.status == "captured" {
                 if let Some(data) = &file.data {
-                    if file.mime.starts_with("image/") {
+                    if !preview && file.mime.starts_with("image/") {
                         let image = PromptImage {
                             name: file.name.clone(),
                             mime: file.mime.clone(),
