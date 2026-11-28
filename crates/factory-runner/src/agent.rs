@@ -356,6 +356,12 @@ async fn advance(
     }
     let skill_names = spec.factory_skills.iter().map(FactorySkillRef::runtime_id).collect::<Vec<_>>();
     let mut permissions = factory_opencode::session_permissions(spec.read_only, spec.repo_skills.as_deref(), &skill_names, &mcp_names, args.managed_opencode.is_some());
+    if spec.discussion {
+        permissions = Some(serde_json::json!([
+            {"action":"*","resource":"*","effect":"deny"},
+            {"action":"question","resource":"*","effect":"allow"}
+        ]));
+    }
     if spec.role == factory_protocol::directs::ROLE || reviewed_merger(&command) {
         if permissions.is_none() {
             permissions = Some(serde_json::json!([]));
@@ -450,7 +456,7 @@ async fn advance(
     );
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
-        if (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
+        if !spec.discussion && (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
             && permissions.as_ref() != observed
         {
             if args.managed_opencode.is_some()
@@ -582,7 +588,11 @@ async fn advance(
             );
             record.agent.as_mut().unwrap().previous_assistant = previous_assistant;
         }
-        if spec.read_only {
+        if spec.discussion && session.get("permissions") != permissions.as_ref() {
+            ensure!(spec.continuation.is_some(), "OpenCode did not apply discussion permissions");
+            client.set_session_permissions(&session_id, permissions.as_ref().context("Missing discussion rules")?).await?;
+        }
+        if spec.read_only && !spec.discussion {
             ensure!(
                 session["permissions"]
                     == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
@@ -842,6 +852,7 @@ mod tests {
     #[test]
     fn archived_continuation_can_narrow_known_legacy_skill_permissions_only() {
         let mut spec = AgentSpec {
+            discussion: false,
             defer_publication: false,
             manual_turn: false,
             repo_skills: Some(vec![]), factory_skills: vec![], local_mcps: vec![], remote_mcps: vec![],
@@ -940,6 +951,7 @@ mod tests {
                 base_branch: "main".into(),
             }),
             agent_spec: Some(AgentSpec {
+                discussion: false,
                 defer_publication: false,
                 manual_turn: false,
                 repo_skills: None,

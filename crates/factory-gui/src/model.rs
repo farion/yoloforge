@@ -244,6 +244,9 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if t.draft {
         return crate::tr!("Entwurf");
     }
+    if t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
+        return crate::tr!("Diskussion offen");
+    }
     match t.status {
         TicketState::Validating => return crate::tr!("In Validierung"),
         TicketState::ReworkQueued => return crate::tr!("Nacharbeit hat Vorrang"),

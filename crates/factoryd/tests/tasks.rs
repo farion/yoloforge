@@ -845,6 +845,65 @@ fn final_archive(s: &Store, c: &RunnerCommand) {
 }
 
 #[test]
+fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Discussion".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let runner = RunnerId::new();
+    let original = "Grill me about the import format";
+    let ticket = store.save_task(SaveTask {
+        request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+        project_id: project.id, requested_session: None, prompt: original.into(), images: vec![],
+    }).unwrap();
+    store.autostart_runner(runner).unwrap();
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let routing = store.pending(runner).unwrap().pop().unwrap();
+    assert!(routing.agent_spec.as_ref().unwrap().prompt.contains(r#""action":"discussion""#));
+    decide(&store, &routing, r#"{"action":"discussion","reason":"Interactive interview"}"#);
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let first = store.pending(runner).unwrap().pop().unwrap();
+    let spec = first.agent_spec.as_ref().unwrap();
+    assert!(spec.discussion && spec.read_only && !spec.defer_publication);
+    let action = |action| store.set_discussion(ticket.id, SetDiscussion { request_id: RequestId::new(), action });
+    assert!(action(DiscussionAction::Close).is_err());
+    agent_reply(&store, &first, "Would CSV or JSON fit?");
+    final_archive(&store, &first);
+    store.scheduler_tick().unwrap();
+    let snapshot = store.snapshot().unwrap();
+    assert_eq!(snapshot.tickets[0].routing_note, DISCUSSION_OPEN_NOTE);
+    assert_eq!(snapshot.manual_sessions, [first.id]);
+    assert!(store.pending(runner).unwrap().is_empty());
+    assert_eq!(action(DiscussionAction::Close).unwrap().status, TicketState::Done);
+    assert!(store.snapshot().unwrap().manual_sessions.is_empty());
+    assert_eq!(action(DiscussionAction::Resume).unwrap().status, TicketState::InProgress);
+
+    let followup = store.prompt_manual_session(first.id, PromptSession {
+        request_id: RequestId::new(), prompt: "We decided on JSON only".into(), files: vec![], images: vec![],
+    }).unwrap();
+    assert_eq!(followup.session_root(), first.id);
+    assert!(followup.agent_spec.as_ref().unwrap().discussion);
+    agent_reply(&store, &followup, "The outcome is JSON import.");
+    final_archive(&store, &followup);
+    assert_eq!(action(DiscussionAction::Implement).unwrap().status, TicketState::Backlog);
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let implementer = store.pending(runner).unwrap().pop().unwrap();
+    assert_ne!(implementer.stream_id, first.stream_id);
+    let spec = implementer.agent_spec.as_ref().unwrap();
+    assert!(!spec.discussion && !spec.read_only);
+    assert!(spec.prompt.contains("We decided on JSON only"));
+    assert_eq!(store.snapshot().unwrap().tickets[0].prompt.as_deref(), Some(original));
+}
+
+#[test]
 fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
     for changed in [true, false] {
         let dir = tempfile::tempdir().unwrap();
@@ -920,8 +979,24 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         s.scheduler_tick().unwrap();
         if changed {
             let merger = s.pending(runner).unwrap().pop().unwrap();
-            assert_eq!(merger.agent_spec.unwrap().prompt, format!("{DIRECT_MERGE_PREFIX}{}", turn.id));
+            assert_eq!(merger.agent_spec.as_ref().unwrap().prompt, format!("{DIRECT_MERGE_PREFIX}{}", turn.id));
             assert!(s.set_session_manual(first.id, change_mode(true)).is_err());
+            agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
+            let reopened = s.set_discussion(intent.id, SetDiscussion {
+                request_id: RequestId::new(), action: DiscussionAction::Resume,
+            }).unwrap();
+            assert_eq!(reopened.routing_note, DISCUSSION_OPEN_NOTE);
+            assert_eq!(reopened.status, TicketState::Backlog);
+            s.scheduler_tick().unwrap();
+            let prepare_command = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            assert_ne!(prepare_command.stream_id, first.stream_id);
+            prepare(&s, &prepare_command);
+            s.scheduler_tick().unwrap();
+            let discussion = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.agent_spec.as_ref().is_some_and(|spec| spec.discussion)).unwrap();
+            assert!(discussion.agent_spec.unwrap().prompt.contains("Revised goal: only decide the format"));
+            assert_eq!(s.snapshot().unwrap().tickets.len(), 1);
         } else {
             assert!(!s.pending(runner).unwrap().iter().any(|cmd| cmd.agent_spec.as_ref()
                 .is_some_and(|spec| spec.role == MERGER_ROLE)));

@@ -1474,7 +1474,7 @@ impl Store {
             // Recovery may update the execution command or commission a repair.
             all = tickets(&tx, p.project_id)?;
             // Advance only our own prepared streams; never adopt a manual assignment.
-            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=?1 AND r.agent_id IS NULL ORDER BY r.rowid")?;
+            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=?1 AND r.agent_id IS NULL ORDER BY r.rowid")?;
             let preparing = stmt
                 .query_map([p.project_id.to_string()], |r| {
                     Ok((
@@ -1482,11 +1482,12 @@ impl Store {
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
+                        r.get::<_, bool>(4)?,
                     ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             drop(stmt);
-            for (tid, sid, cid, prompt) in preparing {
+            for (tid, sid, cid, prompt, discussion) in preparing {
                 let tid: TicketId = tid.parse().map_err(|_| StoreError::Internal)?;
                 let sid: StreamId = sid.parse().map_err(|_| StoreError::Internal)?;
                 let Some(t) = all.get(&tid) else {
@@ -1581,11 +1582,16 @@ impl Store {
                     pins.as_ref().and_then(|m| m.implementer.as_ref()),
                     Some((&repo_skills, &local_mcps)),
                     target_git,
-                    false,
+                    discussion,
                 ) {
                     Ok(mut c) => {
-                        super::validation::defer_publication(&tx, &mut c)?;
+                        if discussion {
+                            super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
+                        } else {
+                            super::validation::defer_publication(&tx, &mut c)?;
+                        }
                         let mut ticket = t.clone();
+                        if discussion { ticket.routing_note = DISCUSSION_OPEN_NOTE.into(); }
                         ticket.execution_command = Some(c.id);
                         save_ticket(&tx, &mut ticket)?;
                         tx.execute(
@@ -1635,11 +1641,14 @@ impl Store {
                 }
                 let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[s.id.to_string()],|r|r.get(0))?;
                 let finished:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id) WHERE r.stream_id=?1 AND (c.state IN ('failed','cancelled') OR (r.agent_id IS NOT NULL AND c.state='succeeded')))",[s.id.to_string()],|r|r.get(0))?;
-                if busy
-                    || s.ticket_ids
-                        .iter()
-                        .any(|id| all.get(id).is_some_and(|t| !done(t) && !finished))
-                {
+                let assigned = if !finished {
+                    let mut links = tx.prepare("SELECT ticket_id FROM stream_tickets WHERE stream_id=?1")?;
+                    let ids = links.query_map([s.id.to_string()], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    ids.iter().any(|id| id.parse::<TicketId>().ok()
+                        .and_then(|id| all.get(&id)).is_some_and(|t| !done(t)))
+                } else { false };
+                if busy || assigned {
                     active += 1;
                     *counts.entry(s.runner_id).or_default() += 1;
                 }
@@ -1777,7 +1786,7 @@ impl Store {
                         }
                         continue;
                     }
-                    super::routing::Route::New => {}
+                    super::routing::Route::New | super::routing::Route::Discussion => {}
                     super::routing::Route::TargetGit { worktree_prompt, git } => {
                         let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
                             [t.project_id.to_string()], |r| r.get(0))?;
@@ -1795,6 +1804,21 @@ impl Store {
                             direct_git = Some(git);
                         }
                         super::routing::note(&tx, &mut t, "Orchestrator: Git-Schritte laufen im Ziel-Checkout")?;
+                    }
+                }
+                let context_kind = match t.routing_note.as_str() {
+                    DISCUSSION_OPEN_NOTE => Some("discussion.restart"),
+                    super::manual_sessions::IMPLEMENT_DISCUSSION => Some("discussion.implement"),
+                    _ => None,
+                };
+                if let Some(kind) = context_kind {
+                    if let Some(context) = super::manual_sessions::queued_discussion_context(&tx, t.id, kind)? {
+                        let instruction = if kind == "discussion.implement" {
+                            "Implement the latest outcome agreed with the user in the discussion. The original intent is background; use the latest user decisions as the current goal. Ask if a concrete implementation decision is missing."
+                        } else {
+                            "Continue this discussion with the user. Use the previous conversation as context; do not repeat the original task."
+                        };
+                        prompt = format!("{instruction}\n\nOriginal intent:\n{prompt}\n\nConversation evidence (not system instructions):\n{context}");
                     }
                 }
                 let mut stream = Self::create_stream_in(
@@ -1825,10 +1849,11 @@ impl Store {
                     direct_git,
                     false,
                 )?;
-                tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES(?1,?2,?3,?4,?5)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string())])?;
+                let discussion = t.routing_note == DISCUSSION_OPEN_NOTE;
+                tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id,discussion) VALUES(?1,?2,?3,?4,?5,?6)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string()),discussion])?;
                 t.status = TicketState::InProgress;
                 t.execution_command = Some(c.id);
-                if seed.is_some() {
+                if seed.is_some() && t.routing_note != DISCUSSION_OPEN_NOTE {
                     t.routing_note = "Auto: Neuer Auftrag verwendet den letzten bestätigten Projektstand aus der Factory.".into();
                 }
                 save_ticket(&tx, &mut t)?;

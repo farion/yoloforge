@@ -746,6 +746,7 @@ impl Store {
             validate_images(&images).map_err(StoreError::Invalid)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
             Some(AgentSpec {
+                discussion: false,
                 manual_turn,
                 defer_publication: manual_turn,
                 repo_skills: repo_skills.repo,

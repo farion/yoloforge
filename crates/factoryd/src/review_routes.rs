@@ -1,4 +1,13 @@
 use super::*;
+pub(super) async fn set_discussion(
+    State(app): State<App>, Path(id): Path<TicketId>,
+    body: Result<Json<SetDiscussion>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid discussion action");
+    };
+    db_call(body.request_id, move || app.store.set_discussion(id, body)).await
+}
 pub(super) async fn set_session_manual(
     State(app): State<App>, Path(root): Path<CommandId>,
     body: Result<Json<SetSessionManual>, JsonRejection>,

@@ -410,6 +410,19 @@ pub struct PromptSession {
 }
 
 pub const MANUAL_SESSION_CAPABILITY: &str = "manual-session-v1";
+pub const DISCUSSION_CAPABILITY: &str = "intent-discussion-v1";
+pub const DISCUSSION_OPEN_NOTE: &str = "Diskussion offen";
+pub const DISCUSSION_CLOSED_NOTE: &str = "Diskussion abgeschlossen";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscussionAction { Close, Resume, Implement }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SetDiscussion {
+    pub request_id: RequestId,
+    pub action: DiscussionAction,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

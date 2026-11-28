@@ -1765,6 +1765,36 @@ impl App {
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.server == self.server && r.path.starts_with("/v1/tasks/")
+                        && r.path.ends_with("/discussion")).cloned()
+                    {
+                        if let Ok(value) = &result {
+                            let ticket_id = request.path.split('/').nth(3).and_then(|id| id.parse::<TicketId>().ok());
+                            if let Some(ticket) = serde_json::from_value::<Ticket>(value.clone()).ok()
+                                .filter(|ticket| Some(ticket.id) == ticket_id)
+                            {
+                                if let Some(s) = self.snapshot.as_mut() {
+                                    let s = std::sync::Arc::make_mut(s);
+                                    if let Some(current) = s.tickets.iter_mut().find(|t| t.id == ticket.id && t.revision.0 < ticket.revision.0) {
+                                        if let Some(root) = current.execution_command.and_then(|id| s.commands.iter().find(|c| c.id == id))
+                                            .map(RunnerCommand::session_root)
+                                        {
+                                            if ticket.routing_note == DISCUSSION_OPEN_NOTE && ticket.status == TicketState::InProgress {
+                                                if !s.manual_sessions.contains(&root) { s.manual_sessions.push(root); }
+                                            } else {
+                                                s.manual_sessions.retain(|id| *id != root);
+                                            }
+                                        }
+                                        *current = ticket;
+                                    }
+                                }
+                            }
+                        } else {
+                            self.project_notice(ToastKind::Error, toast_project,
+                                crate::tr!("Diskussionsaktion nicht bestätigt. Details stehen im Log."));
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
                         && r.path.starts_with("/v1/commands/")
                         && (r.path.ends_with("/manual") || r.path.ends_with("/manual-prompt"))).cloned()
                     {

@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 51;
+pub const SCHEMA_VERSION: u32 = 52;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -243,6 +243,16 @@ impl Store {
         }
         if version < 51 {
             tx.execute_batch(include_str!("../migrations/051_manual_sessions.sql"))?;
+        }
+        if version < 52 {
+            let has_discussion = tx.prepare("PRAGMA table_info(scheduler_runs)")?
+                .query_map([], |row| row.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|column| column == "discussion");
+            if has_discussion {
+                tx.execute_batch("PRAGMA user_version=52;")?;
+            } else {
+                tx.execute_batch(include_str!("../migrations/052_discussion.sql"))?;
+            }
         }
         tx.commit()?;
         // Connection-local view centralizes fencing of removed projects without

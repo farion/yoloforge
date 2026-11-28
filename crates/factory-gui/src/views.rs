@@ -2076,6 +2076,19 @@ impl App {
         let root = self.tabs[index].root;
         let history = self.tabs[index].intent.map(|intent| (intent, self.tabs[index].preview.then_some(root)));
         let project = self.tabs[index].project;
+        if let Some(target) = self.tabs[index].intent.and_then(|id| {
+            let s = self.snapshot.as_ref()?;
+            let ticket = s.tickets.iter().find(|t| t.id == id && t.routing_note == DISCUSSION_OPEN_NOTE)?;
+            let cmd = task_session_command(s, ticket)?;
+            (cmd.session_root() != root && cmd.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
+                .then_some(cmd.session_root())
+        }) {
+            if ui.button(crate::tr!("Aktuelle Diskussion öffnen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                self.open_question_session(project, target);
+                self.dialog = None;
+                return;
+            }
+        }
         let direct = self.tabs[index].direct_id.and_then(|id|
             self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
         let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
@@ -2083,9 +2096,10 @@ impl App {
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
+        let resume_discussion = self.discussion_ticket(root, false).is_some();
         let finishing_factory_turn = manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
-                && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn)));
+                && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
         let can_prompt = manual && !prompt_blocked && !finishing_factory_turn && !self.tabs[index].awaiting_session;
         let takeover = direct.is_none() && !manual && self.snapshot.as_ref().is_some_and(|s|
             can_prompt_session(s, project, root) && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
@@ -2094,13 +2108,13 @@ impl App {
                     && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
                         && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)
                         && t.routing_note != INTEGRATION_RETRY_NOTE))));
-        if (history.is_some() || takeover || manual) && !can_prompt {
+        if (history.is_some() || takeover || manual || resume_discussion) && !can_prompt {
             egui::TopBottomPanel::bottom(egui::Id::new(("intent-view-footer", root)))
                 .show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { top: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
                     ui.horizontal(|ui| {
                         self.session_history_button(ui, history);
-                        if takeover || manual {
+                        if takeover || manual || resume_discussion {
                             self.manual_session_action(ui, root, manual);
                         }
                         if finishing_factory_turn {
@@ -2383,6 +2397,32 @@ impl App {
     }
 
     pub(crate) fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
+        if let Some(ticket) = self.discussion_ticket(root, manual) {
+            let path = format!("/v1/tasks/{}/discussion", ticket);
+            let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+            let ready = !manual || (self.manual_session_idle(root) && self.snapshot.as_ref()
+                .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
+                .is_some_and(|c| c.state == CommandState::Succeeded));
+            let actions = if manual {
+                vec![(crate::tr!("Diskussion abschließen"), DiscussionAction::Close),
+                    (crate::tr!("Umsetzung starten"), DiscussionAction::Implement)]
+            } else {
+                vec![(crate::tr!("Diskussion fortsetzen"), DiscussionAction::Resume)]
+            };
+            for (label, action) in actions {
+                if ui.add_enabled(self.online && ready && !pending, egui::Button::new(label))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                {
+                    if matches!(action, DiscussionAction::Resume) {
+                        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
+                            tab.intent = Some(ticket);
+                        }
+                    }
+                    self.write(label, "POST", path.clone(), json!(SetDiscussion { request_id: RequestId::new(), action }));
+                }
+            }
+            return;
+        }
         let path = format!("/v1/commands/{root}/manual");
         let supported = self.snapshot.as_ref().is_some_and(|s| server_supports(s, MANUAL_SESSION_CAPABILITY));
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
@@ -2404,6 +2444,17 @@ impl App {
         if button.clicked() {
             self.write(label, "POST", path, json!(SetSessionManual { request_id: RequestId::new(), manual: !manual }));
         }
+    }
+
+    fn discussion_ticket(&self, root: CommandId, manual: bool) -> Option<TicketId> {
+        let s = self.snapshot.as_ref()?;
+        if !server_supports(s, DISCUSSION_CAPABILITY) { return None; }
+        s.tickets.iter().filter(|ticket| if manual {
+            ticket.routing_note == DISCUSSION_OPEN_NOTE
+        } else {
+            ticket.status == TicketState::Done
+        }).find(|ticket| task_session_command(s, ticket).is_some_and(|c| c.session_root() == root))
+            .map(|ticket| ticket.id)
     }
 
     pub(crate) fn queued_session_entries(&self, index: usize) -> Vec<(CommandId, std::sync::Arc<ArchivedMessage>)> {
