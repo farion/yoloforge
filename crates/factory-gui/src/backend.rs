@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
 pub enum Event {
+    ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
     SnapshotPeer(Option<std::net::IpAddr>),
     Instances(Result<Vec<OpenCodeInstance>, String>),
@@ -172,14 +173,19 @@ impl Backend {
             let mut feed: Option<AbortTask> = None;
             let mut metadata: Option<AbortTask> = None;
             let mut snapshots = SnapshotStatus::default();
+            let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let mut timer = tokio::time::interval(Duration::from_secs(3));
             timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! { _ = timer.tick() => {}, _ = dirty_rx.changed() => { tokio::time::sleep(Duration::from_millis(120)).await; } }
+                if !online {
+                    sender.send(Event::ConnectionAttemptStarted);
+                }
                 match client.desktop_snapshot_with_peer().await {
                     Ok((snapshot, peer)) => {
                         snapshots.succeeded();
+                        online = true;
                         // Restart on server restore: durable cursors may move backwards.
                         if cursor.is_some_and(|v| snapshot.event_cursor < v) {
                             feed = None;
@@ -210,6 +216,7 @@ impl Backend {
                         }
                     }
                     Err(error) if snapshots.report_failure(&error) => {
+                        online = false;
                         sender.send(Event::Snapshot(Err(snapshot_error(&error))));
                     }
                     Err(_) => {}

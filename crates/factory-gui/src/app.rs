@@ -104,6 +104,7 @@ pub struct App {
     pub(crate) internet_tunnel_endpoint: Option<String>,
     pub snapshot: Option<std::sync::Arc<Snapshot>>,
     pub online: bool,
+    pub(crate) connecting: bool,
     pub access: Option<AccessView>,
     pub updated: Option<Instant>,
     pub error: Option<String>,
@@ -229,6 +230,7 @@ impl App {
             internet_tunnel_endpoint: std::env::var("YOLOFORGE_INTERNET_TUNNEL_ENDPOINT").ok(),
             snapshot: None,
             online: false,
+            connecting: false,
             access: None,
             updated: None,
             error: loaded
@@ -366,6 +368,7 @@ impl App {
         self.confirmed_session_prompts.clear();
         self.updated = None;
         self.online = false;
+        self.connecting = true;
         self.access = None;
         self.error = None;
         self.instances.clear();
@@ -443,6 +446,7 @@ impl App {
         self.pending_credential = None;
         self.server_peer = None;
         self.online = false;
+        self.connecting = false;
         self.access = None;
         self.error = None;
         self.notice(crate::tr!("Verbindung zur Factory getrennt."));
@@ -855,6 +859,7 @@ impl App {
             self.notice_error(crate::tr!("Verbindung zur Factory fehlgeschlagen."));
         }
         self.online = false;
+        self.connecting = false;
         self.error = Some(error);
         self.enter_offline_mode();
     }
@@ -1368,6 +1373,7 @@ impl App {
                 continue;
             }
             match envelope.event {
+                Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
                     // A poll started before a successful DELETE can arrive
@@ -1446,6 +1452,7 @@ impl App {
                     }
                     self.updated = Some(Instant::now());
                     self.online = true;
+                    self.connecting = false;
                     self.error = None;
                     let save_connection = |connection: &crate::persistence::RememberedFactory| {
                         if cfg!(test) { Ok(()) } else { crate::persistence::save_remembered_factory(connection) }

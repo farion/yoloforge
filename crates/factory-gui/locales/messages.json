@@ -731,6 +731,10 @@
     "Verbunden",
     "Connected"
   ],
+  "Verbindung wird aufgebaut...": [
+    "Verbindung wird aufgebaut...",
+    "Connecting..."
+  ],
   "Verbunden - Serverversion {version} - {runners}": [
     "Verbunden - Serverversion {version} - {runners}",
     "Connected - Server version {version} - {runners}"

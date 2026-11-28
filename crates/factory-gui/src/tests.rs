@@ -2486,7 +2486,9 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
 }
 
 #[test]
-fn footer_shows_live_server_version_runner_count_and_gui_version() {
+fn footer_shows_connection_attempts_and_live_server_details() {
+    use crate::backend::Event;
+
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| ctx.run(
@@ -2517,10 +2519,48 @@ fn footer_shows_live_server_version_runner_count_and_gui_version() {
     snapshot.runners.pop();
     let output = draw(&mut app);
     assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
-    app.online = false;
+    let snapshot = app.snapshot.as_deref().unwrap().clone();
+    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
+    app.receive();
     let output = draw(&mut app);
     assert!(has_footer_label(&output, "Offline"));
     assert!(!has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+
+    let connecting = "Verbindung wird aufgebaut...";
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.receive();
+    let output = draw(&mut app);
+    assert!(has_footer_label(&output, connecting));
+    assert!(!has_footer_label(&output, "Offline"));
+    assert!(!has_footer_label(&output, crate::offline::footer_notice()));
+    crate::i18n::set_language(crate::i18n::Language::English);
+    assert!(has_footer_label(&draw(&mut app), "Connecting..."));
+    crate::i18n::set_language(crate::i18n::Language::German);
+
+    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
+    app.receive();
+    let output = draw(&mut app);
+    assert!(has_footer_label(&output, "Offline"));
+    assert!(!has_footer_label(&output, connecting));
+
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+    app.receive();
+    let output = draw(&mut app);
+    assert!(!app.connecting);
+    assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+
+    app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.receive();
+    assert!(app.connecting);
+    // An attempt queued before disconnect must not change the footer afterward.
+    app.backend.emit_for_test(Event::ConnectionAttemptStarted);
+    app.disconnect();
+    app.receive();
+    let output = draw(&mut app);
+    assert!(has_footer_label(&output, "Offline"));
+    assert!(!has_footer_label(&output, connecting));
 }
 
 #[test]

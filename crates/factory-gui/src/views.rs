@@ -84,9 +84,19 @@ impl App {
                             let text = ui
                                 .vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 0.0;
-                                    let color = if self.online { GREEN } else { AMBER };
+                                    let color = if self.online {
+                                        GREEN
+                                    } else if self.connecting {
+                                        BLUE
+                                    } else {
+                                        AMBER
+                                    };
                                     let status_text = if !self.online {
-                                        "Offline".into()
+                                        if self.connecting {
+                                            crate::connection_info::connecting_label().into()
+                                        } else {
+                                            "Offline".into()
+                                        }
                                     } else if let Some(snapshot) = &snapshot {
                                         let version = snapshot.server_version.trim();
                                         let version = if version.is_empty() {
@@ -169,7 +179,7 @@ impl App {
                         });
                     });
                 });
-                if !self.online {
+                if !self.online && !self.connecting {
                     let galley = ui.painter().layout_job(design::elided_text_job(
                         crate::offline::footer_notice().into(),
                         egui::TextStyle::Body.resolve(ui.style()), AMBER,
