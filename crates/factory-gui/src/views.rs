@@ -2316,6 +2316,8 @@ impl App {
         );
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt(("session-archive", root, self.tabs[index].selected_execution))
+            // egui applies the stored offset even on a disabled scroll axis.
+            .horizontal_scroll_offset(0.0)
             .stick_to_bottom(follow);
         if jump_to_start {
             scroll = scroll.vertical_scroll_offset(0.0);
@@ -2380,6 +2382,8 @@ impl App {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
             }
         });
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-scroll"), (scroll.id, scroll.inner_rect)));
         if toggled_activity {
             // Keep the clicked group in view instead of following a new bottom.
             self.tabs[index].follow = false;

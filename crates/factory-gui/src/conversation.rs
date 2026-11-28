@@ -763,10 +763,56 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
         // Model-provided Markdown must never read local files or load tracking
         // images. Actual captured attachments use the bounded preview worker.
         let safe = markdown_without_images(text);
-        egui_commonmark::CommonMarkViewer::new()
-            .explicit_image_uri_scheme(true)
-            .show(ui, &mut app.markdown_cache, &safe);
+        let viewer = |ui: &mut egui::Ui, app: &mut App, text: &str| {
+            if !text.trim().is_empty() {
+                egui_commonmark::CommonMarkViewer::new()
+                    .explicit_image_uri_scheme(true)
+                    .show(ui, &mut app.markdown_cache, text);
+            }
+        };
+        let mut start = 0;
+        for (index, range) in wide_markdown_tables(ui, &safe).into_iter().enumerate() {
+            viewer(ui, app, &safe[start..range.start]);
+            ui.push_id(("wide-table", index), |ui| {
+                read_text(ui, safe[range.clone()].trim_end_matches('\n'), true);
+            });
+            start = range.end;
+        }
+        viewer(ui, app, &safe[start..]);
     }
+}
+
+/// CommonMark's grid sizes each column to its longest cell without wrapping.
+/// When it won't fit, keep the table's text in the CLI flow as wrappable lines.
+fn wide_markdown_tables(ui: &egui::Ui, text: &str) -> Vec<Range<usize>> {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+    if !text.contains('|') {
+        return Vec::new();
+    }
+    let font = FontId::monospace(CLI_FONT_SIZE);
+    let min_column = ui.spacing().interact_size.x;
+    let available = ui.available_width() - egui::Frame::group(ui.style()).total_margin().sum().x;
+    let mut wide = Vec::new();
+    let mut widths = Vec::<f32>::new();
+    let mut column = 0;
+    for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
+        match event {
+            Event::Start(Tag::Table(alignments)) => widths = vec![min_column; alignments.len()],
+            Event::Start(Tag::TableHead | Tag::TableRow) => column = 0,
+            Event::Start(Tag::TableCell) => {
+                if let Some(width) = widths.get_mut(column) {
+                    let cell = &text[range];
+                    let galley = ui.painter().layout_no_wrap(cell.to_owned(), font.clone(), TEXT);
+                    *width = width.max(galley.size().x);
+                }
+                column += 1;
+            }
+            Event::End(TagEnd::Table) if widths.iter().sum::<f32>() > available => wide.push(range),
+            _ => {}
+        }
+    }
+    wide
 }
 fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
     let mut positions = pulldown_cmark::Parser::new(text)
