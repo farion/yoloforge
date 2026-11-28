@@ -6777,6 +6777,41 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 }
 
 #[test]
+fn opencode_leaves_one_blank_line_above_the_prompt_after_the_completion_status() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let command = &mut snapshot.commands[0];
+    command.state = CommandState::Succeeded;
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    let root = command.id;
+    app.open_session(app.settings.project.unwrap(), root);
+    app.tabs[0].archives.insert(root, (1..=30).map(|sequence| Arc::new(ArchivedMessage {
+        sequence, sample_revision: 1, captured_unix_ms: sequence,
+        message: json!({"id":format!("answer-{sequence}"),"type":"assistant","finish":"stop","text":format!("Antwort {sequence}")}),
+    })).collect());
+    let ctx = app.backend.context().clone();
+    let frame = |app: &mut App| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 650.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..4 { let _ = frame(&mut app); }
+    let output = frame(&mut app);
+    let panel = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+    let (status_bottom, line_height, clip_bottom) = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Abgeschlossen")
+            && text.pos.x >= panel.left() => {
+            let height = text.galley.size().y;
+            Some((text.pos.y + height, height, shape.clip_rect.bottom()))
+        }
+        _ => None,
+    }).expect("Completion status should be visible at the bottom of the transcript");
+    assert!((clip_bottom - panel.top()).abs() <= 4.0, "Transcript clip: {clip_bottom}, prompt panel: {panel:?}");
+    let gap = panel.top() - status_bottom;
+    assert!((gap - line_height).abs() <= 2.0, "Expected one line ({line_height} pt), got {gap} pt");
+}
+
+#[test]
 fn native_session_archive_renders_tools_revisions_and_long_text_without_execution_controls() {
     let mut app = fixture();
     let s = app.snapshot.clone().unwrap();

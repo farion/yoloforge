@@ -2233,6 +2233,7 @@ impl App {
                 ui.add_space(height);
                 1
             });
+            let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             if working {
                 conversation::working_indicator(ui);
             } else if let Some(outcome) = outcome {
@@ -2248,6 +2249,12 @@ impl App {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 conversation::message(ui, self, command, &entry, false);
+            }
+            // Virtual rows already end with a blank line. The content after them
+            // needs the same clearance, inside the scroll area so it follows the end.
+            if has_tail {
+                let height = conversation::line_height(ui);
+                ui.add_space(height);
             }
             if new_prompt.is_some() {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
