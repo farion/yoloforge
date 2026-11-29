@@ -371,7 +371,9 @@ impl App {
                                   Page::Tasks, Page::Questions,
                                   Page::Sessions, Page::Releases, Page::ProjectActivity,
                               ] {
-                                 let (badges, hint) = if page == Page::Tasks && !self.online {
+                                  let release_running = page == Page::Releases && self.online
+                                      && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
+                                  let (badges, hint) = if page == Page::Tasks && !self.online {
                                      let queue = self.settings.offline_tasks.iter().filter(|t|
                                          t.draft.server == self.server && Some(t.draft.project) == self.settings.project).count();
                                       (vec![(queue, BLUE)], crate::tr!("{queue} lokal vorbereitet", queue = queue))
@@ -384,13 +386,15 @@ impl App {
                                              s, project, page, &self.settings.archived_orchestrator_failures),
                                      )
                                  };
-                                  let row = ui.add_enabled_ui(self.online || matches!(page, Page::Tasks | Page::Releases), |ui| design::navigation_row_with_badges(
-                                    ui,
-                                    Some(page.icon()),
-                                    page.title(),
-                                    self.page() == page,
-                                     &badges,
-                                  )).inner;
+                                   let row = ui.add_enabled_ui(self.online || matches!(page, Page::Tasks | Page::Releases), |ui| {
+                                       let selected = self.page() == page;
+                                       if release_running {
+                                           design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
+                                               self.factory_flow.motion, crate::tr!("Release läuft"))
+                                       } else {
+                                           design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &badges)
+                                       }
+                                   }).inner;
                                  let row = design::disabled_tooltip(row, design::offline(self.online));
                                  let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
                                  #[cfg(test)]
@@ -419,7 +423,8 @@ impl App {
                                  let row = ui.add_enabled_ui(self.online, |ui| {
                                      let selected = self.page() == page;
                                       if page == Page::Overview && working {
-                                          design::navigation_row_with_activity(ui, page.icon(), page.title(), selected, self.factory_flow.motion)
+                                           design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
+                                               self.factory_flow.motion, crate::tr!("Factory arbeitet"))
                                       } else if page == Page::Overview {
                                           match attention {
                                               Some(crate::overview::FactoryAttention::Blocked) =>

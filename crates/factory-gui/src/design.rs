@@ -1084,7 +1084,7 @@ pub fn navigation_row_with_badges(
 }
 
 pub fn navigation_row_with_activity(
-    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool,
+    ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool, activity_label: &str,
 ) -> egui::Response {
     let angle = if animate {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
@@ -1092,8 +1092,8 @@ pub fn navigation_row_with_activity(
     } else {
         0.0
     };
-    navigation_row_content(ui, Some(icon), title, selected, &[], Some(angle), None, LIST_ROW_HEIGHT)
-        .on_hover_text(crate::tr!("Factory arbeitet"))
+    navigation_row_content(ui, Some(icon), title, selected, &[], Some((angle, activity_label)), None, LIST_ROW_HEIGHT)
+        .on_hover_text(activity_label)
 }
 
 pub fn navigation_row_with_status_icon(
@@ -1127,16 +1127,16 @@ pub fn navigation_row_with_status(
 
 fn navigation_row_content(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
-    counts: &[(usize, Color32)], activity_angle: Option<f32>,
+    counts: &[(usize, Color32)], activity: Option<(f32, &str)>,
     status_icon: Option<(&str, Color32)>,
     height: f32,
 ) -> egui::Response {
-    navigation_row_layout(ui, icon, title, selected, counts, activity_angle, status_icon, height, None)
+    navigation_row_layout(ui, icon, title, selected, counts, activity, status_icon, height, None)
 }
 
 fn navigation_row_layout(
     ui: &mut egui::Ui, icon: Option<&str>, title: &str, selected: bool,
-    counts: &[(usize, Color32)], activity_angle: Option<f32>, status_icon: Option<(&str, Color32)>,
+    counts: &[(usize, Color32)], activity: Option<(f32, &str)>, status_icon: Option<(&str, Color32)>,
     height: f32, status: Option<(&str, Color32)>,
 ) -> egui::Response {
     const BADGE_MIN_WIDTH: f32 = 24.0;
@@ -1149,8 +1149,8 @@ fn navigation_row_layout(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             selected,
-            activity_angle.map_or_else(|| status.map_or_else(|| title.to_owned(), |(text, _)| format!("{title} · {text}")),
-                |_| format!("{title} · {}", crate::tr!("Factory arbeitet"))),
+            activity.map(|(_, label)| label).or(status.map(|(text, _)| text))
+                .map_or_else(|| title.to_owned(), |text| format!("{title} · {text}")),
         )
     });
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
@@ -1184,7 +1184,7 @@ fn navigation_row_layout(
         (text, size, color)
     }).collect();
     let badge_width = badges.iter().map(|(_, size, _)| size.x + 6.0).sum::<f32>()
-        + activity_angle.or(status_icon.map(|_| 0.0)).map_or(0.0, |_| BADGE_MIN_WIDTH + 6.0);
+        + if activity.is_some() || status_icon.is_some() { BADGE_MIN_WIDTH + 6.0 } else { 0.0 };
     let icon_width = if icon.is_some() { 28.0 } else { 0.0 };
     if let Some(icon) = icon {
         ui.painter().text(
@@ -1210,7 +1210,7 @@ fn navigation_row_layout(
         ui.painter().galley(center - text.mesh_bounds.center().to_vec2(), text, color);
         right -= size.x + 6.0;
     }
-    if let Some(angle) = activity_angle {
+    if let Some((angle, _)) = activity {
         paint_gear(ui, egui::pos2(right - BADGE_MIN_WIDTH / 2.0, rect.center().y),
             18.0, crate::app::GREEN, angle);
     } else if let Some((icon, color)) = status_icon {

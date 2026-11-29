@@ -19,9 +19,15 @@ pub(crate) struct State {
     drafts: BTreeMap<ProjectId, Draft>,
     modal: Option<ProjectId>,
     cancelling: Option<(ProjectId, RequestId)>,
-    next: Option<Instant>,
+    next: Option<(ProjectId, bool, Instant)>,
     pending: BTreeMap<u64, Operation>,
     errors: BTreeSet<Operation>,
+}
+
+pub(crate) fn is_running(app: &App, project: ProjectId) -> bool {
+    app.releases.overviews.get(&project).is_some_and(|overview| {
+        overview.history.iter().any(|release| release.status == Status::Running)
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -112,14 +118,11 @@ fn request(app: &mut App, op: Operation, method: &str, path: String, body: Value
     app.backend.request(id, method.into(), path, body);
 }
 
-pub(crate) fn poll(app: &mut App) {
-    if !allowed(app) || app.releases.next.is_some_and(|t| Instant::now() < t) {
-        return;
-    }
-    let current = app
-        .settings
-        .project
-        .filter(|_| app.page() == Page::Releases && app.active_tab == 0);
+fn open_release_project(app: &App) -> Option<ProjectId> {
+    app.settings.project.filter(|_| app.page() == Page::Releases && app.active_tab == 0)
+}
+
+fn foreground_project(app: &App) -> Option<ProjectId> {
     let active_agent = app
         .active_tab
         .checked_sub(1)
@@ -136,10 +139,28 @@ pub(crate) fn poll(app: &mut App) {
         Some(crate::dialogs::Dialog::Form(form)) => form.deleting_project(),
         _ => None,
     };
-    let Some(project) = current.or(deleting).or(active_agent) else {
+    open_release_project(app).or(deleting).or(active_agent)
+}
+
+pub(crate) fn poll(app: &mut App) {
+    if !allowed(app) {
+        return;
+    }
+    let foreground = foreground_project(app);
+    let sidebar = app.settings.project.filter(|_| app.active_tab == 0);
+    let Some(project) = foreground.or(sidebar) else {
         return;
     };
-    app.releases.next = Some(Instant::now() + Duration::from_secs(1));
+    let foreground = foreground.is_some();
+    let now = Instant::now();
+    if app.releases.next.is_some_and(|(last_project, was_foreground, next)| {
+        last_project == project && was_foreground == foreground && now < next
+    }) {
+        return;
+    }
+    // Refresh quickly while a release is visible or running, without fetching idle history every second.
+    let seconds = if foreground || is_running(app, project) { 1 } else { 5 };
+    app.releases.next = Some((project, foreground, now + Duration::from_secs(seconds)));
     request(
         app,
         Operation::Overview(project),
@@ -147,7 +168,7 @@ pub(crate) fn poll(app: &mut App) {
         format!("/v1/projects/{project}/releases"),
         Value::Null,
     );
-    if current.is_some() {
+    if open_release_project(app) == Some(project) {
         if let Some(id) = app.releases.selected.get(&project).copied() {
             let needs_read = app
                 .releases
@@ -229,6 +250,10 @@ pub(crate) fn response(
     if received {
         app.releases.errors.remove(&op);
     } else {
+        if matches!(op, Operation::Overview(_)) && foreground_project(app) != Some(project) {
+            // A background sidebar refresh should not interrupt an unrelated view.
+            return true;
+        }
         let is_poll = matches!(op, Operation::Overview(_) | Operation::Detail(..));
         if !is_poll || app.releases.errors.insert(op) {
             if let Err(error) = result {
@@ -716,6 +741,88 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_navigation_gear_tracks_the_selected_project_from_other_pages() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Tasks;
+        let project = app.settings.project.unwrap();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
+        snapshot.server_capabilities.push(CAPABILITY.into());
+        let mut other_project = snapshot.projects[0].clone();
+        other_project.id = ProjectId::new();
+        let other = other_project.id;
+        snapshot.projects.push(other_project);
+        let mut release = Release {
+            id: RequestId::new(),
+            project,
+            runner: snapshot.runners[0].id,
+            status: Status::Running,
+            cancel_requested: false,
+            started_unix_ms: 0,
+            script: "test-script".into(),
+            checkout_commit: None,
+            checkout_dirty: None,
+            attributes: Values::new(),
+        };
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, time| {
+            let output = ctx.run(egui::RawInput {
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360., 1000.))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
+                egui::Id::new(("test-project-navigation", Page::Releases)),
+            )).unwrap();
+            let gear = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.job.text == egui_phosphor::regular::GEAR_SIX
+                    && row.contains(text.pos) => {
+                    assert_eq!(text.galley.job.sections[0].format.color, GREEN);
+                    Some(text.angle)
+                }
+                _ => None,
+            });
+            (row, gear)
+        };
+        let refresh = |app: &mut App, history, busy| {
+            app.releases.next = None;
+            let request = app.next_request;
+            poll(app);
+            assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(project)));
+            assert!(response(app, request, &Ok(json!(Overview { runners: vec![], history, busy }))));
+        };
+
+        let _ = draw(&mut app, 0.0);
+        refresh(&mut app, vec![], true);
+        let (idle_row, idle) = draw(&mut app, 0.1);
+        assert_eq!(idle, None); // Paused projects and non-release work can also be busy.
+
+        refresh(&mut app, vec![release.clone()], true);
+        let (running_row, first_angle) = draw(&mut app, 0.2);
+        let (_, second_angle) = draw(&mut app, 0.4);
+        assert_eq!(running_row, idle_row);
+        assert!(second_angle.unwrap() > first_angle.unwrap());
+
+        app.factory_flow.motion = false;
+        assert_eq!(draw(&mut app, 0.6).1, Some(0.0));
+        app.factory_flow.motion = true;
+        app.online = false;
+        assert_eq!(draw(&mut app, 0.8).1, None);
+        app.online = true;
+        app.set_project(Some(other));
+        assert_eq!(draw(&mut app, 1.0).1, None);
+        let request = app.next_request;
+        poll(&mut app);
+        assert!(app.releases.pending.get(&request) == Some(&Operation::Overview(other)));
+
+        app.set_project(Some(project));
+        assert!(draw(&mut app, 1.2).1.is_some());
+        release.status = Status::Succeeded;
+        refresh(&mut app, vec![release], false);
+        assert_eq!(draw(&mut app, 1.4).1, None);
+    }
 
     #[test]
     fn new_release_stays_visible_when_runner_is_temporarily_unavailable() {

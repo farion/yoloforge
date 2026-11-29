@@ -29,6 +29,7 @@
   "Release-Log konnte nicht geladen werden.": ["Release-Log konnte nicht geladen werden.", "Could not load the release log."],
   "Release-Start nicht bestätigt. Prüfe den Verlauf, den Runner und die Script-Version, bevor du erneut startest.": ["Release-Start nicht bestätigt. Prüfe den Verlauf, den Runner und die Script-Version, bevor du erneut startest.", "Release start was not confirmed. Check the history, runner, and script version before trying again."],
   "Releases": ["Releases", "Releases"],
+  "Release läuft": ["Release läuft", "Release is running"],
   "Runner auswählen": ["Runner auswählen", "Select a runner"],
   "Script-Version: {}": ["Script-Version: {}", "Script version: {}"]
 }
