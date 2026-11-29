@@ -2606,7 +2606,7 @@ impl App {
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if let Some(direct) = direct.as_ref() {
-            crate::directs::tab_controls(ui, self, index, direct, prompt_blocked);
+            new_prompt = crate::directs::tab_controls(ui, self, index, direct, prompt_blocked).or(new_prompt);
         }
         let submitted = self.submitted_session_prompts(index);
         let restored = if submitted.is_empty() {

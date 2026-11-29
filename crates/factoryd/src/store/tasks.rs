@@ -1047,6 +1047,14 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
             return Err(StoreError::Invalid("Ausführungsprofil geändert; Wiederholung nicht sicher"));
         }
     }
+    if let Some(spec) = &mut next.agent_spec {
+        spec.user_prompt = Some(if continue_session && !automatic {
+            String::new()
+        } else {
+            ticket.prompt.clone().unwrap_or_else(|| ticket.description.clone())
+        });
+        super::work::save_command(tx, &next, "pending")?;
+    }
     super::validation::defer_publication(tx, &mut next)?;
     if failed.kind == CommandKind::PrepareWorkspace {
         tx.execute("UPDATE scheduler_runs SET prepare_id=?1 WHERE ticket_id=?2 AND prepare_id=?3 AND agent_id IS NULL",

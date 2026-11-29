@@ -77,6 +77,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final List<Runnable> inlineDrafts=new ArrayList<>();
     private record SentSessionPrompt(String command,JSONObject body){}
     private final Map<String,SentSessionPrompt> sentSessionPrompts=new LinkedHashMap<>(); // keyed by OpenCode message ID
+    private final Map<String,JSONObject> preparingDirectPrompts=new HashMap<>(); // keyed by Direct ID
     private java.util.function.Consumer<android.net.Uri> sessionAttachment;
     private static final String MANUAL_PROMPT="/manual-prompt";
     private static final String QUEUED_PROMPT="/queued-prompt";
@@ -1645,6 +1646,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
         LinearLayout transcript=new LinearLayout(this);transcript.setOrientation(LinearLayout.VERTICAL);
         transcript.setBackgroundColor(android.graphics.Color.BLACK);transcript.setPadding(dp(10),dp(8),dp(10),dp(16));addControl(page,transcript,true);
+        JSONObject preparing=preparingDirectPrompts.get(id);
+        if(preparing!=null){
+            String root=IntentFlow.field(direct,"root_command_id");
+            if(root.isEmpty())showSentPrompt(transcript,preparing,direct.optBoolean("preparation_failed")
+                ?"Vorbereitung fehlgeschlagen":"Angenommen · wartet auf OpenCode");
+            else {
+                preparingDirectPrompts.remove(id);
+                rememberSentPrompt(root,preparing,false);
+            }
+        }
         if(run!=null){
             if(IntentFlow.agent(run))readConversation(run.optString("id"),transcript);
             else text(direct.optBoolean("preparation_failed")?"Vorbereitung fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen.":"Worktree wird vorbereitet …");
@@ -2039,8 +2050,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     persist.run();
                     JSONObject body=newRequest().put("prompt",value).put("images",new JSONArray(attachments)).put("files",new JSONArray(files));
                     if(path.startsWith("/v1/directs/"))body.put("selection",selection==null?JSONObject.NULL:selection.get());
-                    if(transcript!=null)showSentPrompt(transcript,body,"Wird gesendet");
-                    write("POST",path,body,draftPath);
+                     write("POST",path,body,draftPath);
+                     if(transcript!=null){
+                         showSentPrompt(transcript,body,"Wird gesendet");
+                         View tail=transcript.getChildAt(transcript.getChildCount()-1);
+                         tail.post(()->tail.requestRectangleOnScreen(new android.graphics.Rect(0,0,tail.getWidth(),tail.getHeight()),true));
+                     }
                 }catch(Exception failure){toast("Prompt konnte nicht gesendet werden.");}
             });
         }catch(Exception e){android.util.Log.w("YoloForge","Could not open session composer",e);toast("Prompt-Entwurf konnte nicht geöffnet werden.");}
@@ -2050,6 +2065,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{renderer.append(new JSONObject().put("role","user").put("text",body.optString("prompt")));renderer.finish();}catch(JSONException ignored){}
         String attached=attachmentSummary(records(body.optJSONArray("images")),records(body.optJSONArray("files")));
         transcript.addView(label(this,status+(attached.isEmpty()?"":" · "+attached),13,AMBER));
+    }
+    private void rememberSentPrompt(String command,JSONObject sent,boolean queued){
+        String message=queued?"msg_factory_queue_"+sent.optString("request_id").replace("-",""):"msg_factory_"+command.replace("-","");
+        sentSessionPrompts.put(message,new SentSessionPrompt(command,sent));
     }
     private void sessionRunPicker(IntentFlow flow,JSONObject ticket,JSONObject latest,Runnable back){
         List<IntentFlow.RunChoice> runs=flow.runChoices(ticket);
@@ -2546,7 +2565,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
                 :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
             retry(reason);
-        }else retry("Der gespeicherte Auftrag wird gerade übermittelt.");
+        }else retry(sessionPromptPath(path)?null:"Der gespeicherte Auftrag wird gerade übermittelt.");
     }
     private void deliveryNotice(){
         try{
@@ -2610,7 +2629,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         :releaseMutation?"Öffne Releases und prüfe Lauf und Runner-Verbindung."
                         :sessionPromptPath(path)?"Öffne die Session erneut und prüfe die Steuerung. Der Prompt-Entwurf bleibt erhalten."
                         :path.startsWith("/v1/questions/")?"Öffne die Frage erneut und prüfe, ob sie noch offen ist."
-                        :"Öffne den betroffenen Intent oder die Session erneut und prüfe den aktuellen Status. Entwürfe bleiben erhalten.");
+                         :"Öffne den betroffenen Intent oder die Session erneut und prüfe den aktuellen Status. Entwürfe bleiben erhalten.");
+                    if(generation==started&&sessionPromptPath(path))refresh();
                 }else if(!reconcile)deliveryNotice();
             });
             return;
@@ -2631,10 +2651,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ui(()->{
                 if(reconcile&&generation!=started)return;
                 if(cleared)inlineDrafts.clear();
-                if(!command.isEmpty()){
-                    String message=queued?"msg_factory_queue_"+sent.optString("request_id").replace("-",""):"msg_factory_"+command.replace("-","");
-                    sentSessionPrompts.put(message,new SentSessionPrompt(command,sent));
-                }
+                 if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);
+                 else if(!command.isEmpty())rememberSentPrompt(command,sent,queued);
                 if(path.startsWith("/v1/directs/"))openDirect=result.optString("id");
                 else if(!queued&&!result.optBoolean("waiting_for_previous"))openRun=command;
                 refresh();

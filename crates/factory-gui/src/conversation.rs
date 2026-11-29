@@ -1139,12 +1139,17 @@ fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(safe)
 }
 
-/// Returns the full-width row geometry for layout regression tests.
-fn prompt_layers<'a>(text: &'a str, spec: &factory_core::AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
+fn prompt_layers<'a>(text: &'a str, spec: &'a factory_core::AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
     if text != spec.prompt {
         return (vec![], Some(text));
     }
-    let (intro, user) = if spec.discussion {
+    let release_intro = (spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_none()
+        && spec.user_prompt.as_deref() != Some(text)).then(|| {
+        text.strip_prefix(factory_protocol::releases::AGENT_INSTRUCTIONS)?.strip_prefix("\n\n")
+    }).flatten();
+    let (intro, user) = if let Some(rest) = release_intro {
+        (Some(text[..text.len() - rest.len()].trim_end()), rest)
+    } else if spec.discussion {
         text.strip_prefix(factory_core::DISCUSSION_INSTRUCTIONS)
             .and_then(|rest| {
                 let rest = rest.strip_prefix('\n')?;
@@ -1155,11 +1160,21 @@ fn prompt_layers<'a>(text: &'a str, spec: &factory_core::AgentSpec) -> (Vec<&'a 
             .map_or((None, text), |rest| (Some(text[..text.len() - rest.len()].trim_end()), rest))
     } else { (None, text) };
     if let Some(original) = &spec.user_prompt {
-        if let Some(after) = user.strip_prefix(original.as_str()) {
-            return (intro.into_iter().chain(Some(after.trim())).filter(|part| !part.is_empty()).collect(),
-                Some(&user[..original.len()]));
+        if original.is_empty() {
+            return (intro.into_iter().chain(Some(user.trim())).filter(|part| !part.is_empty()).collect(), None);
         }
+        if let Some(offset) = if user.starts_with(original) { Some(0) }
+            else if user.ends_with(original) { Some(user.len() - original.len()) }
+            else { user.find(original) }
+        {
+            let (before, rest) = user.split_at(offset);
+            let (original, after) = rest.split_at(original.len());
+            return (intro.into_iter().chain([before.trim(), after.trim()]).filter(|part| !part.is_empty()).collect(), Some(original));
+        }
+        // A routed prompt may be rewritten rather than wrapping the original.
+        return (vec![text], Some(original));
     }
+    if release_intro.is_some() { return (intro.into_iter().collect(), Some(user)); }
     if spec.role.is_empty() {
         let (user, suffix) = if spec.manual_turn && !spec.discussion {
             (user, None)
@@ -2134,6 +2149,23 @@ mod tests {
         assert!(text.contains(&"Factory Prompt"), "{text:?}");
         assert!(text.contains(&"Discuss"), "{text:?}");
         assert!(!text.iter().any(|line| line.contains("collaboratively")), "{text:?}");
+    }
+
+    #[test]
+    fn factory_prompt_separates_explicit_user_input_independent_of_role() {
+        let app = crate::tests::fixture();
+        let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
+        spec.role = "custom-agent".into();
+        spec.user_prompt = Some("Bitte prüfen".into());
+        spec.prompt = "Factory-Vorspann\n\nBitte prüfen\n\nFactory-Kontext".into();
+        assert_eq!(prompt_layers(&spec.prompt, &spec), (vec!["Factory-Vorspann", "Factory-Kontext"], Some("Bitte prüfen")));
+
+        spec.prompt = "Factory hat den Auftrag neu formuliert.".into();
+        assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], Some("Bitte prüfen")));
+
+        spec.user_prompt = Some(String::new());
+        assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], None));
+        assert_eq!(prompt_layers("Unveränderte weitere Nachricht", &spec), (vec![], Some("Unveränderte weitere Nachricht")));
     }
 
     #[test]

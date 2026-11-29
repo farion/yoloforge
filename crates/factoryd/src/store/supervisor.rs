@@ -464,7 +464,7 @@ fn resolve(
             SupervisorAction::Reallocate => reallocate(tx, &target, &decision)?,
             SupervisorAction::Continue => {
                 let pins = super::models::for_command(tx, &target)?;
-                let next = Store::enqueue_with_model(
+                let mut next = Store::enqueue_with_model(
                     tx,
                     target.stream_id,
                     &EnqueueCommand {
@@ -477,6 +477,8 @@ fn resolve(
                     "",
                     pins.as_ref().and_then(|m| m.implementer.as_ref()),
                 )?;
+                next.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
+                super::work::save_command(tx, &next, "pending")?;
                 e.followup_command_id = Some(next.id);
             }
             SupervisorAction::Terminate => {

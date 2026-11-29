@@ -656,9 +656,14 @@ impl App {
             }
         }
         let mut archived = Vec::new();
-        for (&key, (ticket_id, execution, prompt)) in self.queued_session_prompts.range((tab.root, 0)..=(tab.root, u64::MAX)) {
+        let direct = tab.direct_id.and_then(|id| self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id));
+        let queue = |id| self.queued_session_prompts.range((id, 0)..=(id, u64::MAX));
+        for (&key, (ticket_id, execution, prompt)) in queue(tab.root).chain(
+            tab.direct_id.filter(|id| *id != tab.root).into_iter().flat_map(queue)) {
             let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| Some(t.id) == *ticket_id));
-            let command = ticket.and_then(|t| t.execution_command).or(*execution);
+            let preparing_direct = direct.filter(|d| key.0 == d.id && execution.is_none());
+            let command = ticket.and_then(|t| t.execution_command).or(*execution)
+                .or_else(|| preparing_direct.and_then(|d| d.root_command_id));
             if prompt.native_message_id.as_ref().is_some_and(|id| tab.message_positions.contains_key(id))
                 || (prompt.native_message_id.is_none() && command.is_some_and(|id| tab.message_positions.contains_key(&agent_message_id(id)))) {
                 archived.push(key);
@@ -666,7 +671,8 @@ impl App {
             }
             let (status, color) = if ticket.is_some_and(|t| t.status == TicketState::Cancelled) {
                 (crate::tr!("Abgebrochen"), AMBER)
-            } else if command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
+            } else if preparing_direct.is_some_and(|d| d.preparation_failed)
+                || command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
                 s.commands.iter().chain(&s.deferred_manual_turns).any(|c| c.id == id && c.state == CommandState::Failed))) {
                 (crate::tr!("Fehlgeschlagen"), RED)
             } else if command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
@@ -2198,12 +2204,16 @@ impl App {
                                          self.open_direct(&direct);
                                      } else if request.path.ends_with("/prompt") {
                                         if request.server == self.server {
-                                            if let (Some(root), Some(command), Some(prompt)) = (
-                                                direct.root_command_id, direct.current_command_id,
-                                                crate::conversation::SubmittedPrompt::from_request(&request.body),
-                                            ) {
-                                                self.queued_session_prompts.insert((root, id), (None, Some(command), prompt));
-                                            }
+                                             if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                                                 // Before preparation ends there is no agent message ID.
+                                                 // Keep the provisional row under the stable Direct ID.
+                                                 let execution = direct.root_command_id.and(direct.current_command_id);
+                                                 if execution.is_none() {
+                                                     self.queued_session_prompts.retain(|(session, _), (_, command, _)|
+                                                         *session != direct.id || command.is_some());
+                                                 }
+                                                 self.queued_session_prompts.insert((direct.id, id), (None, execution, prompt));
+                                             }
                                         }
                                         self.settings.session_prompts.retain(|saved|
                                             saved.draft.server != request.server || serde_json::json!(saved.id) != request.body["request_id"]);
