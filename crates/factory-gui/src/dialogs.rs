@@ -1618,11 +1618,6 @@ impl TaskDialog {
         self.error = None;
         if self.conflicting_ticket(app).is_some() {
             self.compare_before_submit = true;
-            app.project_notice(
-                app::ToastKind::Warning,
-                Some(self.draft.project),
-                crate::tr!("Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten."),
-            );
             return;
         }
         self.compare_before_submit = false;

@@ -1729,9 +1729,7 @@ fn draft_editor_hides_history_and_compares_revisions_only_on_submit() {
         draw(&mut dialog, &mut app, click_events(submit.center()));
         let text = draw(&mut dialog, &mut app, vec![]);
         assert!(text.iter().any(|t| t == compare));
-        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!(
-            "Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten."
-        )));
+        assert!(app.notices.is_empty(), "The comparison in the dialog needs no toast");
         assert!(app.settings.pending.is_empty(), "Do not overwrite a different revision");
         let Dialog::Task(task) = &dialog else { unreachable!() };
         assert_eq!(task.draft.prompt, "Mein ungespeicherter Entwurf");

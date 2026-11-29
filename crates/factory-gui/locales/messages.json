@@ -1248,10 +1248,6 @@
     "{} · vollständige Anhangdaten noch nicht verfügbar",
     "{} · full attachment data not available yet"
   ],
-  "Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten.": [
-    "Bitte zuerst „Serverstand vergleichen“ öffnen. Dein Entwurf bleibt erhalten.",
-    "Open ‘Compare server state’ first. Your draft is preserved."
-  ],
   "Serverstand vergleichen": [
     "Serverstand vergleichen",
     "Compare server state"
