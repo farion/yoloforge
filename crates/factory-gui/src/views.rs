@@ -2839,10 +2839,11 @@ fn project_navigation_badges_with_archive(
     };
     match page {
         Page::Tasks => s.tickets.iter()
-            .filter(|t| t.project_id == project && task_bucket(s, t) == TaskBucket::Current)
-            .map(|t| {
-                let status = task_display_status(s, t);
-                (status, status_color(status))
+            .filter(|t| t.project_id == project)
+            .filter_map(|t| match task_bucket(s, t) {
+                bucket @ TaskBucket::Current => Some((bucket.title(), BLUE)),
+                bucket @ TaskBucket::Draft => Some((bucket.title(), MUTED)),
+                TaskBucket::Archive => None,
             }).for_each(&mut count),
         Page::Questions => {
             for _ in question_task_groups(s, project, false).iter()

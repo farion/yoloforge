@@ -1834,8 +1834,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 }
 
 #[test]
-fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
-    use crate::app::{AMBER, BLUE, GREEN};
+fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
+    use crate::app::{AMBER, BLUE, GREEN, MUTED};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1898,6 +1898,7 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
         (true, TicketState::Backlog, project),
         (false, TicketState::Cancelled, project),
         (false, TicketState::Validating, ProjectId::new()),
+        (true, TicketState::Backlog, ProjectId::new()),
     ] {
         s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
     }
@@ -1915,7 +1916,7 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(2, GREEN), (2, BLUE)][..]),
+        (Page::Tasks, &[(4, BLUE), (1, MUTED)][..]),
         (Page::Questions, &[(2, AMBER)][..]),
         (Page::Sessions, &[(4, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
@@ -6342,7 +6343,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
     assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::AMBER)]);
+        [(1, crate::app::BLUE)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
