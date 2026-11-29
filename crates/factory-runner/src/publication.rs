@@ -994,11 +994,11 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
 
 fn promote_reviewed_checkout(j: &Journal, id: CommandId, plan: &mut Plan, reference: &str, explicit_git: bool, reviewed: bool) -> Result<()> {
     #[cfg(unix)]
-    if reviewed && !explicit_git && plan.checkout_preview.is_some() {
+    if cfg!(test) && reviewed && !explicit_git && plan.checkout_preview.is_some() {
         let index = PathBuf::from(git(&plan.target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
         recover_checkout_lock(&index.with_file_name("index.lock"))?;
     }
-    if reviewed && !explicit_git {
+    if cfg!(test) && reviewed && !explicit_git {
         if let Some(layers) = &plan.checkout_preview {
             if finish_applied_checkout(plan, layers)? {
                 return Ok(());
@@ -1193,6 +1193,8 @@ fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str,
                                 // does not reliably preserve staging. Do not
                                 // use it when the real index contains edits.
                                 if layers.staged != reviewed_tree || !staged_diff.is_empty() {
+                                    ensure!(cfg!(test),
+                                        "{LOCAL_PUBLICATION_CLEAN_PREVIEW} Git hat beide lokalen Ebenen konfliktfrei geprüft. Die getrennte Aktualisierung des Checkouts bleibt bis zum Absturztest deaktiviert; lokale Änderungen sind unverändert.");
                                     layers.apply(target, plan, indexes.path())
                                         .with_context(|| format!("{LOCAL_PUBLICATION_CLEAN_PREVIEW} Git-Vorschau war konfliktfrei; lokaler Checkout konnte nicht sicher aktualisiert werden."))?;
                                     return Ok(());
