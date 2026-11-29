@@ -1,9 +1,35 @@
 # YoloForge: Installation, Gerätezugang und Wiederherstellung
 
-Zielrepository: `farion/yoloforge`. Verbindlicher Ablauf: Commit → Tag → Push →
+Zielrepository: `farion/yoloforge`. GitHub-Veröffentlichung: Commit → Tag → Push →
 GitHub Release → Ansible des Betreibers lädt das neueste vollständige Release
 und installiert es. Der SSH-Alias ist `rs9tm`; der Entwicklungsagent führt dort
-keine Deployments aus. Ein Release veröffentlicht lediglich Artefakte.
+keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
+
+## Factory-Release auf rs9tm
+
+Unter **Releases → Neues Release** einen Linux-Runner mit lokalem, sauberem
+`main` auswählen. Das Skript erhöht die Patch-Version, committet `Cargo.toml`
+und `Cargo.lock` und legt einen annotierten lokalen Tag an. Anschließend führt
+es `cargo build --locked --workspace` aus und baut über `scripts/android-release.py`
+das signierte Android App Bundle (`dist/yoloforge-android-vVERSION.aab`, zusätzlich
+APK und Prüfsummen). Es baut Server und Runner aus dem Tag, lädt die geprüften
+Pakete nach `rs9tm` und ruft dort `ansible-playbook -i inventory.ini playbook.yml -t yoloforge`
+in `/opt/install/ansible` auf. Es gibt keinen Git-Push und keinen Upload zu Google Play.
+
+Der Runner braucht Cargo, Python ≥ 3.11, Docker, SSH mit den unten beschriebenen
+Staging-Rechten sowie das [Android-SDK, JDK und den Release-Schlüssel](android.md#stabile-release-signierung).
+Ein unabhängiger Desktop-Runner oder eine `factory-runner`-systemd-Unit wird
+erst nach Ende des Release-Skripts neu gestartet. Andere Runner werden nicht
+berührt; zur integrierten lokalen GUI-Factory gehörende Runner sind dafür nicht
+geeignet. Der Neustart verwendet den bereits konfigurierten Binary-Pfad und
+installiert kein Binary in ein anderes Verzeichnis. Das Neustart-Log liegt in
+`${XDG_STATE_HOME:-$HOME/.local/state}/yoloforge/release-runner-restart.log`;
+bei systemd stehen Startfehler der Unit im Journal.
+
+Bei einem Fehler nach dem Tag den Blocker beheben und dasselbe Release mit dem
+angebotenen Feld für den vorhandenen Tag erneut starten. Der Tag muss weiterhin
+auf `HEAD` von `main` zeigen. Falls ein Android-Artefakt aus dem vorigen Versuch
+abweicht, die Artefakte samt Prüfsummen separat sichern und erneut bauen lassen.
 
 ## Lokaler Rollout durch den Betreiber
 

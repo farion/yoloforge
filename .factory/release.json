@@ -1,0 +1,10 @@
+{
+  "runner_selection": true,
+  "attributes": [
+    {
+      "key": "RESUME_TAG",
+      "label": "Vorhandenen Release-Tag wiederholen (optional, vX.Y.Z)",
+      "kind": "text"
+    }
+  ]
+}

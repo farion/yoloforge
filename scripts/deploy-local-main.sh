@@ -3,7 +3,7 @@
 set -euo pipefail
 
 usage() {
-    printf 'Usage: %s [--dry-run | --resume vX.Y.Z]\n' "$0"
+    printf 'Usage: %s [--dry-run | --prepare | --resume vX.Y.Z]\n' "$0"
 }
 die() { printf '%s\n' "$*" >&2; exit 1; }
 require_clean_release_source() {
@@ -24,6 +24,7 @@ tag=
 case ${1:-} in
     -h|--help) usage; exit 0 ;;
     --dry-run) mode=preview; shift ;;
+    --prepare) mode=prepare; shift ;;
     --resume) mode=resume; tag=${2:-}; [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Invalid release tag"; shift 2 ;;
 esac
 [[ $# == 0 ]] || { usage >&2; exit 2; }
@@ -62,9 +63,11 @@ PY
     [[ $mode != preview ]] || exit 0
 fi
 
-"${ssh[@]}" 'cd /opt/install/ansible && test -r inventory.ini && test -r playbook.yml && command -v ansible-playbook >/dev/null' ||
-    die "Ansible preflight failed on rs9tm"
-if [[ $mode == release ]]; then
+if [[ $mode != prepare ]]; then
+    "${ssh[@]}" 'cd /opt/install/ansible && test -r inventory.ini && test -r playbook.yml && command -v ansible-playbook >/dev/null' ||
+        die "Ansible preflight failed on rs9tm"
+fi
+if [[ $mode != resume ]]; then
     [[ $(git symbolic-ref -q HEAD) == refs/heads/main && $(git rev-parse HEAD) == "$head" ]] ||
         die "Checkout changed during preflight"
     require_clean_release_source
@@ -108,6 +111,7 @@ PY
     git commit --only -m "Release $tag" -- Cargo.toml Cargo.lock
     git tag -a "$tag" -m "Release $tag"
 fi
+[[ $mode != prepare ]] || exit 0
 
 printf 'If deployment fails after tagging, retry with --resume %s.\n' "$tag"
 log=$(mktemp)
