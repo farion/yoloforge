@@ -851,7 +851,7 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
 }
 
 #[test]
-fn discussion_status_tracks_whose_turn_it_is() {
+fn discussion_status_requires_an_open_inbox_question_for_the_current_turn() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.truncate(1);
@@ -860,39 +860,54 @@ fn discussion_status_tracks_whose_turn_it_is() {
     spec.discussion = true;
     spec.read_only = true;
 
-    let assert_status = |s: &Snapshot, label, color| {
+    let assert_status = |s: &Snapshot, label| {
         assert_eq!(task_display_status(s, &s.tickets[0]), label);
         assert_eq!(crate::overview::intent_status_label(s, &s.tickets[0]), label);
-        assert_eq!(crate::views::status_color(label), color);
         assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     };
     let input = crate::tr!("Diskussion: Input nötig");
-    let thinking = crate::tr!("Diskussion: Thinking...");
-    let answer_color = crate::views::status_color(crate::tr!("Braucht Antwort"));
+    let running = crate::tr!("In Bearbeitung");
+    assert_eq!(crate::views::status_color(input), crate::views::status_color(crate::tr!("Braucht Antwort")));
+    assert_eq!(visible_routing_note(&s.tickets[0]), None);
 
-    assert_status(s, input, answer_color);
+    let question = s.questions.pop().unwrap();
+    assert_status(s, running); // WaitingInput can arrive before the question.
+    assert!(!command_waits_for_answer(s, &s.commands[0]));
+    s.questions.push(question);
+    assert!(inbox_question(&s.questions[0]));
+    assert_status(s, input);
+    s.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
+    assert!(!inbox_question(&s.questions[0]));
+    assert_status(s, running);
+    s.questions[0].orchestration_note.clear();
+    s.questions[0].state = QuestionState::Rejected;
+    assert_status(s, input);
     s.questions[0].state = QuestionState::AnswerQueued;
-    assert_status(s, thinking, crate::app::BLUE);
+    assert_status(s, crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
     s.questions[0].state = QuestionState::Unknown;
-    assert_status(s, crate::tr!("Zustellung ungeklärt"), answer_color);
-    s.questions.clear();
-    assert_status(s, input, answer_color); // WaitingInput can arrive before the question.
+    assert_status(s, crate::tr!("Zustellung ungeklärt"));
+    let mut previous_question = s.questions.pop().unwrap();
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    assert_status(s, thinking, crate::app::BLUE);
+    assert_status(s, running);
     s.runners[0].connection = ConnectionState::Unreachable;
-    assert_status(s, crate::tr!("Runner offline"), answer_color);
+    assert_status(s, crate::tr!("Runner offline"));
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    assert_status(s, input, answer_color); // Free-form reply after a completed turn.
+    assert_status(s, crate::tr!("Fertig")); // A completed reply is not an Inbox question.
 
+    previous_question.state = QuestionState::Pending;
+    s.questions.push(previous_question);
     let mut follow_up = s.commands[0].clone();
     follow_up.id = CommandId::new();
     follow_up.state = CommandState::Pending;
     follow_up.agent_progress = None;
     s.tickets[0].execution_command = Some(follow_up.id);
     s.commands.push(follow_up);
-    assert_status(s, thinking, crate::app::BLUE);
+    assert_status(s, crate::tr!("Wartet auf Start"));
+    s.tickets[0].execution_command = None;
+    s.tickets[0].status = TicketState::Backlog;
+    assert_status(s, crate::tr!("Eingereiht"));
 }
 
 #[test]
@@ -1627,13 +1642,22 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
     let message = "Orchestrator wartet: Im Ausführungsprofil fehlt ein Modell";
     app.backend.emit_for_test(crate::backend::Event::TaskHistory(dialog_id, None, Ok(TaskHistoryPage {
         next_before: None,
-        entries: vec![TaskHistoryEntry {
-            sequence: 1,
-            created_unix_ms: 1795510043691,
-            message: message.into(),
-            level: task_routing_level(message),
-            command_id: None,
-        }],
+        entries: vec![
+            TaskHistoryEntry {
+                sequence: 1,
+                created_unix_ms: 1795510043691,
+                message: message.into(),
+                level: task_routing_level(message),
+                command_id: None,
+            },
+            TaskHistoryEntry {
+                sequence: 2,
+                created_unix_ms: 1795510043692,
+                message: DISCUSSION_OPEN_NOTE.into(),
+                level: TaskHistoryLevel::Info,
+                command_id: None,
+            },
+        ],
     })));
     app.receive();
     let mut dialog = app.dialog.take().unwrap();
@@ -1646,6 +1670,8 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
         }, |ctx| { dialog.show(ctx, &mut app); }));
     }
     let output = output.unwrap();
+    assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::epaint::Shape::Text(text) if text.galley.job.text == DISCUSSION_OPEN_NOTE)));
     let message = crate::i18n::label(message);
     let text = |wanted: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
         egui::epaint::Shape::Text(text) if text.galley.job.text == wanted => Some(text),

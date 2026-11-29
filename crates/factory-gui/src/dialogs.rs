@@ -1057,7 +1057,20 @@ impl TaskDialog {
                 }
             }
         }
-        for entry in &self.history.entries {
+        let mut entries = self.history.entries.iter().filter(|entry| entry.message != DISCUSSION_OPEN_NOTE).peekable();
+        if entries.peek().is_none() {
+            if let Some((ticket, note)) = app.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket))
+                .and_then(|t| visible_routing_note(t).map(|note| (t, note)))
+            {
+                design::routing_note_spacing(ui);
+                history_line(ui, ticket.updated_unix_ms, note,
+                    design::history_color(task_routing_level(note), ui.visuals().text_color()),
+                );
+            } else if app.online && !self.history.loading && self.history.error.is_none() {
+                ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));
+            }
+        }
+        for entry in entries {
             let open = ui.push_id(entry.sequence, |ui| {
                 if self.read_only {
                     if let Some(c) = entry.command_id.filter(|id| linked.insert(*id))
@@ -1081,18 +1094,6 @@ impl TaskDialog {
                 false
             });
             if open.inner { return true; }
-        }
-        if self.history.entries.is_empty() {
-            if let Some(ticket) = app.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket))
-                .filter(|t| !t.routing_note.is_empty())
-            {
-                design::routing_note_spacing(ui);
-                history_line(ui, ticket.updated_unix_ms, &ticket.routing_note,
-                    design::history_color(task_routing_level(&ticket.routing_note), ui.visuals().text_color()),
-                );
-            } else if app.online && !self.history.loading && self.history.error.is_none() {
-                ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));
-            }
         }
         if !app.online {
             return false;

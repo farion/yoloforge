@@ -1300,8 +1300,8 @@ fn draw_card(
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
-        if !c.ticket.routing_note.is_empty() {
-            let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(&c.ticket.routing_note);
+        if let Some(note) = crate::model::visible_routing_note(c.ticket) {
+            let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(note);
             ui.colored_label(design::history_color(
                 factory_protocol::task_routing_level(&c.ticket.routing_note), MUTED), note);
         }

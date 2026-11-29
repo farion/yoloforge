@@ -298,18 +298,43 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
         if c.state == CommandState::Failed {
             return command_status(c);
         }
-        if command_waits_for_answer(s, c) {
+        let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
+        if waits_for_answer(s, c, false) {
             return crate::tr!("Diskussion: Input nötig");
         }
-        let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
         if questions().any(|q| q.state == QuestionState::Unknown) {
             return crate::tr!("Zustellung ungeklärt");
         }
-        if c.state == CommandState::Succeeded && !questions().any(question_blocks_prompt) {
-            return crate::tr!("Diskussion: Input nötig");
+        if questions().any(|q| q.state == QuestionState::AnswerQueued) {
+            return question_status(QuestionState::AnswerQueued);
+        }
+        match c.state {
+            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Fertig"),
+            CommandState::Pending | CommandState::Accepted | CommandState::Succeeded
+                if c.kind == CommandKind::PrepareWorkspace => return crate::tr!("Wird vorbereitet"),
+            _ => {
+                let status = session_status_with_answer_hint(s, c, false);
+                return if c.state == CommandState::Pending && status == crate::tr!("Eingereiht") {
+                    if s.projects.iter().any(|p| p.id == t.project_id && p.paused) {
+                        crate::tr!("Projekt pausiert")
+                    } else {
+                        crate::tr!("Wartet auf Start")
+                    }
+                } else { status };
+            }
         }
     }
-    crate::tr!("Diskussion: Thinking...")
+    if s.projects.iter().any(|p| p.id == t.project_id && p.paused) {
+        crate::tr!("Projekt pausiert")
+    } else {
+        crate::tr!("Eingereiht")
+    }
+}
+
+pub(crate) fn visible_routing_note(t: &Ticket) -> Option<&str> {
+    // The discussion marker controls workflow, not what the user is waiting for.
+    (!t.routing_note.is_empty() && t.routing_note != factory_protocol::DISCUSSION_OPEN_NOTE)
+        .then_some(t.routing_note.as_str())
 }
 
 pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
@@ -704,16 +729,24 @@ pub fn question_status(state: QuestionState) -> &'static str {
 }
 
 pub(crate) fn command_waits_for_answer(s: &Snapshot, c: &RunnerCommand) -> bool {
+    waits_for_answer(s, c, !c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
+}
+
+fn waits_for_answer(s: &Snapshot, c: &RunnerCommand, use_phase_hint: bool) -> bool {
     if c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing) {
         return false;
     }
     let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
-    questions().any(|q| needs_answer(q) && !question_under_automation(q))
-        || (c.state == CommandState::Accepted && questions().next().is_none()
+    questions().any(|q| needs_answer(q) && inbox_question(q))
+        || (use_phase_hint && c.state == CommandState::Accepted && questions().next().is_none()
             && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput))
 }
 
 pub fn session_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
+    session_status_with_answer_hint(s, c, !c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
+}
+
+fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hint: bool) -> &'static str {
     if s.session_closures
         .iter()
         .any(|v| v.root_command_id == c.session_root())
@@ -737,7 +770,7 @@ pub fn session_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
             PauseState::Released => {}
         }
     }
-    if command_waits_for_answer(s, c) {
+    if waits_for_answer(s, c, use_phase_hint) {
         return crate::tr!("Braucht Antwort");
     }
     if c.state == CommandState::Accepted
@@ -755,6 +788,9 @@ pub fn session_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
         }
         if questions().any(|q| q.state == QuestionState::Answered) {
             return crate::tr!("Wird fortgesetzt");
+        }
+        if !use_phase_hint {
+            return crate::tr!("In Bearbeitung");
         }
     }
     command_status(c)

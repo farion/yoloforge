@@ -953,7 +953,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         page.addView(modelLabel);
         JSONObject runner=assigned==null?null:find("runners",assigned.optString("runner_id"));
         text("Runner: "+(assigned==null?"Auto Runner":runner==null?"Nicht verfügbar":runner.optString("name","Runner")));
-        text(IntentFlow.field(ticket,"routing_note"));
+        String routingNote=IntentFlow.visibleRoutingNote(ticket);
+        if(!routingNote.isEmpty())text(routingNote);
         Runnable back=()->intentDetails(ticket);
         if(flow.editable(ticket)&&online){
             button(ticket.optBoolean("draft")?"Entwurf bearbeiten":"Bearbeiten",()->beginDraftEdit(ticket));
@@ -1075,6 +1076,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 try{
                     JSONObject result=api().request("GET","/v1/tasks/"+id+"/history"+(before==0?"":"?before="+before),null);
                     List<JSONObject> entries=records(result.getJSONArray("entries"));
+                    entries.removeIf(entry->IntentFlow.DISCUSSION_OPEN_NOTE.equals(entry.optString("message")));
                     long next=result.optLong("next_before");
                     ui(()->{
                         if(generation!=started)return;
@@ -1915,7 +1917,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(ticket==null||!root.equals(IntentFlow.root(flow.command(ticket))))ticket=flow.sessionIntent(root);
         final JSONObject intent=ticket;
         boolean discussionOpen=flow.manual(root)&&flow.supports("intent-discussion-v1")
-                &&"Diskussion offen".equals(IntentFlow.field(intent,"routing_note"));
+                &&IntentFlow.DISCUSSION_OPEN_NOTE.equals(IntentFlow.field(intent,"routing_note"));
         if(discussionOpen){
             String blocked=!online?"Keine Verbindung zur Factory."
                     :(!flow.idle(root)||!"succeeded".equals(IntentFlow.field(latest,"state")))

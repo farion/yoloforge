@@ -1193,8 +1193,10 @@ impl App {
                     });
                 }
                 ui.separator();
-                design::routing_note_spacing(ui);
-                ui.colored_label(design::history_color(task_routing_level(&t.routing_note), ui.visuals().text_color()), &t.routing_note);
+                if let Some(note) = visible_routing_note(t) {
+                    design::routing_note_spacing(ui);
+                    ui.colored_label(design::history_color(task_routing_level(note), ui.visuals().text_color()), note);
+                }
                 if let Some(c) = task_command(&s, t) {
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Log").clicked() {
@@ -3137,7 +3139,6 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
         crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Warten auf Merger"),
-        crate::tr!("Diskussion: Thinking..."),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

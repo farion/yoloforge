@@ -12,7 +12,8 @@ final class IntentFlow {
     private static final String SNAPSHOT_RETRY="Review-Snapshot wird automatisch erneut gesichert.";
     private static final String INTEGRATION_RETRY="Geprüftes Ergebnis wird automatisch erneut integriert.";
     private static final String CHECKOUT_BLOCKED="Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
-    private static final String DISCUSSION_THINKING="Diskussion: Thinking...", DISCUSSION_INPUT="Diskussion: Input nötig";
+    static final String DISCUSSION_OPEN_NOTE="Diskussion offen";
+    private static final String DISCUSSION_INPUT="Diskussion: Input nötig";
     private final JSONObject snapshot;
     private final Map<String,Map<String,JSONObject>> indexes=new HashMap<>();
 
@@ -32,6 +33,10 @@ final class IntentFlow {
         }).get(id);
     }
     static String field(JSONObject object,String key){return object==null||object.isNull(key)?"":object.optString(key);}
+    static String visibleRoutingNote(JSONObject ticket){
+        String note=field(ticket,"routing_note");
+        return DISCUSSION_OPEN_NOTE.equals(note)?"":note;
+    }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
     static String role(JSONObject command){return field(spec(command),"role");}
@@ -276,6 +281,9 @@ final class IntentFlow {
         && (phase(c).isEmpty()||Arrays.asList("starting","running","finalizing").contains(phase(c)))
         &&Arrays.asList("In Bearbeitung","Wird gestartet","Wird abgeschlossen").contains(sessionStatus(c));}
     String sessionStatus(JSONObject c){
+        return sessionStatus(c,spec(c)!=null&&spec(c).optBoolean("discussion"));
+    }
+    private String sessionStatus(JSONObject c,boolean discussion){
         for(JSONObject closed:list("session_closures"))if(root(c).equals(field(closed,"root_command_id")))return "Session geschlossen";
         for(JSONObject stopped:list("runtime_terminations"))if(field(c,"id").equals(field(stopped,"command_id")))return switch(field(stopped,"state")){
             case "stopped" -> "Runtime beendet";
@@ -304,22 +312,29 @@ final class IntentFlow {
                 case "starting" -> "Wird gestartet";
                 case "finalizing" -> "Wird abgeschlossen";
                 case "waiting_input" -> questions(c).stream().anyMatch(IntentFlow::answerQueued)?"Antwort gespeichert – wartet auf OpenCode":
-                    questions(c).stream().anyMatch(q->"unknown".equals(field(q,"state")))?"Zustellung ungeklärt":"Wird fortgesetzt";
+                    questions(c).stream().anyMatch(q->"unknown".equals(field(q,"state")))?"Zustellung ungeklärt":
+                    discussion&&questions(c).stream().noneMatch(q->"answered".equals(field(q,"state")))?"In Bearbeitung":"Wird fortgesetzt";
                 case "failed","interrupted" -> "Fehlgeschlagen";
                 default -> "In Bearbeitung";
             };
             default -> "Offen";
         };
     }
-    private String discussionStatus(JSONObject command){
+    private String discussionStatus(JSONObject ticket){
+        // A queued restart may still share a stream with older turns. Only the assigned turn counts.
+        JSONObject command=find("commands",field(ticket,"execution_command"));
+        JSONObject project=find("projects",field(ticket,"project_id"));
+        if(command==null)return project!=null&&project.optBoolean("paused")?"Projekt pausiert":"Eingereiht";
         if(runnerOffline(command))return "Runner offline";
         String state=field(command,"state");
         if("failed".equals(state))return "Fehlgeschlagen";
+        if(needsAnswer(command))return DISCUSSION_INPUT;
         List<JSONObject> questions=questions(command);
-        if(needsAnswer(command)||"accepted".equals(state)&&"waiting_input".equals(phase(command))&&questions.isEmpty())return DISCUSSION_INPUT;
         if(questions.stream().anyMatch(q->"unknown".equals(field(q,"state"))))return "Zustellung ungeklärt";
-        if("succeeded".equals(state)&&questions.stream().allMatch(q->"answered".equals(field(q,"state"))))return DISCUSSION_INPUT;
-        return DISCUSSION_THINKING;
+        if(questions.stream().anyMatch(IntentFlow::answerQueued))return "Antwort gespeichert – wartet auf OpenCode";
+        if("prepare_workspace".equals(field(command,"kind")))return "Wird vorbereitet";
+        if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return "Projekt pausiert";
+        return sessionStatus(command,true);
     }
     String status(JSONObject ticket){
         String state=field(ticket,"status"),note=field(ticket,"routing_note");
@@ -327,7 +342,7 @@ final class IntentFlow {
         if("cancelled".equals(state))return "Abgebrochen";
         if(CHECKOUT_BLOCKED.equals(note))return "Merge blockiert: lokale Änderungen";
         if(ticket.optBoolean("draft"))return "Entwurf";
-        if("Diskussion offen".equals(note))return discussionStatus(find("commands",field(ticket,"execution_command")));
+        if(DISCUSSION_OPEN_NOTE.equals(note))return discussionStatus(ticket);
         if("done".equals(state)&&bucket(ticket)==ARCHIVE)return "Abgeschlossen";
         if(live(current)&&Arrays.asList("Orchestrator","Reviewer").contains(runRole(current)))return runRole(current)+" · "+sessionStatus(current);
         if(runnerOffline(route))return "Orchestrator · Runner offline";
