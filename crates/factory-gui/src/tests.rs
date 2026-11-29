@@ -961,6 +961,63 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
 }
 
 #[test]
+fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_exit() {
+    for (dialog, main, action) in [(false, true, "implement"), (true, false, "close")] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        snapshot.commands[0].agent_spec.as_mut().unwrap().discussion = true;
+        snapshot.commands[0].state = CommandState::Accepted;
+        snapshot.manual_sessions.push(root);
+        let ticket = &mut snapshot.tickets[0];
+        ticket.execution_command = Some(root);
+        ticket.status = TicketState::InProgress;
+        ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+        let ticket = ticket.id;
+        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+        let ctx = app.backend.context().clone();
+        let size = if dialog { egui::vec2(820.0, 560.0) } else { egui::vec2(1360.0, 900.0) };
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
+        let control = |main| ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+            egui::Id::new(("test-discussion-action", main)))).unwrap();
+        let _ = draw(&mut app, vec![]);
+        assert!(!control(true).1 && !control(false).1);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+        let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(if dialog {
+            "test-intent-preview-bounds"
+        } else { "test-footer-panel" }))).unwrap();
+        for (rect, enabled) in [control(true), control(false)] {
+            assert!(enabled && rect.top() >= panel.bottom());
+            assert!(if dialog { bounds.contains_rect(rect) } else { rect.bottom() <= bounds.top() });
+        }
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
+        let menu = draw(&mut app, vec![]);
+        let mut text = Vec::new();
+        for shape in &menu.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Umsetzung starten")).count(), 1);
+        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Ohne Umsetzung abschließen")).count(), 1);
+        assert!(!text.iter().any(|label| matches!(label.as_str(), "Diskussion abschließen" | "Close discussion")
+            || label.starts_with(crate::tr!("Jetzt implementieren"))));
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(control(main).0.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected one discussion request") };
+        assert_eq!(request.path, format!("/v1/tasks/{ticket}/discussion"));
+        assert_eq!(request.body["action"], action);
+        let _ = draw(&mut app, vec![]);
+        assert!(!control(true).1 && !control(false).1);
+    }
+}
+
+#[test]
 fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     use sdl3::keyboard::{Keycode, Mod};
     let mut app = fixture();
