@@ -1157,6 +1157,7 @@ impl Store {
                     },
                 )?;
                 super::directs::completed(tx, &value)?;
+                super::manual_sessions::complete_discussion_turn(tx, &value)?;
                 Ok(value)
             },
         );

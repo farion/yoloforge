@@ -156,21 +156,13 @@ impl Store {
                     && ticket.routing_note == DISCUSSION_OPEN_NOTE && ticket.status == TicketState::InProgress
                     && current.state == CommandState::Succeeded && idle(tx, &current)? =>
                 {
-                    tx.execute("UPDATE manual_sessions SET held=0 WHERE root_id=?1 AND ticket_id=?2",
-                        params![current.session_root().to_string(), id.to_string()])?;
                     if matches!(body.action, DiscussionAction::Implement) {
-                        kind = "discussion.implement";
-                        evidence = discussion_history(tx, &stream, &current)?;
-                        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [id.to_string()])?;
-                        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [id.to_string()])?;
-                        ticket.status = TicketState::Backlog;
-                        ticket.execution_command = None;
-                        ticket.requested_session = None;
-                        ticket.routing_note = IMPLEMENT_DISCUSSION.into();
-                    } else {
-                        ticket.status = TicketState::Done;
-                        ticket.routing_note = DISCUSSION_CLOSED_NOTE.into();
+                        queue_discussion_implementation(tx, &mut ticket, &current)?;
+                        return Ok(ticket);
                     }
+                    release_discussion(tx, &ticket, &current)?;
+                    ticket.status = TicketState::Done;
+                    ticket.routing_note = DISCUSSION_CLOSED_NOTE.into();
                 }
                 _ => return Err(StoreError::WorkConflict),
             }
@@ -294,6 +286,11 @@ impl Store {
                 let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
                 if discussion {
                     discussion_spec(&mut command)?;
+                    let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+                    if discussion_implementation_requested(spec) {
+                        spec.user_prompt = Some(body.prompt.clone());
+                        spec.prompt = format!("{}\n\n{}", embedded_prompt!("discussion/finish-for-implementation.md"), body.prompt);
+                    }
                 }
                 super::work::save_command(tx, &command, "pending")?;
                 tx.execute(
@@ -317,12 +314,83 @@ impl Store {
     }
 }
 
+fn release_discussion(tx: &Connection, ticket: &Ticket, current: &RunnerCommand) -> Result<()> {
+    tx.execute("UPDATE manual_sessions SET held=0 WHERE root_id=?1 AND ticket_id=?2",
+        params![current.session_root().to_string(), ticket.id.to_string()])?;
+    Ok(())
+}
+
+fn queue_discussion_implementation(
+    tx: &Transaction<'_>, ticket: &mut Ticket, current: &RunnerCommand,
+) -> Result<()> {
+    let id = ticket.id.to_string();
+    let evidence = discussion_history(tx, &current.stream_id.to_string(), current)?;
+    release_discussion(tx, ticket, current)?;
+    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [&id])?;
+    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [&id])?;
+    ticket.status = TicketState::Backlog;
+    ticket.execution_command = None;
+    ticket.requested_session = None;
+    ticket.routing_note = IMPLEMENT_DISCUSSION.into();
+    super::scheduler::save_ticket(tx, ticket)?;
+    event(tx, "discussion.implement", id, &evidence)?;
+    Ok(())
+}
+
+fn discussion_implementation_requested(spec: &AgentSpec) -> bool {
+    // Only standalone directions from the user can authorize implementation.
+    // Do not match within questions, negations, quotes or longer discussion text.
+    if !spec.discussion || !spec.manual_turn || !spec.images.is_empty() || !spec.files.is_empty() {
+        return false;
+    }
+    let text = spec.user_prompt.as_deref().unwrap_or(&spec.prompt).trim();
+    let normalized = text.trim_end_matches(['.', '!']).split_whitespace()
+        .collect::<Vec<_>>().join(" ").to_lowercase();
+    fn strip_one<'a>(text: &'a str, prefixes: &[&str]) -> &'a str {
+        prefixes.iter().find_map(|prefix| text.strip_prefix(*prefix)).unwrap_or(text)
+    }
+    let text = strip_one(&normalized, &["alles klar, ", "okay, ", "ok, ", "ja, ", "yes, "]);
+    let text = strip_one(text, &["bitte jetzt ", "jetzt bitte ", "bitte ", "jetzt ", "please ", "go ahead and "]);
+    let text = text.strip_suffix(" bitte").unwrap_or(text);
+    matches!(text,
+        "umsetzen" | "umsetzten" | "das umsetzen" | "das jetzt umsetzen" | "so umsetzen"
+        | "setz es um" | "setz es jetzt um" | "setz das um" | "setz das bitte um" | "setz das jetzt um"
+        | "setze es um" | "setze es jetzt um" | "setze das um" | "setze das bitte um" | "setze das jetzt um"
+        | "umsetzung starten" | "starte die umsetzung"
+        | "implement" | "implement now" | "implement it" | "implement this" | "implement it now"
+        | "implement this now" | "start implementation" | "start the implementation"
+    )
+}
+
+pub(super) fn complete_discussion_turn(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
+    if !matches!(&command.result, Some(CommandOutput::Agent { agent }) if agent.phase != AgentPhase::Interrupted)
+        || !command.agent_spec.as_ref().is_some_and(discussion_implementation_requested)
+    {
+        return Ok(());
+    }
+    let root = command.session_root();
+    let (current, owner, mut ticket) = match context(tx, root) {
+        Ok(value) => value,
+        Err(StoreError::WorkConflict) => return Ok(()),
+        Err(err) => return Err(err),
+    };
+    if current.id == command.id && ticket.status == TicketState::InProgress
+        && ticket.routing_note == DISCUSSION_OPEN_NOTE && held(tx, owner.id)?
+    {
+        // Command results and answers are already stored. Archive uploads can
+        // finish independently on the old stream without blocking the handoff.
+        queue_discussion_implementation(tx, &mut ticket, command)?;
+    }
+    Ok(())
+}
+
 fn discussion_history(
     tx: &Connection,
     stream: &str,
     current: &RunnerCommand,
 ) -> Result<serde_json::Value> {
-    let mut query = tx.prepare("SELECT substr(json_extract(data,'$.agent_spec.prompt'),1,2500),
+    let mut query = tx.prepare("SELECT substr(COALESCE(json_extract(data,'$.agent_spec.user_prompt'),
+        json_extract(data,'$.agent_spec.prompt')),1,2500),
         substr(json_extract(data,'$.result.agent.summary'),1,2500),id FROM commands WHERE stream_id=?1
         AND json_extract(data,'$.kind')='run_agent'
         AND COALESCE(json_extract(data,'$.agent_spec.role'),'') IN ('','implementer')

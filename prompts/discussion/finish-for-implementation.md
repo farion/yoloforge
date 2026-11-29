@@ -1,0 +1,1 @@
+The user has requested the transition from discussion to implementation. Briefly summarize the agreed outcome and any remaining uncertainties for the implementer. Factory will start a separate implementation session after this reply. Do not make changes or open another question in this session.

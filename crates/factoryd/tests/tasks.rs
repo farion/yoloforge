@@ -1014,6 +1014,15 @@ fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
 
 #[test]
 fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
+    run_discussion_handoff(false);
+}
+
+#[test]
+fn discussion_chat_can_start_implementation_without_waiting_for_archive() {
+    run_discussion_handoff(true);
+}
+
+fn run_discussion_handoff(from_chat: bool) {
     let store = Store::open(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
@@ -1060,16 +1069,34 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
     assert_eq!(followup.session_root(), first.id);
     assert!(followup.agent_spec.as_ref().unwrap().discussion);
     assert_eq!(followup.agent_spec.as_ref().unwrap().prompt, "We decided on JSON only");
-    agent_reply(&store, &followup, "The outcome is JSON import.");
+    agent_reply(&store, &followup, "The outcome is JSON import. Please implement it now.");
     let next = store.prompt_manual_session(first.id, PromptSession {
-        request_id: RequestId::new(), prompt: "Use UTF-8.".into(), files: vec![], images: vec![],
+        request_id: RequestId::new(), prompt: "Bitte noch nicht umsetzen. UTF-8 verwenden.".into(), files: vec![], images: vec![],
     }).unwrap();
     assert_eq!(next.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, followup.id);
     assert_eq!(next.state, CommandState::Pending);
     final_archive(&store, &followup);
     agent_reply(&store, &next, "Agreed.");
     final_archive(&store, &next);
-    assert_eq!(action(DiscussionAction::Implement).unwrap().status, TicketState::Backlog);
+    assert_eq!(store.task_payload(ticket.id).unwrap().routing_note, DISCUSSION_OPEN_NOTE);
+    let chat_handoff = if from_chat {
+        let body = PromptSession {
+            request_id: RequestId::new(), prompt: "Alles klar, bitte jetzt umsetzen!".into(), files: vec![], images: vec![],
+        };
+        let turn = store.prompt_manual_session(first.id, body.clone()).unwrap();
+        assert_eq!(store.prompt_manual_session(first.id, body).unwrap().id, turn.id);
+        assert!(turn.agent_spec.as_ref().unwrap().read_only);
+        assert_eq!(turn.agent_spec.as_ref().unwrap().user_prompt.as_deref(), Some("Alles klar, bitte jetzt umsetzen!"));
+        agent_reply(&store, &turn, "Implement JSON import with UTF-8.");
+        Some(turn)
+    } else {
+        action(DiscussionAction::Implement).unwrap();
+        None
+    };
+    let queued = store.task_payload(ticket.id).unwrap();
+    assert_eq!(queued.status, TicketState::Backlog);
+    assert_ne!(queued.routing_note, DISCUSSION_OPEN_NOTE);
+    assert!(store.snapshot().unwrap().manual_sessions.is_empty());
     store.scheduler_tick().unwrap();
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
@@ -1078,6 +1105,13 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
     let spec = implementer.agent_spec.as_ref().unwrap();
     assert!(!spec.discussion && !spec.read_only);
     assert!(spec.prompt.contains("We decided on JSON only"));
+    if let Some(turn) = chat_handoff {
+        assert!(spec.prompt.contains("Implement JSON import with UTF-8."));
+        final_archive(&store, &turn);
+        let running = store.task_payload(ticket.id).unwrap();
+        assert_eq!(running.execution_command, Some(implementer.id));
+        assert_ne!(running.routing_note, DISCUSSION_OPEN_NOTE);
+    }
     assert_eq!(store.snapshot().unwrap().tickets[0].prompt.as_deref(), Some(original));
 }
 
