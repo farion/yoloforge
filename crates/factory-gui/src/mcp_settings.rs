@@ -805,7 +805,14 @@ pub(crate) fn show_project(ui: &mut egui::Ui, app: &mut App, id: ProjectId, bott
     let mut state = std::mem::take(&mut app.mcp_settings);
     let path = format!("/v1/projects/{id}/mcp/local");
     let editor = state.projects.entry(id).or_default();
+    let first_load = editor.saved.is_none();
     editor.refresh(ui, app, &path);
+    if let Some(saved) = editor.saved.as_ref().filter(|_| first_load) {
+        if let Some(mut draft) = crate::project_settings::saved_pane_draft::<SetProjectLocalMcps>(app, &path) {
+            draft.settings.revision = saved.revision;
+            editor.draft = Some(draft.settings);
+        }
+    }
     state.choices.refresh(ui, app, CHOICES);
     let admin = app.access.as_ref().is_none_or(|access| access.role == DeviceRole::Admin);
     let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))

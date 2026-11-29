@@ -250,6 +250,53 @@ public final class ContractTest {
         try{new Outbox(vault).send(new Api("https://second.example","token"));fail("Retargeted immutable request");}catch(Exception expected){}
         assertEquals("https://first.example",vault.get("pending").getString("base"));vault.put("pending",null);
     }
+    @Test public void testReleaseReconciliationReadsTheExactRunWithoutPostingAgain()throws Exception{
+        Vault vault=new Vault(getInstrumentation().getTargetContext());vault.put("pending",null);
+        try(ServerSocket server=new ServerSocket(0)){
+            String id=UUID.randomUUID().toString(),path="/v1/projects/project/releases";
+            var executor=Executors.newSingleThreadExecutor();
+            try{
+                Future<?> response=executor.submit(()->{try(var socket=server.accept()){
+                    socket.setSoTimeout(10000);
+                    BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
+                    assertTrue(input.readLine().startsWith("GET "+path+"/"+id+" "));
+                    while(!input.readLine().isEmpty()){}
+                    String body="{\"release\":{\"id\":\""+id+"\",\"status\":\"succeeded\"}}";
+                    socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length()+"\r\nConnection: close\r\n\r\n"+body).getBytes(StandardCharsets.UTF_8));
+                }catch(Exception error){throw new RuntimeException(error);}});
+                Api api=new Api("http://127.0.0.1:"+server.getLocalPort(),"fixture-token");
+                Outbox outbox=new Outbox(vault);
+                outbox.prepare(api,path,new JSONObject().put("request_id",id));
+                assertEquals(id,outbox.send(api,true).getString("id"));
+                response.get(20,TimeUnit.SECONDS);
+                assertNull(vault.get("pending"));
+            }finally{executor.shutdownNow();}
+        }finally{vault.put("pending",null);}
+    }
+    @Test public void testReleaseCancellationReconciliationDoesNotCancelCompletedRunAgain()throws Exception{
+        Vault vault=new Vault(getInstrumentation().getTargetContext());vault.put("pending",null);
+        try(ServerSocket server=new ServerSocket(0)){
+            String id=UUID.randomUUID().toString(),path="/v1/projects/project/releases/"+id;
+            var executor=Executors.newSingleThreadExecutor();
+            try{
+                Future<?> response=executor.submit(()->{try(var socket=server.accept()){
+                    socket.setSoTimeout(10000);
+                    BufferedReader input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
+                    assertTrue(input.readLine().startsWith("GET "+path+" "));
+                    while(!input.readLine().isEmpty()){}
+                    String body="{\"release\":{\"project\":\"project\",\"id\":\""+id+"\",\"status\":\"succeeded\"}}";
+                    socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length()+"\r\nConnection: close\r\n\r\n"+body).getBytes(StandardCharsets.UTF_8));
+                    server.close(); // A second request would make reconciliation fail.
+                }catch(Exception error){throw new RuntimeException(error);}});
+                Api api=new Api("http://127.0.0.1:"+server.getLocalPort(),"fixture-token");
+                Outbox outbox=new Outbox(vault);
+                outbox.prepare(api,"DELETE",path,new JSONObject().put("request_id",UUID.randomUUID().toString()));
+                assertEquals("succeeded",outbox.send(api,true).getString("status"));
+                response.get(20,TimeUnit.SECONDS);
+                assertNull(vault.get("pending"));
+            }finally{executor.shutdownNow();}
+        }finally{vault.put("pending",null);}
+    }
     @Test public void testRejectedPromptRestoresEncryptedDraftAndFixedSession()throws Exception{
         Vault vault=new Vault(getInstrumentation().getTargetContext());vault.put("pending",null);
         try(ServerSocket server=new ServerSocket(0)){

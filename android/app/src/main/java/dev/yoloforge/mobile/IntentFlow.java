@@ -252,8 +252,10 @@ final class IntentFlow {
         };
         for(JSONObject control:list("controls"))if(field(c,"stream_id").equals(field(control,"stream_id"))){
             String pause=switch(field(control,"state")){
-                case "held_before_execution","session_interrupted","frozen" -> "Pausiert";
-                case "requested","interrupt_unverified" -> "Pause noch unbestätigt";
+                case "held_before_execution","frozen" -> "Pausiert";
+                case "session_interrupted" -> "OpenCode unterbrochen – Prozessstopp nicht nachgewiesen";
+                case "requested" -> "Pause angefordert – wartet auf Runner";
+                case "interrupt_unverified" -> "Stopp nicht nachgewiesen – Runner-Verbindung prüfen";
                 case "resume_requested" -> "Fortsetzung angefordert";
                 default -> "";
             };
@@ -262,7 +264,6 @@ final class IntentFlow {
         if(needsAnswer(c))return "Braucht Antwort";
         if(runnerOffline(c))return "Runner offline";
         if(publicationBlocked(c))return "Übernahme blockiert";
-        if(publicationUnconfirmed(c))return "Übernahme nicht bestätigt";
         return switch(field(c,"state")){
             case "failed" -> "Fehlgeschlagen";
             case "succeeded" -> "Fertig";
@@ -270,7 +271,7 @@ final class IntentFlow {
             case "accepted" -> switch(phase(c)){
                 case "starting" -> "Wird gestartet";
                 case "finalizing" -> "Wird abgeschlossen";
-                case "waiting_input" -> questions(c).stream().anyMatch(IntentFlow::answerQueued)?"Antwort eingereiht":
+                case "waiting_input" -> questions(c).stream().anyMatch(IntentFlow::answerQueued)?"Antwort gespeichert – wartet auf OpenCode":
                     questions(c).stream().anyMatch(q->"unknown".equals(field(q,"state")))?"Zustellung ungeklärt":"Wird fortgesetzt";
                 case "failed","interrupted" -> "Fehlgeschlagen";
                 default -> "In Bearbeitung";

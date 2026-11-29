@@ -10,6 +10,7 @@ use std::{path::PathBuf, sync::mpsc, time::Duration};
 pub enum Event {
     ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
+    SnapshotAuthRejected,
     SnapshotPeer(Option<std::net::IpAddr>),
     Instances(Result<Vec<OpenCodeInstance>, String>),
     Clients(Result<Vec<ClientPresence>, String>),
@@ -48,7 +49,8 @@ pub struct Failure {
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
         let uncertain =
-            !matches!(&error, ClientError::Http { status, .. } if status.is_client_error());
+            !matches!(&error, ClientError::Http { status, .. }
+                if status.is_client_error() && !matches!(status.as_u16(), 401 | 408 | 429));
         Self {
             message: error.to_string(),
             uncertain,
@@ -218,6 +220,9 @@ impl Backend {
                     }
                     Err(error) if snapshots.report_failure(&error) => {
                         online = false;
+                        if matches!(&error, ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403)) {
+                            sender.send(Event::SnapshotAuthRejected);
+                        }
                         sender.send(Event::Snapshot(Err(snapshot_error(&error))));
                     }
                     Err(_) => {}
@@ -262,6 +267,83 @@ impl Backend {
                 id,
                 perform_request(&client, &method, &path, &body).await,
             ));
+        });
+    }
+    pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            if matches!(method.as_str(), "LOCAL_SSH_SAVE" | "RUNNER_HELPER") {
+                sender.send(Event::Request(id, crate::operations::reconcile(&method, &path, &body).await));
+                return;
+            }
+            if oauth_completion_path(&method, &path) {
+                sender.send(Event::Request(id, oauth_completion_status(&client, &path, &body).await));
+                return;
+            }
+            if method == "POST" && path.starts_with("/v1/devices/") && path.ends_with("/revoke") {
+                match client.management_request_detailed("GET", "/v1/devices", &Value::Null).await {
+                    Ok(value) => {
+                        let target = path.trim_start_matches("/v1/devices/").trim_end_matches("/revoke");
+                        match value.as_array().and_then(|devices| devices.iter().find(|d| d["id"] == target)) {
+                            Some(device) if device["revoked"] == true => {
+                                sender.send(Event::Request(id, Ok(device.clone())));
+                                return;
+                            }
+                            Some(device) if device["revoked"] == false => {}
+                            _ => {
+                                sender.send(Event::Request(id, Err(Failure { message: "Device missing from revocation status read".into(), uncertain: true })));
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        sender.send(Event::Request(id, Err(error.into())));
+                        return;
+                    }
+                }
+            }
+            if method == "DELETE" && path.starts_with("/v1/projects/") && path.contains("/releases/") {
+                let observation = client.management_request_detailed("GET", &path, &Value::Null).await;
+                match observation {
+                    Ok(value) => {
+                        use factory_protocol::releases::{Detail, Status};
+                        let run = serde_json::from_value::<Detail>(value).ok().map(|detail| detail.release);
+                        match run.filter(|run| path == format!("/v1/projects/{}/releases/{}", run.project, run.id)) {
+                            Some(run) if run.cancel_requested || run.status != Status::Running => {
+                                sender.send(Event::Request(id, Ok(Value::Null)));
+                                return;
+                            }
+                            Some(_) => {} // The exact run is active and has no cancel flag yet.
+                            None => {
+                                sender.send(Event::Request(id, Err(Failure { message: "Invalid release cancellation receipt".into(), uncertain: true })));
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        sender.send(Event::Request(id, Err(error.into())));
+                        return;
+                    }
+                }
+            }
+            if method == "POST" && path.starts_with("/v1/projects/") && path.ends_with("/releases") {
+                if let Some(run) = body["request_id"].as_str() {
+                    let detail = format!("{path}/{run}");
+                    match client.management_request_detailed("GET", &detail, &Value::Null).await {
+                        Ok(value) => {
+                            sender.send(Event::Request(id, Ok(value["release"].clone())));
+                            return;
+                        }
+                        Err(error) if matches!(&error.error, ClientError::Http { status, .. } if status.as_u16() == 404) => {}
+                        Err(error) => {
+                            sender.send(Event::Request(id, Err(error.into())));
+                            return;
+                        }
+                    }
+                }
+            }
+            sender.send(Event::Request(id, perform_request(&client, &method, &path, &body).await));
         });
     }
     pub fn durable_request(
@@ -713,6 +795,48 @@ mod startup_tests {
     }
 
     #[tokio::test]
+    async fn lost_oauth_completion_response_uses_only_the_exact_status_read() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let path = "/v1/model-settings/accesses/factory-test/openai/oauth/complete";
+        let server = std::thread::spawn(move || {
+            for (method, target, response) in [
+                ("POST", path.to_string(), None),
+                ("GET", format!("{path}/test-1"), Some(r#"{"access_id":"factory-test","attempt_id":"test-1","outcome":{"state":"completing"}}"#)),
+                ("GET", format!("{path}/test-1"), Some(r#"{"access_id":"factory-test","attempt_id":"test-1","outcome":{"connected":true}}"#)),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let header = String::from_utf8(request).unwrap();
+                assert!(header.starts_with(&format!("{method} {target} HTTP/1.1\r\n")));
+                if let Some(response) = response {
+                    assert!(!header.contains("test-code"));
+                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+                } else {
+                    // Consume the submitted body, then drop the connection without a response.
+                    let length = header.lines().find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length: ").and_then(|v| v.parse::<usize>().ok())).unwrap();
+                    let mut body = vec![0; length];
+                    stream.read_exact(&mut body).unwrap();
+                    assert!(String::from_utf8(body).unwrap().contains("test-code"));
+                }
+            }
+        });
+        let client = FactoryClient::new(&endpoint, "desktop-test-token-at-least-32-bytes").unwrap();
+        let first = perform_request(&client, "POST", path, &serde_json::json!({"attempt_id":"test-1","code":"test-code"})).await;
+        assert!(first.unwrap_err().uncertain);
+        let result = oauth_completion_status(&client, path, &serde_json::json!({"attempt_id":"test-1"})).await.unwrap();
+        assert_eq!(result["connected"], true);
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn missing_desktop_endpoint_explains_old_server_not_missing_project() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -777,6 +901,42 @@ struct DurableRequest {
     body: Value,
 }
 struct AbortTask(tokio::task::JoinHandle<()>);
+pub(crate) fn oauth_completion_path(method: &str, path: &str) -> bool {
+    method == "POST" && path.starts_with("/v1/model-settings/accesses/") && path.ends_with("/oauth/complete")
+}
+
+pub(crate) fn journal_reconcilable(method: &str, path: &str, body: &Value) -> bool {
+    matches!(method, "LOCAL_SSH_SAVE" | "RUNNER_HELPER") ||
+        matches!(method, "POST" | "PATCH" | "PUT" | "DELETE") && (
+            body["request_id"].is_string() || body["task"]["request_id"].is_string()
+            || oauth_completion_path(method, path)
+            || (method == "POST" && path.starts_with("/v1/devices/") && path.ends_with("/revoke"))
+            || (method == "DELETE" && path.starts_with("/v1/projects/") && path.contains("/releases/")))
+}
+
+async fn oauth_completion_status(client: &FactoryClient, path: &str, body: &Value) -> Result<Value, Failure> {
+    use serde_json::json;
+    let malformed = || Failure { message: "Invalid OAuth completion receipt".into(), uncertain: true };
+    let attempt = body["attempt_id"].as_str().filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')))
+        .ok_or_else(malformed)?;
+    let value = match client.management_request_detailed("GET", &format!("{path}/{attempt}"), &Value::Null).await {
+        Ok(value) => value,
+        Err(error) if matches!(&error.error, ClientError::Http { status, .. } if status.as_u16() == 404) => {
+            return Ok(json!({"state":"status_unsupported"}));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let access = path.strip_prefix("/v1/model-settings/accesses/").and_then(|rest| rest.split('/').next()).ok_or_else(malformed)?;
+    if value["attempt_id"] != attempt || value["access_id"] != access { return Err(malformed()); }
+    let outcome = &value["outcome"];
+    if outcome["connected"] == true || outcome["cancelled"] == true || matches!(outcome["state"].as_str(),
+        Some("interrupted" | "expired" | "wrong_account" | "not_imported" | "provider_unresolved")) {
+        Ok(outcome.clone())
+    } else if matches!(outcome["state"].as_str(), Some("completing" | "not_started")) {
+        Err(Failure { message: format!("OAuth completion status: {}", outcome["state"]), uncertain: true })
+    } else { Err(malformed()) }
+}
+
 async fn perform_request(
     client: &FactoryClient,
     method: &str,
@@ -789,7 +949,7 @@ async fn perform_request(
     ) {
         crate::operations::execute(method, path, body).await
     } else {
-        client
+        let result = client
             .management_request_detailed(method, path, body)
             .await
             .map_err(|error| {
@@ -805,7 +965,12 @@ async fn perform_request(
                     failure.message=crate::tr!("Bearbeitungsreservierung nicht verfügbar. Aktuellen Serverstand prüfen; bei einem älteren Server factoryd aktualisieren und neu starten (Schema 33). Ohne bestätigte Reservierung wird die Aufgabe nicht zum Bearbeiten geöffnet.").into();
                 }
                 failure
-            })
+            });
+        if oauth_completion_path(method, path) && !result.as_ref().is_ok_and(|v| v["connected"] == true || v["cancelled"] == true) {
+            // A non-success response can have raced a completion that the
+            // Factory already started. All further requests are reads.
+            oauth_completion_status(client, path, body).await
+        } else { result }
     }
 }
 struct RuntimeGuard(Option<tokio::runtime::Runtime>);

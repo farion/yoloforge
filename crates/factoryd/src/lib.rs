@@ -130,7 +130,7 @@ pub fn router_with_shutdown(
         )
         .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth",
-            post(model_gateway::begin),
+            post(model_gateway::begin).get(model_gateway::active_attempt),
         )
         .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth/start",
@@ -140,6 +140,7 @@ pub fn router_with_shutdown(
             "/v1/model-settings/accesses/{access}/{provider}/oauth/complete",
             post(model_gateway::finish),
         )
+        .route("/v1/model-settings/accesses/{access}/{provider}/oauth/complete/{attempt}", get(model_gateway::completion_status))
         .route(
             "/v1/model-settings/accesses/{access}/{provider}/oauth/cancel",
             post(model_gateway::cancel),
@@ -224,6 +225,7 @@ pub fn router_with_shutdown(
         )
         .route("/v1/tasks/{id}/edit", post(desktop::begin_task_edit))
         .route("/v1/tasks/{id}/retry", post(desktop::retry_task))
+        .route("/v1/tasks/{id}/skip-blocked-mcp", post(desktop::skip_blocked_mcp))
         .route("/v1/tasks/{id}/action", post(desktop::run_intent_action))
         .route("/v1/tasks/{id}/accept-solution", post(desktop::accept_intent_solution))
         .route("/v1/tasks/{id}/return-to-draft", post(desktop::return_intent_to_draft))
@@ -479,11 +481,14 @@ pub fn router_with_model_gateway(
     stopping: Arc<std::sync::atomic::AtomicBool>,
     gateway: Option<model_gateway::Gateway>,
 ) -> Router {
-    let router = router_with_shutdown(token, store.clone(), stopping);
+    let router = router_with_shutdown(token, store.clone(), stopping.clone());
     match gateway {
-        Some(gateway) => router
+        Some(gateway) => {
+            model_gateway::start_credential_cleanup(gateway.clone(), store.clone(), stopping);
+            router
             .layer(axum::Extension(gateway.clone()))
-            .merge(model_gateway::routes(gateway, store)),
+            .merge(model_gateway::routes(gateway, store))
+        }
         None => router,
     }
 }

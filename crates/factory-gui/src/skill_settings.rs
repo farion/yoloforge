@@ -165,6 +165,10 @@ impl Pane {
                 Some(settings) => {
                     self.draft = settings.repo_skills.clone();
                     self.factory = settings.factory_skills.clone();
+                    if let Some(draft) = crate::project_settings::saved_pane_draft::<SetProjectSkills>(app, &path) {
+                        self.draft = draft.repo_skills;
+                        self.factory = draft.factory_skills;
+                    }
                     self.saved = Some(settings);
                 }
                 None => {

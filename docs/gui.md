@@ -491,16 +491,25 @@ Speicher-/Einreihen-Aktionen. Das Anzeigen reserviert keine Aufgabe und verände
 keine lokalen Entwürfe oder offenen Zustellungen. Fehlende Anhangbytes werden
 getrennt per GET geladen; offline bleibt der bekannte Auftragstext lesbar.
 
-**Bearbeiten** reserviert die Aufgabe atomar auf dem Server und hält sie als
-Draft aus der Einplanung heraus. Erst danach öffnet sich der Aufgabendialog mit
-vollständigen Anhängen. Eine begonnene Orchestrator-Auswertung, Vorbereitung oder
-Sessionzuordnung verhindert Änderungen – auch wenn noch keine OpenCode-Session
-angezeigt werden kann. Parallele Scheduler-/Bearbeitungsversuche werden
-transaktional aufgelöst. Andere Clients können eine reservierte Aufgabe nicht
-versehentlich freigeben. Schließen und Neustart erhalten Entwurf und Reservierung;
-**Entwurf speichern** hält sie als Draft, **Einreihen** gibt sie explizit wieder
-frei. Unklare Zustellungen werden mit derselben gespeicherten Anfrage abgeglichen.
-Die Reservierung erfordert den aktualisierten Server (Schema 33).
+**Bearbeiten** lädt bei einem eingereihten Intent den vollständigen Stand, ohne
+ihn aus der Queue zu nehmen. Beim Speichern prüft die Factory atomar, ob der
+Intent noch bearbeitbar und die Revision unverändert ist. Hat die Factory bereits
+mit der Verarbeitung begonnen, bleibt die lokale Änderung erhalten; sie ändert
+den laufenden Intent nicht. Nur **Aus der Queue nehmen** macht den Intent vor der
+Übernahme zum Entwurf. **Einreihen** gibt einen Entwurf explizit wieder frei.
+Unklare Zustellungen werden mit derselben gespeicherten Anfrage abgeglichen.
+Beim OAuth-Abschluss speichert der Desktop nur die Versuch-ID, nicht den
+Bestätigungscode. Nach einem Verbindungsabbruch fragt er die ursprüngliche
+Factory nach dem Ergebnis dieses Versuchs, ohne den Abschluss erneut zu senden.
+Bei einem Release-Abbruch prüfen Desktop und Android zuerst den exakten Lauf.
+Technische Fehler bleiben im Log. Lokale Git-Helfer ohne belastbaren Beleg
+werden nicht erneut gestartet; der Desktop nennt die zu prüfende Git-Referenz.
+
+Mehrteilige **Projekteinstellungen** werden in der gespeicherten Reihenfolge
+fortgesetzt, auch nach dem Schließen der Einstellungen oder einem Desktop-Neustart.
+Der Desktop gleicht einen offenen Schritt nur mit derselben Factory und der
+ursprünglichen Anfrage ab. Bei einer Ablehnung nennt er die betroffene Einstellung;
+nicht gespeicherte Änderungen bleiben für die Bearbeitung erhalten.
 
 Rechts über der Aufgabenliste stehen die Tabs **Queue (Zahl)**, **Draft (Zahl)** und
 **Archiv (Zahl)**. Standard ist Queue; die Auswahl hat einen Akzent-Unterstrich.
@@ -792,9 +801,12 @@ in der Diagnose. Noch offene lokale Überarbeitungen werden erst nach erneutem
 **Lokal vorbereiten** übertragen.
 
 Schreibabsichten werden **vor HTTP** in einem privaten lokalen Journal gespeichert.
-Bei unklarem Ergebnis bleiben Request-ID und Nutzlast unverändert; die Oberfläche
-bietet in **Diagnose → Zustellungen prüfen** den identischen idempotenten
-Abgleich an. Dieser technische Abgleich ist kein Bereich der Factory-Einstellungen.
+Bei einem Verbindungsabbruch bleiben Request-ID und Nutzlast unverändert.
+Einmalige OAuth-Codes werden nicht gespeichert; hier genügt die Versuch-ID
+für die reine Statusabfrage.
+Desktop und Android gleichen gespeicherte Anfragen nach der Wiederverbindung
+automatisch mit derselben Factory ab. Das Log enthält technische Details;
+der Abgleich erfordert keinen manuellen Schritt im Log.
 Einladungserstellung ist davon ausgenommen: ihr API fehlt eine idempotente
 Request-ID, deshalb wird ein unklarer Aufruf nicht einfach wiederholt.
 

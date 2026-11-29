@@ -10,7 +10,7 @@ pub(super) fn report_intent_problem(
     let Some(command_id) = ticket.execution_command.or_else(||
         (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
     else { return Ok(()); };
-    let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution };
+    let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution, mcp: None };
     let existing: bool = tx.query_row(
         "SELECT COALESCE((SELECT json_extract(payload,'$.solution') IS json_extract(?4,'$.solution')
              OR json_extract(?4,'$.solution') IS NULL
@@ -22,6 +22,25 @@ pub(super) fn report_intent_problem(
     )?;
     if existing { return Ok(()); }
     event(tx, INTENT_ATTENTION_EVENT, ticket.id.to_string(), &problem)
+}
+
+pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, failed: &RunnerCommand) -> Result<()> {
+    let Some((mcp_id, name, details)) = super::tasks::blocked_mcp(failed) else { return Ok(()); };
+    for id in &owner.ticket_ids {
+        let raw: Option<String> = tx.query_row("SELECT data FROM tickets t WHERE id=?1 AND json_extract(data,'$.execution_command')=?2
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            params![id.to_string(), failed.id.to_string()], |r| r.get(0)).optional()?;
+        let Some(raw) = raw else { continue; };
+        let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        let optional = super::tasks::can_skip_mcp(tx, &ticket, failed, mcp_id)?;
+        let reason = format!("MCP „{name}“ kann nicht starten: {details} Der Prompt wurde nicht gesendet.");
+        ticket.status = TicketState::Blocked;
+        super::routing::note(tx, &mut ticket, &reason)?;
+        let problem = IntentProblem { ticket_id: *id, command_id: failed.id, reason, solution: None,
+            mcp: Some(McpBlocker { id: mcp_id.into(), optional }) };
+        event(tx, INTENT_ATTENTION_EVENT, id.to_string(), &problem)?;
+    }
+    Ok(())
 }
 
 pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {

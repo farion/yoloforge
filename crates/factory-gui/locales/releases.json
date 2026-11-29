@@ -1,4 +1,10 @@
 {
+  "Runner nicht erreichbar. Das Skript kann noch laufen.": ["Runner nicht erreichbar. Das Skript kann noch laufen.", "Runner unreachable. The script may still be running."],
+  "Wird abgebrochen …": ["Wird abgebrochen …", "Cancelling …"],
+  "Release-Auftrag angenommen.": ["Release-Auftrag angenommen.", "Release request accepted."],
+  "Release-Abbruch abgelehnt. Lade den Release-Stand neu.": ["Release-Abbruch abgelehnt. Lade den Release-Stand neu.", "Release cancellation rejected. Refresh the release status."],
+  "Kein erreichbarer Runner meldet diese Script-Version. Lade die Release-Konfiguration neu.": ["Kein erreichbarer Runner meldet diese Script-Version. Lade die Release-Konfiguration neu.", "No reachable Runner reports this script version. Reload the release configuration."],
+  "Release-Start abgelehnt. Prüfe, ob das Projekt pausiert ist oder bereits Arbeit läuft.": ["Release-Start abgelehnt. Prüfe, ob das Projekt pausiert ist oder bereits Arbeit läuft.", "Release start rejected. Check whether the project is paused or work is already running."],
   "Auswählen": ["Auswählen", "Choose"],
   "Bereits ausgeführte Schritte werden nicht rückgängig gemacht.": ["Bereits ausgeführte Schritte werden nicht rückgängig gemacht.", "Completed steps will not be undone."],
   "Bitte eine Zahl eingeben.": ["Bitte eine Zahl eingeben.", "Enter a number."],

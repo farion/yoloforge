@@ -229,6 +229,19 @@ pub struct IntentProblem {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub solution: Option<IntentSolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<McpBlocker>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpBlocker { pub id: String, pub optional: bool }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SkipBlockedMcp {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub previous_command: CommandId,
+    pub mcp_id: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -740,6 +753,8 @@ pub mod mcp;
 pub struct BeginTaskEdit {
     pub request_id: RequestId,
     pub expected_revision: Revision,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_queued: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_token: Option<RequestId>,
 }

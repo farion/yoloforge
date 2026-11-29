@@ -21,7 +21,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 54;
+pub const SCHEMA_VERSION: u32 = 56;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -269,6 +269,12 @@ impl Store {
             } else {
                 tx.execute_batch(include_str!("../migrations/054_task_edit_expiry.sql"))?;
             }
+        }
+        if version < 55 {
+            tx.execute_batch(include_str!("../migrations/055_model_credential_cleanup.sql"))?;
+        }
+        if version < 56 {
+            tx.execute_batch(include_str!("../migrations/056_oauth_completion.sql"))?;
         }
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;

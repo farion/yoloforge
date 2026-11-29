@@ -118,7 +118,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     ticket.status = TicketState::Blocked;
     let project = ticket.project_id;
     snapshot.intent_problems.push(IntentProblem {
-        ticket_id: ticket.id, command_id: command.id, reason: "Merge fehlgeschlagen".into(), solution: None,
+        ticket_id: ticket.id, command_id: command.id, reason: "Merge fehlgeschlagen".into(), solution: None, mcp: None,
     });
     assert_eq!(task_bucket(snapshot, &snapshot.tickets[0]), TaskBucket::Current);
     assert_eq!(inbox_problems(snapshot, project).count(), 1);
@@ -171,7 +171,7 @@ fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
     let ticket = &s.tickets[0];
     let (project, ticket) = (ticket.project_id, ticket.id);
     s.intent_problems.push(IntentProblem {
-        ticket_id: ticket, command_id: work.id, reason: "Übernahme blockiert".into(), solution: None,
+        ticket_id: ticket, command_id: work.id, reason: "Übernahme blockiert".into(), solution: None, mcp: None,
     });
     s.commands.push(merger);
     s.server_capabilities.extend([DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into()]);
@@ -699,8 +699,8 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
         snapshot.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
         snapshot.questions[1].state = QuestionState::AnswerQueued;
         snapshot.intent_problems = vec![
-            IntentProblem { ticket_id: ticket, command_id: command, reason: "Entscheidung zur Zielversion erforderlich".into(), solution: Some(IntentSolution::ContinueSession) },
-            IntentProblem { ticket_id: ticket, command_id: CommandId::new(), reason: "Alter Lauf".into(), solution: None },
+            IntentProblem { ticket_id: ticket, command_id: command, reason: "Entscheidung zur Zielversion erforderlich".into(), solution: Some(IntentSolution::ContinueSession), mcp: None },
+            IntentProblem { ticket_id: ticket, command_id: CommandId::new(), reason: "Alter Lauf".into(), solution: None, mcp: None },
         ];
         (ticket, command, snapshot.questions[0].id)
     };
@@ -830,11 +830,11 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
     answer.update_seq.0 += 1;
     app.backend.emit_for_test(crate::backend::Event::Request(id, Ok(json!(answer))));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Antwort eingereiht"));
+    assert_eq!(status(&app), crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
 
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(original.clone())));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Antwort eingereiht"));
+    assert_eq!(status(&app), crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
     answer.state = QuestionState::Answered;
     answer.update_seq.0 += 1;
     original.questions[0] = answer;
@@ -1035,7 +1035,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     let output = render(&mut app, vec![]);
     let mut restored_text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut restored_text); }
-    assert!(restored_text.iter().any(|t| t == "Zustellung prüfen"));
+    assert!(!restored_text.iter().any(|t| t == "Zustellung prüfen"));
     assert_eq!(app.settings.pending.len(), 1);
     // An ambiguous network failure must retain the same outbox entry and draft.
     app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Err(crate::backend::Failure {
@@ -2148,7 +2148,7 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
     let ticket = s.tickets[0].id;
     let command = &s.commands[0];
     s.intent_problems.push(IntentProblem {
-        ticket_id: ticket, command_id: command.id, reason: "Unpublished changes".into(), solution: None,
+        ticket_id: ticket, command_id: command.id, reason: "Unpublished changes".into(), solution: None, mcp: None,
     });
     assert_eq!(inbox_problems(s, project).count(), 1);
     s.draft_resets.push(DraftReset {
@@ -3436,7 +3436,7 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             assert!(!closed);
             let mut text = vec![];
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-            assert!(text.iter().any(|t| t == crate::tr!("Identische Anfrage abgleichen")));
+            assert!(text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
             assert!(app.notices.is_empty());
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
@@ -3554,6 +3554,7 @@ fn question_groups_and_read_only_session_tabs_keep_stable_identity() {
 #[test]
 fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
     let mut app = fixture();
+    app.online = false;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.payloads_deferred = true;
     let ticket = &mut snapshot.tickets[0];
@@ -3563,6 +3564,7 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
         data: String::new(),
     });
     let id = ticket.id;
+    ticket.draft = true;
     app.edit_task(id);
     assert!(
         app.dialog.is_none(),
@@ -5255,7 +5257,7 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
         assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(rect) if rect.fill == scrim
         )));
-        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!("Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.")));
+        assert!(app.notices.iter().any(|toast| toast.0 == crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.")));
         assert!(app.action_errors.iter().any(|(_, message)| message.contains(detail)));
         assert_eq!(clicks.get(), 0, "the action behind the overlay must not receive the click");
         draw(&mut app, click_events(button.get().center()));
@@ -5309,7 +5311,7 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
     full.revision.0 += 1;
     full.files
         .push(PromptFile::from_bytes("notizen.txt".into(), "Grüße".as_bytes()).unwrap());
-    app.edit_task(id);
+    app.take_out_of_queue(id);
     let request = match app.dialog {
         Some(Dialog::TaskEditing { request, .. }) => request,
         _ => panic!("Must wait for server admission"),
@@ -5583,7 +5585,6 @@ fn every_page_and_dialog_renders_at_small_and_large_sizes_without_writes() {
         for mut dialog in [
             Dialog::task(app.server.clone(), project, None),
             Dialog::FactorySettings,
-            Dialog::Pending,
             Dialog::connection(app.server.clone()),
             Dialog::ConnectionInfo,
             Dialog::project_settings(project),
@@ -6226,7 +6227,7 @@ fn project_menu_is_an_adjacent_icon_with_only_basic_actions_and_footer_version()
     for expected in [
         "Neues Projekt …",
         crate::tr!("Projekteinstellungen …"),
-        "Projekt pausieren",
+        "Intent-Verarbeitung pausieren",
         "Verbrauch …",
         "Projekt löschen …",
     ] {
@@ -6347,6 +6348,7 @@ fn confirmed_project_is_available_in_the_dropdown_without_a_snapshot_refresh() {
 #[test]
 fn project_delete_dialog_keeps_its_action_close_to_the_content() {
     let mut app = fixture();
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
     let project = app.project().unwrap().clone();
     let mut dialog = Dialog::form(
         "Projekt löschen",
@@ -6982,6 +6984,7 @@ fn devices_show_only_active_accesses_and_revoke_without_raw_management_forms() {
 #[test]
 fn project_delete_only_asks_for_name_and_closes_with_a_toast_after_confirmation() {
     let mut app = fixture();
+    std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.clear();
     let mut project = app.snapshot.as_ref().unwrap().projects[0].clone();
     let mut dialog = Dialog::form(
         crate::tr!("Projekt löschen"), "Projekt entfernen.", "DELETE",

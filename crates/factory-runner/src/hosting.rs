@@ -54,6 +54,8 @@ struct Receipt {
     request_id: RequestId,
     identity: Identity,
     push_attempted: bool,
+    #[serde(default)]
+    push_connection_failed: bool,
     create_attempted: bool,
     url: Option<String>,
 }
@@ -167,11 +169,14 @@ fn push(path: &Path, receipt: &mut Receipt) -> Result<()> {
         );
         return Ok(());
     }
+    ensure!(!receipt.push_attempted || receipt.push_connection_failed,
+        "Publication branch has no safe retry receipt; inspect remote and access before pushing");
     receipt.push_attempted = true;
+    receipt.push_connection_failed = false;
     store(path, receipt)?;
     let i = &receipt.identity;
     // An absent-ref lease prevents racing another writer. No target-branch update.
-    git_network(
+    if let Err(error) = git_network(
         &i.repository,
         &[
             "push",
@@ -180,7 +185,12 @@ fn push(path: &Path, receipt: &mut Receipt) -> Result<()> {
             &i.destination.git_remote,
             &format!("{}:refs/heads/{}", i.commit, i.head),
         ],
-    )?;
+    ) {
+        receipt.push_connection_failed = error.downcast_ref::<crate::workspace::GitNetworkFailure>()
+            == Some(&crate::workspace::GitNetworkFailure::Connection);
+        store(path, receipt)?;
+        return Err(error);
+    }
     ensure!(
         branch_tip(i)?.as_deref() == Some(i.commit.as_str()),
         "Remote publication not confirmed"
@@ -432,6 +442,7 @@ async fn publish_pinned(
             request_id: RequestId::new(),
             identity: identity.clone(),
             push_attempted: false,
+            push_connection_failed: false,
             create_attempted: false,
             url: None,
         },
@@ -610,6 +621,7 @@ mod tests {
             request_id: RequestId::new(),
             identity,
             push_attempted: false,
+            push_connection_failed: false,
             create_attempted: false,
             url: None,
         }

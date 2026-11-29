@@ -32,6 +32,7 @@ pub struct Settings {
     pub pending: Vec<PendingWrite>,
     pub question_drafts: Vec<QuestionDraft>,
     pub form_drafts: Vec<FormDraft>,
+    pub project_saves: Vec<crate::project_settings::StoredSave>,
 }
 fn desktop_page<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::model::Page, D::Error> {
     use crate::model::Page;

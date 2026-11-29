@@ -533,12 +533,40 @@ impl Store {
         if result.is_ok() { self.wake_scheduler(); }
         result
     }
+    pub fn skip_blocked_mcp(&self, id: TicketId, body: SkipBlockedMcp) -> Result<Ticket> {
+        let result = self.mutate(body.request_id, &format!("task.skip_mcp/{id}"), &body, |tx| {
+            super::draft_resets::require_not_resetting(tx, id)?;
+            let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=?1", [id.to_string()], |r| r.get(0))?;
+            let mut ticket: Ticket = serde_json::from_str(&raw)?;
+            if ticket.revision != body.expected_revision { return Err(StoreError::RevisionConflict(ticket.revision)); }
+            let raw: String = tx.query_row("SELECT data FROM commands WHERE id=?1", [body.previous_command.to_string()], |r| r.get(0))?;
+            let failed: RunnerCommand = serde_json::from_str(&raw)?;
+            if ticket.status != TicketState::Blocked || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
+                return Err(StoreError::Invalid("MCP ist erforderlich oder dieser Start kann nicht mehr geändert werden"));
+            }
+            let mut selected = super::mcp::task_optional(tx, id)?;
+            selected.retain(|mcp| mcp != &body.mcp_id);
+            let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
+            super::mcp::pin(tx, id, profile, selected)?;
+            let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2",
+                params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
+            tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+            queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
+            Ok(ticket)
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
     pub fn begin_task_edit(&self, id: TicketId, body: BeginTaskEdit) -> Result<TaskEdit> {
         self.mutate(body.request_id,&format!("task.edit/{id}"),&body,|tx| {
             let raw:Option<String>=tx.query_row("SELECT data FROM tickets WHERE id=?1",[id.to_string()],|r|r.get(0)).optional()?;
             let mut ticket:Ticket=serde_json::from_str(&raw.ok_or(StoreError::NotFound)?)?;
             if ticket.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(ticket.revision));}
             if !editable(tx,&ticket)? {return Err(StoreError::Invalid("Die Factory hat diese Aufgabe bereits übernommen. Bearbeiten ist nicht mehr möglich"));}
+            if body.keep_queued {
+                let local_mcps = super::mcp::task_optional(tx, ticket.id)?;
+                return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps });
+            }
             let now = super::super::unix_ms();
             tx.execute("DELETE FROM task_edits WHERE ticket_id=?1 AND expires_ms<=?2", params![id.to_string(), now])?;
             let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=?1",[id.to_string()],|r|r.get(0)).optional()?;
@@ -836,6 +864,39 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
     Ok(())
 }
 
+pub(super) fn blocked_mcp(command: &RunnerCommand) -> Option<(&str, &str, &str)> {
+    let Some(CommandOutput::Agent { agent }) = &command.result else { return None; };
+    if command.state != CommandState::Failed || agent.phase != AgentPhase::Failed { return None; }
+    let spec = command.agent_spec.as_ref()?;
+    if let Some(id) = agent.summary.strip_prefix(MCP_EXECUTABLE_BLOCKER) {
+        spec.local_mcps.iter().find(|mcp| mcp.id == id).map(|mcp| (mcp.id.as_str(), mcp.name.as_str(),
+            "Programm fehlt oder ist nicht ausführbar. Prüfe den Programmpfad in den MCP-Einstellungen."))
+    } else {
+        let id = agent.summary.strip_prefix(MCP_REMOTE_ACCESS_BLOCKER)?;
+        spec.remote_mcps.iter().find(|mcp| mcp.id == id).map(|mcp| (mcp.id.as_str(), mcp.name.as_str(),
+            "Die Factory lehnt den Zugriff ab. Prüfe die Freigabe und Verbindung in den MCP-Einstellungen."))
+    }
+}
+
+fn can_restart_mcp(tx: &Transaction<'_>, ticket: &Ticket, failed: &RunnerCommand) -> Result<bool> {
+    if ticket.draft || ticket.execution_command != Some(failed.id) || failed.requires_target_git()
+        || !is_implementer(failed) || failed.agent_spec.as_ref().is_none_or(|spec| spec.read_only || spec.continuation.is_some())
+        || blocked_mcp(failed).is_none()
+        || super::manual_sessions::held(tx, failed.stream_id)? { return Ok(false); }
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2)
+        AND (SELECT id FROM commands WHERE stream_id=?3 ORDER BY rowid DESC LIMIT 1)=?2
+        AND NOT EXISTS(SELECT 1 FROM commands WHERE stream_id=?3 AND state IN ('pending','accepted'))
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=?1)",
+        params![ticket.id.to_string(), failed.id.to_string(), failed.stream_id.to_string()], |r| r.get(0))?)
+}
+
+pub(super) fn can_skip_mcp(tx: &Transaction<'_>, ticket: &Ticket, failed: &RunnerCommand, mcp: &str) -> Result<bool> {
+    if blocked_mcp(failed).is_none_or(|(id, _, _)| id != mcp) || !can_restart_mcp(tx, ticket, failed)? { return Ok(false); }
+    let grants = super::mcp::project(tx, ticket.project_id)?;
+    Ok(grants.optional.iter().any(|id| id == mcp) && !grants.required.iter().any(|id| id == mcp)
+        && super::mcp::task_optional(tx, ticket.id)?.iter().any(|id| id == mcp))
+}
+
 pub(super) fn retry_failed(tx: &Transaction<'_>, id: TicketId, body: &RetryTask) -> Result<Ticket> {
     retry_failed_inner(tx, id, body, false)
 }
@@ -907,6 +968,18 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         [failed.id.to_string()], |r| r.get::<_,bool>(0))?
     {
         return Err(StoreError::Invalid("Offene oder ungeklärte Fragen zuerst klären"));
+    }
+    if !automatic && blocked_mcp(&failed).is_some() {
+        if can_restart_mcp(tx, &ticket, &failed)? {
+            let selected = super::mcp::task_optional(tx, id)?;
+            let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
+            super::mcp::pin(tx, id, profile, selected)?;
+            let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2",
+                params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
+            tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+            queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
+            return Ok(ticket);
+        }
     }
     if !automatic && is_implementer(&failed) && !failed.requires_target_git()
         && !super::manual_sessions::held(tx, owner.id)?

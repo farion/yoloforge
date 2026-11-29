@@ -150,6 +150,7 @@ pub struct App {
     pub(crate) runner_log: VecDeque<(u64, RunnerId, String)>,
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
     pub in_flight: BTreeSet<u64>,
+    delivery_retry_after: BTreeMap<u64, Instant>,
     pub(crate) notices: Vec<Toast>,
     pub next_request: u64,
     pub settings_dirty: bool,
@@ -209,7 +210,8 @@ impl App {
         let server = settings.startup_server(server);
         let stored_credential = settings.credential_for(&server).cloned();
         let backend = Backend::new(ctx.clone());
-        let next_request = settings.pending.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+        let next_request = settings.pending.iter().map(|r| r.id)
+            .chain(settings.project_saves.iter().map(|s| s.request())).max().unwrap_or(0) + 1;
         let mut app = Self {
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
@@ -279,6 +281,7 @@ impl App {
             responses: BTreeMap::new(),
             releases: Default::default(),
             in_flight: BTreeSet::new(),
+            delivery_retry_after: BTreeMap::new(),
             notices: vec![],
             next_request,
             settings_dirty: false,
@@ -405,6 +408,7 @@ impl App {
         self.factory_skills = Default::default();
         self.mcp_settings = Default::default();
         self.in_flight.clear();
+        self.delivery_retry_after.clear();
         self.notifications_initialized = false;
         self.latest_notification = 0;
         Ok(())
@@ -494,6 +498,7 @@ impl App {
             }
             Target::Session(project, root) => self.open_session(project, root),
             Target::RunDetails(id) => self.read(crate::tr!("Laufdetails …"), format!("/v1/commands/{id}")),
+            Target::Release(project, id) => crate::releases::open(self, project, id),
             Target::Diagnose(project) => {
                 if let Some(p) = project {
                     self.set_project(Some(p));
@@ -619,7 +624,7 @@ impl App {
                 let (status, color) = if self.in_flight.contains(&request.id) {
                     (crate::tr!("Wird gesendet …"), BLUE)
                 } else {
-                    (crate::tr!("Zustellung prüfen"), AMBER)
+                    (crate::tr!("Die App gleicht die Zustellung automatisch ab."), AMBER)
                 };
                 prompts.insert(request.id, (prompt, status, color));
             }
@@ -728,6 +733,9 @@ impl App {
         self.active_tab = self.tabs.len();
     }
     pub fn write(&mut self, label: &str, method: &str, path: String, body: Value) -> u64 {
+        let saved_body = if crate::backend::oauth_completion_path(method, &path) {
+            serde_json::json!({"attempt_id":body["attempt_id"]})
+        } else { body.clone() };
         let id = self.next_request;
         self.next_request += 1;
         self.settings.pending.push(PendingWrite {
@@ -735,7 +743,7 @@ impl App {
             server: self.server.clone(),
             method: method.into(),
             path: path.clone(),
-            body: body.clone(),
+            body: saved_body,
             label: label.into(),
         });
         self.settings_dirty = true;
@@ -767,7 +775,7 @@ impl App {
             return;
         }
         self.write(
-            if project.paused { crate::tr!("Projekt fortsetzen") } else { crate::tr!("Projekt pausieren") },
+            if project.paused { crate::tr!("Intent-Verarbeitung fortsetzen") } else { crate::tr!("Intent-Verarbeitung pausieren") },
             "POST", format!("/v1/projects/{}/pause", project.id),
             serde_json::json!(PauseProject { request_id: RequestId::new(),
                 expected_revision: project.revision, paused: !project.paused }),
@@ -784,9 +792,27 @@ impl App {
             .find(|r| r.id == id && r.server == self.server)
         {
             self.in_flight.insert(id);
+            self.delivery_retry_after.insert(id, Instant::now() + Duration::from_secs(15));
             self.responses.remove(&id);
-            self.backend
-                .request(id, r.method.clone(), r.path.clone(), r.body.clone());
+            self.backend.reconcile(id, r.method.clone(), r.path.clone(), r.body.clone());
+        }
+    }
+
+    pub(crate) fn delivery_waiting(&self, id: u64) -> bool {
+        self.delivery_retry_after.contains_key(&id) || (!self.in_flight.contains(&id)
+            && self.settings.pending.iter().any(|r| r.id == id && r.server == self.server))
+    }
+
+    fn reconcile_deliveries(&mut self, now: Instant, reconnected: bool) {
+        if !self.online { return; }
+        let due: Vec<_> = self.settings.pending.iter()
+            .filter(|r| r.server == self.server && !self.in_flight.contains(&r.id))
+            .filter(|r| crate::backend::journal_reconcilable(&r.method, &r.path, &r.body))
+            .filter(|r| reconnected || self.delivery_retry_after.get(&r.id).is_none_or(|t| now >= *t))
+            .map(|r| r.id)
+            .collect();
+        for id in due {
+            self.retry(id);
         }
     }
     pub fn notice(&mut self, message: impl Into<String>) {
@@ -915,11 +941,20 @@ impl App {
         None
     }
     pub fn edit_task(&mut self, id: TicketId) {
-        self.open_task_for_edit(id, false);
+        let queued = self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == id && !t.draft));
+        self.open_task_for_edit(id, false, queued);
+    }
+
+    pub(crate) fn take_out_of_queue(&mut self, id: TicketId) {
+        if self.snapshot.as_ref().is_some_and(|s| s.editable_tasks.contains_key(&id)
+            && s.tickets.iter().any(|t| t.id == id && !t.draft))
+        {
+            self.open_task_for_edit(id, false, false);
+        }
     }
 
     pub(crate) fn enqueue_draft(&mut self, id: TicketId) {
-        self.open_task_for_edit(id, true);
+        self.open_task_for_edit(id, true, false);
     }
 
     fn apply_queued_draft(&mut self, submitted: &SaveTask, value: &Value) {
@@ -941,7 +976,7 @@ impl App {
         std::sync::Arc::make_mut(snapshot).tickets[index] = ticket;
     }
 
-    fn open_task_for_edit(&mut self, id: TicketId, enqueue: bool) {
+    fn open_task_for_edit(&mut self, id: TicketId, enqueue: bool, keep_queued: bool) {
         let ticket = self
             .snapshot
             .as_ref()
@@ -1000,18 +1035,21 @@ impl App {
                 .settings
                 .pending
                 .iter()
-                .find(|p| p.server == self.server && p.path == path)
-                .map(|p| p.id);
-            let request = if let Some(request) = pending {
+                .find(|p| p.server == self.server && p.path == path);
+            if pending.is_some_and(|p| p.body["keep_queued"].as_bool().unwrap_or(false) != keep_queued) {
+                self.notice(crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab."));
+                return;
+            }
+            let request = if let Some(request) = pending.map(|p| p.id) {
                 self.retry(request);
                 request
             } else {
-                let edit_token = self
+                let edit_token = (!keep_queued).then(|| self
                     .settings
                     .task_drafts
                     .iter()
                     .find(|d| d.server == self.server && d.ticket == Some(id))
-                    .and_then(|d| d.edit_token);
+                    .and_then(|d| d.edit_token)).flatten();
                 self.write(
                     crate::tr!("Aufgabe zum Bearbeiten sichern"),
                     "POST",
@@ -1019,7 +1057,8 @@ impl App {
                     serde_json::json!(BeginTaskEdit {
                         request_id: RequestId::new(),
                         expected_revision: ticket.revision,
-                        edit_token
+                        edit_token,
+                        keep_queued,
                     }),
                 )
             };
@@ -1181,6 +1220,7 @@ impl App {
         }
         let mut dialog = Dialog::task(self.server.clone(), ticket.project_id, Some(&ticket));
         if let Dialog::Task(task) = &mut dialog {
+            task.keep_queued = !ticket.draft;
             if let Some(draft) = self
                 .settings
                 .task_drafts
@@ -1195,7 +1235,7 @@ impl App {
                     task.draft.revision = ticket.revision;
                 }
             }
-            task.draft.edit_token = Some(edit.edit_token);
+            task.draft.edit_token = ticket.draft.then_some(edit.edit_token);
             if task.draft.local_mcps.is_none() {
                 task.draft.local_mcps = Some(edit.local_mcps);
             }
@@ -1299,10 +1339,8 @@ impl App {
         let command = self.snapshot.as_ref().and_then(|s| s.commands.iter().find(|c| Some(c.id) == n.command_id));
         if command.is_some_and(command_publication_blocked) || n.title == "Intent: Übernahme blockiert" {
             Some(crate::tr!("Übernahme blockiert"))
-        } else if n.title == "Intent: Übernahme noch nicht bestätigt"
-            || (n.title == "Aufgabe abgeschlossen" && command.is_some_and(command_publication_unconfirmed))
-        {
-            Some(crate::tr!("Übernahme nicht bestätigt"))
+        } else if n.title == "Intent: Übernahme noch nicht bestätigt" {
+            Some(crate::tr!("Agentenlauf abgeschlossen"))
         } else {
             None
         }
@@ -1556,6 +1594,7 @@ impl App {
                         Err(_) => self.project_notice(ToastKind::Warning, None, crate::tr!("Verbunden, aber die Verbindung konnte nicht für den nächsten Start gespeichert werden.")),
                     }
                     self.sync_offline_tasks(reconnected);
+                    self.reconcile_deliveries(Instant::now(), reconnected);
                     if self.restore_local_runners && !self.local_runners_busy && !cfg!(test) {
                         self.restore_local_runners = false;
                         self.manage_local_runners(crate::local_runners::Action::Restore);
@@ -1563,6 +1602,11 @@ impl App {
                     if reconnected {
                         self.record_connection_log(crate::tr!("Wieder mit der Factory verbunden.").into());
                         self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
+                    }
+                }
+                Event::SnapshotAuthRejected => {
+                    if (self.online || self.error.is_none()) && self.settings.pending.iter().any(|r| r.server == self.server) {
+                        self.notice_error(crate::tr!("Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an."));
                     }
                 }
                 Event::Snapshot(Err(e)) => {
@@ -1673,6 +1717,23 @@ impl App {
                     self.next_events_poll = Instant::now();
                     self.in_flight.remove(&id);
                     let mut result = result;
+                    if let Some(local) = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server
+                        && matches!(r.method.as_str(), "LOCAL_SSH_SAVE" | "RUNNER_HELPER")) {
+                        if let Err(error) = &result {
+                            let next = if local.method == "LOCAL_SSH_SAVE" {
+                                crate::tr!("Öffne das SSH-Profil des Runners erneut und vergleiche die gespeicherte Konfiguration mit deinem Entwurf.")
+                            } else if local.body["operation"] == "readiness" {
+                                crate::tr!("Prüfe die Verbindung zum gewählten Runner und öffne die Bereitschaftsprüfung erneut.")
+                            } else { crate::operations::helper_next_step(&local.body) };
+                            self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                            self.notice_error(next);
+                        }
+                    }
+                    if self.settings.pending.iter().any(|r| r.id == id && r.server == self.server
+                        && crate::backend::oauth_completion_path(&r.method, &r.path)) {
+                        crate::model_settings::observe_completion(self, id, &result);
+                    }
+                    crate::releases::write_response(self, id, &mut result);
                     if let Ok(value) = &result {
                         if self.settings.pending.iter().any(|request| request.id == id
                             && request.server == self.server && request.method == "POST"
@@ -1709,7 +1770,7 @@ impl App {
                                 }
                                 self.unread = if read.read { self.unread.saturating_sub(changed) } else { self.unread + changed };
                             }
-                            Err(error) => self.notice_error(crate::tr!("Lesestatus nicht bestätigt: {}", error.message)),
+                            Err(error) => self.action_errors.push((crate::overview::now_ms(), error.message.clone())),
                         }
                     }
                     if let Some(request) = self
@@ -1731,13 +1792,13 @@ impl App {
                                 .or_else(|| request.body.get("request_id"))
                                 .and_then(|v| serde_json::from_value::<RequestId>(v.clone()).ok());
                             match serde_json::from_value::<TaskEdit>(value.clone()) {
-                                Ok(edit) if edit.ticket.draft && request.path==format!("/v1/tasks/{}/edit",edit.ticket.id) && token==Some(edit.edit_token)=>self.accept_task_edit(id,edit),
+                                Ok(edit) if edit.ticket.draft != request.body["keep_queued"].as_bool().unwrap_or(false) && request.path==format!("/v1/tasks/{}/edit",edit.ticket.id) && token==Some(edit.edit_token)=>self.accept_task_edit(id,edit),
                                 _=>result=Err(Failure {message:crate::tr!("Reservierung nicht eindeutig bestätigt. Bitte dieselbe gespeicherte Anfrage abgleichen; keinen neuen Bearbeitungsversuch erzeugen.").into(),uncertain:true}),
                             }
                         }
                         if let Err(error) = &result {
                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Bearbeitung nicht bestätigt. Dieselbe Anfrage im Log unter „Zustellungen prüfen“ abgleichen.")
+                                crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.")
                             } else {
                                 crate::tr!("Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.")
                             });
@@ -1769,7 +1830,7 @@ impl App {
                         }
                         if let Err(error) = &result {
                              self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("{} Im Log über „Zustellungen prüfen“ abgleichen.", error.message)
+                                crate::tr!("Änderung der Projektpause gespeichert. Die App gleicht sie automatisch ab.").into()
                             } else { error.message.clone() });
                         }
                     }
@@ -1829,7 +1890,7 @@ impl App {
                         }
                         if let Err(error) = &result {
                             self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
-                                if error.uncertain { crate::tr!("Aktion nicht bestätigt. Bitte Anfrage abgleichen.") }
+                                 if error.uncertain { crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.") }
                                 else { crate::tr!("Aktion konnte nicht eingereiht werden. Öffne das Menü erneut. Details stehen im Log.") });
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
@@ -1902,7 +1963,7 @@ impl App {
                         }
                         if let Err(error) = &result {
                              self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Löschen nicht bestätigt. Bitte die Zustellung prüfen.")
+                                crate::tr!("Die App gleicht die Zustellung automatisch ab.")
                             } else {
                                 crate::tr!("Projekt konnte nicht gelöscht werden. Bitte den aktuellen Projektstand prüfen.")
                             });
@@ -1928,6 +1989,12 @@ impl App {
                             if let Some(ticket) = serde_json::from_value::<Ticket>(value.clone()).ok()
                                 .filter(|ticket| Some(ticket.id) == ticket_id)
                             {
+                                task_notice = match request.body["action"].as_str() {
+                                    Some("close") => Some(crate::tr!("Diskussion abgeschlossen.").into()),
+                                    Some("resume") => Some(crate::tr!("Diskussion fortgesetzt.").into()),
+                                    Some("implement") => Some(crate::tr!("Umsetzung eingereiht.").into()),
+                                    _ => None,
+                                };
                                 if let Some(s) = self.snapshot.as_mut() {
                                     let s = std::sync::Arc::make_mut(s);
                                     if let Some(current) = s.tickets.iter_mut().find(|t| t.id == ticket.id && t.revision.0 < ticket.revision.0) {
@@ -1944,9 +2011,10 @@ impl App {
                                     }
                                 }
                             }
-                        } else {
+                        } else if let Err(error) = &result {
                             self.project_notice(ToastKind::Error, toast_project,
-                                crate::tr!("Diskussionsaktion nicht bestätigt. Details stehen im Log."));
+                                if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
+                                else { crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.") });
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
@@ -1992,14 +2060,15 @@ impl App {
                         if let Err(error) = &result {
                             self.project_notice(ToastKind::Error, toast_project, if is_prompt {
                                 if error.uncertain {
-                                    crate::tr!("Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.")
+                                     crate::tr!("Prompt-Auftrag gespeichert. Die App gleicht ihn mit der Factory ab.")
                                 } else if error.message.contains(DISCUSSION_ARCHIVE_PENDING) {
                                     crate::tr!("Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.")
                                 } else {
                                     crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.")
                                 }
                             } else {
-                                crate::tr!("Session-Wechsel nicht bestätigt. Details stehen im Log.")
+                                if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
+                                else { crate::tr!("Die Session-Steuerung konnte nicht gewechselt werden.") }
                             });
                             self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                         }
@@ -2025,7 +2094,7 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                             self.notice_error(crate::tr!("Gerätezugang konnte nicht bestätigt widerrufen werden. Details stehen im Log."));
+                            if !error.uncertain { self.notice_error(crate::tr!("Widerruf abgelehnt. Prüfe deinen Admin-Zugang.")); }
                             self.action_errors.push((crate::overview::now_ms(), crate::tr!("Gerätezugang: {}", error.message)));
                         }
                     }
@@ -2060,7 +2129,8 @@ impl App {
                                 }
                             }
                             Err(error) => {
-                                 self.notice(crate::tr!("Aktion für die manuelle Session nicht bestätigt. Details stehen im Log."));
+                                self.notice(if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
+                                    else { crate::tr!("Die Aktion für die manuelle Session wurde abgelehnt.") });
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             }
                         }
@@ -2098,7 +2168,7 @@ impl App {
                         }
                         if let Err(error) = &result {
                              self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Prompt-Zustellung unklar. Bitte dieselbe Anfrage im Log über „Zustellungen prüfen“ abgleichen.")
+                                 crate::tr!("Prompt-Auftrag gespeichert. Die App gleicht ihn mit der Factory ab.")
                             } else { crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") });
                             self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({} · {}): {}", request.server, request.path, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
@@ -2125,7 +2195,9 @@ impl App {
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                                 if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                             }
-                            self.notice(crate::tr!("Löschen nicht bestätigt. Details stehen im Log."));
+                            self.notice(if result.as_ref().is_err_and(|error| error.uncertain) {
+                                crate::tr!("Die App gleicht die Zustellung automatisch ab.")
+                            } else { crate::tr!("Der Intent konnte nicht gelöscht werden.") });
                         }
                     }
                     let project_update = self.settings.pending.iter().any(|r| r.id == id
@@ -2135,7 +2207,7 @@ impl App {
                             && r.method == "POST" && r.path.starts_with("/v1/questions/") && r.path.ends_with("/answer"))
                         {
                              self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Antwort nicht bestätigt. Bitte die Zustellung im Log prüfen.")
+                                 crate::tr!("Antwort gespeichert. Die App gleicht sie automatisch ab.")
                             } else {
                                 crate::tr!("Antwort konnte nicht abgegeben werden. Der Entwurf bleibt erhalten.")
                             });
@@ -2143,7 +2215,7 @@ impl App {
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                         }
                     }
-                    let batch_update = matches!(&self.dialog, Some(Dialog::ProjectSettings(settings)) if settings.owns_request(id));
+                    let batch_update = self.settings.project_saves.iter().any(|save| save.server == self.server && save.request() == id);
                     if project_update {
                         match &result {
                             Ok(value) => {
@@ -2158,7 +2230,7 @@ impl App {
                                 }
                                  if !batch_update { self.project_notice(ToastKind::Success, toast_project, crate::tr!("Projekteinstellungen gespeichert.")); }
                             }
-                             Err(error) if !batch_update && error.uncertain => self.project_notice(ToastKind::Warning, toast_project, crate::tr!("Speichern nicht bestätigt. Bitte Anfrage abgleichen.")),
+                              Err(error) if !batch_update && error.uncertain => self.project_notice(ToastKind::Info, toast_project, crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")),
                              Err(_) if !batch_update => self.project_notice(ToastKind::Error, toast_project, crate::tr!("Projekteinstellungen konnten nicht gespeichert werden.")),
                             Err(_) => {}
                         }
@@ -2179,6 +2251,8 @@ impl App {
                                     !(d.server == request.server
                                         && d.project == submitted.task.project_id
                                         && d.ticket == submitted.task.id
+                                        && d.revision == submitted.task.expected_revision
+                                        && d.requested_session == submitted.task.requested_session
                                         && d.prompt == submitted.task.prompt
                                         && d.images == submitted.task.images
                                         && d.files == submitted.files
@@ -2251,6 +2325,7 @@ impl App {
                     }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         self.settings.pending.retain(|r| r.id != id);
+                        self.delivery_retry_after.remove(&id);
                         self.settings_dirty = true;
                     }
                     self.responses.insert(id, result);
@@ -2497,6 +2572,7 @@ impl App {
                 }
             }
         }
+        crate::project_settings::advance_background(self);
     }
     pub(crate) fn poll_tabs(&mut self) {
         if !self.online {
@@ -2821,6 +2897,34 @@ mod toast_tests {
 #[cfg(test)]
 mod remembered_connection_tests {
     use super::*;
+
+    #[test]
+    fn reconnect_reconciles_the_same_journal_entry_and_never_another_factory() {
+        let mut app = crate::tests::fixture();
+        let snapshot = app.snapshot.as_deref().unwrap().clone();
+        app.server = "https://bound.example".into();
+        let body = serde_json::json!({"request_id": RequestId::new(), "prompt": "keep"});
+        for (id, server) in [(41, app.server.clone()), (42, "https://other.example".into())] {
+            app.settings.pending.push(PendingWrite { id, server, method: "POST".into(),
+                path: "/v1/tasks".into(), body: body.clone(), label: "Intent".into() });
+        }
+        app.online = false;
+        app.reconcile_deliveries(Instant::now(), true);
+        assert!(app.in_flight.is_empty());
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert_eq!(app.in_flight, BTreeSet::from([41]));
+        app.backend.emit_for_test(Event::Request(41, Err(Failure { message: "network".into(), uncertain: true })));
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+        app.receive();
+        assert!(app.in_flight.is_empty(), "normal snapshots respect the retry delay");
+        app.reconcile_deliveries(Instant::now(), true);
+        assert_eq!(app.in_flight, BTreeSet::from([41]));
+        assert_eq!(app.settings.pending[0].body, body);
+        app.backend.emit_for_test(Event::Request(41, Ok(serde_json::json!({}))));
+        app.receive();
+        assert_eq!(app.settings.pending.iter().map(|r| r.id).collect::<Vec<_>>(), vec![42]);
+    }
 
     #[test]
     fn only_a_confirmed_snapshot_replaces_the_saved_factory_and_token_reference() {

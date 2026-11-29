@@ -29,7 +29,7 @@ pub(super) fn catalog(db: &Connection) -> Result<LocalMcpCatalog> {
         }))
 }
 
-fn project(db: &Connection, id: ProjectId) -> Result<ProjectLocalMcps> {
+pub(super) fn project(db: &Connection, id: ProjectId) -> Result<ProjectLocalMcps> {
     let raw: Option<String> = db
         .query_row(
             "SELECT data FROM project_local_mcps WHERE project_id=?1",
@@ -505,6 +505,7 @@ mod tests {
             .begin_task_edit(
                 draft.id,
                 BeginTaskEdit {
+                    keep_queued: false,
                     request_id: RequestId::new(),
                     expected_revision: draft.revision,
                     edit_token: None,
@@ -549,7 +550,7 @@ mod tests {
         assert!(store.pending(another).unwrap().is_empty());
         store.observe_mcp_runner(runner, true, false).unwrap();
         store.scheduler_tick().unwrap();
-        let complete = |command: &RunnerCommand, result| {
+        let complete = |store: &Store, command: &RunnerCommand, result| {
             store
                 .acknowledge(
                     command.runner_id,
@@ -574,6 +575,7 @@ mod tests {
         };
         let prepare = |command: &RunnerCommand| {
             complete(
+                &store,
                 command,
                 CommandOutput::Workspace {
                     workspace: Workspace {
@@ -602,6 +604,7 @@ mod tests {
             .unwrap();
         assert!(routing.agent_spec.as_ref().unwrap().local_mcps.is_empty());
         complete(
+            &store,
             &routing,
             CommandOutput::Agent {
                 agent: AgentProgress {
@@ -635,6 +638,10 @@ mod tests {
             .require_local_mcp_support(runner, command.id, command.ownership_epoch, false)
             .is_err());
         assert!(store.pending(another).unwrap().is_empty());
+        complete(&store, &command, CommandOutput::Agent { agent: AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(command.id),
+            phase: AgentPhase::Failed, summary: format!("{MCP_EXECUTABLE_BLOCKER}blender"),
+        }});
         drop(store);
         let store = Store::open(&path).unwrap();
         let db = store.0.lock().unwrap();
@@ -644,5 +651,26 @@ mod tests {
         };
         assert!(!runner_ready(&db, runner, &profile).unwrap());
         assert_eq!(for_ticket(&db, task.id, project.id).unwrap(), profile);
+        drop(db);
+        let snapshot = store.snapshot().unwrap();
+        let problem = snapshot.intent_problems.iter().find(|p| p.ticket_id == task.id).unwrap();
+        assert!(problem.reason.contains("Blender"));
+        assert!(problem.mcp.as_ref().unwrap().optional);
+        let blocked = store.task_payload(task.id).unwrap();
+        let request = SkipBlockedMcp { request_id: RequestId::new(), expected_revision: blocked.revision,
+            previous_command: command.id, mcp_id: "blender".into() };
+        let mut grants = store.project_local_mcps(project.id).unwrap();
+        grants.optional.clear();
+        grants.required.push("blender".into());
+        let mut grants = store.save_project_local_mcps(project.id, SetProjectLocalMcps { request_id: RequestId::new(), settings: grants }).unwrap();
+        assert!(store.skip_blocked_mcp(task.id, request.clone()).is_err());
+        grants.required.clear();
+        grants.optional.push("blender".into());
+        store.save_project_local_mcps(project.id, SetProjectLocalMcps { request_id: RequestId::new(), settings: grants }).unwrap();
+        let queued = store.skip_blocked_mcp(task.id, request.clone()).unwrap();
+        assert_eq!(queued.status, TicketState::Backlog);
+        assert!(queued.execution_command.is_none());
+        assert_eq!(store.skip_blocked_mcp(task.id, request).unwrap().revision, queued.revision);
+        assert!(for_ticket(&store.0.lock().unwrap(), task.id, project.id).unwrap().is_empty());
     }
 }

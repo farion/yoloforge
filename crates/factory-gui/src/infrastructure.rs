@@ -411,13 +411,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 if !runners.iter().any(|node| node.id == key) {
                     runners.push(Node {
                         version:version_text(None,None),
-                        compatibility:Some(Compatibility::unknown(crate::tr!("Noch kein Runner-Kontakt bestätigt."))),
-                        service: Some(crate::tr!("OpenCode: nicht bestätigt").into()),
+                        compatibility:None,
+                        service: None,
                         id: key, icon: crate::design::RUNNER_ICON,
                         title: runner.name.clone(), address: Some(crate::tr!("IP unbekannt").into()),
-                        status: if runner.removing { crate::tr!("Entfernen ausstehend") } else { crate::tr!("Nicht bestätigt") }.into(),
+                        status: if runner.removing { crate::tr!("Entfernen ausstehend") } else { crate::tr!("Wartet auf Runner-Verbindung") }.into(),
                         activity: crate::tr!("Lokal gespeichert").into(),
-                        detail: crate::tr!("Von dieser GUI verwalteter lokaler Runner. Noch kein aktueller Kontakt bestätigt.").into(),
+                        detail: crate::tr!("Von dieser GUI verwalteter lokaler Runner.").into(),
                         color: MUTED,
                     });
                 }
@@ -608,7 +608,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 ));
             }
             let compatibility = if from_server { destination.compatibility.as_ref() } else { source.compatibility.as_ref() };
-            if let Some(compatibility) = compatibility.filter(|_| !internet && !restarting_edge) {
+            if let Some(compatibility) = compatibility.filter(|c| !internet && !restarting_edge && c.state != CompatibilityState::Unknown) {
                 ui.painter().circle_filled(center, 13.0, Color32::from_rgb(21, 25, 32));
                 ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
                     FontId::proportional(19.0), compatibility.color());
@@ -659,6 +659,10 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ));
             if ui.is_rect_visible(rect) {
                 let center = rect.center();
+                let title = ui.painter().layout_job(crate::design::elided_text_job(
+                    node.title.clone(), FontId::proportional(16.0), ui.visuals().text_color(), rect.width() - 28.0, 1,
+                ));
+                ui.painter().galley(rect.left_top() + Vec2::new(14.0, 12.0), title, ui.visuals().text_color());
                 egui::Spinner::new().color(BLUE).paint_at(ui, Rect::from_center_size(
                     center - Vec2::new(0.0, 12.0), Vec2::splat(32.0),
                 ));
@@ -741,7 +745,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             }
             ui.painter().galley(position, galley, color);
         }
-        if let Some(compatibility) = &node.compatibility {
+        if let Some(compatibility) = node.compatibility.as_ref().filter(|c| c.state != CompatibilityState::Unknown) {
             let center = rect.left_top() + Vec2::new(22.0, 123.0);
             ui.painter().text(center, egui::Align2::CENTER_CENTER, compatibility.icon(),
                 FontId::proportional(17.0), compatibility.color());
@@ -761,8 +765,10 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ui.strong(&node.title);
             ui.monospace(&node.version);
             ui.colored_label(node.color, &node.status);
-            if let Some(compatibility) = &node.compatibility {
-                ui.colored_label(compatibility.color(),compatibility.label);
+            if let Some(compatibility) = node.compatibility.as_ref().filter(|c| !c.detail.is_empty()) {
+                if compatibility.state != CompatibilityState::Unknown {
+                    ui.colored_label(compatibility.color(),compatibility.label);
+                }
                 ui.add(egui::Label::new(&compatibility.detail).wrap());
             }
             ui.add(egui::Label::new(&node.detail).wrap());
@@ -1288,7 +1294,7 @@ mod tests {
             assert_same_card(card);
             assert!(labels.iter().any(|label| label == "Neustart läuft …"));
             assert!(labels.iter().any(|label| label == &other.name));
-            assert!(!labels.iter().any(|label| label == "Test-Runner"));
+            assert!(labels.iter().any(|label| label == "Test-Runner"));
             assert_ne!(draw(&mut app).2.unwrap(), spinner.unwrap(), "The spinner should animate");
 
             // An unsuccessful attempt can still have a durable restart intent.

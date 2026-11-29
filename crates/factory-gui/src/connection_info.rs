@@ -58,13 +58,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     },
                 ),
                 (
-                    crate::tr!("Zugriff"),
-                    app.access.as_ref().map_or_else(
-                        || crate::tr!("Noch nicht bestätigt").into(),
-                        |a| format!("{:?}", a.role),
-                    ),
-                ),
-                (
                     crate::tr!("Serverversion"),
                     app.snapshot
                         .as_ref()
@@ -82,6 +75,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             ] {
                 ui.label(egui::RichText::new(name).color(MUTED));
                 ui.add(egui::Label::new(value).wrap());
+                ui.end_row();
+            }
+            if let Some(access) = &app.access {
+                ui.label(egui::RichText::new(crate::tr!("Zugriff")).color(MUTED));
+                ui.label(format!("{:?}", access.role));
                 ui.end_row();
             }
         });

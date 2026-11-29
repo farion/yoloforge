@@ -766,8 +766,8 @@ impl App {
         let pause_blocked = blocked.or(design::offline(self.online))
             .or(design::pending(project.as_ref().is_some_and(|p| self.project_pause_pending(p.id))));
         let pause=ui.add_enabled_ui(pause_blocked.is_none(), |ui|
-            design::navigation_row(ui,if project.as_ref().is_some_and(|p|p.paused) {crate::tr!("Projekt fortsetzen")} else {crate::tr!("Projekt pausieren")},false,None)
-        ).inner.on_hover_text(crate::tr!("Gilt für neue automatische Arbeit. Laufende Prozesse werden nicht gestoppt."));
+            design::navigation_row(ui,if project.as_ref().is_some_and(|p|p.paused) {crate::tr!("Intent-Verarbeitung fortsetzen")} else {crate::tr!("Intent-Verarbeitung pausieren")},false,None)
+        ).inner.on_hover_text(crate::tr!("Pausiert die Intent-Verarbeitung und blockiert neue Releases. Laufende Prozesse werden nicht gestoppt."));
         let pause = design::disabled_tooltip(pause, pause_blocked);
         let usage=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Verbrauch …"),false,None), blocked);
         let delete=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt löschen …"),false,None), blocked);
@@ -1140,7 +1140,10 @@ impl App {
             let status = task_display_status(&s, t);
             badge(ui, status, status_color(status));
             design::token_pill(ui, task_tokens(&s, t));
-            if task_command(&s, t).is_none() && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
+            if (t.draft || s.editable_tasks.contains_key(&t.id)) && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
+            if !t.draft && s.editable_tasks.contains_key(&t.id)
+                && design::button(ui, egui::Button::new(crate::tr!("Aus der Queue nehmen")), design::offline(self.online)).clicked()
+            { self.take_out_of_queue(t.id); }
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
             if ui.button(crate::tr!("Abhängigkeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Abhängigkeiten"), crate::tr!("Alle vorausgesetzten Aufgaben müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts."), "POST", format!("/v1/tickets/{}/dependencies", t.id), json!(SetDependencies { request_id: RequestId::new(), expected_revision: t.revision, depends_on: t.depends_on.clone() }))); }
             if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")),
@@ -1397,6 +1400,25 @@ impl App {
                             IntentSolution::RetryIntegration => crate::tr!("Merge erneut starten"),
                         });
                         if let Some(suggestion) = suggestion { ui.label(suggestion); }
+                        if let Some(mcp) = problem.mcp.as_ref().filter(|_| !self.show_answered) {
+                            ui.horizontal_wrapped(|ui| {
+                                if ui.button(crate::tr!("MCP-Einstellungen öffnen")).clicked() {
+                                    let mut settings = crate::project_settings::ProjectSettings::factory();
+                                    settings.selected = crate::project_settings::ProjectSection::Mcps;
+                                    self.factory_settings = Some(settings);
+                                    self.dialog = Some(Dialog::FactorySettings);
+                                }
+                                let path = format!("/v1/tasks/{}/skip-blocked-mcp", ticket.id);
+                                let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+                                if mcp.optional && design::button(ui, egui::Button::new(crate::tr!("Ohne dieses MCP starten")),
+                                    design::offline(self.online).or(design::pending(pending))).clicked() {
+                                    self.write(crate::tr!("Ohne dieses MCP starten"), "POST", path, json!(SkipBlockedMcp {
+                                        request_id: RequestId::new(), expected_revision: ticket.revision,
+                                        previous_command: problem.command_id, mcp_id: mcp.id.clone(),
+                                    }));
+                                }
+                            });
+                        }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                             let path = format!("/v1/tasks/{}", ticket.id);
                             let delete_path = format!("{path}/inactive");
@@ -1842,9 +1864,6 @@ impl App {
             LogSource::Runner(id) => format!("Runner · {}", runners.get(&id).cloned().unwrap_or_else(|| id.to_string())),
         };
         ui.horizontal(|ui| {
-            if !self.settings.pending.is_empty() && ui.button(crate::tr!("Zustellungen prüfen")).clicked() {
-                self.dialog = Some(Dialog::Pending);
-            }
             if self.log_source != Some(LogSource::Gui) && self.event_before.is_some()
                 && design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), design::offline(self.online)
                     .or(self.events_loading.then_some(crate::tr!("Ältere Einträge werden gerade geladen.")))).clicked()
@@ -2701,7 +2720,7 @@ impl App {
                 .is_some_and(|c| c.state == CommandState::Succeeded));
             let actions = if manual {
                 vec![(crate::tr!("Diskussion abschließen"), DiscussionAction::Close),
-                    (crate::tr!("Umsetzung starten"), DiscussionAction::Implement)]
+                    (crate::tr!("Umsetzung einreihen"), DiscussionAction::Implement)]
             } else {
                 vec![(crate::tr!("Diskussion fortsetzen"), DiscussionAction::Resume)]
             };
@@ -3059,13 +3078,13 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
-        crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
+        crate::tr!("Unterbrochen"), crate::tr!("Pause angefordert – wartet auf Runner"),
+        crate::tr!("Stopp nicht nachgewiesen – Runner-Verbindung prüfen"), crate::tr!("Beendigung ungeklärt"),
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
         crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"), crate::tr!("Zustellung ungeklärt"),
         crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
         crate::tr!("Runner unterstützt Merger nicht"),
-        crate::tr!("Übernahme nicht bestätigt"),
         crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),
     ].contains(&status) { AMBER }
     else if [
@@ -3075,7 +3094,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Warten auf Session"),
     ].contains(&status) { GREEN }
     else if [
-        crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
+        crate::tr!("Eingereiht"), crate::tr!("Antwort gespeichert – wartet auf OpenCode"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
         crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Warten auf Merger"),

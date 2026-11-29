@@ -92,7 +92,6 @@ pub enum Dialog {
         image: PromptImage,
         key: RequestId,
     },
-    Pending,
 }
 pub struct TaskDialog {
     pub(crate) advanced: bool,
@@ -111,6 +110,7 @@ pub struct TaskDialog {
     compare_before_submit: bool,
     submit_action: TaskSubmitAction,
     pub(crate) enqueue_on_open: bool,
+    pub(crate) keep_queued: bool,
     history: TaskHistory,
     model: crate::model_settings::Load<Option<factory_protocol::models::TaskModels>>,
 }
@@ -207,6 +207,7 @@ impl Dialog {
             compare_before_submit: false,
             submit_action: TaskSubmitAction::Queue,
             enqueue_on_open: false,
+            keep_queued: false,
             history: TaskHistory::default(),
             model: Default::default(),
         }))
@@ -330,7 +331,6 @@ impl Dialog {
             Self::ModelDefaultsConfigured { .. } => crate::tr!("Default-Modelle eingerichtet").into(),
             Self::Read { title, .. } => crate::i18n::label(title).into(),
             Self::Image { image, .. } => image.name.clone(),
-            Self::Pending => crate::tr!("Offene Zustellungen").into(),
         };
         let title=if let Self::Task(task)=&*self {
             task.draft.ticket.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id))
@@ -362,9 +362,8 @@ impl Dialog {
                 .constrain(false)
                 .default_size(content_size + frame.total_margin().sum()));
         }
-        let blocked = design::saving(matches!(self, Self::ProjectSettings(settings) if settings.is_saving()))
-            .or(matches!(self, Self::Task(task) if task.is_transferring(app))
-                .then_some(crate::tr!("Der Intent wird gerade übertragen.")));
+        let blocked = matches!(self, Self::Task(task) if task.is_transferring(app))
+            .then_some(crate::tr!("Der Intent wird gerade übertragen."));
         let response = modal.show(ctx, |ui| {
             let mut draw = |ui: &mut egui::Ui| {
                 ui.set_width(width);
@@ -645,9 +644,6 @@ impl Dialog {
                     if ui.button(crate::tr!("Originalbild speichern …")).clicked() { app.backend.save_input_file(image.name.clone(), image.data.clone()); }
                     close = ui.button(crate::tr!("Schließen")).clicked();
                 }
-                Self::Pending => {
-                    close=pending_requests(ui,app,height,true);
-                }
             }
             });
             #[cfg(test)]
@@ -672,7 +668,7 @@ impl Dialog {
             ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-bounds"), response.response.rect));
         }
         if let Self::ProjectSettings(settings) = self {
-            if !close && !settings.confirmation_open() && !settings.is_saving()
+            if !close && !settings.confirmation_open()
                 && (header_close || response.should_close()) {
                 close = settings.request_close(app);
             }
@@ -959,11 +955,8 @@ impl TaskDialog {
                         self.dirty = true;
                     }
                 }
-                if let Some(id) = self.request {
-                    if app.responses.get(&id).is_some_and(|r| r.as_ref().is_err_and(|e| e.uncertain))
-                        || (!app.in_flight.contains(&id) && !app.responses.contains_key(&id)) {
-                         if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")), design::incompatible(incompatible)).clicked() { app.retry(id); }
-                    } else { ui.spinner(); }
+                if self.request.is_some() {
+                    ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 }
             });
         });
@@ -1779,17 +1772,21 @@ impl TaskDialog {
             if advanced.clicked() { self.advanced = !self.advanced; }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let local = !app.online || self.local_task.is_some();
-            let blocked = design::pending(self.request.is_some()).or(design::offline(app.online || self.draft.ticket.is_none()));
-            let keep = app.settings.task_keep_open;
-            let draft = !local && app.settings.task_as_draft;
-            let label = match (local, draft, keep) {
+            let queued = self.keep_queued;
+            let taken = queued && self.draft.ticket.is_some_and(|id| app.snapshot.as_ref()
+                .is_some_and(|s| !s.editable_tasks.contains_key(&id)));
+            let blocked = design::pending(self.request.is_some()).or(design::offline(app.online || self.draft.ticket.is_none()))
+                .or(taken.then(|| crate::tr!("Die Factory hat diesen Intent bereits übernommen.")));
+            let keep = !queued && app.settings.task_keep_open;
+            let draft = !queued && !local && app.settings.task_as_draft;
+            let label = if queued { crate::tr!("Speichern") } else { match (local, draft, keep) {
                 (true, _, false) => crate::tr!("Lokal vorbereiten"),
                 (true, _, true) => crate::tr!("Vorbereiten & neu"),
                 (false, true, false) => crate::tr!("Entwurf"),
                 (false, true, true) => crate::tr!("Entwurf & neu"),
                 (false, false, false) => crate::tr!("Einreihen"),
                 (false, false, true) => crate::tr!("Einreihen & neu"),
-            };
+            }};
             let submit = design::accent_button(ui, egui::Button::new(label).min_size(egui::vec2(200.0, 36.0)), blocked, BLUE.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-action", self.id, false)), submit.rect));
@@ -1802,12 +1799,13 @@ impl TaskDialog {
                 });
             }
             design::action_scope(ui, design::pending(self.request.is_some()).or(blocked), |ui| {
-                if !local {
+                if !queued && !local {
                     let draft = design::action_widget(ui, egui::Checkbox::new(&mut app.settings.task_as_draft, crate::tr!("Entwurf")), None);
                     if draft.changed() { app.settings_dirty = true; }
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-as-draft", self.id)), draft.rect));
                 }
+                if queued { return; }
                 let keep = design::action_widget(ui, egui::Checkbox::new(&mut app.settings.task_keep_open, crate::tr!("Nicht schließen")), None);
                 if keep.changed() { app.settings_dirty = true; }
                 #[cfg(test)]
@@ -2110,7 +2108,12 @@ impl FormDialog {
         self.method == "DELETE" && self.body.get("confirm_name").is_some()
     }
 
+    pub(crate) fn deleting_project(&self) -> Option<ProjectId> {
+        self.is_project_delete().then(|| self.path.strip_prefix("/v1/projects/")?.parse().ok()).flatten()
+    }
+
     fn show_delete_footer(&mut self, ui: &mut egui::Ui, app: &mut App) {
+        let active = self.project_delete_blockers(app);
         let confirmed = self.path.strip_prefix("/v1/projects/")
             .and_then(|id| id.parse::<ProjectId>().ok())
             .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|project| project.id == id))
@@ -2118,6 +2121,7 @@ impl FormDialog {
         let button = design::dialog_footer(ui, |ui| {
             let button = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt löschen")),
                 design::offline(app.online).or(design::pending(self.request.is_some()))
+                    .or((!active.is_empty()).then_some(crate::tr!("Das Projekt hat laufende oder eingereihte Aufträge.")))
                     .or((!confirmed).then_some(crate::tr!("Gib zur Bestätigung den vollständigen Projektnamen ein."))), RED.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
@@ -2127,8 +2131,8 @@ impl FormDialog {
             if let Some(id) = self.request {
                 if app.in_flight.contains(&id) {
                     ui.spinner();
-                } else if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")), design::offline(app.online)).clicked() {
-                    app.retry(id);
+                } else {
+                    ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 }
             }
             button
@@ -2138,6 +2142,28 @@ impl FormDialog {
         if button.clicked() {
             self.request = Some(app.write(&self.title, &self.method, self.path.clone(), self.body.clone()));
         }
+    }
+
+    fn project_delete_blockers(&self, app: &App) -> Vec<(String, Target)> {
+        let Some(project) = self.deleting_project() else { return vec![]; };
+        let Some(snapshot) = &app.snapshot else { return vec![]; };
+        let mut blockers = Vec::new();
+        for command in snapshot.commands.iter().filter(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)
+            && command_project(snapshot, c) == Some(project)) {
+            let ticket = snapshot.tickets.iter().find(|t| t.execution_command == Some(command.id));
+            let label = ticket.map_or_else(|| command.id.to_string(), |t| if t.key.is_empty() { t.title.clone() } else { t.key.clone() });
+            blockers.push((label, ticket.map_or(Target::RunDetails(command.id), |t| Target::Task(project, t.id))));
+        }
+        for reset in &snapshot.draft_resets {
+            if let Some(ticket) = snapshot.tickets.iter().find(|t| t.id == reset.ticket_id && t.project_id == project) {
+                blockers.push((ticket.key.clone(), Target::Task(project, ticket.id)));
+            }
+        }
+        if let Some(releases) = app.releases.overviews.get(&project) {
+            blockers.extend(releases.history.iter().filter(|run| run.status == releases::Status::Running)
+                .map(|run| (run.script.clone(), Target::Release(project, run.id))));
+        }
+        blockers
     }
 
     fn project_fields(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<&'static str> {
@@ -2741,12 +2767,8 @@ impl FormDialog {
             ui.colored_label(RED, e);
         }
         if let Some(id) = self.request {
-            if !self.is_project_update() || app.in_flight.contains(&id) {
+            if !self.is_project_update() || app.settings.pending.iter().any(|r| r.id == id) {
                 request_status(ui, app, id);
-            } else if app.settings.pending.iter().any(|r| r.id == id)
-                && design::button(ui, egui::Button::new(crate::tr!("Identische Anfrage abgleichen")), design::offline(app.online)).clicked()
-            {
-                app.retry(id);
             }
             if let Some(Ok(result)) = app.responses.get(&id) {
                 if project_editor {
@@ -2876,6 +2898,16 @@ impl FormDialog {
             self.body["request_id"] = json!(RequestId::new());
         }
         ui.label(crate::i18n::label(&self.help));
+        let blockers = self.project_delete_blockers(app);
+        if !blockers.is_empty() {
+            ui.label(crate::tr!("Das Projekt hat laufende oder eingereihte Aufträge."));
+            for (name, target) in blockers {
+                if ui.link(name).clicked() {
+                    app.navigate(target);
+                    return true;
+                }
+            }
+        }
         let project = app.snapshot.as_ref().and_then(|snapshot|
             snapshot.projects.iter().find(|project| self.path == format!("/v1/projects/{}", project.id)));
         // Revisions are concurrency guards, not user input. A rejected request
@@ -2920,9 +2952,8 @@ impl FormDialog {
             if let Some(id) = self.request.filter(|_| !rejected) {
                 if app.in_flight.contains(&id) {
                     ui.spinner();
-                } else if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")),
-                    design::offline(app.online).or(design::incompatible(incompatible))).clicked() {
-                    app.retry(id);
+                } else {
+                    ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 }
             }
             close
@@ -2945,10 +2976,8 @@ impl FormDialog {
                 self.request = Some(app.write(crate::tr!("Gerätezugang widerrufen"), "POST", self.path.clone(), Value::Null));
             }
             if ui.button(if self.request.is_some() { crate::tr!("Zurück") } else { crate::tr!("Abbrechen") }).clicked() { close = true; }
-            if let Some(id) = self.request {
-                if !app.in_flight.contains(&id) {
-                    if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")), design::offline(app.online)).clicked() { app.retry(id); }
-                } else { ui.spinner(); }
+            if self.request.is_some() {
+                ui.label(crate::tr!("Widerruf ausstehend"));
             }
         });
         close
@@ -3055,59 +3084,15 @@ fn local_project_branch(path: &str) -> Result<String, String> {
     }
 }
 
-pub(crate) fn pending_requests(
-    ui: &mut egui::Ui,
-    app: &mut App,
-    height: f32,
-    show_close: bool,
-) -> bool {
-    ui.label(crate::tr!("Diese Anfragen wurden noch nicht eindeutig bestätigt. Ein Abgleich wiederholt nur die identische gespeicherte Anfrage — keine neue Aufgabe."));
-    egui::ScrollArea::vertical().id_salt("settings-pending").max_height((height-100.0).max(40.0)).show(ui,|ui| {
-        for request in app.settings.pending.clone() {
-            ui.push_id(request.id,|ui| {app::card().show(ui,|ui| {
-                ui.strong(&request.label);ui.label(&request.server);ui.monospace(&request.path);
-                ui.collapsing(crate::tr!("Unveränderte gespeicherte Anfrage"),|ui|json_read(ui,&request.body));
-                if request.server!=app.server {ui.label(crate::tr!("Zum zugehörigen Server verbinden, um abzugleichen."));} else {request_status(ui,app,request.id);}
-            });});
-        }
-    });
-    show_close && ui.button(crate::tr!("Schließen")).clicked()
-}
-
-pub fn request_status(ui: &mut egui::Ui, app: &mut App, id: u64) {
+pub fn request_status(ui: &mut egui::Ui, app: &App, id: u64) {
     if app.in_flight.contains(&id) {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.label(crate::tr!("Wird übertragen …"));
         });
-    } else {
-        match app.responses.get(&id) {
-            Some(Ok(_)) => {
-                ui.colored_label(
-                    app::GREEN,
-                    crate::tr!("Anfrage bestätigt — Ergebnis und Zustellstatus prüfen."),
-                );
-            }
-            Some(Err(e)) => {
-                ui.colored_label(if e.uncertain { AMBER } else { RED }, &e.message);
-                if e.uncertain {
-                    ui.label(crate::tr!("Ausgang unklar. Eingaben bleiben gesperrt; Abgleich verwendet dieselbe Request-ID und Nutzlast."));
-                }
-            }
-            None => {
-                ui.colored_label(
-                    AMBER,
-                    crate::tr!("Bestätigung fehlt. Gespeicherte Anfrage kann abgeglichen werden."),
-                );
-            }
-        }
-    }
-    if app.settings.pending.iter().any(|r| r.id == id)
-        && design::button(ui, egui::Button::new(crate::tr!("Identische Anfrage abgleichen")),
-            design::offline(app.online).or(design::pending(app.in_flight.contains(&id))))
-            .clicked()
-    {
-        app.retry(id);
+    } else if app.settings.pending.iter().any(|r| r.id == id) {
+        ui.label(if app.online { crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.") }
+            else { crate::tr!("Wartet auf Verbindung zu dieser Factory.") });
     }
 }
 
@@ -3641,11 +3626,14 @@ pub(crate) fn devices(ui: &mut egui::Ui, app: &mut App, devices: &[Device]) {
     let active: Vec<_> = devices.iter().filter(|device| !device.revoked).collect();
     if active.is_empty() { ui.label(crate::tr!("Keine aktiven Gerätezugänge.")); }
     for device in active {
+        let path = format!("/v1/devices/{}/revoke", device.id);
+        let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
         design::task_row_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    let revoke = design::button(ui, egui::Button::new(crate::tr!("Widerrufen …")), design::offline(app.online)
+                    let revoke = design::button(ui, egui::Button::new(crate::tr!("Widerrufen …")),
+                        pending.then_some(crate::tr!("Widerruf ausstehend")).or(design::offline(app.online))
                         .or((!app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin)).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich."))));
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-device-revoke", device.id)), revoke.rect));
@@ -3667,6 +3655,7 @@ pub(crate) fn devices(ui: &mut egui::Ui, app: &mut App, devices: &[Device]) {
                             if app.access.as_ref().is_some_and(|a| a.device_id == Some(device.id)) {
                                 ui.label(crate::tr!("Dieser Desktop"));
                             }
+                            if pending { ui.colored_label(AMBER, crate::tr!("Widerruf ausstehend")); }
                         });
                 });
             });

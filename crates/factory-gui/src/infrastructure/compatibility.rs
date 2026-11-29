@@ -21,7 +21,7 @@ impl Compatibility {
     pub fn unknown(detail: impl Into<String>) -> Self {
         Self {
             state: State::Unknown,
-            label: crate::tr!("Nicht bestätigt"),
+            label: "",
             detail: detail.into(),
         }
     }
@@ -33,9 +33,7 @@ pub(super) fn client(
     fresh: bool,
 ) -> Compatibility {
     if !fresh {
-        return Compatibility::unknown(crate::tr!(
-            "Kontakt veraltet; Kompatibilität nicht aktuell bestätigt."
-        ));
+        return Compatibility::unknown("");
     }
     let Some(server) = snapshot else {
         return Compatibility::unknown(crate::tr!("Noch kein Serverstand verfügbar."));
@@ -60,9 +58,7 @@ pub(super) fn client(
 
 pub(super) fn server(snapshot: Option<&Snapshot>, online: bool) -> Compatibility {
     if !online {
-        return Compatibility::unknown(crate::tr!(
-            "Server nicht verbunden; letzter Stand ist nicht aktuell bestätigt."
-        ));
+        return Compatibility::unknown("");
     }
     let Some(server) = snapshot else {
         return Compatibility::unknown(crate::tr!("Noch kein Serverstand verfügbar."));
@@ -79,7 +75,7 @@ pub(super) fn server(snapshot: Option<&Snapshot>, online: bool) -> Compatibility
         };
     }
     if server.server_capabilities.is_empty() {
-        return Compatibility::unknown(crate::tr!("Server meldet keine Funktionsliste. Gleiche Versionsnummern sind kein Kompatibilitätsnachweis."));
+        return Compatibility::unknown(crate::tr!("Server meldet keine Funktionsliste."));
     }
     let missing: Vec<_> = [TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY]
         .into_iter()
@@ -165,7 +161,7 @@ fn required(snapshot: &Snapshot, command: &RunnerCommand) -> Vec<&'static str> {
 
 pub(super) fn runner(snapshot: &Snapshot, runner: &RunnerView, fresh: bool) -> Compatibility {
     if !fresh {
-        return Compatibility::unknown(crate::tr!("Runner-Kontakt veraltet; gemeldete Version und Fähigkeiten sind nur der letzte bekannte Stand."));
+        return Compatibility::unknown("");
     }
     if snapshot.protocol_version != factory_protocol::PROTOCOL_VERSION {
         return Compatibility::unknown(crate::tr!(
@@ -222,7 +218,7 @@ pub(super) fn runner(snapshot: &Snapshot, runner: &RunnerView, fresh: bool) -> C
         };
     }
     if snapshot.server_capabilities.is_empty() {
-        return Compatibility::unknown(crate::tr!("Server meldet keine Funktionsliste; die vollständige Kompatibilität ist nicht bestätigt."));
+        return Compatibility::unknown("");
     }
     // The restart endpoint is a Server/Desktop capability, not a runner registration requirement.
     let missing: Vec<_> = [TARGET_GIT_CAPABILITY]

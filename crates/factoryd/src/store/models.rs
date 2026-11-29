@@ -329,6 +329,12 @@ mod tests {
     }
 }
 
+fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
+    db.execute("UPDATE model_oauth_completions SET result=?3 WHERE access_id=?1 AND attempt_id=?2 AND result IS NULL",
+        params![access, attempt, serde_json::to_string(result)?])?;
+    Ok(())
+}
+
 impl Store {
     pub(crate) fn remove_model_access(&self, alias: &str) -> Result<(FactoryModelSettings, Option<String>)> {
         let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
@@ -378,14 +384,33 @@ impl Store {
                 event(&tx, "models.project_changed", id, &project)?;
             }
         }
-        let credential = tx.query_row(
+        let mut credential: Option<String> = tx.query_row(
             "DELETE FROM model_access_bindings WHERE access_id=?1 RETURNING credential_id",
             [alias],
             |row| row.get(0),
         ).optional()?;
+        if let Some(id) = &credential {
+            let shared = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=?1)", [id], |r| r.get::<_, bool>(0))?;
+            if shared { credential = None; }
+            else { tx.execute("INSERT OR IGNORE INTO model_credential_cleanup(credential_id) VALUES(?1)", [id])?; }
+        }
         event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         tx.commit()?;
         Ok((settings, credential))
+    }
+
+    pub(crate) fn model_credentials_to_clean(&self) -> Result<Vec<String>> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut query = db.prepare("SELECT credential_id FROM model_credential_cleanup c
+            WHERE NOT EXISTS(SELECT 1 FROM model_access_bindings b WHERE b.credential_id=c.credential_id)
+            ORDER BY c.rowid LIMIT 16")?;
+        let ids = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+
+    pub(crate) fn finish_model_credential_cleanup(&self, id: &str) -> Result<()> {
+        self.0.lock().map_err(|_| StoreError::Internal)?.execute("DELETE FROM model_credential_cleanup WHERE credential_id=?1", [id])?;
+        Ok(())
     }
 
     pub(crate) fn add_connected_model_access(
@@ -393,18 +418,23 @@ impl Store {
         access: ModelAccess,
         credential: &str,
     ) -> Result<Option<ModelSelection>> {
-        self.add_model_access(access, Some(credential))
+        self.add_model_access(access, Some(credential), None)
+    }
+
+    pub(crate) fn add_oauth_access(&self, access: ModelAccess, credential: &str, attempt: &str) -> Result<Option<ModelSelection>> {
+        self.add_model_access(access, Some(credential), Some(attempt))
     }
 
     pub(crate) fn add_opencode_free_access(&self, access: ModelAccess) -> Result<Option<ModelSelection>> {
         debug_assert_eq!(access.id, OPENCODE_FREE_ACCESS);
-        self.add_model_access(access, None)
+        self.add_model_access(access, None, None)
     }
 
     fn add_model_access(
         &self,
         access: ModelAccess,
         credential: Option<&str>,
+        attempt: Option<&str>,
     ) -> Result<Option<ModelSelection>> {
         let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -442,6 +472,9 @@ impl Store {
             .checked_add(1)
             .ok_or(StoreError::Internal)?;
         event(&tx, "models.access_bound", access.id.clone(), &access)?;
+        if let Some(attempt) = attempt {
+            save_oauth_outcome(&tx, &access.id, attempt, &serde_json::json!({"connected":true, "automatic_default":automatic_default}))?;
+        }
         settings.accesses.push(access);
         if automatic_default.is_some() {
             event(&tx, "models.factory_changed", "factory".into(), &settings)?;
@@ -489,6 +522,7 @@ impl Store {
         alias: &str,
         credential: &str,
         previous: Option<&str>,
+        attempt: &str,
     ) -> Result<()> {
         let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -513,8 +547,29 @@ impl Store {
             alias.into(),
             &serde_json::json!({"access_id":alias}),
         )?;
+        save_oauth_outcome(&tx, alias, attempt, &serde_json::json!({"connected":true}))?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub(crate) fn begin_oauth_completion(&self, access: &str, attempt: &str) -> Result<bool> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        Ok(db.execute("INSERT OR IGNORE INTO model_oauth_completions(access_id,attempt_id,created_ms) VALUES(?1,?2,?3)",
+            params![access, attempt, super::super::unix_ms()])? == 1)
+    }
+
+    pub(crate) fn oauth_completion(&self, access: &str, attempt: &str) -> Result<Option<Option<serde_json::Value>>> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let row = db.query_row("SELECT result FROM model_oauth_completions WHERE access_id=?1 AND attempt_id=?2",
+            params![access, attempt], |r| r.get::<_, Option<String>>(0)).optional()?;
+        row.map(|body| body.map(|json| serde_json::from_str(&json)).transpose()).transpose().map_err(Into::into)
+    }
+
+    pub(crate) fn record_oauth_outcome(&self, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
+        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        db.execute("INSERT OR IGNORE INTO model_oauth_completions(access_id,attempt_id,created_ms) VALUES(?1,?2,?3)",
+            params![access, attempt, super::super::unix_ms()])?;
+        save_oauth_outcome(&db, access, attempt, result)
     }
 
     pub fn factory_models(&self) -> Result<FactoryModelSettings> {
