@@ -3,6 +3,27 @@ use factory_protocol::{directs::*, *};
 use factoryd::store::Store;
 
 #[test]
+fn upgrades_either_version_57_prompt_schema() {
+    for missing in [
+        "DROP TABLE session_prompt_queue_seals; DROP TABLE session_prompt_queue;",
+        "DROP TABLE deferred_manual_turns;",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        drop(Store::open(&path).unwrap());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(missing).unwrap();
+        db.execute_batch("PRAGMA user_version=57;").unwrap();
+        Store::open(&path).unwrap().snapshot().unwrap();
+        let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 58);
+        for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
+            db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        }
+    }
+}
+
+#[test]
 fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");

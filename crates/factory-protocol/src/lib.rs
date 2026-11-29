@@ -296,6 +296,8 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_sessions: Vec<CommandId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred_manual_turns: Vec<RunnerCommand>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub draft_resets: Vec<DraftReset>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub intent_problems: Vec<IntentProblem>,
@@ -474,6 +476,15 @@ pub struct SessionPromptQueuePoll {
 }
 
 pub const MANUAL_SESSION_CAPABILITY: &str = "manual-session-v1";
+pub const SESSION_CHAT_CAPABILITY: &str = "session-chat-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ManualPromptReceipt {
+    #[serde(flatten)]
+    pub command: RunnerCommand,
+    #[serde(default)]
+    pub waiting_for_previous: bool,
+}
 pub const DISCUSSION_CAPABILITY: &str = "intent-discussion-v1";
 pub const DISCUSSION_OPEN_NOTE: &str = "Diskussion offen";
 pub const DISCUSSION_CLOSED_NOTE: &str = "Diskussion abgeschlossen";

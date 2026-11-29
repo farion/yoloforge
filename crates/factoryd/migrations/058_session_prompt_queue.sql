@@ -5,4 +5,4 @@ CREATE TABLE IF NOT EXISTS session_prompt_queue (
 );
 CREATE INDEX IF NOT EXISTS session_prompt_queue_command ON session_prompt_queue(command_id, sequence);
 CREATE TABLE IF NOT EXISTS session_prompt_queue_seals (command_id TEXT PRIMARY KEY REFERENCES commands(id) ON DELETE CASCADE);
-PRAGMA user_version=57;
+PRAGMA user_version=58;

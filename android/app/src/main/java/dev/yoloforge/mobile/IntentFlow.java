@@ -79,6 +79,10 @@ final class IntentFlow {
     }
     boolean supports(String capability){return contains(snapshot.optJSONArray("server_capabilities"),capability);}
     boolean manual(String root){return contains(snapshot.optJSONArray("manual_sessions"),root);}
+    JSONObject deferredManualTurn(String root){
+        for(JSONObject command:list("deferred_manual_turns"))if(root.equals(root(command)))return command;
+        return null;
+    }
     boolean editable(JSONObject ticket){return ticket.optBoolean("draft")||contains(snapshot.optJSONArray("editable_tasks"),field(ticket,"id"));}
     List<JSONObject> sessionRuns(String root){
         List<JSONObject> runs=list("commands");
@@ -124,7 +128,14 @@ final class IntentFlow {
         if(ticket==null||!canAssign(command)||!"Implementer".equals(runRole(command))
             ||!field(command,"id").equals(field(ticket,"execution_command"))
             ||!Arrays.asList("in_progress","validating","rework_queued","blocked").contains(field(ticket,"status"))
-            ||INTEGRATION_RETRY.equals(field(ticket,"routing_note")))return false;
+            ||INTEGRATION_RETRY.equals(field(ticket,"routing_note"))||"Diskussion offen".equals(field(ticket,"routing_note")))return false;
+        List<JSONObject> commands=list("commands");
+        for(int i=commands.size()-1;i>=0;i--){
+            JSONObject candidate=commands.get(i);
+            if(!field(command,"stream_id").equals(field(candidate,"stream_id")))continue;
+            if(!field(command,"id").equals(field(candidate,"id")))return false;
+            break;
+        }
         JSONObject setup=child(child(command,"workspace_spec"),"setup");
         String source=field(setup,"repository_source");
         return spec(command)!=null&&(spec(command).optBoolean("defer_publication")||setup!=null

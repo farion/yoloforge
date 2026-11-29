@@ -32,6 +32,15 @@ pub(crate) struct SubmittedPrompt {
 }
 
 impl SubmittedPrompt {
+    pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
+        Self {
+            text: spec.user_prompt.as_ref().unwrap_or(&spec.prompt).clone(),
+            native_message_id: None,
+            attachments: spec.images.iter().map(|file| file.name.clone())
+                .chain(spec.files.iter().map(|file| file.name.clone())).collect(),
+        }
+    }
+
     pub(crate) fn from_request(body: &Value) -> Option<Self> {
         Some(Self {
             text: body["prompt"].as_str()?.to_owned(),

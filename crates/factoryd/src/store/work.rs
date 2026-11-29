@@ -395,7 +395,7 @@ impl Store {
         target_git: Option<TargetGitPlan>,
         verbatim: bool,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false, None)
+        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false, None, false)
     }
 
     pub(super) fn enqueue_reviewed_delivery(
@@ -410,15 +410,16 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         Self::enqueue_with_result_origin(tx, owner.id, body, None, MERGER_ROLE, model,
-            Some((&Default::default(), &McpProfile::default())), None, None, model.is_none(), false, false, Some(workspace))
+            Some((&Default::default(), &McpProfile::default())), None, None, model.is_none(), false, false, Some(workspace), false)
     }
 
     pub(super) fn enqueue_manual_turn(
         tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
         pinned: &factory_protocol::models::ModelSelection,
         integrations: (&super::skills::SkillProfile, &McpProfile),
+        deferred: bool,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, true, true, None)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, !deferred, true, None, deferred)
     }
 
     pub(super) fn enqueue_intent_recovery(
@@ -426,7 +427,7 @@ impl Store {
         pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: (&super::skills::SkillProfile, &McpProfile),
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false, None)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false, None, false)
     }
 
     pub(super) fn enqueue_portable_result(
@@ -435,7 +436,7 @@ impl Store {
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::Checkpoint, prompt: None,
-        }, None, "", None, None, None, Some(origin), false, false, false, None)
+        }, None, "", None, None, None, Some(origin), false, false, false, None, false)
     }
 
     pub(super) fn enqueue_portable_return(
@@ -459,7 +460,7 @@ impl Store {
         role: &str, pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
         target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
-        intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>,
+        intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>, deferred: bool,
     ) -> Result<RunnerCommand> {
         let direct = factory_protocol::directs::is_manual_role(role);
         let release_agent = role == factory_protocol::releases::AGENT_ROLE;
@@ -537,7 +538,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         let busy: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))", [id.to_string()], |r| r.get(0))?;
-        if busy {
+        if busy && !deferred {
             return Err(StoreError::WorkConflict);
         }
         let mut workspace_spec = if let Some(workspace) = reviewed_workspace {
@@ -718,11 +719,8 @@ impl Store {
                     return Err(StoreError::WorkConflict);
                 }
                 if parent.id != previous
-                    || !(parent.state == CommandState::Succeeded
-                        || (parent.state == CommandState::Failed
-                            && (session_stopped_without_result(&parent.result)
-                                || matches!(&parent.result, Some(CommandOutput::Agent { agent })
-                                     if agent.phase == AgentPhase::Interrupted || ((direct || intent_recovery) && agent.phase == AgentPhase::Failed)))))
+                    || !(can_continue_after(&parent, direct || intent_recovery)
+                        || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
                     || parent.ownership_epoch != owner.ownership_epoch
                     || parent
@@ -735,7 +733,7 @@ impl Store {
                 let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",[previous.to_string()],|r|r.get(0))?;
                 let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
                     && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
-                if !archived && !queued_discussion_reply {
+                if !archived && !queued_discussion_reply && !deferred {
                     return Err(StoreError::WorkConflict);
                 }
                 Some(SessionContinuation {
@@ -836,21 +834,27 @@ impl Store {
             agent_progress: None,
             created_unix_ms: super::super::unix_ms(),
         };
+        if !deferred {
+            Self::queue_command(tx, &mut owner, &value)?;
+            if value.kind == CommandKind::Checkpoint {
+                super::checkpoints::create(tx, &value, &owner, result_origin)?;
+            }
+        }
+        Ok(value)
+    }
+
+    pub(super) fn queue_command(tx: &Transaction<'_>, owner: &mut Workstream, value: &RunnerCommand) -> Result<()> {
         tx.execute(
             "INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES(?1,?2,?3,'pending',?4)",
             params![
                 value.id.to_string(),
-                id.to_string(),
+                value.stream_id.to_string(),
                 value.runner_id.to_string(),
-                serde_json::to_string(&value)?
+                serde_json::to_string(value)?
             ],
         )?;
-        save_stream(tx, &mut owner, StreamState::Queued)?;
-        if value.kind == CommandKind::Checkpoint {
-            super::checkpoints::create(tx, &value, &owner, result_origin)?;
-        }
-        event(tx, "command.created", value.id.to_string(), &value)?;
-        Ok(value)
+        save_stream(tx, owner, StreamState::Queued)?;
+        event(tx, "command.created", value.id.to_string(), value)
     }
 
     pub fn pending(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
@@ -1179,6 +1183,13 @@ impl Store {
         }
         result
     }
+}
+
+pub(super) fn can_continue_after(parent: &RunnerCommand, recover_failed: bool) -> bool {
+    parent.state == CommandState::Succeeded || (parent.state == CommandState::Failed
+        && (session_stopped_without_result(&parent.result)
+            || matches!(&parent.result, Some(CommandOutput::Agent { agent })
+                if agent.phase == AgentPhase::Interrupted || (recover_failed && agent.phase == AgentPhase::Failed))))
 }
 
 pub(super) fn absolute_runner_path(path: &str) -> bool {

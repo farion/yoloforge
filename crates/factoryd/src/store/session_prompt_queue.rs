@@ -27,7 +27,9 @@ impl Store {
                 (command, owner)
             } else {
                 let (command, owner, _) = super::manual_sessions::context(tx, root)?;
-                if !super::manual_sessions::held(tx, owner.id)? {
+                // A takeover prompt already waiting behind this turn must not
+                // be overtaken by prompts sent through the native queue.
+                if !super::manual_sessions::held(tx, owner.id)? || super::manual_sessions::has_deferred(tx, root)? {
                     return Err(StoreError::WorkConflict);
                 }
                 (command, owner)

@@ -25,7 +25,7 @@ pub(super) async fn manual_prompt(
     let Ok(Json(body)) = body else {
         return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid manual prompt");
     };
-    db_call(body.request_id, move || app.store.prompt_manual_session(root, body)).await
+    db_call(body.request_id, move || app.store.prompt_manual_session_receipt(root, body)).await
 }
 
 pub(super) async fn queue_session_prompt(
