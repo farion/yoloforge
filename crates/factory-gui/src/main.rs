@@ -17,6 +17,7 @@ mod native;
 mod operations;
 mod offline;
 mod overview;
+mod overview_layout;
 mod patch_view;
 mod persistence;
 mod project_settings;

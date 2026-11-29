@@ -473,7 +473,7 @@ impl App {
                         ui.available_rect_before_wrap().min,
                         egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
                     );
-                    crate::overview::show(ui, self);
+                    crate::overview_layout::show(ui, self);
                     if let Some(reason) = design::no_project(self.settings.project.is_none()) {
                         overview_filter_tooltip(ui, toolbar, reason);
                     }
