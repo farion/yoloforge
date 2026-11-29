@@ -75,9 +75,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Map<String,JSONObject> releaseCache=new HashMap<>();
     private String releaseDetail;
     private final List<Runnable> inlineDrafts=new ArrayList<>();
-    private final Map<String,JSONObject> sentSessionPrompts=new HashMap<>(); // keyed by accepted command
+    private record SentSessionPrompt(String command,JSONObject body){}
+    private final Map<String,SentSessionPrompt> sentSessionPrompts=new LinkedHashMap<>(); // keyed by OpenCode message ID
     private java.util.function.Consumer<android.net.Uri> sessionAttachment;
     private static final String MANUAL_PROMPT="/manual-prompt";
+    private static final String QUEUED_PROMPT="/queued-prompt";
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
     private TextView connectionLabel, factoryConnectionBadge;
@@ -1657,9 +1659,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 catch(Exception e){toast("Session konnte nicht geändert werden.");}
             });
         }
-        if(!"open".equals(state)||IntentFlow.live(run)||!flow.idle(IntentFlow.root(run)))return;
+        boolean queued=flow.nativePromptQueue(run);
+        if(!"open".equals(state)||(!queued&&!flow.idle(IntentFlow.root(run))))return;
         String path="/v1/directs/"+id+"/prompt";
-        if(!direct.isNull("selection")){sessionComposer(path,transcript,null);return;}
+        if(!direct.isNull("selection")){
+            if(queued)sessionComposer(path,queuedPromptPath(IntentFlow.root(run)),transcript,null);
+            else if(!IntentFlow.live(run))sessionComposer(path,transcript,null);
+            return;
+        }
         String projectId=direct.optString("project_id");
         JSONObject project=find("projects",projectId),bindings=IntentFlow.child(project,"runner_bindings");
         List<JSONObject> runners=flow.list("runners");
@@ -1957,7 +1964,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(online&&flow.supports("manual-session-v1"))button("Session übernehmen",()->setManual(root,true));
                 return;
             }
-        }else if(!chat&&(!online||!flow.idle(root)))return;
+        }
+        boolean queued=manual&&deferred==null&&flow.nativePromptQueue(latest);
+        if(manual&&!chat&&(!online||(!flow.idle(root)&&!queued)))return;
         if(manual&&!discussionOpen){
             String blocked=!online?"Keine Verbindung zur Factory."
                 :waiting||!flow.idle(root)?"In dieser Session läuft noch ein Auftrag."
@@ -1982,20 +1991,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             :flow.promptBlocked(root)?"Beantworte zuerst die offene Frage in dieser Session."
             :waiting?"Ein Chat-Prompt wartet bereits auf den laufenden Turn."
             :deferred!=null?"Diese Session kann nicht fortgesetzt werden. Starte den Intent in der Desktop-App über „Jetzt implementieren“ neu."
-            :discussionOpen&&!flow.idle(root)?"In dieser Session läuft noch ein Auftrag.":null;
-        sessionComposer("/v1/commands/"+root+MANUAL_PROMPT,transcript,null,blocked);
+            :discussionOpen&&!queued&&!flow.idle(root)?"In dieser Session läuft noch ein Auftrag.":null;
+        String path="/v1/commands/"+root+MANUAL_PROMPT;
+        sessionComposer(path,queued?queuedPromptPath(root):path,transcript,null,blocked);
     }
     private void setManual(String root,boolean manual){try{
         write("/v1/commands/"+root+"/manual",newRequest().put("manual",manual));
     }catch(Exception e){toast("Übergabe konnte nicht angefordert werden.");}}
     private static String sessionDraftKey(String base,String path){return "session-prompt:"+base+":"+path;}
+    private static String queuedPromptPath(String root){return "/v1/commands/"+root+QUEUED_PROMPT;}
     private interface Selection {JSONObject get()throws JSONException;}
     private void sessionComposer(String path,LinearLayout transcript,Selection selection){
-        sessionComposer(path,transcript,selection,null);
+        sessionComposer(path,path,transcript,selection);
     }
-    private void sessionComposer(String path,LinearLayout transcript,Selection selection,String blocked){
+    private void sessionComposer(String draftPath,String path,LinearLayout transcript,Selection selection){
+        sessionComposer(draftPath,path,transcript,selection,null);
+    }
+    private void sessionComposer(String draftPath,String path,LinearLayout transcript,Selection selection,String blocked){
         try{
-            String key=sessionDraftKey(api().base,path);
+            String key=sessionDraftKey(api().base,draftPath);
             JSONObject saved=vault.get(key);
             List<JSONObject> attachments=records(saved==null?null:saved.optJSONArray("images"));
             List<JSONObject> files=records(saved==null?null:saved.optJSONArray("files"));
@@ -2026,7 +2040,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     JSONObject body=newRequest().put("prompt",value).put("images",new JSONArray(attachments)).put("files",new JSONArray(files));
                     if(path.startsWith("/v1/directs/"))body.put("selection",selection==null?JSONObject.NULL:selection.get());
                     if(transcript!=null)showSentPrompt(transcript,body,"Wird gesendet");
-                    write(path,body);
+                    write("POST",path,body,draftPath);
                 }catch(Exception failure){toast("Prompt konnte nicht gesendet werden.");}
             });
         }catch(Exception e){android.util.Log.w("YoloForge","Could not open session composer",e);toast("Prompt-Entwurf konnte nicht geöffnet werden.");}
@@ -2067,9 +2081,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Button more=FactoryStyle.button(this,"Verlauf laden",false);
         transcript.addView(more,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout messages=new LinearLayout(this);messages.setOrientation(LinearLayout.VERTICAL);transcript.addView(messages);
-        JSONObject sent=sentSessionPrompts.get(id);
+        Map<String,View> pendingViews=new HashMap<>();
         LinearLayout provisional=new LinearLayout(this);provisional.setOrientation(LinearLayout.VERTICAL);transcript.addView(provisional);
-        if(sent!=null)showSentPrompt(provisional,sent,"Angenommen · wartet auf OpenCode");
+        sentSessionPrompts.forEach((message,sent)->{
+            if(!sources.contains(sent.command()))return;
+            LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.VERTICAL);provisional.addView(row);
+            showSentPrompt(row,sent.body(),"Angenommen · wartet auf OpenCode");pendingViews.put(message,row);
+        });
         long[] before={0};int[] sourceIndex={0};
         more.setOnClickListener(v->{
             long cursor=before[0];int started=generation,source=sourceIndex[0];String commandId=sources.get(source);
@@ -2090,11 +2108,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         LinearLayout batch=new LinearLayout(this);batch.setOrientation(LinearLayout.VERTICAL);
                         OpenCodeTranscript renderer=new OpenCodeTranscript(batch,IntentFlow.spec(flow.find("commands",commandId)));
                         for(JSONObject entry:entries){JSONObject message=entry.optJSONObject("message");if(message!=null){
-                            if(("msg_factory_"+id.replace("-","")).equals(message.optString("id"))){sentSessionPrompts.remove(id);provisional.removeAllViews();}
+                            String messageId=message.optString("id");
+                            View row=pendingViews.remove(messageId);
+                            if(row!=null){sentSessionPrompts.remove(messageId);provisional.removeView(row);}
                             renderer.append(message);
                         }}
                         renderer.finish();if(batch.getChildCount()>0)messages.addView(batch,0);
-                        if(source==0&&cursor==0&&batch.getChildCount()==0&&sent==null&&sources.size()==1)
+                        if(source==0&&cursor==0&&batch.getChildCount()==0&&pendingViews.isEmpty()&&sources.size()==1)
                             emptyList(messages,"Noch keine OpenCode-Nachrichten verfügbar.");
                         before[0]=window==null?0:window.optLong("next_before");
                         if(before[0]<=0||cursor>0&&before[0]>=cursor){before[0]=0;sourceIndex[0]++;}
@@ -2513,8 +2533,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         write("POST",path,body);
     }
     private void write(String method,String path,JSONObject body)throws Exception {
+        write(method,path,body,null);
+    }
+    private void write(String method,String path,JSONObject body,String draftPath)throws Exception {
         if(vault.get("pending")!=null){deliveryNotice();return;}
-        new Outbox(vault).prepare(api(),method,path,body);
+        new Outbox(vault).prepare(api(),method,path,body,draftPath);
         if(composing){if("/v1/tasks".equals(path))vault.put(draftKey(),null);else saveDraft();composing=false;}
         if(path.equals("/v1/projects")||path.startsWith("/v1/projects/")){
             closeProjectDropdown();
@@ -2599,15 +2622,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 task,attachments,"prompt","requested_session");
         }
         if(sessionPromptPath(path)&&result!=null){
-            String command=path.endsWith(MANUAL_PROMPT)?result.optString("id"):IntentFlow.field(result,"current_command_id");
+            boolean queued=path.endsWith(QUEUED_PROMPT);
+            JSONObject manualCommand=result.optJSONObject("command");
+            String command=queued?result.getString("command_id"):path.endsWith(MANUAL_PROMPT)
+                ?(manualCommand==null?result:manualCommand).getString("id"):IntentFlow.field(result,"current_command_id");
             JSONObject sent=pending.getJSONObject("body");
-            boolean cleared=clearSentDraft(sessionDraftKey(client.base,path),sent,sent,"prompt");
+            boolean cleared=clearSentDraft(sessionDraftKey(client.base,pending.optString("draft_path",path)),sent,sent,"prompt");
             ui(()->{
                 if(reconcile&&generation!=started)return;
                 if(cleared)inlineDrafts.clear();
-                if(!command.isEmpty())sentSessionPrompts.put(command,pending.optJSONObject("body"));
+                if(!command.isEmpty()){
+                    String message=queued?"msg_factory_queue_"+sent.optString("request_id").replace("-",""):"msg_factory_"+command.replace("-","");
+                    sentSessionPrompts.put(message,new SentSessionPrompt(command,sent));
+                }
                 if(path.startsWith("/v1/directs/"))openDirect=result.optString("id");
-                else if(!result.optBoolean("waiting_for_previous"))openRun=command;
+                else if(!queued&&!result.optBoolean("waiting_for_previous"))openRun=command;
                 refresh();
             });return;
         }
@@ -2672,5 +2701,5 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }finally{ui(()->deliveryInFlight=false);}});
     }
     private static boolean releaseMutationPath(String path){return path.contains("/releases")||path.endsWith("/release-agent");}
-    private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}
+    private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.endsWith(QUEUED_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}
 }

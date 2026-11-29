@@ -878,10 +878,20 @@ impl TaskDialog {
         let root = self.draft.requested_session.expect("Session composer target");
         let incompatible = direct.is_some() && app.snapshot.as_deref()
             .is_some_and(|s| !server_supports(s, factory_protocol::directs::CAPABILITY));
-        let path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
+        let native_root = if direct.is_some() {
+            app.snapshot.as_ref().and_then(|s| s.directs.iter().find(|d| d.id == root)).and_then(|d| d.root_command_id)
+        } else {
+            Some(root)
+        };
+        let native_path = native_root.map(|id| format!("/v1/commands/{id}/queued-prompt"));
+        let native_queue = native_root.is_some_and(|id| app.native_prompt_queue(id)
+            && (direct.is_some() || app.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&id))));
+        let normal_path = if direct.is_some() { format!("/v1/directs/{root}/prompt") } else { format!("/v1/commands/{root}/manual-prompt") };
+        let path = if native_queue { native_path.as_ref().unwrap_or(&normal_path) } else { &normal_path };
         if self.request.is_none() {
             self.request = app.settings.pending.iter().find(|r|
-                r.server == self.draft.server && r.path == path && r.body["request_id"] == json!(self.id)).map(|r| r.id);
+                r.server == self.draft.server && (r.path == normal_path || native_path.as_ref() == Some(&r.path))
+                    && r.body["request_id"] == json!(self.id)).map(|r| r.id);
         }
         if let Some(id) = self.request {
             match app.responses.get(&id) {
@@ -938,7 +948,7 @@ impl TaskDialog {
                     } else {
                         self.error = None;
                         self.persist(app);
-                         let body = if let Some((_, selection)) = &direct {
+                         let body = if let Some((_, selection)) = direct.as_ref().filter(|_| !native_queue) {
                              json!(factory_protocol::directs::PromptDirect {
                                  request_id: self.id, prompt: self.draft.prompt.clone(),
                                  selection: selection.clone(), images: self.draft.images.clone(), files: self.draft.files.clone(),
@@ -949,7 +959,7 @@ impl TaskDialog {
                          }) };
                          self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
                         submitted = self.request;
-                        if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == root) {
+                         if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
                             tab.selected_execution = None;
                             tab.scroll_to_start = false;
                             tab.follow = true;

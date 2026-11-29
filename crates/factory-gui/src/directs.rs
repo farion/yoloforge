@@ -125,7 +125,8 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         app.tabs[index].direct_options = options;
     }
     let blocked = design::pending(archive_pending || prompt_pending)
-        .or(busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
+        .or((busy && !direct.root_command_id.is_some_and(|root| app.native_prompt_queue(root)))
+            .then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
         .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
     egui::TopBottomPanel::bottom(egui::Id::new(("direct-prompt", direct.id)))
         .show_separator_line(false)

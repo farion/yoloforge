@@ -95,6 +95,16 @@ final class IntentFlow {
         return runs.isEmpty()?null:runs.get(runs.size()-1);
     }
     boolean idle(String root){return !promptBlocked(root)&&sessionRuns(root).stream().noneMatch(IntentFlow::live);}
+    boolean nativePromptQueue(JSONObject command){
+        String capability="session-prompt-queue-v1";
+        JSONObject runner=find("runners",field(command,"runner_id")), spec=spec(command);
+        return agent(command)&&"accepted".equals(field(command,"state"))
+            &&List.of("running","waiting_input").contains(phase(command))
+            &&spec!=null&&(spec.optBoolean("manual_turn")||spec.optBoolean("discussion")||manual(root(command))
+                ||List.of("direct","release-agent").contains(role(command)))
+            &&supports(capability)&&runner!=null&&contains(runner.optJSONArray("capabilities"),capability)
+            &&!promptBlocked(root(command));
+    }
     JSONObject sessionIntent(String root){
         for(JSONObject ticket:list("tickets"))if(root.equals(root(command(ticket))))return ticket;
         return null;

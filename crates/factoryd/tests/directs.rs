@@ -3,6 +3,27 @@ use factory_protocol::{directs::*, *};
 use factoryd::store::Store;
 
 #[test]
+fn upgrades_either_version_57_prompt_schema() {
+    for missing in [
+        "DROP TABLE session_prompt_queue_seals; DROP TABLE session_prompt_queue;",
+        "DROP TABLE deferred_manual_turns;",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db");
+        drop(Store::open(&path).unwrap());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(missing).unwrap();
+        db.execute_batch("PRAGMA user_version=57;").unwrap();
+        Store::open(&path).unwrap().snapshot().unwrap();
+        let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 58);
+        for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
+            db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+        }
+    }
+}
+
+#[test]
 fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
@@ -55,8 +76,43 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     assert_eq!(state.state, DirectState::Archiving);
     assert!(store.snapshot().unwrap().tickets.is_empty());
     assert_eq!(store.set_direct_archived(direct.id, archive(false)).unwrap().state, DirectState::Open);
-    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     store.acknowledge(runner, agent.id, ack()).unwrap();
+    let running = AgentProgress { session_id: agent.session_id(), message_id: agent_message_id(agent.id),
+        phase: AgentPhase::Running, summary: "OpenCode execution active".into() };
+    store.observe_agent(runner, agent.id, ObserveAgent { ownership_epoch: agent.ownership_epoch, progress: running }).unwrap();
+    let followup = |prompt: &str| PromptSession { request_id: RequestId::new(), prompt: prompt.into(), images: vec![], files: vec![] };
+    let one = followup("First queued direction");
+    let two = followup("Second queued direction");
+    assert!(store.queue_session_prompt(agent.id, one.clone(), &[]).is_err());
+    let receipt = store.queue_session_prompt(agent.id, one.clone(), &[runner]).unwrap();
+    assert_eq!(receipt.command_id, agent.id);
+    assert_eq!(store.queue_session_prompt(agent.id, one.clone(), &[runner]).unwrap().request_id, one.request_id);
+    store.queue_session_prompt(agent.id, two.clone(), &[runner]).unwrap();
+    assert_eq!(store.pending(runner).unwrap().len(), 1, "Follow-ups use the running command");
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let poll = |after, seal| SessionPromptQueuePoll { ownership_epoch: agent.ownership_epoch, after, seal };
+    let complete = || CommandResult {
+        request_id: RequestId::new(), ownership_epoch: agent.ownership_epoch,
+        result: CommandOutput::Agent { agent: AgentProgress {
+            session_id: agent.session_id(), message_id: agent_message_id(agent.id),
+            phase: AgentPhase::Succeeded, summary: "Done".into(),
+        }},
+    };
+    assert!(matches!(store.complete(runner, agent.id, complete()), Err(factoryd::store::StoreError::WorkConflict)));
+    assert!(store.poll_session_prompt_queue(runner, agent.id, poll(1000, true)).is_err());
+    let first = store.poll_session_prompt_queue(runner, agent.id, poll(0, false)).unwrap().unwrap();
+    assert_eq!(first.input.request_id, one.request_id);
+    let second = store.poll_session_prompt_queue(runner, agent.id, poll(first.sequence, true)).unwrap().unwrap();
+    assert_eq!(second.input.request_id, two.request_id, "A seal cannot overtake pending delivery");
+    let third = followup("Arrived just before finalization");
+    store.queue_session_prompt(agent.id, third.clone(), &[runner]).unwrap();
+    let third_in_queue = store.poll_session_prompt_queue(runner, agent.id, poll(second.sequence, true)).unwrap().unwrap();
+    assert_eq!(third_in_queue.input.request_id, third.request_id);
+    assert!(store.poll_session_prompt_queue(RunnerId::new(), agent.id, poll(third_in_queue.sequence, true)).is_err());
+    assert!(store.poll_session_prompt_queue(runner, agent.id, poll(third_in_queue.sequence, true)).unwrap().is_none());
+    assert!(store.queue_session_prompt(agent.id, followup("Too late"), &[runner]).is_err());
+    assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     let proposal = |id: &str, enqueue| ExternalQuestion {
         kind: QuestionKind::Permission,
         external_id: id.into(),
@@ -97,13 +153,7 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
             final_scan_complete: true, messages: vec![],
         },
     }).unwrap();
-    store.complete(runner, agent.id, CommandResult {
-        request_id: RequestId::new(), ownership_epoch: agent.ownership_epoch,
-        result: CommandOutput::Agent { agent: AgentProgress {
-            session_id: agent.session_id(), message_id: agent_message_id(agent.id),
-            phase: AgentPhase::Succeeded, summary: "Done".into(),
-        }},
-    }).unwrap();
+    store.complete(runner, agent.id, complete()).unwrap();
     assert_eq!(store.list_directs(project.id).unwrap()[0].state, DirectState::Archived);
     store.set_direct_archived(direct.id, archive(false)).unwrap();
     let next = store.prompt_direct(direct.id, PromptDirect {

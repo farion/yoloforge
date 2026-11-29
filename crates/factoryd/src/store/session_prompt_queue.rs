@@ -1,0 +1,119 @@
+use super::*;
+
+impl Store {
+    pub fn queue_session_prompt(
+        &self, root: CommandId, body: PromptSession, supported: &[RunnerId],
+    ) -> Result<QueuedPromptReceipt> {
+        self.mutate(body.request_id, &format!("session.queue_prompt/{root}"), &body, |tx| {
+            if (body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty())
+                || body.prompt.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+            {
+                return Err(StoreError::Invalid("Invalid agent prompt"));
+            }
+            validate_images(&body.images).map_err(StoreError::Invalid)?;
+            validate_files(&body.files).map_err(StoreError::Invalid)?;
+            let direct: Option<String> = tx.query_row(
+                "SELECT data FROM directs WHERE json_extract(data,'$.root_command_id')=?1",
+                [root.to_string()], |row| row.get(0),
+            ).optional()?;
+            let (command, owner) = if let Some(direct) = direct {
+                let direct: factory_protocol::directs::Direct = serde_json::from_str(&direct)?;
+                if direct.state != factory_protocol::directs::DirectState::Open {
+                    return Err(StoreError::WorkConflict);
+                }
+                let owner = super::work::stream(tx, direct.stream_id.ok_or(StoreError::WorkConflict)?)?;
+                let id = direct.current_command_id.ok_or(StoreError::WorkConflict)?;
+                let command = super::work::command(tx, id, owner.runner_id, owner.ownership_epoch)?;
+                (command, owner)
+            } else {
+                let (command, owner, _) = super::manual_sessions::context(tx, root)?;
+                // A takeover prompt already waiting behind this turn must not
+                // be overtaken by prompts sent through the native queue.
+                if !super::manual_sessions::held(tx, owner.id)? || super::manual_sessions::has_deferred(tx, root)? {
+                    return Err(StoreError::WorkConflict);
+                }
+                (command, owner)
+            };
+            let spec = command.agent_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+            if !supported.contains(&owner.runner_id) || command.session_root() != root
+                || command.state != CommandState::Accepted
+                || !command.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
+                || !(implementer_needs_review_snapshot(&command) || spec.manual_turn || spec.discussion
+                    || factory_protocol::directs::is_manual_role(&spec.role))
+                || super::sessions::closed(tx, root)?
+                || super::termination::active(tx, owner.id)?
+                || super::tasks::deletion_stop_requested(tx, command.id)?
+                || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
+                || tx.query_row("SELECT COALESCE(json_extract(data,'$.paused'),0) FROM active_projects WHERE id=?1",
+                    [owner.project_id.to_string()], |row| row.get::<_, bool>(0))?
+                || sealed(tx, command.id)?
+            {
+                return Err(StoreError::WorkConflict);
+            }
+            // A discussion handoff is a distinct Factory action, not chat input
+            // to be appended after (or folded into) a different answer.
+            if spec.discussion && ((body.images.is_empty() && body.files.is_empty()
+                && super::manual_sessions::requests_implementation(&body.prompt))
+                || super::manual_sessions::requests_implementation(spec.user_prompt.as_deref().unwrap_or(&spec.prompt)))
+            {
+                return Err(StoreError::Invalid("Use the discussion handoff after OpenCode finishes the current answer"));
+            }
+            tx.execute("INSERT INTO session_prompt_queue(command_id,data) VALUES(?1,?2)",
+                params![command.id.to_string(), serde_json::to_string(&body)?])?;
+            Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root })
+        })
+    }
+
+    pub fn poll_session_prompt_queue(
+        &self, runner: RunnerId, id: CommandId, poll: SessionPromptQueuePoll,
+    ) -> Result<Option<QueuedSessionPrompt>> {
+        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let tx = db.transaction()?;
+        let command = super::work::command(&tx, id, runner, poll.ownership_epoch)?;
+        if command.state != CommandState::Accepted || command.kind != CommandKind::RunAgent
+            || super::termination::active(&tx, command.stream_id)?
+            || super::controls::load(&tx, command.stream_id)?.is_some_and(|c| c.state != PauseState::Released)
+        {
+            return Err(StoreError::WorkConflict);
+        }
+        if poll.after != 0 && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=?1 AND sequence=?2)",
+            params![id.to_string(), i64::try_from(poll.after).map_err(|_| StoreError::WorkConflict)?],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Err(StoreError::WorkConflict);
+        }
+        let next = tx.query_row(
+            "SELECT sequence,data FROM session_prompt_queue WHERE command_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 1",
+            params![id.to_string(), poll.after], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)),
+        ).optional()?;
+        if next.is_none() && poll.seal {
+            tx.execute("INSERT OR IGNORE INTO session_prompt_queue_seals VALUES(?1)", [id.to_string()])?;
+        }
+        tx.commit()?;
+        next.map(|(sequence, data)| Ok(QueuedSessionPrompt { sequence, input: serde_json::from_str(&data)? })).transpose()
+    }
+}
+
+fn sealed(tx: &Connection, id: CommandId) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue_seals WHERE command_id=?1)",
+        [id.to_string()], |row| row.get(0))?)
+}
+
+pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
+    if !sealed(tx, id)? && tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=?1)",
+        [id.to_string()], |row| row.get::<_, bool>(0),
+    )? {
+        return Err(StoreError::WorkConflict);
+    }
+    Ok(())
+}
+
+pub(super) fn directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut query = tx.prepare("SELECT substr(json_extract(data,'$.prompt'),1,3000)
+        FROM session_prompt_queue WHERE command_id=?1 ORDER BY sequence DESC LIMIT 6")?;
+    let mut prompts = query.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    prompts.reverse();
+    Ok(prompts)
+}

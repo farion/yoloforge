@@ -587,12 +587,24 @@ impl App {
                 && matches!(c.state, CommandState::Pending | CommandState::Accepted))
             && !s.questions.iter().any(|q| q.session_id == agent_session_id(root) && question_blocks_prompt(q))
             && !self.settings.pending.iter().any(|r| r.server == self.server
-                && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt"))))
+                && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt")
+                    || r.path == format!("/v1/commands/{root}/queued-prompt"))))
+    }
+
+    pub(crate) fn native_prompt_queue(&self, root: CommandId) -> bool {
+        self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_PROMPT_QUEUE_CAPABILITY)
+            && s.commands.iter().any(|c| c.session_root() == root && c.state == CommandState::Accepted
+                && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput))
+                && (implementer_needs_review_snapshot(c) || c.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn || spec.discussion
+                    || factory_protocol::directs::is_manual_role(&spec.role)))
+                && s.runners.iter().any(|runner| runner.id == c.runner_id
+                    && runner.capabilities.iter().any(|cap| cap == SESSION_PROMPT_QUEUE_CAPABILITY))))
     }
 
     pub(crate) fn session_chat_blocker(&self, root: CommandId) -> Option<&'static str> {
         design::pending(self.settings.pending.iter().any(|r| r.server == self.server
-            && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt"))))
+            && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt")
+                || r.path == format!("/v1/commands/{root}/queued-prompt"))))
             .or_else(|| self.snapshot.as_ref().and_then(|s| s.deferred_manual_turns.iter().find(|c|
                 c.session_root() == root)).map(|turn| if turn.state == CommandState::Failed {
                     crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")
@@ -630,9 +642,10 @@ impl App {
 
         let path = format!("/v1/commands/{}/prompt", tab.root);
         let manual_path = format!("/v1/commands/{}/manual-prompt", tab.root);
+        let queue_path = format!("/v1/commands/{}/queued-prompt", tab.root);
         let direct_path = tab.direct_id.map(|id| format!("/v1/directs/{id}/prompt"));
         for request in self.settings.pending.iter().filter(|r| r.server == self.server && r.method == "POST"
-            && (r.path == path || r.path == manual_path || direct_path.as_deref() == Some(r.path.as_str()))) {
+            && (r.path == path || r.path == manual_path || r.path == queue_path || direct_path.as_deref() == Some(r.path.as_str()))) {
             if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                 let (status, color) = if self.in_flight.contains(&request.id) {
                     (crate::tr!("Wird gesendet …"), BLUE)
@@ -646,7 +659,8 @@ impl App {
         for (&key, (ticket_id, execution, prompt)) in self.queued_session_prompts.range((tab.root, 0)..=(tab.root, u64::MAX)) {
             let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| Some(t.id) == *ticket_id));
             let command = ticket.and_then(|t| t.execution_command).or(*execution);
-            if command.is_some_and(|id| tab.message_positions.contains_key(&agent_message_id(id))) {
+            if prompt.native_message_id.as_ref().is_some_and(|id| tab.message_positions.contains_key(id))
+                || (prompt.native_message_id.is_none() && command.is_some_and(|id| tab.message_positions.contains_key(&agent_message_id(id)))) {
                 archived.push(key);
                 continue;
             }
@@ -2041,6 +2055,36 @@ impl App {
                             self.project_notice(ToastKind::Error, toast_project,
                                 if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
                                 else { crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.") });
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.path.starts_with("/v1/commands/") && r.path.ends_with("/queued-prompt")).cloned()
+                    {
+                        if let Ok(value) = &result {
+                            match serde_json::from_value::<QueuedPromptReceipt>(value.clone()) {
+                                Ok(receipt) if request.path == format!("/v1/commands/{}/queued-prompt", receipt.root)
+                                    && request.body["request_id"] == serde_json::json!(receipt.request_id) => {
+                                    if request.server == self.server {
+                                        if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                                            prompt.native_message_id = Some(queued_prompt_message_id(receipt.request_id));
+                                            self.queued_session_prompts.insert((receipt.root, id), (None, Some(receipt.command_id), prompt));
+                                        }
+                                    }
+                                    self.settings.session_prompts.retain(|saved| saved.draft.server != request.server || saved.id != receipt.request_id);
+                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
+                                }
+                                _ => result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true }),
+                            }
+                        }
+                        if let Err(error) = &result {
+                            self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                crate::tr!("Prompt-Auftrag gespeichert. Die App gleicht ihn mit der Factory ab.")
+                            } else if error.message.contains("Use the discussion handoff") {
+                                crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.")
+                            } else {
+                                crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.")
+                            });
+                            self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id

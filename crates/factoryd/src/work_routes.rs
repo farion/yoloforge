@@ -1,5 +1,20 @@
 use super::*;
 
+pub(super) async fn poll_session_prompt_queue(
+    State(app): State<App>, Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap, body: Result<Json<SessionPromptQueuePoll>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid prompt queue poll");
+    };
+    let _guard = match runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard,
+        Err(error) => return *error,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.poll_session_prompt_queue(runner, id, body)).await
+}
+
 pub(super) async fn command_excerpt(State(app): State<App>, Path(id): Path<CommandId>) -> Response {
     db_call(RequestId::new(), move || app.store.excerpt(id)).await
 }

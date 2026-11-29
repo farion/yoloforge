@@ -1143,6 +1143,21 @@ impl FactoryClient {
         )
         .await
     }
+    pub async fn poll_session_prompt_queue(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &SessionPromptQueuePoll,
+    ) -> Result<Option<QueuedSessionPrompt>, ClientError> {
+        let result = Self::decode(self.http.post(format!(
+            "{}/v1/runners/{runner}/commands/{id}/prompt-queue", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await;
+        match result {
+            // Older Factory versions have no route. The server still fences
+            // completion if it has admitted prompts not yet drained by the runner.
+            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(None),
+            other => other,
+        }
+    }
+
     pub async fn runner_control(
         &self,
         runner: RunnerId,

@@ -2489,13 +2489,14 @@ impl App {
         let chat = self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY)
             && (manual || can_take_over_session(s, project, root)));
         let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
-        let finishing_factory_turn = !chat && manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+        let native_queue = manual && self.native_prompt_queue(root);
+        let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
         let can_prompt = chat || manual && !prompt_blocked && !finishing_factory_turn;
         let send_blocked = if prompt_blocked {
             Some(crate::tr!("Beantworte zuerst die offene Frage in dieser Session."))
-        } else if chat && discussion.is_none() {
+        } else if native_queue || chat && discussion.is_none() {
             self.session_chat_blocker(root)
         } else {
             (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))

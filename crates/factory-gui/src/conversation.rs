@@ -28,12 +28,14 @@ const ANSWER_BACKGROUND: Color32 = Color32::from_rgb(29, 36, 45);
 pub(crate) struct SubmittedPrompt {
     text: String,
     attachments: Vec<String>,
+    pub native_message_id: Option<String>,
 }
 
 impl SubmittedPrompt {
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
         Self {
             text: spec.user_prompt.as_ref().unwrap_or(&spec.prompt).clone(),
+            native_message_id: None,
             attachments: spec.images.iter().map(|file| file.name.clone())
                 .chain(spec.files.iter().map(|file| file.name.clone())).collect(),
         }
@@ -42,6 +44,7 @@ impl SubmittedPrompt {
     pub(crate) fn from_request(body: &Value) -> Option<Self> {
         Some(Self {
             text: body["prompt"].as_str()?.to_owned(),
+            native_message_id: None,
             attachments: ["images", "files"].into_iter()
                 .flat_map(|key| body[key].as_array().into_iter().flatten())
                 .filter_map(|file| file["name"].as_str().map(str::to_owned))

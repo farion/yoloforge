@@ -1026,11 +1026,13 @@ fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible()
         let mut app = fixture();
         app.online = true;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
+        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into()]);
+        s.runners[0].capabilities.push(SESSION_PROMPT_QUEUE_CAPABILITY.into());
         s.questions.clear();
         let first = &mut s.commands[0];
         first.state = CommandState::Accepted;
         first.agent_spec.as_mut().unwrap().defer_publication = true;
+        first.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
         let first = first.clone();
         let root = first.id;
         s.tickets[0].execution_command = Some(root);
@@ -1252,6 +1254,52 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
         message: json!({"id": agent_message_id(execution), "type":"user", "text":prompt}),
     })]);
     assert!(app.queued_session_entries(tab_index).is_empty(), "The OpenCode message replaces the queued copy");
+}
+
+#[test]
+fn running_session_accepts_multiple_native_followups_without_creating_intents() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let command = &mut snapshot.commands[0];
+    let root = command.session_root();
+    command.agent_spec.as_mut().unwrap().manual_turn = true;
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    snapshot.questions.clear();
+    snapshot.manual_sessions.push(root);
+    snapshot.server_capabilities.extend([SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into()]);
+    snapshot.runners[0].capabilities.push(SESSION_PROMPT_QUEUE_CAPABILITY.into());
+    let project = app.settings.project.unwrap();
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let mut messages = Vec::new();
+    let tab = app.active_tab - 1;
+    for text in ["First follow-up", "Second follow-up"] {
+        let _ = draw(&mut app, vec![]);
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = text.into();
+        let _ = draw(&mut app, vec![]);
+        let submit: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let _ = draw(&mut app, click_events(submit.center()));
+        let pending = app.settings.pending.last().unwrap().clone();
+        assert_eq!(pending.path, format!("/v1/commands/{root}/queued-prompt"));
+        assert_eq!(pending.body["prompt"], text);
+        let request_id = serde_json::from_value(pending.body["request_id"].clone()).unwrap();
+        messages.push(queued_prompt_message_id(request_id));
+        let receipt = QueuedPromptReceipt { request_id, root, command_id: root };
+        app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(receipt))));
+        app.receive();
+        assert!(app.settings.pending.is_empty());
+        let _ = draw(&mut app, vec![]);
+    }
+    assert_eq!(app.submitted_session_prompts(tab).len(), 2);
+    app.tabs[tab].message_positions.insert(messages[0].clone(), 1);
+    let remaining = app.submitted_session_prompts(tab);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining.values().next().unwrap().0.native_message_id.as_ref(), Some(&messages[1]));
+    assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), 1);
 }
 
 #[test]

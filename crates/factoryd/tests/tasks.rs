@@ -1171,6 +1171,16 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert!(s.prompt_manual_session(first.id, prompt()).is_err());
         assert!(s.prompt_session(first.id, prompt()).is_err(), "Legacy clients cannot queue an Intent into a held session");
         assert_eq!(s.pending(runner).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [first.id]);
+        s.acknowledge(runner, first.id, AckCommand {
+            request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
+        }).unwrap();
+        s.observe_agent(runner, first.id, ObserveAgent {
+            ownership_epoch: first.ownership_epoch,
+            progress: AgentProgress { session_id: first.session_id(), message_id: agent_message_id(first.id),
+                phase: AgentPhase::Running, summary: "OpenCode execution active".into() },
+        }).unwrap();
+        assert!(matches!(s.queue_session_prompt(first.id, prompt(), &[runner]),
+            Err(factoryd::store::StoreError::WorkConflict)), "Native queue must not overtake the deferred takeover prompt");
         if fail_initial {
             complete(&s, &first, CommandOutput::Agent { agent: AgentProgress {
                 session_id: first.session_id(), message_id: agent_message_id(first.id),
