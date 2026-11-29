@@ -69,8 +69,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Dialoggröße und den Abstand Text–Buttons auf kleinem und großem Fenster,
   nicht nur, ob die Buttons sichtbar sind.
 - **Aufgabendialog:** nur ein Scrollbereich für den gesamten Inhalt, kein
-  verschachtelter Aufgaben- oder Prompt-Scrollbereich. Historie bestehender
-  Aufgaben direkt unter dem Prompt mit Zeitstempeln anzeigen; Fehler rot,
+  verschachtelter Aufgaben- oder Prompt-Scrollbereich. Draft-Fenster zeigen
+  und laden keinen Verlauf. Historie anderer bestehender Aufgaben direkt
+  unter dem Prompt mit Zeitstempeln anzeigen; Fehler rot,
   Warnungen gelb und Erfolg grün. Standardformular bei ausreichender Fensterhöhe
   ohne Scrollen vollständig anzeigen. Prompt im
   OpenCode-Stil: dezente dunkle Fläche, linke blaue 6-pt-Linie, Monospace in

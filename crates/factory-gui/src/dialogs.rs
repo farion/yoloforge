@@ -1025,7 +1025,10 @@ impl TaskDialog {
     }
 
     fn show_history(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
-        if self.draft.ticket.is_none() || self.draft.server != app.server {
+        let Some(id) = self.draft.ticket else { return false };
+        if self.draft.server != app.server || app.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.tickets.iter().any(|ticket| ticket.id == id && task_bucket(snapshot, ticket) == TaskBucket::Draft)
+        }) {
             return false;
         }
         ui.add_space(8.0);
@@ -1495,7 +1498,6 @@ impl TaskDialog {
             }
             submit
         }).inner;
-        if !self.session_prompt { self.show_history(ui, app); }
         if let Some(error) = &self.error {
             ui.colored_label(RED, error);
         }

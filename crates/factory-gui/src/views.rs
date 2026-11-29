@@ -2093,7 +2093,11 @@ impl App {
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let title = self.tabs[index].title.clone();
         let root = self.tabs[index].root;
-        let history = self.tabs[index].intent.map(|intent| (intent, self.tabs[index].preview.then_some(root)));
+        let history = self.tabs[index].intent.filter(|id| {
+            !self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.tickets.iter().any(|ticket| ticket.id == *id && task_bucket(snapshot, ticket) == TaskBucket::Draft)
+            })
+        }).map(|intent| (intent, self.tabs[index].preview.then_some(root)));
         let project = self.tabs[index].project;
         if let Some(target) = self.tabs[index].intent.and_then(|id| {
             let s = self.snapshot.as_ref()?;

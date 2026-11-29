@@ -1519,7 +1519,7 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
 }
 
 #[test]
-fn draft_editor_refreshes_history_and_compares_revisions_only_on_submit() {
+fn draft_editor_hides_history_and_compares_revisions_only_on_submit() {
     for size in [egui::vec2(938.0, 470.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
         app.online = true;
@@ -1527,6 +1527,7 @@ fn draft_editor_refreshes_history_and_compares_revisions_only_on_submit() {
         let mut reserved = app.snapshot.as_ref().unwrap().tickets[0].clone();
         reserved.draft = true;
         reserved.revision.0 += 1;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0] = reserved.clone();
         let mut dialog = Dialog::task(app.server.clone(), reserved.project_id, Some(&reserved));
         let Dialog::Task(task) = &mut dialog else { unreachable!() };
         task.draft.edit_token = Some(RequestId::new());
@@ -1546,11 +1547,16 @@ fn draft_editor_refreshes_history_and_compares_revisions_only_on_submit() {
             text
         };
         let loading = crate::tr!("Verlauf wird geladen …");
+        let history = crate::tr!("Verlauf");
         let compare = crate::tr!("Serverstand vergleichen");
         for _ in 0..4 {
             let text = draw(&mut dialog, &mut app, vec![]);
-            assert!(!text.iter().any(|t| t == loading || t == compare));
+            assert!(!text.iter().any(|t| t == history || t == loading || t == compare));
         }
+        let (viewport, content) = ctx.data(|d| d.get_temp::<(egui::Rect, egui::Vec2)>(
+            egui::Id::new(("factory-task", id)).with("test-body-scroll"),
+        )).unwrap();
+        assert!(content.y <= viewport.height() + 1.0, "Short draft must fit at {size:?}");
 
         let Dialog::Task(task) = &mut dialog else { unreachable!() };
         task.receive_history(None, Ok(TaskHistoryPage {
@@ -1567,9 +1573,9 @@ fn draft_editor_refreshes_history_and_compares_revisions_only_on_submit() {
         snapshot.event_cursor += 1;
         snapshot.tickets[0].revision.0 = reserved.revision.0 + 1;
         let text = draw(&mut dialog, &mut app, vec![]);
-        assert!(text.iter().any(|t| t == "Vorhandener Verlaufseintrag"));
-        assert!(!text.iter().any(|t| t == loading || t == compare));
-        assert!(app.notices.is_empty(), "A background refresh must be silent");
+        assert!(!text.iter().any(|t| t == "Vorhandener Verlaufseintrag"));
+        assert!(!text.iter().any(|t| t == history || t == loading || t == compare));
+        assert!(app.notices.is_empty(), "A revision change must be silent until submit");
         let submit = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
             egui::Id::new(("test-task-action", id, false)),
         )).unwrap();
@@ -3571,6 +3577,17 @@ fn every_task_bucket_opens_the_unified_intent_view() {
         assert_eq!(tab.awaiting_session, draft);
         assert!(tab.preview);
         assert_eq!(app.active_tab, 0);
+        let history_button = egui::Id::new("test-intent-history-button");
+        for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+            ctx.data_mut(|d| d.remove::<egui::Rect>(history_button));
+            for _ in 0..4 {
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| app.draw_dialog(ctx));
+            }
+            assert_eq!(ctx.data(|d| d.get_temp::<egui::Rect>(history_button)).is_some(), !draft);
+        }
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.task_drafts.is_empty());
     }
