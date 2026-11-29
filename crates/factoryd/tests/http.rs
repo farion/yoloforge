@@ -116,6 +116,7 @@ async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release(
     );
     assert!(snapshot.tickets[0].files[0].data.is_empty());
     let body = BeginTaskEdit {
+        keep_queued: false,
         request_id: RequestId::new(),
         expected_revision: ticket.revision,
         edit_token: None,

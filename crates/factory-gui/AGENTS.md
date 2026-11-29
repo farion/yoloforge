@@ -9,8 +9,8 @@ mindestens 12 pt Abstand; den Platz zentral über `design::settings_footer` rese
 Factory-Settings enthalten Model Provider, Default Models, Skills,
 MCPs, Geräte/Zugänge, Android-Push und eine lokale Sprachansicht. Keine separaten Einladungs-, Widerruf-, Desktop-Meldungs-
 oder Zustellungsbereiche. Geräte zeigen aktive Zugänge ohne technische Rohdaten;
-Widerrufen erfolgt am Eintrag mit Bestätigung. Der technische Zustellungsabgleich
-bleibt in der Diagnose erreichbar.
+Widerrufen erfolgt am Eintrag mit Bestätigung. Der Zustellungsabgleich läuft
+automatisch mit derselben Factory; das Log enthält nur technische Details.
 
 Statusmeldungen nennen das tatsächliche Ergebnis, den nächsten laufenden
 Schritt oder den konkreten Blocker. Keine leeren Formulierungen wie

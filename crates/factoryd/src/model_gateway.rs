@@ -422,6 +422,7 @@ fn event_stream_prefix(bytes: &[u8]) -> Option<bool> {
 }
 
 struct PendingAuth {
+    prompt: OAuthPrompt,
     attempt: String,
     label: String,
     expires: u64,
@@ -432,7 +433,7 @@ struct PendingAuth {
     auto: bool,
 }
 
-#[derive(Deserialize, serde::Serialize)]
+#[derive(Clone, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OAuthPrompt {
     #[serde(rename = "attemptID")]
@@ -450,6 +451,35 @@ pub(super) struct FinishAuth {
 
 fn private_json(body: Value) -> Response {
     ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+}
+
+async fn clean_credential(gateway: &Gateway, id: &str) -> bool {
+    let mut url = Url::parse(&gateway.0.central.url).expect("validated central URL");
+    url.path_segments_mut().expect("validated central URL").pop_if_empty().extend(["api", "credential", id]);
+    gateway.0.client.delete(url)
+        .basic_auth("opencode", Some(&gateway.0.central.password))
+        .timeout(Duration::from_secs(5))
+        .send().await.is_ok_and(|r| r.status().is_success() || r.status() == StatusCode::NOT_FOUND)
+}
+
+pub(super) fn start_credential_cleanup(gateway: Gateway, store: Store, stopping: Arc<std::sync::atomic::AtomicBool>) {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else { return; };
+    runtime.spawn(async move {
+        let mut timer = tokio::time::interval(Duration::from_secs(60));
+        timer.tick().await;
+        loop {
+            timer.tick().await;
+            if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
+            let db = store.clone();
+            let Ok(Ok(ids)) = tokio::task::spawn_blocking(move || db.model_credentials_to_clean()).await else { continue; };
+            for id in ids {
+                if clean_credential(&gateway, &id).await {
+                    let db = store.clone();
+                    let _ = tokio::task::spawn_blocking(move || db.finish_model_credential_cleanup(&id)).await;
+                }
+            }
+        }
+    });
 }
 
 fn login_context(
@@ -489,7 +519,8 @@ pub(super) async fn remove_access(
         if pending.get(&alias).is_some_and(|p| p.completing || p.expires > crate::unix_ms()) {
             return error(StatusCode::CONFLICT, "Die Anmeldung für diesen Modellzugang läuft noch.");
         }
-        let (settings, credential) = match tokio::task::spawn_blocking(move || store.remove_model_access(&alias)).await {
+        let db = store.clone();
+        let (settings, credential) = match tokio::task::spawn_blocking(move || db.remove_model_access(&alias)).await {
             Ok(Ok(result)) => result,
             Ok(Err(err)) => return crate::db_error(err, factory_core::RequestId::new()),
             Err(_) => return crate::db_error(crate::store::StoreError::Internal, factory_core::RequestId::new()),
@@ -497,18 +528,33 @@ pub(super) async fn remove_access(
         drop(pending);
         let mut credential_removed = true;
         if let Some(credential) = credential {
-            let mut url = Url::parse(&gateway.0.central.url).expect("validated central URL");
-            url.path_segments_mut().expect("validated central URL")
-                .pop_if_empty().extend(["api", "credential", &credential]);
-            credential_removed = gateway.0.client.delete(url)
-                .basic_auth("opencode", Some(&gateway.0.central.password))
-                .timeout(Duration::from_secs(5))
-                .send().await.is_ok_and(|r| r.status().is_success() || r.status() == StatusCode::NOT_FOUND);
+            credential_removed = clean_credential(&gateway, &credential).await;
+            if credential_removed {
+                let _ = tokio::task::spawn_blocking(move || store.finish_model_credential_cleanup(&credential)).await;
+            }
         }
         private_json(json!({"settings":settings,"credential_removed":credential_removed}))
     }).await.unwrap_or_else(|_| {
         crate::db_error(crate::store::StoreError::Internal, factory_core::RequestId::new())
     })
+}
+
+pub(super) async fn active_attempt(
+    State(app): State<super::App>,
+    axum::Extension(principal): axum::Extension<super::Principal>,
+    gateway: Option<axum::Extension<Gateway>>,
+    Path((alias, provider)): Path<(String, String)>,
+) -> Response {
+    if provider != oauth_integration(&alias) { return error(StatusCode::NOT_FOUND, "Unknown OAuth provider"); }
+    let (gateway, _) = match login_context(app, principal, gateway) {
+        Ok(ctx) => ctx,
+        Err(response) => return response,
+    };
+    let attempts = gateway.0.pending.lock().await;
+    let Some(active) = attempts.get(&alias).filter(|p| p.completing || p.expires > crate::unix_ms()) else {
+        return error(StatusCode::NOT_FOUND, "Für diesen Modellzugang läuft keine Anmeldung.");
+    };
+    private_json(json!(active.prompt))
 }
 
 pub(super) async fn begin(
@@ -669,6 +715,7 @@ async fn begin_attempt(
     attempts.insert(
         alias,
         PendingAuth {
+            prompt: prompt.clone(),
             attempt: prompt.attempt_id.clone(),
             label,
             expires: crate::unix_ms().saturating_add(15 * 60 * 1000),
@@ -806,6 +853,36 @@ pub(super) struct CancelAuth {
     attempt_id: String,
 }
 
+pub(super) async fn completion_status(
+    State(app): State<super::App>,
+    axum::Extension(principal): axum::Extension<super::Principal>,
+    gateway: Option<axum::Extension<Gateway>>,
+    Path((alias, provider, attempt)): Path<(String, String, String)>,
+) -> Response {
+    if provider != oauth_integration(&alias) { return error(StatusCode::NOT_FOUND, "Unknown OAuth provider"); }
+    if principal.role != factory_core::DeviceRole::Admin {
+        return error(StatusCode::FORBIDDEN, "Nur Factory-Admins können Modellzugänge verbinden");
+    }
+    // A committed receipt remains readable even when the model gateway is down.
+    let pending = match &gateway {
+        Some(axum::Extension(gateway)) => Some(gateway.0.pending.lock().await),
+        None => None,
+    };
+    let live = pending.as_ref().and_then(|p| p.get(&alias)).filter(|p| p.attempt == attempt);
+    let a = alias.clone();
+    let id = attempt.clone();
+    let store = app.store;
+    let status = match tokio::task::spawn_blocking(move || store.oauth_completion(&a, &id)).await {
+        Ok(Ok(Some(Some(receipt)))) => receipt,
+        Ok(Ok(Some(None))) if live.is_some_and(|p| p.completing) => json!({"state":"completing"}),
+        Ok(Ok(Some(None))) => json!({"state":"interrupted"}),
+        Ok(Ok(None)) if live.is_some_and(|p| p.expires > crate::unix_ms()) => json!({"state":"not_started"}),
+        Ok(Ok(None)) => json!({"state":"expired"}),
+        _ => return error(StatusCode::SERVICE_UNAVAILABLE, "OAuth completion status unavailable"),
+    };
+    private_json(json!({"attempt_id":attempt,"access_id":alias,"outcome":status}))
+}
+
 pub(super) async fn cancel(
     State(app): State<super::App>,
     axum::Extension(principal): axum::Extension<super::Principal>,
@@ -816,7 +893,7 @@ pub(super) async fn cancel(
     if provider != oauth_integration(&alias) {
         return error(StatusCode::NOT_FOUND, "Unknown OAuth provider");
     }
-    let (gateway, _) = match login_context(app, principal, gateway) {
+    let (gateway, store) = match login_context(app, principal, gateway) {
         Ok(ctx) => ctx,
         Err(e) => return e,
     };
@@ -824,6 +901,9 @@ pub(super) async fn cancel(
     let Some(attempt) = pending.get(&alias).filter(|p| p.attempt == body.attempt_id) else {
         return private_json(json!({"cancelled":true}));
     };
+    let a = alias.clone();
+    let id = body.attempt_id.clone();
+    let _ = tokio::task::spawn_blocking(move || store.record_oauth_outcome(&a, &id, &json!({"cancelled":true}))).await;
     attempt.cancel.notify_one();
     let attempt = pending.remove(&alias).expect("validated attempt").attempt;
     drop(pending);
@@ -872,6 +952,14 @@ pub(super) async fn finish(
         if found.completing {
             return error(StatusCode::CONFLICT, "OAuth completion already in progress");
         }
+        let db = store.clone();
+        let a = alias.clone();
+        let id = body.attempt_id.clone();
+        match tokio::task::spawn_blocking(move || db.begin_oauth_completion(&a, &id)).await {
+            Ok(Ok(true)) => {},
+            Ok(Ok(false)) => return error(StatusCode::CONFLICT, "OAuth completion was already submitted"),
+            _ => return error(StatusCode::SERVICE_UNAVAILABLE, "OAuth completion could not be recorded"),
+        }
         found.completing = true;
         (
             found.label.clone(),
@@ -884,6 +972,7 @@ pub(super) async fn finish(
     // Keep the centrally started completion alive even if the desktop request disconnects.
     let copilot = is_copilot_access(&alias);
     let completion = tokio::spawn(async move {
+        let receipts = store.clone();
         let wait = async {
             if auto {
                 wait_for_oauth_result(&gateway, &alias, &body.attempt_id).await
@@ -944,8 +1033,9 @@ pub(super) async fn finish(
                     {
                         return None;
                     }
+                    let attempt = body.attempt_id.clone();
                     let result = tokio::task::spawn_blocking(move || {
-                        store.add_connected_model_access(access, &entry.id)
+                        store.add_oauth_access(access, &entry.id, &attempt)
                     })
                     .await
                     .ok()
@@ -963,11 +1053,13 @@ pub(super) async fn finish(
                 {
                     return None;
                 }
+                let attempt = body.attempt_id.clone();
                 let result = tokio::task::spawn_blocking(move || {
                     store.bind_model_access(
                         &id,
                         &entry.id,
                         previous.as_ref().map(|(id, _)| id.as_str()),
+                        &attempt,
                     )
                 })
                 .await
@@ -987,6 +1079,12 @@ pub(super) async fn finish(
             .get(&alias)
             .is_some_and(|p| p.attempt == body.attempt_id)
         {
+            if result.is_none() {
+                let a = alias.clone();
+                let id = body.attempt_id.clone();
+                let state = if wrong_account { "wrong_account" } else if completed { "not_imported" } else { "provider_unresolved" };
+                let _ = tokio::task::spawn_blocking(move || receipts.record_oauth_outcome(&a, &id, &json!({"state":state}))).await;
+            }
             pending.remove(&alias);
         }
         Some((result, wrong_account, completed))
@@ -1514,6 +1612,18 @@ mod tests {
             .unwrap()
             .error_for_status()
             .unwrap();
+        // The original HTTP response body was not consumed. Read the exact
+        // receipt without invoking the upstream completion again.
+        let attempt = begun["attemptID"].as_str().unwrap();
+        let receipt: Value = http.get(format!("{factory}{path}/complete/{attempt}"))
+            .bearer_auth(admin).header(factory_protocol::VERSION_HEADER, "1")
+            .send().await.unwrap().error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(receipt["access_id"], alias);
+        assert_eq!(receipt["attempt_id"], attempt);
+        assert_eq!(receipt["outcome"]["connected"], true);
+        let reopened = Store::open(&dir.path().join("factory.sqlite")).unwrap();
+        assert_eq!(reopened.oauth_completion(&alias, attempt).unwrap().flatten(), Some(receipt["outcome"].clone()));
+        assert!(!reopened.begin_oauth_completion(&alias, attempt).unwrap());
         let saved = store
             .factory_models()
             .unwrap()

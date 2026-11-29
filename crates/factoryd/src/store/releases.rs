@@ -95,8 +95,8 @@ impl Store {
         let db = self.0.lock().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let mut stmt = db
-            .prepare("SELECT data FROM project_releases WHERE project_id=?1 ORDER BY rowid DESC")?;
-        let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
+            .prepare("SELECT data, active AND cancelled FROM project_releases WHERE project_id=?1 ORDER BY rowid DESC")?;
+        let rows = stmt.query_map([id.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
         Ok(Overview {
             busy: p.paused || busy(&db, id)?,
             runners: runners
@@ -104,7 +104,10 @@ impl Store {
                 .filter(|r| checkout(&p, r.id).as_ref() == Some(&r.checkout))
                 .collect(),
             history: rows
-                .map(|row| Ok(serde_json::from_str(&row?)?))
+                .map(|row| {
+                    let (raw, cancel_requested) = row?;
+                    release_view(&raw, cancel_requested)
+                })
                 .collect::<Result<_>>()?,
         })
     }
@@ -145,7 +148,7 @@ impl Store {
                     params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
                 if held { continue; }
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
-                let run = Release { id: body.request_id, project: id, runner, status: Status::Running,
+                let run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: None,
                     checkout_dirty: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
                 tx.execute("INSERT INTO project_releases(id,project_id,registration,active,lease_until,data) VALUES(?1,?2,?3,1,?4,?5)",
@@ -268,18 +271,24 @@ pub(crate) fn valid_object(s: &str) -> bool {
 }
 
 fn detail(db: &Connection, project: ProjectId, id: RequestId) -> Result<Detail> {
-    let (raw, log): (String, _) = db
+    let (raw, log, cancel_requested): (String, _, bool) = db
         .query_row(
-            "SELECT data,log FROM project_releases WHERE project_id=?1 AND id=?2",
+            "SELECT data,log,active AND cancelled FROM project_releases WHERE project_id=?1 AND id=?2",
             params![project.to_string(), id.to_string()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?
         .ok_or(StoreError::NotFound)?;
     Ok(Detail {
-        release: serde_json::from_str(&raw)?,
+        release: release_view(&raw, cancel_requested)?,
         log,
     })
+}
+
+fn release_view(raw: &str, cancel_requested: bool) -> Result<Release> {
+    let mut run: Release = serde_json::from_str(raw)?;
+    run.cancel_requested = run.status == Status::Running && cancel_requested;
+    Ok(run)
 }
 
 fn append(log: &mut String, chunk: &str) {
@@ -436,6 +445,10 @@ mod tests {
             "first\n"
         );
         store.cancel_release(project.id, run.id).unwrap();
+        let stopping = store.release_detail(project.id, run.id).unwrap().release;
+        assert_eq!(stopping.status, Status::Running);
+        assert!(stopping.cancel_requested);
+        assert!(store.release_overview(project.id, vec![]).unwrap().history[0].cancel_requested);
         assert_eq!(update(Update::default()), Directive::Cancel);
         update(Update {
             finish: Some(Status::Cancelled),
@@ -443,11 +456,20 @@ mod tests {
         });
         let cancelled = store.release_detail(project.id, run.id).unwrap().release;
         assert_eq!(cancelled.status, Status::Cancelled);
+        assert!(!cancelled.cancel_requested);
         assert_eq!(cancelled.checkout_dirty, Some(true));
         let (retry, _) = store
             .start_release(project.id, &start(), candidates())
             .unwrap();
         assert_ne!(retry.id, run.id);
+        store.cancel_release(project.id, retry.id).unwrap();
+        store.update_release(runner, registration, retry.id, Update {
+            finish: Some(Status::Succeeded), ..Default::default()
+        }).unwrap();
+        let completed = store.release_detail(project.id, retry.id).unwrap().release;
+        assert_eq!(completed.status, Status::Succeeded);
+        assert!(!completed.cancel_requested);
+        let (retry, _) = store.start_release(project.id, &start(), candidates()).unwrap();
         store
             .0
             .lock()

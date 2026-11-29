@@ -29,8 +29,12 @@ enum Operation {
     Overview(ProjectId),
     Detail(ProjectId, RequestId),
     Agent(ProjectId),
-    Start(ProjectId),
-    Cancel(ProjectId, RequestId),
+}
+
+fn start_path(project: ProjectId) -> String { format!("/v1/projects/{project}/releases") }
+
+fn pending_write(app: &App, method: &str, path: &str) -> bool {
+    app.settings.pending.iter().any(|r| r.server == app.server && r.method == method && r.path == path)
 }
 
 #[derive(Clone)]
@@ -128,7 +132,11 @@ pub(crate) fn poll(app: &mut App) {
                 .find(|d| Some(d.id) == tab.direct_id && d.release_agent)
         })
         .map(|d| d.project_id);
-    let Some(project) = current.or(active_agent) else {
+    let deleting = match &app.dialog {
+        Some(crate::dialogs::Dialog::Form(form)) => form.deleting_project(),
+        _ => None,
+    };
+    let Some(project) = current.or(deleting).or(active_agent) else {
         return;
     };
     app.releases.next = Some(Instant::now() + Duration::from_secs(1));
@@ -157,6 +165,13 @@ pub(crate) fn poll(app: &mut App) {
             }
         }
     }
+}
+
+pub(crate) fn open(app: &mut App, project: ProjectId, id: RequestId) {
+    app.set_project(Some(project));
+    app.set_page(Page::Releases);
+    app.releases.selected.insert(project, id);
+    app.releases.next = None;
 }
 
 fn detail_path(project: ProjectId, id: RequestId) -> String {
@@ -210,20 +225,39 @@ pub(crate) fn response(
                 true
             }),
         ),
-        Operation::Start(project) => (
-            project,
-            crate::tr!(
-                "Release-Start nicht bestätigt. Prüfe den Verlauf, den Runner und die Script-Version, bevor du erneut startest."
-            ),
-            decode::<Release>(result).is_some_and(|run| {
-                if run.project != project {
-                    return false;
-                }
+    };
+    if received {
+        app.releases.errors.remove(&op);
+    } else {
+        let is_poll = matches!(op, Operation::Overview(_) | Operation::Detail(..));
+        if !is_poll || app.releases.errors.insert(op) {
+            if let Err(error) = result {
+                app.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+            }
+            app.project_notice(ToastKind::Error, Some(project), message);
+        }
+    }
+    true
+}
+
+pub(crate) fn write_response(app: &mut App, id: u64, result: &mut Result<Value, crate::backend::Failure>) {
+    let Some(request) = app.settings.pending.iter().find(|r| r.id == id && r.server == app.server) else { return; };
+    let Some((project, tail)) = request.path.strip_prefix("/v1/projects/").and_then(|p| p.split_once('/')) else { return; };
+    let Ok(project) = project.parse::<ProjectId>() else { return; };
+    let is_start = request.method == "POST" && tail == "releases";
+    let is_cancel = request.method == "DELETE" && tail.strip_prefix("releases/").is_some_and(|id| id.parse::<RequestId>().is_ok());
+    if !is_start && !is_cancel { return; }
+    app.releases.next = None;
+    if is_start && result.is_ok() {
+        if let Some(run) = decode::<Release>(result).filter(|run| run.project == project
+            && json!(run.id) == request.body["request_id"])
+        {
+                let status = run.status;
                 app.releases.selected.insert(project, run.id);
                 if let Some(overview) = app.releases.overviews.get_mut(&project) {
                     overview.history.retain(|r| r.id != run.id);
                     overview.history.insert(0, run);
-                    overview.busy = true;
+                    overview.busy |= status == Status::Running;
                 }
                 app.releases.drafts.remove(&project);
                 if app.releases.modal == Some(project) {
@@ -233,33 +267,25 @@ pub(crate) fn response(
                 app.project_notice(
                     ToastKind::Info,
                     Some(project),
-                    crate::tr!("Release gestartet."),
+                    if status == Status::Running { crate::tr!("Release-Auftrag angenommen.") } else { pill(status, false).0 },
                 );
-                true
-            }),
-        ),
-        Operation::Cancel(project, _) => (
-            project,
-            crate::tr!("Release-Abbruch konnte nicht bestätigt werden."),
-            result.is_ok(),
-        ),
-    };
-    if received {
-        app.releases.errors.remove(&op);
-    } else {
-        let is_poll = matches!(op, Operation::Overview(_) | Operation::Detail(..));
-        if !is_poll || app.releases.errors.insert(op) {
-            if let Err(error) = result {
-                app.action_errors
-                    .push((crate::overview::now_ms(), error.message.clone()));
-            }
+                return;
+        }
+        *result = Err(crate::backend::Failure { message: "Invalid release receipt".into(), uncertain: true });
+    }
+    if let Err(error) = result {
+        app.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+        if !error.uncertain {
+            let message = if is_cancel {
+                crate::tr!("Release-Abbruch abgelehnt. Lade den Release-Stand neu.")
+            } else if error.message.contains("No available runner has this release version") {
+                crate::tr!("Kein erreichbarer Runner meldet diese Script-Version. Lade die Release-Konfiguration neu.")
+            } else {
+                crate::tr!("Release-Start abgelehnt. Prüfe, ob das Projekt pausiert ist oder bereits Arbeit läuft.")
+            };
             app.project_notice(ToastKind::Error, Some(project), message);
         }
-        if matches!(op, Operation::Start(_)) {
-            app.releases.next = None;
-        }
     }
-    true
 }
 
 fn decode<T: serde::de::DeserializeOwned>(
@@ -268,10 +294,11 @@ fn decode<T: serde::de::DeserializeOwned>(
     serde_json::from_value(result.as_ref().ok()?.clone()).ok()
 }
 
-fn pill(status: Status) -> (&'static str, egui::Color32) {
+fn pill(status: Status, cancel_requested: bool) -> (&'static str, egui::Color32) {
     match status {
+        Status::Running if cancel_requested => (crate::tr!("Wird abgebrochen …"), BLUE),
         Status::Running => (crate::tr!("In Ausführung"), BLUE),
-        Status::Succeeded => (crate::tr!("Fertig"), GREEN),
+        Status::Succeeded => (crate::tr!("Abgeschlossen"), GREEN),
         Status::Failed => (crate::tr!("Fehlgeschlagen"), RED),
         Status::Cancelled => (crate::tr!("Abgebrochen"), MUTED),
     }
@@ -374,7 +401,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         .show(ui, |ui| {
             for release in &o.history {
                 let title = timestamp(release.started_unix_ms);
-                let (status, color) = pill(release.status);
+                let (status, color) = pill(release.status, release.cancel_requested);
                 if design::navigation_row_with_status(
                     ui,
                     &title,
@@ -397,6 +424,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     };
     ui.separator();
     let unavailable = blocked(app);
+    let stopping = design::pending(pending_write(app, "DELETE", &detail_path(project, id)));
     if let Some(detail) = app.releases.details.get(&(project, id)) {
         let run = &detail.release;
         let running = run.status == Status::Running;
@@ -406,11 +434,13 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             .and_then(|s| s.runners.iter().find(|r| r.id == run.runner))
             .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
         ui.horizontal_wrapped(|ui| {
-            let (status, color) = pill(run.status);
-            design::compact_status_pill(ui, status, color, 112.0);
+            let (status, color) = pill(run.status, run.cancel_requested);
+            design::compact_status_pill(ui, status, color, 150.0);
             ui.label(runner);
             if running
-                && design::button(ui, egui::Button::new(crate::tr!("Release abbrechen …")), unavailable)
+                && !run.cancel_requested
+                && design::button(ui, egui::Button::new(crate::tr!("Release abbrechen …")), unavailable
+                    .or(stopping))
                     .clicked()
             {
                 app.releases.cancelling = Some((project, id));
@@ -427,6 +457,9 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                     if run.checkout_dirty == Some(true) {
                         ui.label(crate::tr!("Der Checkout enthielt lokale Änderungen."));
                     }
+                }
+                if run.status == Status::Failed && detail.log.contains("Runner connection lost.") {
+                    ui.label(crate::tr!("Runner nicht erreichbar. Das Skript kann noch laufen."));
                 }
                 for (key, value) in &run.attributes {
                     ui.label(format!("{key}: {value}"));
@@ -467,9 +500,8 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             app.releases.cancelling = None;
         }
         if submit {
-            request(
-                app,
-                Operation::Cancel(project, id),
+            app.write(
+                crate::tr!("Release abbrechen …"),
                 "DELETE",
                 detail_path(project, id),
                 Value::Null,
@@ -482,11 +514,7 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
     };
     let unavailable = blocked(app);
     let online = unavailable.is_none();
-    let pending = app
-        .releases
-        .pending
-        .values()
-        .any(|o| *o == Operation::Start(project));
+    let pending = pending_write(app, "POST", &start_path(project));
     let Some(draft) = app.releases.drafts.get_mut(&project) else {
         return;
     };
@@ -530,11 +558,10 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             runner: draft.runner,
             attributes,
         };
-        request(
-            app,
-            Operation::Start(project),
+        app.write(
+            crate::tr!("Release starten"),
             "POST",
-            format!("/v1/projects/{project}/releases"),
+            start_path(project),
             json!(start),
         );
     }

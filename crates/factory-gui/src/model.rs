@@ -117,6 +117,7 @@ pub enum Target {
     IntentProblem(ProjectId, TicketId),
     Session(ProjectId, CommandId),
     RunDetails(CommandId),
+    Release(ProjectId, RequestId),
     Diagnose(Option<ProjectId>),
 }
 
@@ -128,6 +129,7 @@ impl Target {
             Self::IntentProblem(..) => crate::tr!("Zur Inbox"),
             Self::Session(..) => crate::tr!("Zur Session"),
             Self::RunDetails(..) => crate::tr!("Laufdetails …"),
+            Self::Release(..) => crate::tr!("Zum Release"),
             Self::Diagnose(..) => crate::tr!("Zum Log"),
         }
     }
@@ -261,7 +263,6 @@ pub fn execution_was_published(s: &Snapshot, command: &RunnerCommand) -> bool {
 
 pub fn command_status(c: &RunnerCommand) -> &'static str {
     if command_publication_blocked(c) { return crate::tr!("Übernahme blockiert"); }
-    if command_publication_unconfirmed(c) { return crate::tr!("Übernahme nicht bestätigt"); }
     if let Some(p) = &c.agent_progress {
         return match p.phase {
             AgentPhase::Starting => crate::tr!("Wird gestartet"),
@@ -695,7 +696,7 @@ pub fn question_summary(q: &Question) -> String {
 pub fn question_status(state: QuestionState) -> &'static str {
     match state {
         QuestionState::Pending => crate::tr!("Antwort erforderlich"),
-        QuestionState::AnswerQueued => crate::tr!("Antwort eingereiht"),
+        QuestionState::AnswerQueued => crate::tr!("Antwort gespeichert – wartet auf OpenCode"),
         QuestionState::Answered => crate::tr!("Beantwortet"),
         QuestionState::Rejected => crate::tr!("Antwort abgelehnt · erneut prüfen"),
         QuestionState::Unknown => crate::tr!("Zustellung ungeklärt"),
@@ -729,11 +730,9 @@ pub fn session_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
     if let Some(v) = s.controls.iter().find(|v| v.stream_id == c.stream_id) {
         match v.state {
             PauseState::HeldBeforeExecution
-            | PauseState::SessionInterrupted
             | PauseState::Frozen => return crate::tr!("Pausiert"),
-            PauseState::Requested | PauseState::InterruptUnverified => {
-                return crate::tr!("Pause noch unbestätigt")
-            }
+            PauseState::Requested => return crate::tr!("Pause angefordert – wartet auf Runner"),
+            PauseState::InterruptUnverified | PauseState::SessionInterrupted => return crate::tr!("Stopp nicht nachgewiesen – Runner-Verbindung prüfen"),
             PauseState::ResumeRequested => return crate::tr!("Fortsetzung angefordert"),
             PauseState::Released => {}
         }

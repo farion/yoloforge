@@ -88,7 +88,7 @@ pub(super) async fn start(
                 {
                     let store = app.store.clone();
                     let runner = release.runner;
-                    let _ = tokio::task::spawn_blocking(move || {
+                    return db_call(request, move || {
                         store.update_release(
                             runner,
                             registration,
@@ -98,10 +98,10 @@ pub(super) async fn start(
                                 finish: Some(Status::Failed),
                                 ..Default::default()
                             },
-                        )
+                        )?;
+                        Ok(store.release_detail(project, request)?.release)
                     })
                     .await;
-                    return db_error(StoreError::WorkConflict, request);
                 }
             }
             Json(release).into_response()

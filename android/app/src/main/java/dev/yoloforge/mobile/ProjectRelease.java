@@ -44,8 +44,8 @@ final class ProjectRelease {
     }
     static String status(JSONObject release){
         return switch(IntentFlow.field(release,"status")){
-            case "running" -> "Läuft";
-            case "succeeded" -> "Fertig";
+            case "running" -> release.optBoolean("cancel_requested")?"Wird abgebrochen …":"Läuft";
+            case "succeeded" -> "Abgeschlossen";
             case "failed" -> "Fehlgeschlagen";
             case "cancelled" -> "Abgebrochen";
             default -> "Unbekannt";

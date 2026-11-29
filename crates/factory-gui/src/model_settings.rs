@@ -125,7 +125,7 @@ impl Models {
                             app.notice_success(if value["credential_removed"] == true {
                                 crate::tr!("Modellzugang gelöscht.")
                             } else {
-                                crate::tr!("Modellzugang entfernt. Die Zugangsdaten konnten nicht gelöscht werden.")
+                                crate::tr!("Modellzugang entfernt. Die Factory wiederholt die Bereinigung der Zugangsdaten.")
                             });
                         }
                         Err(_) => app.notice_error(crate::tr!("Das Löschen wurde nicht bestätigt.")),
@@ -365,6 +365,7 @@ struct Login {
     code: String,
     finish: Option<u64>,
     cancelling: bool,
+    checking: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -411,6 +412,8 @@ impl Provider {
 #[derive(Default)]
 struct FactoryPane {
     draft: Option<FactoryModelSettings>,
+    defaults_base: Option<FactoryModelSettings>,
+    defaults_reload: Option<(u64, FactoryModelSettings, FactoryModelSettings)>,
     save: Option<u64>,
     name: String,
     api_key: String,
@@ -433,6 +436,7 @@ pub fn show_factory(ui: &mut egui::Ui, app: &mut App, defaults_bottom: Option<f3
 
 pub(crate) fn factory_defaults_can_save(app: &App) -> bool {
     app.online && app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin)
+        && app.models.pane.defaults_reload.is_none()
         && match app.models.pane.save {
             None => app.models.pane.draft.is_some(),
             Some(id) => !app.in_flight.contains(&id) && app.settings.pending.iter()
@@ -441,7 +445,7 @@ pub(crate) fn factory_defaults_can_save(app: &App) -> bool {
 }
 
 pub(crate) fn factory_defaults_saving(app: &App) -> bool {
-    app.models.pane.save.is_some_and(|id| app.in_flight.contains(&id))
+    app.models.pane.defaults_reload.is_some() || app.models.pane.save.is_some_and(|id| app.in_flight.contains(&id))
 }
 
 pub(crate) fn save_factory_defaults(app: &mut App) {
@@ -522,7 +526,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 if duplicate {
                     ui.colored_label(RED, crate::tr!("Dieser Name ist bereits vergeben."));
                 }
-                let blocked = design::offline(app.online).or(name_blocked(name, duplicate));
+                let blocked = design::offline(app.online).or(oauth_pending(app, None)).or(name_blocked(name, duplicate));
                 ui.separator();
                 let bottom = ui.cursor().top();
                 let (submit, cancel) = design::settings_footer(ui, bottom, |ui| {
@@ -547,6 +551,7 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                         code: String::new(),
                         finish: None,
                         cancelling: false,
+                        checking: false,
                     });
                     close = true;
                 }
@@ -758,7 +763,7 @@ impl FactoryPane {
         };
         let admin = app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
         let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
-            .or(design::saving(self.save.is_some()));
+            .or(design::saving(self.save.is_some() || self.defaults_reload.is_some()));
         if let Some(bottom) = defaults_bottom {
             self.show_defaults(ui, saved, blocked, bottom);
             return;
@@ -767,6 +772,25 @@ impl FactoryPane {
     }
 
     fn settle_defaults(&mut self, app: &mut App, factory: &mut Load<FactoryModelSettings>, next_refresh: &mut Option<Instant>) {
+        if let Some((id, base, draft)) = self.defaults_reload.take() {
+            match app.responses.remove(&id) {
+                None => self.defaults_reload = Some((id, base, draft)),
+                Some(Ok(value)) => {
+                    if let Ok(current) = serde_json::from_value::<FactoryModelSettings>(value) {
+                        let merged = merge_defaults(&base, &draft, current.clone());
+                        factory.value = Some(current.clone());
+                        factory.request = None;
+                        self.defaults_base = Some(current.clone());
+                        self.draft = (merged != current).then_some(merged.clone());
+                        if self.draft.is_some() { self.send(app, merged); }
+                    } else {
+                        app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden."));
+                    }
+                }
+                Some(Err(_)) => app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden.")),
+            }
+            return;
+        }
         if self.save.is_none() {
             self.save = app
                 .settings
@@ -781,13 +805,23 @@ impl FactoryPane {
                 Ok(value) => match serde_json::from_value::<FactoryModelSettings>(value) {
                     Ok(saved) => {
                         self.draft = None;
+                        self.defaults_base = None;
                         factory.value = Some(saved);
                         factory.request = None;
                         *next_refresh = None;
                     }
                     Err(_) => app.project_notice(crate::app::ToastKind::Warning, None, crate::tr!("Speichern nicht eindeutig bestätigt.")),
                 },
-                Err(_) => app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden.")),
+                Err(error) => {
+                    if let (Some(base), Some(draft)) = (&self.defaults_base, &self.draft) {
+                        if error.message.contains("Factory HTTP 409 Conflict") {
+                            let id = ephemeral(app, "GET", "/v1/model-settings".into(), Value::Null);
+                            self.defaults_reload = Some((id, base.clone(), draft.clone()));
+                            return;
+                        }
+                    }
+                    app.notice_error(crate::tr!("Die Default-Modelle konnten nicht gespeichert werden."));
+                }
             }
         }
     }
@@ -829,7 +863,8 @@ impl FactoryPane {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), design::LIST_ROW_HEIGHT),
                     egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let blocked = blocked.or(design::pending(self.login.is_some() || self.remove_request.is_some()));
+                    let blocked = blocked.or(oauth_pending(app, Some(&access.id)))
+                        .or(design::pending(self.login.is_some() || self.remove_request.is_some()));
                     let remove = design::icon_button(ui, egui_phosphor::regular::TRASH,
                         crate::tr!("Modellzugang löschen"), blocked.or(design::pending(self.key_request.is_some())));
                     if remove.clicked() {
@@ -855,7 +890,7 @@ impl FactoryPane {
                                 let begin = ephemeral(app, "POST", oauth_path(&access.id), Value::Null);
                                 self.login = Some(Login {
                                     access: access.id.clone(), begin, prompt: None, code: String::new(),
-                                    finish: None, cancelling: false,
+                                    finish: None, cancelling: false, checking: false,
                                 });
                             }
                             if state != "not_connected" {
@@ -931,7 +966,9 @@ impl FactoryPane {
                     roles(ui, "factory-models", &ready, &mut draft.roles, blocked);
                 });
             });
-        self.draft = (draft != saved).then_some(draft);
+        let base = self.defaults_base.get_or_insert(saved);
+        self.draft = (draft != *base).then_some(draft);
+        if self.draft.is_none() { self.defaults_base = None; }
     }
 
     fn send(&mut self, app: &mut App, settings: FactoryModelSettings) {
@@ -959,11 +996,9 @@ impl FactoryPane {
                         if !login.cancelling {
                             ctx.open_url(egui::OpenUrl::new_tab(&prompt.url));
                             if prompt.mode == "auto" {
-                                login.finish = Some(ephemeral(
+                                login.finish = Some(submit_completion(
                                     app,
-                                    "POST",
-                                    format!("{}/complete", oauth_path(&login.access)),
-                                    json!({"attempt_id":prompt.id,"code":null}),
+                                    &login.access, &prompt.id, Value::Null,
                                 ));
                             }
                         }
@@ -978,6 +1013,12 @@ impl FactoryPane {
                     }
                 },
                 Err(error) => {
+                    if !login.cancelling && !login.checking && (error.uncertain || error.message.contains("HTTP 409")) {
+                        login.checking = true;
+                        login.begin = ephemeral(app, "GET", oauth_path(&login.access), Value::Null);
+                        self.login = Some(login);
+                        return;
+                    }
                     if !login.cancelling {
                         app.notice_error(error.message);
                     }
@@ -985,7 +1026,8 @@ impl FactoryPane {
                 }
             }
         }
-        if let Some(result) = login.finish.and_then(|id| app.responses.remove(&id)) {
+        if let Some(result) = login.finish.and_then(|id| app.responses.remove(&id))
+            .filter(|r| login.cancelling || !r.as_ref().is_err_and(|error| error.uncertain)) {
             match result {
                 Ok(value) if value["cancelled"] == true => {
                     let mut factory = std::mem::take(&mut app.models.factory);
@@ -1016,11 +1058,11 @@ impl FactoryPane {
                             else { crate::tr!("ChatGPT-Zugang verbunden.") });
                     }
                 }
-                Ok(_) => app.notice_error(if copilot { crate::tr!("Die GitHub-Anmeldung wurde nicht bestätigt.") }
-                    else { crate::tr!("Die ChatGPT-Anmeldung wurde nicht bestätigt.") }),
+                Ok(value) => app.notice_error(completion_next_step(&value)),
                 Err(error) => {
                     self.status.remove(&login.access);
-                    app.notice_error(error.message);
+                    if login.cancelling { app.notice_error(error.message); }
+                    else { app.notice_error(completion_next_step(&Value::Null)); }
                 }
             }
             return;
@@ -1036,7 +1078,8 @@ impl FactoryPane {
                         .x
                         .min(380.0),
                 );
-                ui.heading(if copilot { crate::tr!("Mit GitHub verbinden") } else { crate::tr!("Mit ChatGPT verbinden") });
+                let heading = if copilot { crate::tr!("Mit GitHub verbinden") } else { crate::tr!("Mit ChatGPT verbinden") };
+                let close = design::dialog_header(ui, heading).clicked();
                 ui.separator();
                 if let Some(prompt) = &login.prompt {
                     if let Some(code) = prompt
@@ -1083,11 +1126,9 @@ impl FactoryPane {
                             && ui.input(|i| i.key_pressed(egui::Key::Enter))
                         {
                             let code = std::mem::take(&mut login.code);
-                            login.finish = Some(ephemeral(
+                            login.finish = Some(submit_completion(
                                 app,
-                                "POST",
-                                format!("{}/complete", oauth_path(&login.access)),
-                                json!({"attempt_id":prompt.id,"code":code}),
+                                &login.access, &prompt.id, json!(code),
                             ));
                         }
                     }
@@ -1096,6 +1137,10 @@ impl FactoryPane {
                     ui.spinner();
                     ui.label(if login.cancelling {
                         crate::tr!("Anmeldung wird abgebrochen …")
+                    } else if login.finish.is_some() && !app.online {
+                        crate::tr!("Wartet auf Verbindung zu dieser Factory.")
+                    } else if login.finish.is_some_and(|id| app.delivery_waiting(id)) {
+                        crate::tr!("Die App gleicht die Zustellung automatisch ab.")
                     } else if login.prompt.is_some() && copilot {
                         crate::tr!("Warte auf GitHub …")
                     } else if login.prompt.is_some() {
@@ -1105,7 +1150,7 @@ impl FactoryPane {
                     });
                 });
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
+                let cancel = ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         design::button(ui, egui::Button::new(crate::tr!("Abbrechen")),
                             login.cancelling.then_some(crate::tr!("Die Anmeldung wird bereits abgebrochen.")))
@@ -1113,13 +1158,68 @@ impl FactoryPane {
                     })
                 })
                 .inner
-                .inner
+                .inner;
+                (close, cancel)
             });
-        if !login.cancelling && (modal.inner || modal.should_close()) {
+        if modal.inner.0 || modal.should_close() {
+            if login.finish.is_some() && !login.cancelling { return; }
+            if !login.cancelling { login.cancel(app); }
+        } else if modal.inner.1 && !login.cancelling {
             login.cancel(app);
         }
         self.login = Some(login);
     }
+}
+
+fn submit_completion(app: &mut App, access: &str, attempt: &str, code: Value) -> u64 {
+    app.write(crate::tr!("Anmeldung abschließen"), "POST", format!("{}/complete", oauth_path(access)),
+        json!({"attempt_id":attempt,"code":code}))
+}
+
+fn oauth_pending(app: &App, access: Option<&str>) -> Option<&'static str> {
+    let path = access.map(|id| format!("{}/complete", oauth_path(id)));
+    app.settings.pending.iter().any(|r| r.server == app.server
+        && crate::backend::oauth_completion_path(&r.method, &r.path)
+        && path.as_ref().is_none_or(|path| r.path == *path))
+        .then_some(crate::tr!("Die App gleicht die Zustellung automatisch ab."))
+}
+
+fn completion_next_step(value: &Value) -> &'static str {
+    match value["state"].as_str() {
+        Some("wrong_account") => crate::tr!("Starte die Anmeldung mit dem bisher für diesen Modellzugang verwendeten Konto."),
+        Some("not_imported") => crate::tr!("Der Anbieter hat die Anmeldung abgeschlossen. Prüfe den Zugang und den Modellkatalog in der Factory, bevor du neu anmeldest."),
+        Some("expired") => crate::tr!("Die Factory hat keinen Abschluss für diesen Versuch gespeichert. Prüfe den Modellzugang, bevor du die Anmeldung neu startest."),
+        Some("status_unsupported") => crate::tr!("Diese Factory kann den OAuth-Abschluss nicht abfragen. Aktualisiere die Factory und prüfe den Modellzugang, bevor du neu anmeldest."),
+        _ => crate::tr!("Prüfe zuerst den Modellzugang beim Anbieter und in der Factory. Starte die Anmeldung nur neu, wenn der Zugang nicht verbunden ist."),
+    }
+}
+
+pub(crate) fn observe_completion(app: &mut App, id: u64, result: &Result<Value, crate::backend::Failure>) {
+    let owned = app.models.pane.login.as_ref().is_some_and(|l| l.finish == Some(id));
+    match result {
+        Err(error) => {
+            app.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+            if app.action_errors.len() > 50 { app.action_errors.remove(0); }
+            if !error.uncertain && !owned { app.notice_error(completion_next_step(&Value::Null)); }
+        }
+        Ok(value) if !owned && value["connected"] == true => {
+            app.models.factory.value = None;
+            app.notice_success(crate::tr!("Modellzugang verbunden."));
+        }
+        Ok(value) if !owned && value["cancelled"] != true => app.notice_error(completion_next_step(value)),
+        _ => {}
+    }
+}
+
+fn merge_defaults(base: &FactoryModelSettings, draft: &FactoryModelSettings, mut current: FactoryModelSettings) -> FactoryModelSettings {
+    if base.default_model != draft.default_model { current.default_model.clone_from(&draft.default_model); }
+    macro_rules! changed_roles {
+        ($($role:ident),* $(,)?) => { $(
+            if base.roles.$role != draft.roles.$role { current.roles.$role.clone_from(&draft.roles.$role); }
+        )* };
+    }
+    changed_roles!(orchestrator, implementer, reviewer, supervisor, memorizer, merger);
+    current
 }
 
 impl Login {
@@ -1153,7 +1253,7 @@ fn settled_save(
         .is_some_and(|r| r.as_ref().is_err_and(|e| e.uncertain))
     {
         app.responses.remove(&id);
-        app.project_notice(crate::app::ToastKind::Warning, None, crate::tr!("Speichern nicht bestätigt. Bitte dieselbe Anfrage abgleichen."));
+        app.project_notice(crate::app::ToastKind::Info, None, crate::tr!("Die App gleicht die Zustellung automatisch ab."));
         return None;
     }
     app.responses.remove(&id)
@@ -1208,7 +1308,10 @@ impl ProjectPane {
             }
             return;
         };
-        let mut draft = self.draft.clone().unwrap_or_else(|| saved.clone());
+        let path = format!("/v1/projects/{project}/models");
+        let mut draft = self.draft.clone().or_else(|| crate::project_settings::saved_pane_draft::<SetProjectModels>(app, &path)
+            .map(|mut draft| { draft.settings.revision = saved.revision; draft.settings }))
+            .unwrap_or_else(|| saved.clone());
         let editable = app.online;
         egui::ScrollArea::vertical()
             .id_salt(("project-models-fields", project))
@@ -1253,6 +1356,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn defaults_conflict_only_reapplies_user_changed_fields() {
+        let model = |id: &str| ModelSelection { access_id: "test".into(), model_id: id.into() };
+        let base = FactoryModelSettings { revision: factory_core::Revision(1), default_model: Some(model("base")), roles: Default::default(), accesses: vec![] };
+        let mut draft = base.clone();
+        draft.default_model = Some(model("user-default"));
+        draft.roles.reviewer = Some(model("user-reviewer"));
+        let mut latest = base.clone();
+        latest.revision = factory_core::Revision(2);
+        latest.roles.implementer = Some(model("remote-implementer"));
+        latest.roles.merger = Some(model("remote-merger"));
+        let merged = merge_defaults(&base, &draft, latest.clone());
+        assert_eq!(merged.revision, latest.revision);
+        assert_eq!(merged.default_model, draft.default_model);
+        assert_eq!(merged.roles.reviewer, draft.roles.reviewer);
+        assert_eq!(merged.roles.implementer, latest.roles.implementer);
+        assert_eq!(merged.roles.merger, latest.roles.merger);
+    }
+
+    #[test]
     fn device_login_opens_browser_once_and_starts_waiting_automatically() {
         let mut app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
@@ -1264,6 +1386,7 @@ mod tests {
             code: String::new(),
             finish: None,
             cancelling: false,
+            checking: false,
         });
         app.responses.insert(
             123,
@@ -1291,7 +1414,7 @@ mod tests {
             .finish
             .expect("automatic OAuth completion");
         assert!(app.in_flight.contains(&finish));
-        assert!(app.settings.pending.is_empty());
+        assert_eq!(app.settings.pending[0].body, json!({"attempt_id":"demo"}));
         let frame = ctx.run(egui::RawInput::default(), |ctx| {
             pane.show_login(ctx, &mut app)
         });
@@ -1422,6 +1545,7 @@ mod tests {
             code: String::new(),
             finish: Some(99),
             cancelling: false,
+            checking: false,
         });
         app.responses.insert(
             99,
@@ -1476,6 +1600,7 @@ mod tests {
             code: String::new(),
             finish: None,
             cancelling: false,
+            checking: false,
         });
         app.responses.insert(
             request,
@@ -1495,19 +1620,22 @@ mod tests {
     }
 
     #[test]
-    fn oauth_request_does_not_enter_desktop_outbox() {
+    fn oauth_completion_journals_only_attempt_and_reconciles_after_restart() {
         let mut app = crate::tests::fixture();
-        let id = ephemeral(
-            &mut app,
-            "POST",
-            format!("{}/complete", oauth_path("factory-test")),
-            json!({"attempt_id":"test", "code":"not-a-real-code"}),
-        );
+        let id = submit_completion(&mut app, "factory-test", "test", json!("not-a-real-code"));
         assert!(app.in_flight.contains(&id));
-        assert!(app.settings.pending.is_empty());
-        assert!(!serde_json::to_string(&app.settings)
-            .unwrap()
-            .contains("not-a-real-code"));
+        let persisted = serde_json::to_string(&app.settings).unwrap();
+        assert!(!persisted.contains("not-a-real-code"));
+        let mut restarted = crate::tests::fixture();
+        restarted.settings = serde_json::from_str(&persisted).unwrap();
+        assert_eq!(restarted.settings.pending[0].body, json!({"attempt_id":"test"}));
+        let snapshot = restarted.snapshot.as_deref().unwrap().clone();
+        restarted.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
+        restarted.receive();
+        assert!(restarted.in_flight.contains(&id));
+        restarted.backend.emit_for_test(crate::backend::Event::Request(id, Ok(json!({"connected":true}))));
+        restarted.receive();
+        assert!(restarted.settings.pending.is_empty());
     }
 
     #[test]

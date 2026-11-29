@@ -1,6 +1,5 @@
 package dev.yoloforge.mobile;
 
-import java.util.Arrays;
 import org.json.JSONObject;
 
 /** One encrypted immutable request; a late completion cannot erase a newer request. */
@@ -18,6 +17,9 @@ final class Outbox {
         }
     }
     JSONObject send(Api api)throws Exception{
+        return send(api,false);
+    }
+    JSONObject send(Api api,boolean reconcile)throws Exception{
         JSONObject pending;
         synchronized(Vault.class){pending=vault.get("pending");}
         if(pending==null)return null;
@@ -27,18 +29,49 @@ final class Outbox {
             if("/v1/tasks/submit".equals(pending.getString("path"))){
                 body=new JSONObject(body.toString());body.remove("request_id");
             }
-            Object result=api.requestJson(pending.optString("method","POST"),pending.getString("path"),body);
+            String method=pending.optString("method","POST"),path=pending.getString("path");
+            if(reconcile&&"POST".equals(method)&&path.startsWith("/v1/projects/")&&path.endsWith("/releases")){
+                try{
+                    JSONObject run=api.request("GET",path+"/"+body.getString("request_id"),null).getJSONObject("release");
+                    if(!body.getString("request_id").equals(run.optString("id")))throw new IllegalStateException("Unexpected release receipt");
+                    clear(pending,false);return run;
+                }catch(Api.HttpFailure error){if(error.status!=404)throw error;}
+            }
+            if(reconcile&&"DELETE".equals(method)&&path.startsWith("/v1/projects/")&&path.contains("/releases/")){
+                JSONObject run=api.request("GET",path,null).getJSONObject("release");
+                if(!path.equals("/v1/projects/"+run.getString("project")+"/releases/"+run.getString("id")))
+                    throw new IllegalStateException("Unexpected release receipt");
+                if(run.optBoolean("cancel_requested")||java.util.List.of("succeeded","failed","cancelled").contains(run.optString("status"))){
+                    clear(pending,false);return run;
+                }
+            }
+            Object result=api.requestJson(method,path,body);
+            if("POST".equals(method)&&path.startsWith("/v1/projects/")&&path.endsWith("/releases")
+                &&(!(result instanceof JSONObject run)||!body.getString("request_id").equals(run.optString("id"))))
+                throw new IllegalStateException("Unexpected release receipt");
+            if("POST".equals(method)&&path.startsWith("/v1/tasks/")&&path.endsWith("/edit")){
+                String token=body.optString("edit_token",body.getString("request_id"));
+                if(!(result instanceof JSONObject edit)||!token.equals(edit.optString("edit_token")))
+                    throw new IllegalStateException("Unexpected edit receipt");
+                JSONObject ticket=edit.getJSONObject("ticket");
+                if(!path.equals("/v1/tasks/"+ticket.getString("id")+"/edit")||ticket.optBoolean("draft")==body.optBoolean("keep_queued"))
+                    throw new IllegalStateException("Unexpected edit ticket");
+            }
             clear(pending,false);return result instanceof JSONObject object?object:null;
         }
-        catch(Api.HttpFailure error){if(Arrays.asList(400,403,404,409,422).contains(error.status)){
+        catch(Api.HttpFailure error){if(rejected(error.status)){
             clear(pending,true);
         }throw error;}
     }
+    static boolean rejected(int status){return status>=400&&status<500&&status!=401&&status!=408&&status!=429;}
     private void clear(JSONObject sent,boolean restoreDraft)throws Exception{
         synchronized(Vault.class){
             JSONObject current=vault.get("pending");
             if(current!=null && current.getString("base").equals(sent.getString("base")) && current.getJSONObject("body").getString("request_id").equals(sent.getJSONObject("body").getString("request_id"))){
-                if(restoreDraft && "/v1/tasks".equals(sent.getString("path")))vault.put("draft:"+sent.getString("base")+":"+sent.getJSONObject("body").getString("project_id"),sent.getJSONObject("body"));
+                if(restoreDraft && "/v1/tasks".equals(sent.getString("path"))){
+                    String key="draft:"+sent.getString("base")+":"+sent.getJSONObject("body").getString("project_id");
+                    if(vault.get(key)==null)vault.put(key,sent.getJSONObject("body"));
+                }
                 vault.put("pending",null);
             }
         }

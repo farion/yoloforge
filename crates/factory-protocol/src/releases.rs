@@ -164,6 +164,8 @@ pub struct Release {
     pub project: ProjectId,
     pub runner: RunnerId,
     pub status: Status,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cancel_requested: bool,
     pub started_unix_ms: u64,
     pub script: String,
     pub checkout_commit: Option<String>,

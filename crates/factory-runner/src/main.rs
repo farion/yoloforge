@@ -402,6 +402,10 @@ async fn commands(
                     return Ok(true);
                 }
                 let (state, summary) = agent::pause(journal, &mut record, args).await?;
+                // A terminal OpenCode response does not prove its native child
+                // processes stopped. Keep the original command reserved and keep
+                // checking the same session; only the freezer can prove a pause.
+                let state = if state == PauseState::SessionInterrupted { PauseState::InterruptUnverified } else { state };
                 compaction::process(client, journal, &mut record, args, registration, false)
                     .await?;
                 if agent::capture(&mut record, args).await.is_ok() {
@@ -423,18 +427,6 @@ async fn commands(
                         },
                     )
                     .await?;
-                if state == PauseState::SessionInterrupted {
-                    record.result = Some(CommandOutput::Agent {
-                        agent: AgentProgress {
-                            session_id: record.command.session_id(),
-                            message_id: agent_message_id(record.command.id),
-                            phase: AgentPhase::Interrupted,
-                            summary: "Native session interrupted; work retained, background processes not verified stopped".into(),
-                        },
-                    });
-                    tokio::task::block_in_place(|| journal.save(&record))?;
-                    report(client, journal, registration, record, args).await?;
-                }
                 return Ok(true);
             }
             let mut progress = agent::step(journal, &mut record, args, Some((client, registration))).await?;

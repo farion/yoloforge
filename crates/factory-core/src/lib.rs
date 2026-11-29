@@ -900,6 +900,8 @@ pub struct AgentProgress {
 }
 
 pub const PUBLICATION_ARCHIVE_TYPE: &str = "factory_publication";
+pub const MCP_EXECUTABLE_BLOCKER: &str = "MCP executable missing before prompt: ";
+pub const MCP_REMOTE_ACCESS_BLOCKER: &str = "Factory denied MCP access before prompt: ";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

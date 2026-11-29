@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
 use factory_core::{valid_repo_skill_id, LocalMcp, RegistrationId, RemoteMcpRef, RunnerCommand};
 use factory_opencode::OpenCodeClient;
-use factory_protocol::client::FactoryClient;
+use factory_protocol::client::{ClientError, FactoryClient};
 use factory_protocol::mcp::{LocalMcpProbeStatus as ProbeStatus, LocalMcpProbeView};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
@@ -89,6 +89,20 @@ fn executable(command: &[String]) -> bool {
         && factory_platform::is_executable(executable)
 }
 
+pub(crate) fn missing_executable(mcps: &[LocalMcp]) -> Option<&LocalMcp> {
+    mcps.iter().find(|mcp| !executable(&mcp.command))
+}
+
+#[derive(Debug)]
+pub(crate) struct RemoteAccessDenied(pub String);
+
+impl std::fmt::Display for RemoteAccessDenied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Factory denied the pinned Remote-MCP access")
+    }
+}
+impl std::error::Error for RemoteAccessDenied {}
+
 pub async fn prepare_remote(
     client: &OpenCodeClient,
     factory: &FactoryClient,
@@ -107,20 +121,23 @@ pub async fn prepare_remote(
         .remote_mcps;
     for (mcp, name) in mcps.iter().zip(names) {
         let state = states.get(name).map(String::as_str);
+        let lease = || async {
+            match factory.remote_mcp_lease(command.runner_id, registration, command.id, &mcp.id).await {
+                Ok(lease) => Ok(lease),
+                Err(ClientError::Http { status, .. }) if status.as_u16() == 403 => Err(RemoteAccessDenied(mcp.id.clone()).into()),
+                Err(error) => Err(anyhow::Error::from(error)),
+            }
+        };
         // Revalidate even a connected transport before authorizing a new prompt;
         // a grant or credential revision may have changed during startup.
         if !replace && state == Some("connected") {
-            factory
-                .remote_mcp_lease(command.runner_id, registration, command.id, &mcp.id)
-                .await?;
+            lease().await?;
             continue;
         }
         if !retry || (!replace && state == Some("pending")) {
             return Ok(Some(mcp.name.clone()));
         }
-        let (url, token) = factory
-            .remote_mcp_lease(command.runner_id, registration, command.id, &mcp.id)
-            .await?;
+        let (url, token) = lease().await?;
         client
             .connect_remote_mcp(directory, name, &url, &token)
             .await?;

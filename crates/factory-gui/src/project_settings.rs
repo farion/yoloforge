@@ -279,6 +279,7 @@ mod android_push_tests {
     }
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Write {
     form: Option<RequestId>,
     label: String,
@@ -288,11 +289,49 @@ struct Write {
     retry: Option<u64>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct SaveBatch {
     remaining: VecDeque<Write>,
     current: (Write, u64),
     retry_needed: bool,
     saved: usize,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct StoredSave {
+    pub server: String,
+    project: ProjectId,
+    batch: SaveBatch,
+}
+impl StoredSave {
+    pub fn request(&self) -> u64 { self.batch.current.1 }
+}
+
+pub(crate) fn saved_pane_draft<T: serde::de::DeserializeOwned>(app: &App, path: &str) -> Option<T> {
+    let draft = app.settings.form_drafts.iter().find(|d| d.server == app.server && d.method == "PUT" && d.path == path)?;
+    serde_json::from_value(draft.body.clone()).ok()
+}
+
+pub(crate) fn advance_background(app: &mut App) {
+    let batches = app.settings.project_saves.clone();
+    for save in batches.into_iter().filter(|save| save.server == app.server).collect::<Vec<_>>() {
+        let id = save.request();
+        if matches!(&app.dialog, Some(Dialog::ProjectSettings(settings)) if settings.owns_request(id)) { continue; }
+        let mut settings = ProjectSettings::new(save.project);
+        settings.batch = Some(save.batch);
+        if app.responses.contains_key(&id) {
+            settings.advance(app, save.project);
+        } else if app.online && !app.settings.pending.iter().any(|r| r.id == id) {
+            // A receipt may have been removed from the transport journal just before
+            // shutdown. Reconstruct the exact immutable operation, not a fresh save.
+            let write = &settings.batch.as_ref().unwrap().current.0;
+            let request = crate::persistence::PendingWrite { id, server: save.server, label: write.label.clone(),
+                method: write.method.clone(), path: write.path.clone(), body: write.body.clone() };
+            app.settings.pending.push(request);
+            app.settings_dirty = true;
+            app.retry(id);
+        }
+    }
 }
 impl ProjectSettings {
     pub fn new(project: ProjectId) -> Self {
@@ -339,8 +378,9 @@ impl ProjectSettings {
         let footer_gap = design::SETTINGS_FOOTER_HEIGHT + 24.0;
         let bottom = ui.cursor().top() + height;
         let view_height = (height - footer_gap).max(24.0);
-        let view_close = design::action_scope(ui, design::saving(self.is_saving())
-            .or(self.batch.is_some().then_some(crate::tr!("Prüfe die offene Anfrage zuerst erneut über „Speichern“.")))
+        let running = self.batch.is_some() || app.settings.project_saves.iter().any(|save| save.server == app.server && save.project == project);
+        let view_close = design::action_scope(ui, design::saving(running)
+            .or(self.batch.is_some().then_some(crate::tr!("Die App gleicht die Zustellung automatisch ab.")))
             .or(self.confirm_close.then_some(crate::tr!("Schließe zuerst die Bestätigung ab."))), |ui| {
             ui.set_max_height(view_height);
             self.show_mode(ui, app, view_height, false)
@@ -351,7 +391,6 @@ impl ProjectSettings {
             egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
         let dirty = self.has_changes(app, project);
         let pending = self.has_pending(app, project);
-        let running = self.is_saving();
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
             let save = design::settings_save_button(ui, design::offline(app.online).or(design::saving(running))
                 .or((!dirty && !pending).then_some(crate::tr!("Keine Änderungen zum Speichern."))));
@@ -442,8 +481,8 @@ impl ProjectSettings {
 
     pub(crate) fn request_close(&mut self, app: &App) -> bool {
         let Some(project) = self.project else { return true; };
-        if self.is_saving() {
-            return false;
+        if self.batch.is_some() || app.settings.project_saves.iter().any(|save| save.server == app.server && save.project == project) {
+            return true;
         }
         if self.has_changes(app, project) || self.has_pending(app, project) || self.batch.is_some() {
             self.confirm_close = true;
@@ -454,15 +493,7 @@ impl ProjectSettings {
     }
 
     pub(crate) fn overlay(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
-        if self.is_saving() {
-            let loading = egui::Modal::new(egui::Id::new(("project-settings-saving", self.project))).show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(24.0));
-                    ui.label(crate::tr!("Projekteinstellungen werden gespeichert …"));
-                });
-            });
-            loading.backdrop_response.on_hover_text(crate::tr!("Projekteinstellungen werden gespeichert …"));
-        } else if self.confirm_close {
+        if self.confirm_close {
             let Some(project) = self.project else { return false; };
             let response = egui::Modal::new(egui::Id::new(("discard-project-settings", project))).show(ctx, |ui| {
                 ui.set_width(420.0_f32.min(design::dialog_content_size(ctx.content_rect().size()).x));
@@ -502,9 +533,10 @@ impl ProjectSettings {
             panes.retain(|pane| !matches!(pane, Dialog::Form(form) if form.settings_baseline.is_some()));
         }
         app.settings.form_drafts.retain(|draft| {
-            draft.server != app.server || !keys.iter().any(|(method, path, body)| {
+            let dedicated = ["models", "skills", "mcp/local"].iter().any(|suffix| draft.path == format!("/v1/projects/{project}/{suffix}"));
+            draft.server != app.server || !(dedicated || keys.iter().any(|(method, path, body)| {
                 draft.method == *method && draft.path == *path && crate::dialogs::same_form_body(method, path, body, &draft.body)
-            })
+            }))
         });
         app.settings_dirty = true;
         self.batch = None;
@@ -550,7 +582,7 @@ impl ProjectSettings {
                 let mut previous = request.body.clone();
                 previous["request_id"] = write.body["request_id"].clone();
                 if previous != write.body {
-                    return Err(crate::tr!("Für „{}“ ist eine frühere Anfrage offen. Bitte zuerst im Log über „Zustellungen prüfen“ abgleichen.", write.label));
+                    return Err(crate::tr!("Die App gleicht die frühere Anfrage für „{}“ automatisch ab. Deine Änderungen bleiben erhalten.", write.label));
                 }
                 write
             } else {
@@ -569,6 +601,7 @@ impl ProjectSettings {
     }
 
     fn start_save(&mut self, app: &mut App, project: ProjectId) {
+        if self.batch.is_none() && app.settings.project_saves.iter().any(|s| s.server == app.server && s.project == project) { return; }
         if let Some(batch) = &mut self.batch {
             if batch.retry_needed {
                 app.responses.remove(&batch.current.1);
@@ -579,13 +612,37 @@ impl ProjectSettings {
         }
         match self.collect_writes(app, project) {
             Ok(mut remaining) => {
+                for write in remaining.iter().filter(|w| w.form.is_none() && w.retry.is_none()) {
+                    app.settings.form_drafts.retain(|draft| draft.server != app.server || draft.path != write.path || draft.method != write.method);
+                    app.settings.form_drafts.push(crate::persistence::FormDraft { server: app.server.clone(),
+                        title: write.label.clone(), help: String::new(), method: write.method.clone(), path: write.path.clone(), body: write.body.clone() });
+                }
                 if let Some(write) = remaining.pop_front() {
-                    let id = send_write(app, &write);
-                    self.batch = Some(SaveBatch { remaining, current: (write, id), retry_needed: false, saved: 0 });
+                    self.persist(app);
+                    self.send_step(app, project, write, remaining, 0);
                 }
             }
             Err(error) => app.project_notice(crate::app::ToastKind::Error, self.project, error),
         }
+    }
+
+    fn store_batch(&self, app: &mut App, project: ProjectId) {
+        app.settings.project_saves.retain(|s| s.server != app.server || s.project != project);
+        if let Some(batch) = &self.batch {
+            app.settings.project_saves.push(StoredSave { server: app.server.clone(), project, batch: batch.clone() });
+        }
+        app.settings_dirty = true;
+    }
+
+    fn send_step(&mut self, app: &mut App, project: ProjectId, mut write: Write, remaining: VecDeque<Write>, saved: usize) {
+        let id = write.retry.unwrap_or(app.next_request);
+        if let Some(previous) = app.settings.pending.iter().find(|r| r.id == id && r.server == app.server) {
+            write.body = previous.body.clone();
+        }
+        self.batch = Some(SaveBatch { remaining, current: (write.clone(), id), retry_needed: false, saved });
+        self.store_batch(app, project);
+        let sent = send_write(app, &write);
+        debug_assert_eq!(sent, id);
     }
 
     fn advance(&mut self, app: &mut App, project: ProjectId) -> bool {
@@ -608,22 +665,23 @@ impl ProjectSettings {
             Ok(value) if self.confirm_write(app, project, write, &value, &mut batch.remaining) => {
                 batch.saved += 1;
                 if let Some(next) = batch.remaining.pop_front() {
-                    let id = send_write(app, &next);
-                    batch.current = (next, id);
-                    self.batch = Some(batch);
+                    self.send_step(app, project, next, batch.remaining, batch.saved);
                     false
                 } else {
+                    self.store_batch(app, project);
                     app.project_notice(crate::app::ToastKind::Success, self.project, crate::tr!("Projekteinstellungen gespeichert."));
                     true
                 }
             }
             Err(error) if error.uncertain => {
-                app.project_notice(crate::app::ToastKind::Warning, self.project, crate::tr!("Speichern nicht bestätigt. Mit „Speichern“ dieselbe Anfrage erneut prüfen."));
+                app.project_notice(crate::app::ToastKind::Info, self.project, crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 batch.retry_needed = true;
                 self.batch = Some(batch);
+                self.store_batch(app, project);
                 false
             }
             _ => {
+                self.store_batch(app, project);
                 app.project_notice(crate::app::ToastKind::Error, self.project, if batch.saved == 0 {
                     crate::tr!("„{}“ konnte nicht gespeichert werden. Änderungen bleiben erhalten.", write.label)
                 } else {
@@ -666,6 +724,13 @@ impl ProjectSettings {
                     || next.path == format!("{base}/session-limit")
                     || next.path == format!("{base}/mirror"))
                 && next.body["expected_revision"] == write.body["expected_revision"] {
+                for draft in &mut app.settings.form_drafts {
+                    if draft.server == app.server && draft.path == next.path && draft.method == next.method
+                        && draft.body["expected_revision"] == next.body["expected_revision"]
+                        && crate::dialogs::same_form_body(&next.method, &next.path, &draft.body, &next.body) {
+                        draft.body["expected_revision"] = json!(revision);
+                    }
+                }
                 next.body["expected_revision"] = json!(revision);
             }
         }
@@ -1101,6 +1166,47 @@ mod tests {
     }
 
     #[test]
+    fn project_save_resumes_same_request_after_close_and_restart() {
+        let mut app = crate::tests::fixture();
+        let mut project = app.project().unwrap().clone();
+        let mut dialog = ProjectSettings::new(project.id);
+        edit(&mut dialog, &mut app, ProjectSection::General, "name", json!("New name"));
+        edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!("/tmp/mirror"));
+        dialog.start_save(&mut app, project.id);
+        assert!(dialog.request_close(&app));
+        let first = app.settings.pending[0].clone();
+
+        // Simulate shutdown after the transport disposed of a receipt, before
+        // the batch processed it. Only the persisted batch is left.
+        app.settings.pending.clear();
+        let mut restarted = crate::tests::fixture();
+        restarted.settings = serde_json::from_value(json!(app.settings)).unwrap();
+        restarted.next_request = first.id + 1;
+        let server = restarted.server.clone();
+        restarted.server = "https://another-factory.invalid".into();
+        advance_background(&mut restarted);
+        assert!(restarted.settings.pending.is_empty());
+        restarted.server = server;
+        advance_background(&mut restarted);
+        assert_eq!(restarted.settings.pending[0].body, first.body);
+        assert_eq!(restarted.settings.pending[0].id, first.id);
+
+        project.revision.0 += 1;
+        project.name = "New name".into();
+        reply(&mut restarted, Ok(json!(project)));
+        advance_background(&mut restarted);
+        let next = &restarted.settings.pending[0];
+        assert_ne!(next.id, first.id);
+        assert!(next.path.ends_with("/mirror"));
+        assert_eq!(next.body["expected_revision"], json!(project.revision));
+
+        reply(&mut restarted, Err(crate::backend::Failure { message: "revision conflict".into(), uncertain: false }));
+        advance_background(&mut restarted);
+        assert!(restarted.settings.project_saves.is_empty());
+        assert!(restarted.settings.form_drafts.iter().any(|draft| draft.path.ends_with("/mirror")));
+    }
+
+    #[test]
     fn supervisor_only_exposes_the_interval_and_preserves_existing_policy_fields() {
         let mut app = crate::tests::fixture();
         let project = app.project().unwrap().id;
@@ -1179,11 +1285,6 @@ mod tests {
         assert!(!draw(&mut app, &mut dialog, crate::tests::click_events(save.center())).0);
         assert_eq!(app.settings.pending.len(), 1);
         assert_eq!(app.settings.pending[0].body["name"], "Neuer Name");
-        let escape = egui::Event::Key {
-            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE,
-        };
-        let (close, _) = draw(&mut app, &mut dialog, vec![escape]);
-        assert!(!close);
         let Dialog::ProjectSettings(settings) = &dialog else { unreachable!() };
         assert!(settings.is_saving());
         assert!(!settings.confirmation_open());

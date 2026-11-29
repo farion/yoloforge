@@ -33,6 +33,28 @@ fn submission(project: ProjectId, draft: bool) -> SubmitTask {
 }
 
 #[test]
+fn opening_a_queued_editor_does_not_block_the_scheduler_or_change_the_revision() {
+    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let p = project(&store);
+    let original = store.submit_task(submission(p.id, false)).unwrap();
+    let request = BeginTaskEdit { request_id: RequestId::new(), expected_revision: original.revision,
+        keep_queued: true, edit_token: None };
+    let opened = store.begin_task_edit(original.id, request.clone()).unwrap();
+    assert_eq!(opened.ticket, original);
+    assert_eq!(store.begin_task_edit(original.id, request).unwrap().ticket, original);
+    assert_eq!(store.snapshot().unwrap().tickets[0], original);
+    store.autostart_runner(RunnerId::new()).unwrap();
+    store.scheduler_tick().unwrap();
+    assert!(!store.snapshot().unwrap().editable_tasks.contains_key(&original.id));
+    let mut save = submission(p.id, false);
+    save.task.id = Some(original.id);
+    save.task.expected_revision = original.revision;
+    save.task.prompt = "A late local edit".into();
+    assert!(store.submit_task(save).is_err());
+    assert!(!store.snapshot().unwrap().tickets[0].draft);
+}
+
+#[test]
 fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("edit.sqlite");
@@ -45,6 +67,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
         .editable_tasks
         .contains_key(&original.id));
     let begin = BeginTaskEdit {
+        keep_queued: false,
         request_id: RequestId::new(),
         expected_revision: original.revision,
         edit_token: None,
@@ -61,6 +84,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
         edit.edit_token
     );
     let wrong = BeginTaskEdit {
+        keep_queued: false,
         request_id: RequestId::new(),
         expected_revision: edit.ticket.revision,
         edit_token: None,
@@ -98,6 +122,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
         .begin_task_edit(
             original.id,
             BeginTaskEdit {
+                keep_queued: false,
                 request_id: RequestId::new(),
                 expected_revision: edit.ticket.revision,
                 edit_token: Some(edit.edit_token),
@@ -133,6 +158,7 @@ fn tasks_cannot_be_edited_after_orchestrator_processing_even_without_a_work_sess
         .begin_task_edit(
             original.id,
             BeginTaskEdit {
+                keep_queued: false,
                 request_id: RequestId::new(),
                 expected_revision: processed.revision,
                 edit_token: None
@@ -158,6 +184,7 @@ fn a_draft_can_be_edited_again_after_saving_without_releasing_work() {
         .begin_task_edit(
             original.id,
             BeginTaskEdit {
+                keep_queued: false,
                 request_id: RequestId::new(),
                 expected_revision: original.revision,
                 edit_token: None,
@@ -175,6 +202,7 @@ fn a_draft_can_be_edited_again_after_saving_without_releasing_work() {
         .begin_task_edit(
             original.id,
             BeginTaskEdit {
+                keep_queued: false,
                 request_id: RequestId::new(),
                 expected_revision: saved.revision,
                 edit_token: None,

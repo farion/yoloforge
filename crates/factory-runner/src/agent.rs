@@ -520,6 +520,9 @@ async fn advance(
             }
         }
         if !mcp_names.is_empty() {
+            if let Some(mcp) = crate::local_mcp::missing_executable(&spec.local_mcps) {
+                return Ok(progress(&command, AgentPhase::Failed, format!("{MCP_EXECUTABLE_BLOCKER}{}", mcp.id)));
+            }
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
             let retry = now >= execution.mcp_retry_after_ms;
             let state = crate::local_mcp::prepare(client, &execution.workspace.path, &spec.local_mcps, &mcp_names, retry).await;
@@ -534,6 +537,11 @@ async fn advance(
                 }
                 result
             } else { state };
+            if let Err(error) = &state {
+                if let Some(denied) = error.downcast_ref::<crate::local_mcp::RemoteAccessDenied>() {
+                    return Ok(progress(&command, AgentPhase::Failed, format!("{MCP_REMOTE_ACCESS_BLOCKER}{}", denied.0)));
+                }
+            }
             if !matches!(state, Ok(None)) {
                 if retry {
                     record.agent.as_mut().unwrap().mcp_retry_after_ms = now + 10_000;
@@ -541,7 +549,9 @@ async fn advance(
                 }
                 let message = match state {
                     Ok(Some(name)) => format!("Wartet auf MCP: {name}"),
-                    _ => "MCP-Verbindung nicht bestätigt; kein Prompt gesendet".into(),
+                    _ => format!("MCP-Verbindung wird erneut versucht: {}", spec.local_mcps.iter()
+                        .map(|mcp| mcp.name.as_str()).chain(spec.remote_mcps.iter().map(|mcp| mcp.name.as_str()))
+                        .collect::<Vec<_>>().join(", ")).chars().take(240).collect(),
                 };
                 return Ok(progress(&command, AgentPhase::Starting, message));
             }

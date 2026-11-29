@@ -2,7 +2,7 @@
 use crate::{
     journal::{Journal, Record},
     publication,
-    workspace::{git, git_network},
+    workspace::{git, git_network, GitNetworkFailure},
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
@@ -21,6 +21,61 @@ struct Execution {
     push: Option<(String, String)>,
     push_url: Option<String>,
     expected: Option<String>,
+    #[serde(default)]
+    publication: PushState,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+enum PushState {
+    #[default]
+    Unknown,
+    Fresh,
+    Retryable { baseline: Option<String> },
+    Blocked,
+}
+
+fn remote_refs(path: &Path, url: &str, branch: &str, tag: Option<&str>) -> Result<(Option<String>, Option<String>)> {
+    let mut args = vec!["-c", "protocol.allow=never", "-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always",
+        "ls-remote", "--refs", "--", url, branch];
+    args.extend(tag);
+    let mut refs = (None, None);
+    for line in git_network(path, &args)?.lines() {
+        let (object, reference) = line.split_once('\t').context("Ungültige Remote-Antwort")?;
+        ensure!(matches!(object.len(), 40 | 64) && object.bytes().all(|b| b.is_ascii_hexdigit()), "Ungültiger Remote-Commit");
+        let entry = if reference == branch { &mut refs.0 } else if Some(reference) == tag { &mut refs.1 }
+            else { anyhow::bail!("Unerwartete Remote-Referenz") };
+        ensure!(entry.replace(object.to_owned()).is_none(), "Mehrdeutige Remote-Referenz");
+    }
+    Ok(refs)
+}
+
+fn publication_matches(observed: &(Option<String>, Option<String>), head: &str, has_tag: bool) -> bool {
+    observed.0.as_deref() == Some(head) && (!has_tag || observed.1.as_deref() == Some(head))
+}
+
+fn push_baseline(state: &PushState, observed: &(Option<String>, Option<String>), head: &str, has_tag: bool) -> Result<bool> {
+    if publication_matches(observed, head, has_tag) { return Ok(false); }
+    ensure!(observed.1.is_none(), "Remote-Tag existiert bereits; kein Überschreiben");
+    match state {
+        PushState::Fresh => Ok(true),
+        PushState::Retryable { baseline } if baseline == &observed.0 => Ok(true),
+        PushState::Retryable { .. } => anyhow::bail!("Remote-Branch wurde verändert; kein erneuter Push"),
+        _ => anyhow::bail!("Kein sicher wiederholbarer Push belegt; Git-Remote und Schreibrechte prüfen"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn uncertain_push_checks_both_exact_refs_and_only_retries_an_unchanged_baseline() {
+    let before = Some("before".into());
+    let head = Some("head".into());
+    let retry = PushState::Retryable { baseline: before.clone() };
+    assert!(push_baseline(&retry, &(before.clone(), None), "head", true).unwrap());
+    assert!(push_baseline(&retry, &(head.clone(), None), "head", true).is_err());
+    assert!(push_baseline(&retry, &(before.clone(), head.clone()), "head", true).is_err());
+    assert!(push_baseline(&PushState::Blocked, &(before.clone(), None), "head", true).is_err());
+    assert!(push_baseline(&PushState::Unknown, &(before, None), "head", true).is_err());
+    assert!(!push_baseline(&PushState::Unknown, &(head.clone(), head), "head", true).unwrap());
 }
 
 fn version(tag: &str) -> Option<([u64; 3], bool)> {
@@ -222,6 +277,7 @@ fn execute_saved(
             tag,
             push,
             expected: expected.map(str::to_string),
+            publication: PushState::Fresh,
         };
         persist(&initial)?;
         *saved = Some(initial);
@@ -281,7 +337,8 @@ fn execute_saved(
         receipt.commit = Some(receipt.before.clone());
         persist(receipt)?;
     }
-    let head = receipt.commit.as_ref().context("Git-Commit fehlt")?;
+    let committed = receipt.commit.clone().context("Git-Commit fehlt")?;
+    let head = &committed;
     let current = target_head(&path, &branch)?;
     if current != *head {
         ensure!(
@@ -324,12 +381,29 @@ fn execute_saved(
         }
         steps.push(format!("Tag: {}", tag.trim_start_matches("refs/tags/")));
     }
-    if let Some((remote, dest)) = &receipt.push {
+    if let Some((remote, dest)) = receipt.push.clone() {
         ensure!(
             target_head(&path, &branch)? == *head,
             "Zielbranch wurde inzwischen verändert"
         );
+        let url = receipt.push_url.clone().context("Push-Ziel fehlt im Journal")?;
+        let tag = receipt.tag.clone();
         let branch_spec = format!("{head}:{dest}");
+        for attempt in 0..2 {
+        let observed = remote_refs(&path, &url, &dest, tag.as_deref())
+            .context("Commit lokal gespeichert; Remote-Stand konnte nicht gelesen werden")?;
+        if !push_baseline(&receipt.publication, &observed, head, tag.is_some())? { break; }
+        if let Some(tip) = &observed.0 {
+            git(&path, &["merge-base", "--is-ancestor", tip, head])
+                .context("Remote-Commit ist kein nachgewiesener Vorgänger; Remote prüfen, kein Push")?;
+        }
+        ensure!(target_head(&path, &branch)? == *head, "Zielbranch wurde inzwischen verändert");
+        if let Some(tag) = &tag {
+            ensure!(git(&path, &["for-each-ref", "--format=%(objectname)", tag])? == *head,
+                "Lokaler Tag wurde inzwischen verändert; kein Push");
+        }
+        let branch_lease = format!("--force-with-lease={dest}:{}", observed.0.as_deref().unwrap_or(""));
+        let tag_lease;
         let mut args = vec![
             "-c",
             "protocol.allow=never",
@@ -345,18 +419,41 @@ fn execute_saved(
             "--no-push-option",
             "--recurse-submodules=no",
             "--no-verify",
+            &branch_lease,
         ];
         let tag_spec;
-        if receipt.tag.is_some() {
+        if let Some(tag) = &tag {
             args.push("--atomic");
+            tag_lease = format!("--force-with-lease={tag}:");
+            args.push(&tag_lease);
         }
-        args.extend(["--", &remote, &branch_spec]);
-        if let Some(tag) = &receipt.tag {
+        args.extend(["--", &url, &branch_spec]);
+        if let Some(tag) = &tag {
             tag_spec = format!("{head}:{tag}");
             args.push(&tag_spec);
         }
-        git_network(&path, &args)
-            .context("Push nicht bestätigt; Remote prüfen, bevor erneut veröffentlicht wird")?;
+        // A crash before recording a classified outcome permits read-only reconciliation, never a resend.
+        receipt.publication = PushState::Unknown;
+        persist(receipt)?;
+        match git_network(&path, &args) {
+            Ok(_) => break,
+            Err(error) => {
+                let connection = error.downcast_ref::<GitNetworkFailure>() == Some(&GitNetworkFailure::Connection);
+                receipt.publication = if connection { PushState::Retryable { baseline: observed.0.clone() } } else { PushState::Blocked };
+                persist(receipt)?;
+                if connection && attempt == 0 { continue; }
+                match remote_refs(&path, &url, &dest, tag.as_deref()) {
+                    Ok(actual) if publication_matches(&actual, head, tag.is_some()) => break,
+                    Ok(actual) if actual.0 != observed.0 || actual.1.is_some() => {
+                        receipt.publication = PushState::Blocked;
+                        persist(receipt)?;
+                        anyhow::bail!("Remote-Branch oder Tag wurde verändert; kein erneuter Push");
+                    }
+                    _ => anyhow::bail!("Commit lokal gespeichert; {error}"),
+                }
+            }
+        }
+        }
         steps.push(format!("Push: {remote}/{dest}"));
     }
     Ok(())
@@ -729,7 +826,7 @@ mod tests {
         fs::write(path.join("change"), "requested change").unwrap();
         let (success, summary) = execute(&journal, &mut record, None);
         assert!(!success);
-        assert!(summary.contains("Push nicht bestätigt"), "{summary}");
+        assert!(summary.contains("Remote-Stand konnte nicht gelesen werden"), "{summary}");
         let commit = git(&path, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(git(&path, &["rev-parse", "v1.0.1"]).unwrap(), commit);
         record.result = Some(CommandOutput::TargetGit {
@@ -758,7 +855,7 @@ mod tests {
         let mut retry = journal.receive(next).unwrap();
         let (success, summary) = execute(&journal, &mut retry, None);
         assert!(!success);
-        assert!(summary.contains("Push nicht bestätigt"), "{summary}");
+        assert!(summary.contains("Remote-Stand konnte nicht gelesen werden"), "{summary}");
         assert_eq!(git(&path, &["rev-parse", "HEAD"]).unwrap(), commit);
         assert_eq!(git(&path, &["tag", "--list"]).unwrap(), "v1.0.0\nv1.0.1");
         assert_eq!(

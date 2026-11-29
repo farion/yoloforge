@@ -368,6 +368,11 @@ where
                     Directive::Continue => {}
                     Directive::Stop => { process.cancel().await?; return Ok(()); }
                     Directive::Cancel => {
+                        if status.is_none() {
+                            status = process.child.try_wait()?;
+                            if status.is_some() { finishing = Some(tokio::time::Instant::now()); }
+                        }
+                        if status.is_some() { continue; }
                         process.cancel().await?;
                         report(Update { log: "\nRelease cancelled; completed steps were not rolled back.\n".into(),
                             finish: Some(Status::Cancelled), ..Default::default() }).await?;
@@ -479,6 +484,7 @@ mod tests {
             project,
             runner: RunnerId::new(),
             status: Status::Running,
+            cancel_requested: false,
             started_unix_ms: 0,
             script: definition.script.clone(),
             checkout_commit: None,

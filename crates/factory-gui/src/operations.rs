@@ -5,6 +5,30 @@ use factory_client_core::ssh;
 use factory_core::*;
 use serde_json::{json, Value};
 
+pub async fn reconcile(method: &str, path: &str, body: &Value) -> Result<Value, Failure> {
+    if method == "LOCAL_SSH_SAVE" {
+        let current = execute("LOCAL_SSH_READ", path, &Value::Null).await?;
+        if current.get("profile") == body.get("profile") {
+            return Ok(json!({"saved":true}));
+        }
+        return Err(Failure { uncertain: false, message: crate::tr!("Öffne das SSH-Profil des Runners erneut und vergleiche die gespeicherte Konfiguration mit deinem Entwurf.").into() });
+    }
+    if body["operation"] == "readiness" {
+        return execute(method, path, body).await;
+    }
+    // These commands do not have a Factory receipt. A timed-out SSH helper
+    // may still be running on its host; never execute it a second time here.
+    Err(Failure { uncertain: false, message: helper_next_step(body).into() })
+}
+
+pub(crate) fn helper_next_step(body: &Value) -> &'static str {
+    if body["operation"] == "publish" {
+        crate::tr!("Prüfe den Review-Branch beim Git-Host, bevor du erneut veröffentlichst.")
+    } else {
+        crate::tr!("Prüfe die abgeholten Git-Referenzen im Arbeitsbereich desselben Runners, bevor du den Helfer erneut startest.")
+    }
+}
+
 pub async fn execute(method: &str, path: &str, body: &Value) -> Result<Value, Failure> {
     let result = match method {
         "LOCAL_SSH_READ" => {

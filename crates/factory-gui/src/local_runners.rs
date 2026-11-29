@@ -362,7 +362,14 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
             }
         }
     }
-    start(runner)?;
+    let expected = if find_process(runner, &runner.root()?)?.is_none() {
+        let instance = InstanceId::new();
+        start_instance(runner, Some(instance))?;
+        Some(instance)
+    } else {
+        start(runner)?;
+        None
+    };
     // A restarted runner may have to wait for its previous registration lease.
     for attempt in 0..300 {
         let root = runner.root()?;
@@ -375,17 +382,20 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
             "{}",
             startup_diagnostic(&root, &runner.name)
         );
-        if client.desktop_snapshot().await?.runners.iter().any(|r| {
+        let ready = if let Some(instance) = expected {
+            restart_confirmed(&client.runner_restart_status(runner.id).await?, instance)
+        } else { client.desktop_snapshot().await?.runners.iter().any(|r| {
             r.id == runner.id
                 && r.connection == ConnectionState::Online
                 && matches!(r.opencode, OpenCodeStatus::Ready { .. })
-        }) {
+        }) };
+        if ready {
             return Ok(());
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     Err(ConfirmationPending(crate::tr!(
-        "Runner läuft, aber die Factory hat die Anmeldung noch nicht bestätigt. Runner bleibt gespeichert.",
+        "Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.",
     ).into()).into())
 }
 
@@ -580,10 +590,10 @@ async fn restart(client: &FactoryClient, runner: &LocalRunner, recovery_start: b
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     if recovery_start {
-        return Err(ConfirmationPending(crate::tr!("Runner-Start noch nicht bestätigt.").into()).into());
+        return Err(ConfirmationPending(crate::tr!("Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.").into()).into());
     }
     Err(ConfirmationPending(crate::tr!(
-        "Runner-Neustart noch nicht bestätigt. Neustartauftrag bleibt gespeichert."
+        "Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode."
     ).into()).into())
 }
 
@@ -743,7 +753,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
 
 fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<String> {
     if error.is::<ConfirmationPending>() {
-        return Some(crate::tr!("Die Factory hat den Runner-Start noch nicht bestätigt.").into());
+        return Some(crate::tr!("Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.").into());
     }
     (starts_runner && incompatible_registration(error)).then(|| {
         crate::tr!("Runner kann nicht gestartet werden: Serverversion inkompatibel.").into()

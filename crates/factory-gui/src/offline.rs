@@ -331,13 +331,8 @@ pub fn local_tasks(ui: &mut egui::Ui, app: &mut App) {
                         app.dialog = Some(Dialog::RemoveOfflineTask(task.id));
                     }
                     if app.online {
-                        if let Some(request) =
-                            task.sync_request.filter(|id| !app.in_flight.contains(id))
-                        {
-                            if ui.button(crate::tr!("Zustellung prüfen")).clicked() {
-                                app.responses.remove(&request);
-                                app.retry(request);
-                            }
+                        if task.sync_request.is_some() {
+                            ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                         } else if task.sync_error.is_some()
                             && task.edit.is_none()
                             && ui.button(crate::tr!("Erneut übertragen")).clicked()

@@ -62,6 +62,49 @@ pub(crate) fn git_env(repository: &Path, args: &[&str], env: &[(&str, &str)]) ->
 pub(crate) fn git_network(repository: &Path, args: &[&str]) -> Result<String> {
     git_with_timeout(repository, args, &[], Duration::from_secs(60))
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GitNetworkFailure { Connection, Denied, Rejected, Unknown }
+
+impl std::fmt::Display for GitNetworkFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Connection => "Git-Server nicht erreichbar oder Verbindung unterbrochen",
+            Self::Denied => "Git-Server hat den Zugriff abgelehnt; Zugang und Schreibrechte prüfen",
+            Self::Rejected => "Git-Server hat den Push abgelehnt; Branch-Schutz und Remote-Stand prüfen",
+            Self::Unknown => "Git-Aufruf fehlgeschlagen; Remote-Stand vor weiteren Änderungen prüfen",
+        })
+    }
+}
+impl std::error::Error for GitNetworkFailure {}
+
+fn classify_git_failure(stderr: &str) -> GitNetworkFailure {
+    let text = stderr.to_ascii_lowercase();
+    let has = |patterns: &[&str]| patterns.iter().any(|p| text.contains(p));
+    if has(&["authentication failed", "permission denied", "returned error: 401", "returned error: 403", "could not read username"]) {
+        GitNetworkFailure::Denied
+    } else if has(&["[remote rejected]", "[rejected]", "non-fast-forward", "stale info", "pre-receive hook declined"]){
+        GitNetworkFailure::Rejected
+    } else if text.lines().map(str::trim_start).filter(|line| !line.starts_with("remote:")).any(|line|
+        ["could not resolve host", "could not resolve hostname", "failed to connect to", "connection refused",
+            "connection reset by peer", "connection timed out", "operation timed out", "broken pipe", "network is unreachable"]
+            .iter().any(|p| line.contains(p))) {
+        GitNetworkFailure::Connection
+    } else {
+        GitNetworkFailure::Unknown
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn git_push_rejection_and_auth_errors_never_grant_a_retry() {
+    use GitNetworkFailure::*;
+    assert_eq!(classify_git_failure("fatal: Failed to connect to example.invalid"), Connection);
+    assert_eq!(classify_git_failure("fatal: The requested URL returned error: 403"), Denied);
+    assert_eq!(classify_git_failure("! [remote rejected] main -> main (connection reset by peer)"), Rejected);
+    assert_eq!(classify_git_failure("fatal: the remote end hung up unexpectedly"), Unknown);
+    assert_eq!(classify_git_failure("remote: operation timed out"), Unknown);
+}
 pub(crate) fn git_blob(repository: &Path, object: &str) -> Result<String> {
     // `cat-file blob` preserves the committed bytes including final newlines.
     git(repository, &["cat-file", "blob", object])
@@ -127,8 +170,8 @@ fn git_status(
     allow_conflict: bool,
 ) -> Result<(bool, String)> {
     let out = tempfile::tempfile()?;
-    #[cfg(test)]
-    let mut err = tempfile::tempfile()?;
+    let err = tempfile::tempfile()?;
+    let network = timeout == Duration::from_secs(60);
     let mut command = Command::new("git");
     // Git for Windows rejects a long explicit GIT_DIR before core.longpaths
     // applies, and passes that value to helpers such as pack-objects. Address
@@ -186,10 +229,9 @@ fn git_status(
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(out.try_clone()?);
-    #[cfg(test)]
-    command.stderr(err.try_clone()?);
-    #[cfg(not(test))]
-    command.stderr(Stdio::null());
+    if network || cfg!(test) { command.stderr(err.try_clone()?); }
+    else { command.stderr(Stdio::null()); }
+    if network { command.env("LC_ALL", "C"); }
     // `git init <path>` loads command configuration before creating the target,
     // unlike both CreateProcess.current_dir and Git's startup-level -C option.
     #[cfg(windows)]
@@ -201,17 +243,22 @@ fn git_status(
     let success = loop {
         if let Some(status) = child.try_wait()? {
             if !status.success() && !(allow_conflict && status.code() == Some(1)) {
+                use std::io::{Read, Seek, SeekFrom};
+                let mut err = err;
+                err.seek(SeekFrom::Start(0))?;
+                let mut diagnostic = Vec::new();
+                err.take(8_193).read_to_end(&mut diagnostic)?;
+                if network {
+                    return Err(if diagnostic.len() > 8192 { GitNetworkFailure::Unknown }
+                        else { classify_git_failure(&String::from_utf8_lossy(&diagnostic)) }.into());
+                }
                 #[cfg(test)]
                 {
-                    use std::io::{Read, Seek, SeekFrom};
-                    err.seek(SeekFrom::Start(0))?;
-                    let mut diagnostic = String::new();
-                    err.take(8_193).read_to_string(&mut diagnostic)?;
                     ensure!(
                         diagnostic.len() <= 8_192,
                         "Git test diagnostic exceeds inspection limit"
                     );
-                    bail!("Git fixture operation failed: {}", diagnostic.trim());
+                    bail!("Git fixture operation failed: {}", String::from_utf8_lossy(&diagnostic).trim());
                 }
                 #[cfg(not(test))]
                 bail!("Git operation failed; inspect repository/worktree before retrying");

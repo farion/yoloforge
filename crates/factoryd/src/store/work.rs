@@ -1133,6 +1133,9 @@ impl Store {
                         super::desktop::require_execution_attention(tx, &owner, value.id, reason)?;
                     }
                 }
+                if !ok {
+                    super::desktop::report_mcp_blocker(tx, &owner, &value)?;
+                }
                 let exported_result = value.kind == CommandKind::Checkpoint
                     && super::checkpoints::load(tx, id)?.is_some_and(|spec| spec.project_result.is_some());
                 save_stream(
