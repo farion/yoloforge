@@ -2264,12 +2264,12 @@ impl App {
         root: CommandId, selected: Option<CommandId>,
     ) -> Option<CommandId> {
         let runs = intent_runs(snapshot, ticket);
-        if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer")) {
+        if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger")) {
             return None;
         }
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
-            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Merger"] {
+            for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
                 let Some(latest) = group.last() else { continue; };
                 let active = group.iter().any(|run| Some(run.id) == selected
@@ -2297,13 +2297,15 @@ impl App {
                     "Discussion" => format!("{} · {}", crate::tr!("Diskussion"), timestamp(attempts[index].created_unix_ms)),
                     "Implementer" => crate::tr!("Implementierung – Versuch {}", index + 1),
                     "Reviewer" => crate::tr!("Review-Runde {}", index + 1),
+                    "Git Merge" => crate::tr!("Git Merge").into(),
+                    "Merger" => crate::tr!("Merger Versuch {}", index + 1),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
                 let show_menu = active && attempts.len() > 1;
-                if role != "Implementer" || !show_menu {
+                if !matches!(role, "Implementer" | "Merger") || !show_menu {
                     let title = match role {
                         "Discussion" => crate::tr!("Diskussion").into(),
-                        "Implementer" => label(index),
+                        "Implementer" | "Git Merge" | "Merger" => label(index),
                         _ => role.into(),
                     };
                     let button = ui.selectable_label(active, title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2318,7 +2320,12 @@ impl App {
                         .selected_text(label(index))
                         .show_ui(ui, |ui| {
                             for (option_index, run) in attempts.iter().enumerate() {
-                                let option = ui.selectable_label(option_index == index, label(option_index));
+                                let title = if role == "Git Merge" {
+                                    format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
+                                } else {
+                                    label(option_index)
+                                };
+                                let option = ui.selectable_label(option_index == index, title);
                                 #[cfg(test)]
                                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), option.rect));
                                 if option.clicked() {
@@ -3140,7 +3147,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
 }
 
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
-    if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
+    if [crate::tr!("Fehlgeschlagen"), crate::tr!("Git Merge fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
         crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Input nötig"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
@@ -3151,20 +3158,20 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Antwort erforderlich"), crate::tr!("Antwort abgelehnt · erneut prüfen"),
         crate::tr!("Wartet auf Wiederholung"), crate::tr!("Orchestrator wartet"), crate::tr!("Zustellung ungeklärt"),
         crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner"),
-        crate::tr!("Runner unterstützt Merger nicht"),
+        crate::tr!("Runner unterstützt Merger nicht"), crate::tr!("Runner unterstützt Git Merge nicht"),
         crate::tr!("Projekt pausiert"), crate::tr!("Verteilung pausiert"),
     ].contains(&status) { AMBER }
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
         crate::tr!("Fertig"), crate::tr!("Beantwortet"),
         crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
-        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Warten auf Session"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Git Merge wartet auf Runner"), crate::tr!("Warten auf Session"),
     ].contains(&status) { GREEN }
     else if [
-        crate::tr!("Eingereiht"), crate::tr!("Antwort gespeichert – wartet auf OpenCode"), crate::tr!("Merger eingereiht"),
+        crate::tr!("Eingereiht"), crate::tr!("Antwort gespeichert – wartet auf OpenCode"), crate::tr!("Merger eingereiht"), crate::tr!("Git Merge eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
-        crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Warten auf Merger"),
+        crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Git Merge läuft"), crate::tr!("Warten auf Merger"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

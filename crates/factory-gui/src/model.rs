@@ -200,7 +200,7 @@ pub(crate) fn intent_runs<'a>(s: &'a Snapshot, t: &Ticket) -> Vec<&'a RunnerComm
     let mut runs: Vec<_> = s.commands.iter().filter(|c| c.kind == CommandKind::RunAgent
         && (Some(c.id) == routing || Some(c.id) == t.execution_command
             || c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id))
-            || (matches!(intent_run_role(c), "Implementer" | "Merger") && s.streams.iter()
+            || (matches!(intent_run_role(c), "Implementer" | "Merger" | "Git Merge") && s.streams.iter()
                 .any(|stream| stream.id == c.stream_id && stream.ticket_ids.contains(&t.id)))))
         .collect();
     runs.sort_by_key(|c| (c.created_unix_ms, c.id));
@@ -432,6 +432,17 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     }
     if routing.into_iter().chain(command).any(|c| command_waits_for_answer(s, c)) {
         return crate::tr!("Braucht Antwort");
+    }
+    if let Some(git) = command.filter(|c| direct_merge_source(c).is_some()) {
+        if delivery_retry_pending(t) || command_publication_blocked(git) || command_publication_unconfirmed(git) {
+            return task_status(s, t);
+        }
+        return match git.state {
+            CommandState::Pending => merger_pending_status(s, git).unwrap_or_else(|| command_status(git)),
+            CommandState::Accepted => crate::tr!("Git Merge läuft"),
+            CommandState::Failed => crate::tr!("Git Merge fehlgeschlagen"),
+            _ => command_status(git),
+        };
     }
     if let Some(merge) = command.filter(|c| is_merger(c)
         || c.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE))
@@ -861,16 +872,20 @@ pub(crate) fn merger_pending_status(s: &Snapshot, c: &RunnerCommand) -> Option<&
     if !is_merger(c) || c.state != CommandState::Pending {
         return None;
     }
+    let git = direct_merge_source(c).is_some();
     Some(match s.runners.iter().find(|r| r.id == c.runner_id) {
         Some(r) if r.connection == ConnectionState::Online => {
             if is_merger_recovery(c) && !r.capabilities.iter().any(|capability| capability == MERGER_RECOVERY_CAPABILITY) {
                 crate::tr!("Merger-Wiederaufnahme braucht einen neueren Runner")
             } else if r.capabilities.iter().any(|capability| capability == MERGER_CAPABILITY) {
-                crate::tr!("Merger eingereiht")
+                if git { crate::tr!("Git Merge eingereiht") } else { crate::tr!("Merger eingereiht") }
+            } else if git {
+                crate::tr!("Runner unterstützt Git Merge nicht")
             } else {
                 crate::tr!("Runner unterstützt Merger nicht")
             }
         }
+        _ if git => crate::tr!("Git Merge wartet auf Runner"),
         _ => crate::tr!("Merger wartet auf Runner"),
     })
 }
@@ -931,8 +946,9 @@ pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
     match c.agent_spec.as_ref().map(|a| a.role.as_str()) {
         Some("orchestrator" | "orchestrator-question") => "Orchestrator",
         Some("reviewer") => "Reviewer",
+        Some(MERGER_ROLE) if direct_merge_source(c).is_some() => "Git Merge",
         Some(MERGER_ROLE) => "Merger",
-        Some(APPROVED_PUBLICATION_ROLE) => "Git",
+        Some(APPROVED_PUBLICATION_ROLE) => "Git Merge",
         Some("supervisor") => "Supervisor",
         Some("memorizer" | "orchestrator-memory") => "Memorizer",
         _ if c.kind == CommandKind::RunAgent => "Implementer",
@@ -949,12 +965,12 @@ pub(crate) fn intent_run_stage(c: &RunnerCommand) -> &'static str {
     }
 }
 
-pub(crate) fn intent_implementation_attempt(s: &Snapshot, t: &Ticket, run: &RunnerCommand) -> Option<usize> {
-    if intent_run_stage(run) != "Implementer" {
+pub(crate) fn intent_stage_attempt(s: &Snapshot, t: &Ticket, run: &RunnerCommand, stage: &str) -> Option<usize> {
+    if intent_run_stage(run) != stage {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
-    intent_runs(s, t).into_iter().filter(|c| intent_run_stage(c) == "Implementer")
+    intent_runs(s, t).into_iter().filter(|c| intent_run_stage(c) == stage)
         .map(RunnerCommand::session_root).filter(|root| seen.insert(*root))
         .position(|root| root == run.session_root()).map(|index| index + 1)
 }
@@ -1005,7 +1021,7 @@ pub(crate) fn intent_run_summary(
         };
     }
     if let Some(result) = result {
-        if role == "Merger" && publication_was_confirmed(result) {
+        if matches!(role, "Merger" | "Git Merge") && publication_was_confirmed(result) {
             return (crate::tr!("Merge erfolgreich durchgeführt.").into(), Some(Success));
         }
         if role == "Implementer" {

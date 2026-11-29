@@ -90,6 +90,22 @@ public final class ContractTest {
             choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
     }
 
+    @Test public void gitMergeDoesNotCountAsAMergerAttempt()throws Exception{
+        var ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"project\",\"execution_command\":\"agent-2\"}");
+        var snapshot=new JSONObject("""
+            {"streams":[{"id":"work","project_id":"project","ticket_ids":["intent"]}],
+             "commands":[
+                {"id":"git","stream_id":"work","kind":"run_agent","created_unix_ms":1,"agent_spec":{"role":"merger","prompt":"factory_direct_merge=95a463dc-1dc4-4924-a43b-9136e645cfa0"}},
+                {"id":"agent-1","stream_id":"work","kind":"run_agent","created_unix_ms":2,"agent_spec":{"role":"merger","prompt":"factory_merge_parent=git"}},
+                {"id":"agent-2","stream_id":"work","kind":"run_agent","created_unix_ms":3,"agent_spec":{"role":"merger","prompt":"factory_merge_parent=git"}}
+             ]}
+            """);
+        var choices=new IntentFlow(snapshot).runChoices(ticket);
+        assertEquals(List.of("Git Merge","Merger Versuch 1","Merger Versuch 2"),
+            choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
+        assertEquals("Merger Versuch 1",choices.get(1).selectedLabel());
+    }
+
     @Test public void internetRouteDoesNotLabelPrivateMixedOrSpecialAddresses()throws Exception{
         var v4=java.net.InetAddress.getByName("8.8.8.8");var v6=java.net.InetAddress.getByName("2606:4700::1");
         assertTrue(FactoryRoute.allPublic(v4,v6));assertFalse(FactoryRoute.allPublic());

@@ -1097,7 +1097,7 @@ impl TaskDialog {
                     entry.level
                 };
                 let message = crate::i18n::label(&entry.message);
-                let color = if entry.message == "Merger eingereiht" {
+                let color = if matches!(entry.message.as_str(), "Merger eingereiht" | "Git Merge eingereiht") {
                     crate::views::status_color(message)
                 } else {
                     design::history_color(level, ui.visuals().text_color())
@@ -1132,13 +1132,17 @@ impl TaskDialog {
         ui.push_id(c.id, |ui| {
             ui.horizontal_top(|ui| {
                 ui.colored_label(MUTED, timestamp(entry.map_or(c.created_unix_ms, |entry| entry.created_unix_ms)));
-                let title = if intent_run_stage(c) == "Discussion" {
-                    crate::tr!("Diskussion").into()
-                } else {
-                    app.snapshot.as_deref().and_then(|s| {
-                        let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;
-                        intent_implementation_attempt(s, ticket, c)
-                    }).map_or_else(|| intent_run_role(c).into(), |n| crate::tr!("Implementierung – Versuch {}", n))
+                let stage = intent_run_stage(c);
+                let attempt = || app.snapshot.as_deref().and_then(|s| {
+                    let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;
+                    intent_stage_attempt(s, ticket, c, stage)
+                });
+                let title = match stage {
+                    "Discussion" => crate::tr!("Diskussion").into(),
+                    "Git Merge" => crate::tr!("Git Merge").into(),
+                    "Implementer" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Implementierung – Versuch {}", n)),
+                    "Merger" => attempt().map_or_else(|| stage.into(), |n| crate::tr!("Merger Versuch {}", n)),
+                    _ => intent_run_role(c).into(),
                 };
                 ui.strong(title);
                 let pending_merger = app.snapshot.as_deref().and_then(|s| merger_pending_status(s, c));

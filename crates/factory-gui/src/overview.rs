@@ -484,6 +484,7 @@ impl Card<'_> {
             crate::tr!("Warten auf Session"),
             crate::tr!("Wartet auf Start"),
             crate::tr!("Merger wartet auf Runner"),
+            crate::tr!("Git Merge wartet auf Runner"),
         ]
         .contains(&status)
             || (self.agent_running
@@ -505,7 +506,7 @@ impl Card<'_> {
         let label = self.base_status_label(s);
         let Some(run) = current_intent_run(s, self.ticket) else { return label; };
         let stage = crate::model::intent_run_stage(run);
-        if stage == "Discussion" {
+        if matches!(stage, "Discussion" | "Git Merge") {
             return label;
         }
         let reviewer = stage == "Reviewer";
@@ -544,7 +545,7 @@ impl Card<'_> {
                     && !command_publication_blocked(command)
                     && !command_publication_unconfirmed(command)
                 {
-                    if crate::model::is_merger(command) {
+                    if crate::model::is_merger(command) && direct_merge_source(command).is_none() {
                         return crate::tr!("Merger: {}", status).into();
                     }
                     if is_approved_publication(command) {
