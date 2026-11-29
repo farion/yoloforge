@@ -132,6 +132,7 @@
   "Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.": ["Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", "Delete intent “{}”? Factory will request a stop if the intent is running. Shared work, OpenCode history and files will be kept."],
   "Blockierte Intents": ["Blockierte Intents", "Blocked intents"],
   "Wartende Intents": ["Wartende Intents", "Waiting intents"],
+  "Nur erledigte Intents": ["Nur erledigte Intents", "Only completed intents"],
   "Gesichertes Ergebnis auf dem Zielbranch bestätigt": ["Gesichertes Ergebnis auf dem Zielbranch bestätigt", "Saved result confirmed on the target branch"],
   "Factory reiht den Merger mit demselben Snapshot erneut ein": ["Factory reiht den Merger mit demselben Snapshot erneut ein", "Factory queues the Merger again with the same snapshot"],
   "Merger-Wiederaufnahme braucht einen neueren Runner": ["Merger-Wiederaufnahme braucht einen neueren Runner", "Merger recovery requires a newer Runner"],

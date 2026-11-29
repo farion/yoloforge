@@ -38,6 +38,9 @@ impl App {
         }
         if let Some(snapshot) = &self.snapshot {
             self.factory_flow.observe(&self.server, snapshot, self.online, crate::overview::now_ms());
+            if let Some(delay) = self.factory_flow.next_expiry_in() {
+                ctx.request_repaint_after(delay);
+            }
         }
         // Migrate the former settings page from saved desktop navigation.
         if self.settings.page == Page::Settings {
@@ -316,8 +319,8 @@ impl App {
                               ui.add_space(10.0);
                               ui.colored_label(MUTED, "FACTORY");
                               let working = self.online && snapshot.as_deref().is_some_and(crate::overview::factory_is_working);
-                              let attention = self.online
-                                  .then(|| snapshot.as_deref().and_then(crate::overview::factory_attention))
+                               let attention = (self.online && !working)
+                                   .then(|| snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow)))
                                   .flatten();
                               for page in [
                                 Page::Overview,
@@ -343,13 +346,19 @@ impl App {
                                                        egui_phosphor::regular::CLOCK, status_color(crate::tr!("Wartend")),
                                                       crate::tr!("Wartende Intents"),
                                                   ),
-                                              Some(crate::overview::FactoryAttention::Questions) =>
-                                                  design::navigation_row_with_status_icon(
-                                                      ui, page.icon(), page.title(), selected,
-                                                      egui_phosphor::regular::QUESTION, AMBER,
-                                                      crate::tr!("Antwort erforderlich"),
-                                                  ),
-                                              None => design::navigation_row_with_icon(
+                                               Some(crate::overview::FactoryAttention::Questions) =>
+                                                   design::navigation_row_with_status_icon(
+                                                       ui, page.icon(), page.title(), selected,
+                                                       egui_phosphor::regular::QUESTION, AMBER,
+                                                       crate::tr!("Antwort erforderlich"),
+                                                   ),
+                                               Some(crate::overview::FactoryAttention::Completed) =>
+                                                   design::navigation_row_with_status_icon(
+                                                       ui, page.icon(), page.title(), selected,
+                                                       egui_phosphor::regular::CHECK, GREEN,
+                                                       crate::tr!("Nur erledigte Intents"),
+                                                   ),
+                                               None => design::navigation_row_with_icon(
                                                   ui, Some(page.icon()), page.title(), selected, None,
                                               ),
                                           }

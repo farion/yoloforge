@@ -45,32 +45,34 @@ pub(crate) enum FactoryAttention {
     Questions,
     Waiting,
     Blocked,
+    Completed,
 }
 
-pub(crate) fn factory_attention(s: &Snapshot) -> Option<FactoryAttention> {
+pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<FactoryAttention> {
     let mut questions = s.questions.iter().any(crate::model::inbox_question);
     let mut waiting = false;
-    for ticket in s.tickets.iter().filter(|ticket| {
-        ticket.status != TicketState::Cancelled
-            && !ticket.draft
-            && task_bucket(s, ticket) != TaskBucket::Archive
-    }) {
-        let card = card(s, ticket);
-        if card.failed {
+    let mut completed = false;
+    for card in flow_cards(s, state, None) {
+        if card.success {
+            completed = true;
+        } else if card.failed {
             return Some(FactoryAttention::Blocked);
+        } else {
+            questions |= card.waiting;
+            waiting |= !card.waiting;
         }
-        questions |= card.waiting;
-        waiting |= !card.waiting;
     }
     if waiting {
         Some(FactoryAttention::Waiting)
+    } else if (questions || completed)
+        // Neither a question nor a completed card should mask a separate Inbox blocker.
+        && s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some())
+    {
+        Some(FactoryAttention::Blocked)
     } else if questions {
-        // A question doesn't hide a separate blocker already recorded in the Inbox.
-        if s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some()) {
-            Some(FactoryAttention::Blocked)
-        } else {
-            Some(FactoryAttention::Questions)
-        }
+        Some(FactoryAttention::Questions)
+    } else if completed {
+        Some(FactoryAttention::Completed)
     } else {
         None
     }
@@ -185,6 +187,14 @@ impl FlowState {
         self.deadlines
             .get(&ticket.id)
             .is_none_or(|deadline| self.last_wall.unwrap_or_default() < *deadline)
+    }
+
+    pub(crate) fn next_expiry_in(&self) -> Option<Duration> {
+        let now = self.last_wall?;
+        self.deadlines.values().copied()
+            .filter(|&deadline| deadline > now)
+            .min()
+            .map(|deadline| Duration::from_millis(deadline - now))
     }
 
     fn position(&mut self, id: TicketId, target: Vec2) -> Vec2 {
@@ -591,6 +601,25 @@ fn orchestration_active(s: &Snapshot, project: Option<ProjectId>) -> bool {
     })
 }
 
+fn flow_cards<'a, 'state>(
+    s: &'a Snapshot,
+    state: &'state FlowState,
+    project: Option<ProjectId>,
+) -> impl Iterator<Item = Card<'a>> + use<'a, 'state> {
+    s.tickets.iter().filter_map(move |ticket| {
+        if ticket.draft
+            || ticket.status == TicketState::Cancelled
+            || project.is_some_and(|p| p != ticket.project_id)
+            || s.projects.iter().any(|p| p.id == ticket.project_id && p.deleted)
+            || !state.visible(ticket)
+        {
+            return None;
+        }
+        let card = card(s, ticket);
+        (card.stage != Stage::Result || card.success).then_some(card)
+    })
+}
+
 fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
     let mut result = [
         Lane {
@@ -622,26 +651,8 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
             cards: vec![],
         },
     ];
-    for ticket in s
-        .tickets
-        .iter()
-        .filter(|t| {
-            !t.draft
-                && t.status != TicketState::Cancelled
-                && project.is_none_or(|p| p == t.project_id)
-        })
-    {
-        if s.projects
-            .iter()
-            .any(|p| p.id == ticket.project_id && p.deleted)
-            || !state.visible(ticket)
-        {
-            continue;
-        }
-        let c = card(s, ticket);
-        if c.stage != Stage::Result || c.success {
-            result[c.stage as usize].cards.push(c);
-        }
+    for card in flow_cards(s, state, project) {
+        result[card.stage as usize].cards.push(card);
     }
     for lane in &mut result {
         lane.cards.sort_by_key(|c| {
@@ -952,15 +963,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         } else {
             app.view_intent(id);
         }
-    }
-    if let Some(deadline) = app.factory_flow.deadlines.values()
-        .copied()
-        .filter(|&deadline| deadline > app.factory_flow.last_wall.unwrap_or_default())
-        .min()
-    {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(
-            deadline - app.factory_flow.last_wall.unwrap_or_default(),
-        ));
     }
     // A heartbeat while moving.
     if app.online {
@@ -1888,6 +1890,48 @@ mod tests {
             },
             |ctx| app.draw_shell(ctx),
         )
+    }
+
+    #[test]
+    fn overview_sidebar_replaces_clock_when_only_completed_cards_remain() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        complete(s);
+        s.tickets[0].updated_unix_ms = now_ms();
+        let mut other = s.tickets[0].clone();
+        other.id = TicketId::new();
+        other.execution_command = None;
+        other.status = TicketState::Backlog;
+        s.tickets.push(other);
+
+        fn sidebar_icons(app: &mut App) -> Vec<String> {
+            let output = frame(app, egui::vec2(1360.0, 900.0), vec![]);
+            let row = app.backend.context().data(|d| {
+                d.get_temp::<Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))
+                    .unwrap()
+            });
+            output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if row.contains(t.pos) => Some(t.galley.job.text.clone()),
+                _ => None,
+            }).collect()
+        }
+
+        let text = sidebar_icons(&mut app);
+        assert!(text.iter().any(|s| s == icons::CLOCK), "{text:?}");
+        assert!(!text.iter().any(|s| s == icons::CHECK));
+
+        // Review without a confirmed result is not a card in any Overview lane.
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Review;
+        let text = sidebar_icons(&mut app);
+        assert!(text.iter().any(|s| s == icons::CHECK), "{text:?}");
+        assert!(!text.iter().any(|s| s == icons::CLOCK));
+
+        // After the last completed card expires, neither badge remains.
+        let s = app.snapshot.as_ref().unwrap();
+        app.factory_flow.observe(&app.server, s, true, now_ms() + design::FLOW_SUCCESS_MS);
+        assert_eq!(factory_attention(s, &app.factory_flow), None);
     }
 
     fn click(app: &mut App, size: Vec2, rect: Rect) {
