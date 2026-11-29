@@ -339,7 +339,16 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     let def = overview
         .and_then(|o| preferred(app, project, &o.runners))
         .cloned();
-    let busy = overview.is_none_or(|o| o.busy);
+    let start_blocked = unavailable.or_else(|| match overview {
+        None => Some(crate::tr!("Die Release-Konfiguration liegt noch nicht vor.")),
+        Some(o) if o.busy => Some(crate::tr!(
+            "Ein Auftrag läuft bereits oder das Projekt ist pausiert."
+        )),
+        Some(_) if def.is_none() => Some(crate::tr!(
+            "Kein erreichbarer Runner meldet eine gültige Release-Konfiguration."
+        )),
+        Some(_) => None,
+    });
     ui.horizontal_wrapped(|ui| {
         if design::button(ui, egui::Button::new(crate::tr!("Release-Agent")), unavailable
             .or(design::pending(app.releases.pending.values().any(|o| *o == Operation::Agent(project)))))
@@ -368,21 +377,22 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                 );
             }
         }
-        if let Some(definition) = def {
-            let button = design::button(ui, egui::Button::new(crate::tr!("Neues Release")), unavailable
-                .or(busy.then_some(crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert."))))
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
-            if button.clicked() {
-                let draft = app
-                    .releases
-                    .drafts
-                    .entry(project)
-                    .or_insert_with(|| Draft::new(definition.clone()));
-                if draft.definition != definition {
-                    *draft = Draft::new(definition);
-                }
-                app.releases.modal = Some(project);
+        let button = design::button(
+            ui,
+            egui::Button::new(crate::tr!("Neues Release")),
+            start_blocked,
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if let Some(definition) = def.filter(|_| button.clicked()) {
+            let draft = app
+                .releases
+                .drafts
+                .entry(project)
+                .or_insert_with(|| Draft::new(definition.clone()));
+            if draft.definition != definition {
+                *draft = Draft::new(definition);
             }
+            app.releases.modal = Some(project);
         }
     });
     let Some(o) = app.releases.overviews.get(&project) else {
@@ -706,6 +716,92 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_release_stays_visible_when_runner_is_temporarily_unavailable() {
+        let mut app = crate::tests::fixture();
+        let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.protocol_version = factory_protocol::PROTOCOL_VERSION;
+        snapshot.server_capabilities.push(CAPABILITY.into());
+        let project = app.settings.project.unwrap();
+        let runner = AvailableRunner {
+            id: snapshot.runners[0].id,
+            name: "Test-Runner".into(),
+            agent_ready: true,
+            checkout: Checkout {
+                project,
+                branch: "main".into(),
+                path: "/checkout".into(),
+            },
+            configuration: Configuration::Ready(Definition {
+                script: "test-script".into(),
+                manifest_blob: None,
+                manifest: Manifest::default(),
+            }),
+        };
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let draw = |app: &mut App, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800., 600.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| show(ui, app));
+                },
+            )
+        };
+        let button_label_rect = |output: egui::FullOutput| {
+            output
+                .shapes
+                .into_iter()
+                .find_map(|shape| match shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == crate::tr!("Neues Release") => {
+                        Some(text.galley.rect.translate(text.pos.to_vec2()))
+                    }
+                    _ => None,
+                })
+                .expect("New release button must stay visible")
+        };
+
+        let initial_rect = button_label_rect(draw(&mut app, vec![]));
+        app.releases.overviews.insert(
+            project,
+            Overview {
+                runners: vec![runner.clone()],
+                history: vec![],
+                busy: true,
+            },
+        );
+        assert_eq!(button_label_rect(draw(&mut app, vec![])), initial_rect);
+        app.releases.overviews.get_mut(&project).unwrap().runners.clear();
+        assert_eq!(button_label_rect(draw(&mut app, vec![])), initial_rect);
+        let pos = initial_rect.center();
+        crate::tests::assert_hover_tooltip(
+            &ctx,
+            pos,
+            crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert."),
+            |events| draw(&mut app, events),
+        );
+        draw(&mut app, crate::tests::click_events(pos));
+        assert_eq!(app.releases.modal, None);
+
+        let overview = app.releases.overviews.get_mut(&project).unwrap();
+        overview.busy = false;
+        assert_eq!(button_label_rect(draw(&mut app, vec![])), initial_rect);
+        draw(&mut app, crate::tests::click_events(pos));
+        assert_eq!(app.releases.modal, None);
+
+        app.releases.overviews.get_mut(&project).unwrap().runners.push(runner);
+        assert_eq!(button_label_rect(draw(&mut app, vec![])), initial_rect);
+        draw(&mut app, crate::tests::click_events(pos));
+        assert_eq!(app.releases.modal, Some(project));
+    }
 
     #[test]
     fn confirmation_is_compact_in_small_and_large_windows_on_first_frame() {
