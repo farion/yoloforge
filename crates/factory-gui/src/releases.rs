@@ -71,32 +71,31 @@ impl Draft {
         draft
     }
 
-    fn values(&self) -> Option<Values> {
+    fn values(&self) -> Result<Values, &'static str> {
         let mut values = self.input.clone();
         for (key, field) in &self.numbers {
             let text = field.trim();
             let value = if text.is_empty() {
                 Value::Null
             } else {
-                let value = serde_json::from_str::<Value>(text).ok()?;
-                if !value.is_number() {
-                    return None;
-                }
-                value
+                serde_json::from_str::<Value>(text).ok().filter(Value::is_number)
+                    .ok_or(crate::tr!("Mindestens ein Zahlenfeld enthält keine gültige Zahl."))?
             };
             values.insert(key.clone(), value);
         }
-        self.definition.manifest.values(values.clone()).ok()?;
-        Some(values)
+        self.definition.manifest.values(values.clone())
+            .map_err(|_| crate::tr!("Ein Pflichtwert fehlt oder entspricht nicht der Release-Konfiguration."))?;
+        Ok(values)
     }
 }
 
 fn allowed(app: &App) -> bool {
-    app.online
-        && app
-            .snapshot
-            .as_ref()
-            .is_some_and(|s| server_supports(s, CAPABILITY))
+    blocked(app).is_none()
+}
+
+fn blocked(app: &App) -> Option<&'static str> {
+    design::offline(app.online).or(design::incompatible(!app.snapshot.as_ref()
+        .is_some_and(|s| server_supports(s, CAPABILITY))))
 }
 
 fn request(app: &mut App, op: Operation, method: &str, path: String, body: Value) {
@@ -307,23 +306,16 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
     let Some(project) = app.settings.project else {
         return;
     };
-    let online = allowed(app);
+    let unavailable = blocked(app);
+    let online = unavailable.is_none();
     let overview = app.releases.overviews.get(&project);
     let def = overview
         .and_then(|o| preferred(app, project, &o.runners))
         .cloned();
     let busy = overview.is_none_or(|o| o.busy);
     ui.horizontal_wrapped(|ui| {
-        if ui
-            .add_enabled(
-                online
-                    && !app
-                        .releases
-                        .pending
-                        .values()
-                        .any(|o| *o == Operation::Agent(project)),
-                egui::Button::new(crate::tr!("Release-Agent")),
-            )
+        if design::button(ui, egui::Button::new(crate::tr!("Release-Agent")), unavailable
+            .or(design::pending(app.releases.pending.values().any(|o| *o == Operation::Agent(project)))))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
@@ -350,19 +342,9 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         }
         if let Some(definition) = def {
-            let button = ui
-                .add_enabled(
-                    online && !busy,
-                    egui::Button::new(crate::tr!("Neues Release")),
-                )
+            let button = design::button(ui, egui::Button::new(crate::tr!("Neues Release")), unavailable
+                .or(busy.then_some(crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert."))))
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            let button = if busy {
-                button.on_disabled_hover_text(crate::tr!(
-                    "Ein Auftrag läuft bereits oder das Projekt ist pausiert."
-                ))
-            } else {
-                button
-            };
             if button.clicked() {
                 let draft = app
                     .releases
@@ -414,6 +396,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     };
     ui.separator();
+    let unavailable = blocked(app);
     if let Some(detail) = app.releases.details.get(&(project, id)) {
         let run = &detail.release;
         let running = run.status == Status::Running;
@@ -427,8 +410,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             design::compact_status_pill(ui, status, color, 112.0);
             ui.label(runner);
             if running
-                && ui
-                    .add_enabled(online, egui::Button::new(crate::tr!("Release abbrechen …")))
+                && design::button(ui, egui::Button::new(crate::tr!("Release abbrechen …")), unavailable)
                     .clicked()
             {
                 app.releases.cancelling = Some((project, id));
@@ -468,7 +450,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
 
 pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
     if let Some((project, id)) = app.releases.cancelling {
-        let online = allowed(app);
+        let unavailable = blocked(app);
         let (close, submit) = compact_dialog(
             ctx,
             "cancel-release",
@@ -478,7 +460,7 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
                 ui.label(crate::tr!(
                     "Bereits ausgeführte Schritte werden nicht rückgängig gemacht."
                 ));
-                online
+                unavailable
             },
         );
         if close || submit {
@@ -498,7 +480,8 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
     let Some(project) = app.releases.modal else {
         return;
     };
-    let online = allowed(app);
+    let unavailable = blocked(app);
+    let online = unavailable.is_none();
     let pending = app
         .releases
         .pending
@@ -524,21 +507,20 @@ pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) {
             if online && ready.is_empty() {
                 ui.label(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version."));
             }
-            ui.add_enabled_ui(!pending, |ui| fields(ui, draft, &ready));
-            online
-                && !pending
-                && !ready.is_empty()
-                && overview.is_some_and(|o| !o.busy)
-                && (!draft.definition.manifest.runner_selection
-                    || ready.iter().any(|r| Some(r.id) == draft.runner))
-                && draft.values().is_some()
+            design::action_scope(ui, design::pending(pending), |ui| fields(ui, draft, &ready));
+            unavailable.or(design::pending(pending))
+                .or(ready.is_empty().then_some(crate::tr!("Diese Script-Version ist gerade nicht verfügbar. Schließe den Dialog und prüfe die aktuelle Version.")))
+                .or(overview.is_none_or(|o| o.busy).then_some(crate::tr!("Ein Auftrag läuft bereits oder das Projekt ist pausiert.")))
+                .or((draft.definition.manifest.runner_selection && !ready.iter().any(|r| Some(r.id) == draft.runner))
+                    .then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")))
+                .or_else(|| draft.values().err())
         },
     );
     if close {
         app.releases.modal = None;
     }
     if submit {
-        let Some(attributes) = draft.values() else {
+        let Ok(attributes) = draft.values() else {
             return;
         };
         let start = Start {
@@ -572,7 +554,7 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
                 .iter()
                 .find(|r| Some(r.id) == draft.runner)
                 .map_or(crate::tr!("Runner auswählen"), |r| r.name.as_str());
-            egui::ComboBox::from_id_salt("release-runner")
+            let selector = egui::ComboBox::from_id_salt("release-runner")
                 .selected_text(name)
                 .show_ui(ui, |ui| {
                     for runner in runners {
@@ -581,6 +563,7 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
                 })
                 .response
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            design::action_tooltip(ui, selector, None);
         });
     }
     for a in &draft.definition.manifest.attributes {
@@ -592,7 +575,7 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
         ui.push_id(&a.key, |ui| match a.kind {
             AttributeKind::Checkbox => {
                 let mut checked = draft.input[&a.key].as_bool().unwrap_or(false);
-                ui.checkbox(&mut checked, label);
+                design::action_widget(ui, egui::Checkbox::new(&mut checked, label), None);
                 draft.input.insert(a.key.clone(), json!(checked));
                 ui.add_space(design::SETTINGS_FIELD_GAP);
             }
@@ -614,7 +597,7 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
             AttributeKind::Choice => design::settings_field(ui, &label, |ui| {
                 if let Some(value) = draft.input.get_mut(&a.key) {
                     let name = value.as_str().unwrap_or(crate::tr!("Auswählen"));
-                    egui::ComboBox::from_id_salt("choice")
+                    let selector = egui::ComboBox::from_id_salt("choice")
                         .selected_text(name)
                         .show_ui(ui, |ui| {
                             if !a.required {
@@ -630,6 +613,7 @@ fn fields(ui: &mut egui::Ui, draft: &mut Draft, runners: &[AvailableRunner]) {
                         })
                         .response
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    design::action_tooltip(ui, selector, None);
                 }
             }),
         });
@@ -641,7 +625,7 @@ fn compact_dialog(
     id: &str,
     title: &str,
     action: &str,
-    body: impl FnOnce(&mut egui::Ui) -> bool,
+    body: impl FnOnce(&mut egui::Ui) -> Option<&'static str>,
 ) -> (bool, bool) {
     let viewport = ctx.content_rect();
     let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
@@ -660,8 +644,8 @@ fn compact_dialog(
                 .min_scrolled_height(0.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    let enabled = body(ui);
-                    (enabled, ui.min_rect().bottom())
+                    let blocked = body(ui);
+                    (blocked, ui.min_rect().bottom())
                 });
             ui.separator();
             design::dialog_footer(ui, |ui| {
@@ -711,7 +695,7 @@ mod tests {
                         ui.label(
                             "Das Release-Script wird sofort ausgeführt. Möchtest du fortfahren?",
                         );
-                        true
+                        None
                     });
                 },
             );

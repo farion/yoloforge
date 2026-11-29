@@ -30,6 +30,8 @@ Diese Designregeln des Nutzers gelten bei UI-Arbeiten in diesem Repository:
   einem großen Fenster per UI-Test prüfen.
 - Benötigte Icons mit Phosphor einbinden, nicht durch Emoji oder beliebige
   Unicode-Symbole ersetzen. Icon-Aktionen erhalten verständliche Namen/Tooltips.
+- Deaktivierte Buttons zeigen im Tooltip den konkreten Grund der Sperre, auch
+  wenn die Sperre von einem übergeordneten Bereich ausgeht.
 - Fehler aus Serveranfragen, Anmeldungen und anderen fehlgeschlagenen Aktionen
   nie inline in Formularen oder Ansichten anzeigen. Stattdessen einen kurzen,
   verständlichen Toast zeigen. Technische HTTP-Details gehören in die Diagnose.

@@ -244,16 +244,16 @@ pub fn show(ui: &mut egui::Ui, patch: &Patch<'_>, show_path: bool) {
         .min(pages - 1);
     if pages > 1 {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(page > 0, egui::Button::new(crate::tr!("Vorherige Patchzeilen")))
+            if crate::design::button(ui, egui::Button::new(crate::tr!("Vorherige Patchzeilen")),
+                (page == 0).then_some(crate::tr!("Der erste Abschnitt ist bereits sichtbar.")))
                 .clicked()
             {
                 page -= 1;
             }
             ui.label(crate::tr!("Zeilenabschnitt {} / {pages} · {} Patchzeilen", page + 1,
                 rows.len(), pages = pages));
-            if ui
-                .add_enabled(page + 1 < pages, egui::Button::new(crate::tr!("Weitere Patchzeilen")))
+            if crate::design::button(ui, egui::Button::new(crate::tr!("Weitere Patchzeilen")),
+                (page + 1 >= pages).then_some(crate::tr!("Der letzte Abschnitt ist bereits sichtbar.")))
                 .clicked()
             {
                 page += 1;

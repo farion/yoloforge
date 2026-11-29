@@ -2,9 +2,6 @@ use super::*;
 
 const MERGER_POLICY_MARKER: &str = "factory_merge_policy=pinned-target-v2";
 const OLD_MERGER_PREFLIGHT: &str = "Merger konnte nicht starten: Projektordner enthaelt eigene Aenderungen; nichts ueberschrieben";
-const SNAPSHOT_UNAVAILABLE: &str = "Review-Snapshot kann noch nicht gesichert werden; Arbeitsstand bleibt erhalten.";
-const SNAPSHOT_NEEDS_ATTENTION: &str = "Review-Snapshot ausstehend; Lösung in der Inbox.";
-const SNAPSHOT_ATTENTION_AFTER_MS: u64 = 120_000;
 
 /// The Merger may only publish through this path if its parent is an approved
 /// publication command and the recorded Reviewer approved that exact source.
@@ -60,30 +57,11 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=?1 AND r.agent_id=?2)",
                 params![ticket.id.to_string(), latest.id.to_string()], |r| r.get::<_, bool>(0))?
         {
-            if ticket.routing_note == SNAPSHOT_NEEDS_ATTENTION {
-                continue;
-            }
-            if matches!(ticket.routing_note.as_str(), SNAPSHOT_RETRY_NOTE | SNAPSHOT_UNAVAILABLE)
-                && super::super::unix_ms().saturating_sub(ticket.updated_unix_ms) >= SNAPSHOT_ATTENTION_AFTER_MS
-            {
-                ticket.status = TicketState::Blocked;
-                ticket.routing_note = SNAPSHOT_NEEDS_ATTENTION.into();
-                super::scheduler::save_ticket(tx, &mut ticket)?;
-                super::desktop::require_intent_attention(tx, &ticket,
-                    "Der Runner konnte den Review-Snapshot nicht sichern. Lösung: Den zugeordneten Runner verbinden und den ursprünglichen Worktree am aufgezeichneten Pfad wieder zugänglich machen. Sobald der Arbeitsstand wieder lesbar ist, versucht Factory die Sicherung erneut.")?;
-                continue;
-            }
-            let eligible = super::tasks::recoverable_publication(tx, latest.runner_id, latest.id, true)?.is_some();
-            let (state, note) = if eligible {
-                (TicketState::InProgress, SNAPSHOT_RETRY_NOTE)
-            } else if ticket.routing_note == SNAPSHOT_RETRY_NOTE {
-                (TicketState::Blocked, SNAPSHOT_UNAVAILABLE)
-            } else {
-                continue;
-            };
-            if ticket.status != state || ticket.routing_note != note {
-                ticket.status = state;
-                ticket.routing_note = note.into();
+            // The source command is the durable recovery job. Its eligibility
+            // can change as the archive finishes or the runner reconnects.
+            if ticket.status != TicketState::InProgress || ticket.routing_note != SNAPSHOT_RETRY_NOTE {
+                ticket.status = TicketState::InProgress;
+                ticket.routing_note = SNAPSHOT_RETRY_NOTE.into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
             continue;

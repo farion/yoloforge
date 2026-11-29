@@ -14,9 +14,9 @@ fn pending(app: &App, path: &str) -> bool {
     app.settings.pending.iter().any(|r| r.server == app.server && r.path == path)
 }
 
-pub(crate) fn can_create(app: &App, s: &Snapshot) -> bool {
-    app.online && server_supports(s, CAPABILITY)
-        && !pending(app, "/v1/directs")
+pub(crate) fn create_blocked(app: &App, s: &Snapshot) -> Option<&'static str> {
+    design::offline(app.online).or(design::incompatible(!server_supports(s, CAPABILITY)))
+        .or(design::pending(pending(app, "/v1/directs")))
 }
 
 pub(crate) fn create(app: &mut App, project: ProjectId) {
@@ -74,11 +74,10 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
             DirectState::Archiving => crate::tr!("Archiviert nach der Antwort"),
             DirectState::Archived => crate::tr!("Session reaktivieren"),
         };
-        if design::server_compatibility_tooltip(
-            ui.add_enabled(supported && app.online && !archive_pending && direct.state != DirectState::Archiving,
-                egui::Button::new(label)).on_hover_cursor(egui::CursorIcon::PointingHand),
-            !supported,
-        ).clicked()
+        if design::button(ui, egui::Button::new(label), design::offline(app.online)
+            .or(design::incompatible(!supported)).or(design::pending(archive_pending))
+            .or((direct.state == DirectState::Archiving).then_some(crate::tr!("Die Session wird nach der laufenden Antwort archiviert."))))
+            .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
         {
             app.write(label, "POST", archive_path, json!(SetDirectArchived {
                 request_id: RequestId::new(), archived: direct.state == DirectState::Open,
@@ -102,7 +101,7 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         let mut options = std::mem::take(&mut app.tabs[index].direct_options);
         let selected = options.runner.or(default);
         ui.add_enabled_ui(!prompt_pending, |ui| ui.horizontal_wrapped(|ui| {
-            egui::ComboBox::from_id_salt(("direct-runner", direct.id))
+            let runner = egui::ComboBox::from_id_salt(("direct-runner", direct.id))
                 .selected_text(runners.iter().find(|r| Some(r.id) == selected).map_or(crate::tr!("Kein verfügbarer Runner"), |r| r.name.as_str()))
                 .show_ui(ui, |ui| {
                     for runner in &runners {
@@ -112,25 +111,29 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
                         }
                     }
                 }).response.on_hover_text("Runner").on_hover_cursor(egui::CursorIcon::PointingHand);
-            crate::model_settings::choice(ui, ("direct-model", direct.id), &app.models.ready_catalog(), &mut options.model, "Default");
-            egui::containers::menu::MenuButton::new("MCPs")
+            crate::model_settings::choice(ui, ("direct-model", direct.id), &app.models.ready_catalog(), &mut options.model, "Default", design::pending(prompt_pending));
+            design::disabled_tooltip(runner, design::pending(prompt_pending));
+            let mcps = egui::containers::menu::MenuButton::new("MCPs")
                 .config(egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
                 .ui(ui, |ui| {
                     crate::mcp_settings::task_choices(ui, app, direct.project_id, &mut options.mcps);
                 }).0.on_hover_cursor(egui::CursorIcon::PointingHand);
+            design::disabled_tooltip(mcps, design::pending(prompt_pending));
         }));
         selection = options.runner.or(default).filter(|id| runners.iter().any(|r| r.id == *id))
             .map(|runner_id| DirectSelection { runner_id, model: options.model.clone(), optional_mcps: options.mcps.clone() });
         app.tabs[index].direct_options = options;
     }
-    let ready = !busy && !archive_pending && !prompt_pending && (direct.selection.is_some() || selection.is_some());
+    let blocked = design::pending(archive_pending || prompt_pending)
+        .or(busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
+        .or((direct.selection.is_none() && selection.is_none()).then_some(crate::tr!("Wähle einen verfügbaren Runner aus.")));
     egui::TopBottomPanel::bottom(egui::Id::new(("direct-prompt", direct.id)))
         .show_separator_line(false)
         .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
         .show_inside(ui, |ui| {
             let mut composer = app.session_prompts.remove(&direct.id)
                 .unwrap_or_else(|| TaskDialog::session(app, direct.project_id, direct.id));
-            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((ready, selection)), None));
+            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((blocked, selection)), None));
             app.session_prompts.insert(direct.id, composer);
         });
 }
@@ -138,17 +141,16 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
 pub(crate) fn intent_approval(ui: &mut egui::Ui, app: &mut App, question: &Question, intent: &DirectIntent) {
     let path = format!("/v1/questions/{}/answer", question.id);
     let supported = app.snapshot.as_ref().is_some_and(|s| server_supports(s, CAPABILITY));
-    let enabled = supported && app.online && !pending(app, &path);
+    let blocked = design::offline(app.online).or(design::incompatible(!supported))
+        .or(design::pending(pending(app, &path)));
     ui.group(|ui| {
         ui.label(egui::RichText::new(&intent.title).strong());
         crate::conversation::markdown(ui, app, &intent.prompt);
         ui.horizontal_wrapped(|ui| {
             let approve = if intent.enqueue { crate::tr!("Aufgabe einreihen") } else { crate::tr!("Entwurf speichern") };
             for (decision, label) in [("once", approve), ("reject", crate::tr!("Ablehnen"))] {
-                if design::server_compatibility_tooltip(
-                    ui.add_enabled(enabled, egui::Button::new(label)).on_hover_cursor(egui::CursorIcon::PointingHand),
-                    !supported,
-                ).clicked() {
+                if design::button(ui, egui::Button::new(label), blocked)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     app.write(label, "POST", path.clone(), json!(AnswerQuestion {
                         request_id: RequestId::new(), legacy_revision: None, answer: json!({"decision":decision}),
                     }));

@@ -3,8 +3,13 @@ package dev.yoloforge.mobile;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inspector.WindowInspector;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -91,6 +96,514 @@ public final class AppFlowTest {
     private Activity activity;
     private final android.app.Instrumentation instrument = InstrumentationRegistry.getInstrumentation();
 
+    @Test public void projectDeleteStaysCompactAndExplainsItsDisabledConfirmation() throws Exception {
+        assumeTrue(Build.VERSION.SDK_INT>=29);
+        var context=instrument.getTargetContext();
+        Vault vault=new Vault(context);
+        JSONObject credentials=vault.get("credentials");
+        vault.put("credentials",null);
+        var main=(MainActivity)instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        android.app.Dialog[] dialog={null};
+        try {
+            activity=main;
+            waitView("Anmelden",false);
+            JSONObject project=new JSONObject().put("name","Testprojekt");
+            instrument.runOnMainSync(()->dialog[0]=main.confirmProjectDeletion(project));
+            var laidOut=new java.util.concurrent.CountDownLatch(1);
+            instrument.runOnMainSync(()->{
+                View decor=dialog[0].getWindow().getDecorView();
+                if(decor.isLaidOut())laidOut.countDown();
+                else decor.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->laidOut.countDown());
+            });
+            assertTrue("Dialog did not lay out",laidOut.await(3,java.util.concurrent.TimeUnit.SECONDS));
+            String reason="Gib zur Bestätigung den vollständigen Projektnamen ein.";
+            int[] location=new int[2];
+            instrument.runOnMainSync(()->{
+                View decor=dialog[0].getWindow().getDecorView();
+                View viewport=main.getWindow().getDecorView();
+                Button delete=dialog[0].findViewById(android.R.id.button1);
+                assertTrue("Dialog width "+decor.getWidth()+" of "+viewport.getWidth(),
+                        decor.getWidth()>delete.getWidth()&&decor.getWidth()<viewport.getWidth());
+                assertTrue("Dialog height "+decor.getHeight()+" of "+viewport.getHeight(),
+                        decor.getHeight()>0&&decor.getHeight()<viewport.getHeight()*0.65f);
+                assertFalse(delete.isEnabled());
+                assertEquals(reason,delete.getTooltipText());
+                delete.getLocationOnScreen(location);
+                location[0]+=delete.getWidth()/2;location[1]+=delete.getHeight()/2;
+            });
+            long now=SystemClock.uptimeMillis();
+            sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,location);
+            try {
+                assertTrue("Dialog tooltip was not displayed",waitForTooltip(reason,true));
+            } finally {
+                sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,location);
+            }
+            instrument.runOnMainSync(()->assertTrue(dialog[0].isShowing()));
+        } finally {
+            instrument.runOnMainSync(()->{if(dialog[0]!=null)dialog[0].dismiss();main.finish();});
+            vault.put("credentials",credentials);
+        }
+    }
+
+    @Test public void disabledActionShowsItsReasonOnHoverAndTouchWithoutClicking() throws Exception {
+        assumeTrue(Build.VERSION.SDK_INT>=29);
+        var context=instrument.getTargetContext();
+        Vault vault=new Vault(context);
+        JSONObject credentials=vault.get("credentials");
+        vault.put("credentials",null);
+        activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            View button=waitView("Anmelden",false);
+            String reason="Die Anmeldung läuft bereits.";
+            var clicks=new java.util.concurrent.atomic.AtomicInteger();
+            int[] location=new int[2];
+            instrument.runOnMainSync(()->{
+                button.setOnClickListener(v->clicks.incrementAndGet());
+                FactoryStyle.actionAvailability(button,reason,"Anmelden");
+                button.getLocationOnScreen(location);
+                location[0]+=button.getWidth()/2;location[1]+=button.getHeight()/2;
+            });
+            long now=SystemClock.uptimeMillis();
+            sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,location);
+            sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,location);
+            assertEquals(0,clicks.get());
+            assertTrue(waitForTooltip(reason,false));
+
+            now=SystemClock.uptimeMillis();
+            sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,location);
+            try {
+                assertTrue("Long press tooltip was not displayed",waitForTooltip(reason,true));
+            } finally {
+                sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,location);
+            }
+            assertEquals(0,clicks.get());
+            assertTrue("Touch tooltip did not close",waitForTooltip(reason,false));
+            now=SystemClock.uptimeMillis();
+            int[] away={location[0],location[1]-button.getHeight()};
+            sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,away);
+            sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,location);
+            assertTrue("Mouse tooltip was not displayed",waitForTooltip(reason,true));
+            sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,away);
+            assertTrue("Mouse tooltip did not close",waitForTooltip(reason,false));
+            instrument.runOnMainSync(()->{
+                FactoryStyle.actionAvailability(button,null,"Anmelden");
+                assertTrue(button.isEnabled());
+                assertEquals("Anmelden",button.getTooltipText());
+            });
+        } finally {
+            instrument.runOnMainSync(()->activity.finish());
+            vault.put("credentials",credentials);
+        }
+    }
+
+    @Test public void loadingOverlayExplainsWhyItBlocksTheUnderlyingAction() throws Exception {
+        assumeTrue(Build.VERSION.SDK_INT>=29);
+        var context=instrument.getTargetContext();
+        Vault vault=new Vault(context);
+        JSONObject credentials=vault.get("credentials");
+        vault.put("credentials",null);
+        activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            View underlying=waitView("Anmelden",false);
+            String reason="Der Factory-Stand wird gerade geladen.";
+            var clicks=new java.util.concurrent.atomic.AtomicInteger();
+            int[] location=new int[2];
+            instrument.runOnMainSync(()->{
+                underlying.getLocationOnScreen(location);
+                location[0]+=underlying.getWidth()/2;location[1]+=underlying.getHeight()/2;
+                underlying.setOnClickListener(v->clicks.incrementAndGet());
+                ((MainActivity)activity).loading(reason);
+            });
+            instrument.waitForIdleSync();
+            long now=SystemClock.uptimeMillis();
+            sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,location);
+            sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,location);
+            assertEquals(0,clicks.get());
+            now=SystemClock.uptimeMillis();
+            sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,location);
+            try {
+                assertTrue("Overlay touch tooltip was not displayed",waitForTooltip(reason,true));
+            } finally {
+                sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,location);
+            }
+            assertEquals(0,clicks.get());
+            assertTrue(waitForTooltip(reason,false));
+            now=SystemClock.uptimeMillis();
+            int[] away={location[0],location[1]-underlying.getHeight()};
+            sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,away);
+            sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,location);
+            assertTrue("Overlay mouse tooltip was not displayed",waitForTooltip(reason,true));
+        } finally {
+            instrument.runOnMainSync(()->activity.finish());
+            vault.put("credentials",credentials);
+        }
+    }
+
+    private void sendPointer(long down,int action,int source,int[] location){
+        var pointer=new MotionEvent.PointerProperties();
+        pointer.id=0;pointer.toolType=source==InputDevice.SOURCE_MOUSE?MotionEvent.TOOL_TYPE_MOUSE:MotionEvent.TOOL_TYPE_FINGER;
+        var point=new MotionEvent.PointerCoords();
+        point.x=location[0];point.y=location[1];point.pressure=source==InputDevice.SOURCE_TOUCHSCREEN?1:0;
+        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,1,
+                new MotionEvent.PointerProperties[]{pointer},new MotionEvent.PointerCoords[]{point},0,0,1,1,0,0,source,0);
+        try { assertTrue(instrument.getUiAutomation().injectInputEvent(event,true)); }
+        finally { event.recycle(); }
+    }
+
+    private boolean waitForTooltip(String text,boolean visible) throws InterruptedException {
+        long deadline=SystemClock.uptimeMillis()+3000;
+        boolean[] found={false};
+        do {
+            instrument.runOnMainSync(()->found[0]=WindowInspector.getGlobalWindowViews().stream()
+                    .anyMatch(view->hasVisibleTooltipText(view,text)));
+            if(found[0]==visible)return true;
+            Thread.sleep(40);
+        }while(SystemClock.uptimeMillis()<deadline);
+        return false;
+    }
+
+    private static final String SNAPSHOT="GET /v1/snapshot", PROJECT="/v1/projects/demo",
+        NOTICES="GET /v1/notifications", MARK_READ="POST /v1/notifications/read",
+        ARCHIVE="GET /v1/commands/run/archive?after=";
+
+    private static JSONObject demo(boolean paused) throws Exception {
+        return new JSONObject("{\"id\":\"demo\",\"name\":\"Testprojekt\",\"revision\":1,"
+            +"\"repository\":\"factory:managed\",\"base_branch\":\"main\"}").put("paused",paused);
+    }
+
+    private static String snapshot(boolean paused) throws Exception {
+        return new JSONObject("{\"streams\":[{\"id\":\"stream\",\"project_id\":\"demo\",\"goal\":\"Testsession\"}],"
+            +"\"commands\":[{\"id\":\"run\",\"stream_id\":\"stream\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}],"
+            +"\"tickets\":[{\"id\":\"intent\",\"project_id\":\"demo\",\"status\":\"backlog\",\"prompt\":\"Testintent\"}]}")
+            .put("projects",new org.json.JSONArray().put(demo(paused))).toString();
+    }
+
+    @FunctionalInterface private interface FactoryFlow {void run(DelayedFactory factory,Vault vault) throws Exception;}
+
+    private void withDelayedFactory(FactoryFlow flow) throws Exception {
+        assumeTrue(Build.VERSION.SDK_INT>=29);
+        var context=instrument.getTargetContext();
+        Vault vault=new Vault(context);
+        var credentials=vault.get("credentials");var pending=vault.get("pending");
+        vault.put("credentials",null);vault.put("pending",null);
+        try(DelayedFactory factory=new DelayedFactory()){
+            factory.reply(SNAPSHOT,200,snapshot(false));
+            activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            try {
+                fill("Factory-Adresse (HTTPS)",factory.endpoint());fill("Zugangsschlüssel","test-key");
+                flow.run(factory,vault);
+            }finally{
+                instrument.runOnMainSync(()->activity.finish());
+                vault.put("project-choice:"+factory.endpoint(),null);
+            }
+        }finally{vault.put("credentials",credentials);vault.put("pending",pending);}
+    }
+
+    private int[] center(View view) {
+        int[] point=new int[2];
+        instrument.runOnMainSync(()->{
+            assertTrue("Control has not been laid out",view.getWidth()>0&&view.getHeight()>0);
+            var visible=new android.graphics.Rect();view.getLocationOnScreen(point);
+            assertTrue("Control is outside its viewport: "+view.getContentDescription()+" at "+java.util.Arrays.toString(point),view.getLocalVisibleRect(visible));
+            point[0]+=visible.centerX();point[1]+=visible.centerY();
+        });
+        return point;
+    }
+
+    private View windowControl(String text,boolean edit) throws Exception {
+        long deadline=SystemClock.uptimeMillis()+5000;
+        do {
+            View[] found={null};
+            instrument.runOnMainSync(()->{
+                for(View window:WindowInspector.getGlobalWindowViews()){
+                    View view=find(window,text,edit);
+                    if(view!=null&&view.getWidth()>0&&view.getHeight()>0)found[0]=view;
+                }
+            });
+            if(found[0]!=null)return found[0];
+            Thread.sleep(30);
+        }while(SystemClock.uptimeMillis()<deadline);
+        throw new AssertionError("Missing laid-out control: "+text);
+    }
+
+    private void tap(int[] point){
+        long now=SystemClock.uptimeMillis();
+        sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,point);
+        sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,point);
+    }
+
+    private void probeBlocked(String state,String reason,int[] point,Runnable stillBlocked) throws Exception {
+        tap(point);stillBlocked.run();
+        long now=SystemClock.uptimeMillis();
+        sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,point);
+        try{assertTrue(state+": no visible long-press tooltip: "+reason,waitForTooltip(reason,true));}
+        finally{sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,point);}
+        stillBlocked.run();
+        assertTrue(state+": touch tooltip did not close",waitForTooltip(reason,false));
+        now=SystemClock.uptimeMillis();
+        sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,new int[]{point[0],point[1]+28});
+        sendPointer(now,MotionEvent.ACTION_HOVER_MOVE,InputDevice.SOURCE_MOUSE,point);
+        assertTrue(state+": no visible mouse tooltip: "+reason,waitForTooltip(reason,true));
+        sendPointer(now,MotionEvent.ACTION_HOVER_EXIT,InputDevice.SOURCE_MOUSE,point);
+        stillBlocked.run();
+    }
+
+    private void probeRequest(DelayedFactory.Gate gate,String state,String reason,int[] point) throws Exception {
+        gate.await();probeBlocked(state,reason,point,gate::assertSingleRequest);
+    }
+
+    @Test public void delayedSignInExplainsItsOverlayAndRejectsRepeatInput() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            View login=windowControl("Anmelden",false);int[] point=center(login);
+            try(var gate=factory.hold(SNAPSHOT,401,"{}")){
+                tap(point);probeRequest(gate,"Anmeldung (abgelehnt)","Die Anmeldung läuft bereits.",point);
+                instrument.runOnMainSync(()->assertFalse(login.isEnabled()));
+            }
+            long deadline=SystemClock.uptimeMillis()+5000;
+            boolean[] enabled={false};
+            do{instrument.runOnMainSync(()->enabled[0]=login.isEnabled());if(!enabled[0])Thread.sleep(25);}
+            while(!enabled[0]&&SystemClock.uptimeMillis()<deadline);
+            assertTrue("Sign-in must be enabled again after rejection",enabled[0]);
+            assertNull(vault.get("credentials"));assertEquals(1,factory.count(SNAPSHOT));
+            try(var gate=factory.hold(SNAPSHOT,200,snapshot(false))){
+                tap(point);probeRequest(gate,"Anmeldung (erfolgreich)","Die Anmeldung läuft bereits.",point);
+            }
+            waitView("Navigation öffnen",false);
+            assertEquals(factory.endpoint(),vault.get("credentials").getString("base"));
+            assertEquals(2,factory.count(SNAPSHOT));
+        });
+    }
+
+    private void selectDemo() throws Exception {
+        click("Anmelden");click("Navigation öffnen");
+        instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
+        instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
+        waitView("Projekt pausieren",false);
+    }
+
+    @Test public void delayedProjectActionsExplainTheirOverlaysWithoutSendingTwice() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            selectDemo();
+            for(boolean pause:new boolean[]{true,false}){
+                String button=pause?"Projekt pausieren":"Projekt fortsetzen";
+                View action=windowControl(button,false);
+                factory.reply(SNAPSHOT,200,snapshot(pause));
+                try(var gate=factory.hold("POST "+PROJECT+"/pause",200,"{}")){
+                    click(button);
+                    // The drawer animates in; reacquire the selected icon's actual position.
+                    gate.await();Thread.sleep(250);int[] point=center(action);
+                    probeRequest(gate,button,pause?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt.",point);
+                    assertEquals(pause,new JSONObject(gate.body).getBoolean("paused"));
+                }
+                waitLabel("Factory  ›  Overview");
+                long deadline=SystemClock.uptimeMillis()+5000;
+                boolean[] detached={false};
+                do{instrument.runOnMainSync(()->detached[0]=!action.isAttachedToWindow());if(!detached[0])Thread.sleep(25);}
+                while(!detached[0]&&SystemClock.uptimeMillis()<deadline);
+                assertTrue("Project refresh did not replace drawer",detached[0]);
+                click("Navigation öffnen");
+            }
+            assertEquals(2,factory.count("POST "+PROJECT+"/pause"));
+
+            var main=(MainActivity)activity;
+            JSONObject project=demo(false);
+            for(boolean create:new boolean[]{true,false}){
+                instrument.runOnMainSync(()->main.projectEditor(create?null:project));
+                if(create)fill("Name des Projekts","Testprojekt");
+                int[] save=center(windowControl("Speichern",false));
+                String route=create?"POST /v1/projects":"PATCH "+PROJECT;
+                try(var gate=factory.hold(route,200,"{\"id\":\"demo\"}")){
+                    click("Speichern");probeRequest(gate,route,create?"Das Projekt wird gerade angelegt.":"Die Projekteinstellungen werden gerade gespeichert.",save);
+                }
+                waitLabel("Factory  ›  Overview");assertEquals(1,factory.count(route));
+            }
+
+            int[] navigation=center(windowControl("Navigation öffnen",false));
+            instrument.runOnMainSync(()->main.confirmProjectDeletion(project));
+            View delete=windowControl("Löschen",false);
+            probeBlocked("Löschbestätigung","Gib zur Bestätigung den vollständigen Projektnamen ein.",center(delete),
+                ()->assertEquals(0,factory.count("DELETE "+PROJECT)));
+            View confirmation=windowControl("Vollständiger Projektname",true);
+            instrument.runOnMainSync(()->((EditText)confirmation).setText("Testprojekt"));
+            factory.reply(SNAPSHOT,200,"{\"projects\":[]}");
+            try(var gate=factory.hold("DELETE "+PROJECT,200,"{}")){
+                instrument.runOnMainSync(delete::performClick);
+                probeRequest(gate,"Projekt löschen","Das Projekt wird gerade gelöscht.",navigation);
+                assertEquals("Testprojekt",new JSONObject(gate.body).getString("confirm_name"));
+                assertFalse("Navigation must not open while deletion is pending",controlExists("Projekt pausieren"));
+            }
+            waitLabel("Factory  ›  Overview");assertEquals(1,factory.count("DELETE "+PROJECT));
+        });
+    }
+
+    private boolean controlExists(String text){
+        boolean[] exists={false};
+        instrument.runOnMainSync(()->exists[0]=WindowInspector.getGlobalWindowViews().stream()
+            .anyMatch(window->find(window,text,false)!=null));
+        return exists[0];
+    }
+
+    @Test public void offlineProjectActionsExplainTheirLockAfterFailedRefresh() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            selectDemo();click("Overview");
+            for(boolean paused:new boolean[]{false,true}){
+                String button=paused?"Projekt fortsetzen":"Projekt pausieren";
+                View refresh=windowControl("Aktualisieren",false);
+                factory.reply(SNAPSHOT,503,"{}");
+                factory.reply("GET /v1/health",503,"{}");
+                int before=factory.count(SNAPSHOT);
+                try(var gate=factory.hold(SNAPSHOT,503,"{}")){
+                    tap(center(refresh));
+                    probeRequest(gate,"Factory-Stand aktualisieren","Der Factory-Stand wird gerade geladen.",center(refresh));
+                }
+                waitForReplacement("Aktualisieren",refresh);
+                assertEquals("Refresh retries one transient snapshot error",before+2,factory.count(SNAPSHOT));
+                click("Navigation öffnen");
+                View pause=windowControl(button,false);
+                // The drawer slides into place; the project control must be hit at its final position.
+                Thread.sleep(250);
+                probeBlocked(button+" (offline)","Keine Verbindung zur Factory.",center(pause),()->{
+                    instrument.runOnMainSync(()->assertFalse(pause.isEnabled()));
+                    assertEquals(0,factory.count("POST "+PROJECT+"/pause"));
+                });
+                click("Overview");
+                View offlineRefresh=windowControl("Aktualisieren",false);
+                factory.reply(SNAPSHOT,200,snapshot(true));
+                factory.reply("GET /v1/health",200,"{}");
+                tap(center(offlineRefresh));waitForReplacement("Aktualisieren",offlineRefresh);
+                click("Navigation öffnen");
+                View resumed=windowControl("Projekt fortsetzen",false);
+                instrument.runOnMainSync(()->{
+                    assertTrue(resumed.isEnabled());
+                    assertEquals("Projekt fortsetzen",resumed.getTooltipText());
+                });
+                click("Overview");
+            }
+        });
+    }
+
+    private void waitForReplacement(String label,View previous) throws Exception {
+        long deadline=SystemClock.uptimeMillis()+5000;
+        do{
+            if(windowControl(label,false)!=previous)return;
+            Thread.sleep(25);
+        }while(SystemClock.uptimeMillis()<deadline);
+        fail("Screen was not rebuilt: "+label);
+    }
+
+    @Test public void delayedNotificationRequestsExplainTheirOverlaysAndEmptyAction() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            click("Anmelden");click("Navigation öffnen");
+            String unread="{\"unread\":1,\"next_before\":4,\"entries\":[{\"id\":4,\"title\":\"Testmeldung\"}]}";
+            String older="{\"unread\":1,\"entries\":[{\"id\":3,\"title\":\"Ältere Testmeldung\",\"read\":true}]}";
+            factory.reply(NOTICES,200,unread);factory.reply(NOTICES+"?before=4",200,older);
+            try(var gate=factory.hold(NOTICES,200,unread)){
+                click("Benachrichtigungen");
+                probeRequest(gate,"Benachrichtigungsliste","Daten für „Benachrichtigungen“ werden gerade geladen.",
+                    center(windowControl("Weitere Aktionen",false)));
+                assertFalse("Notification menu opened through overlay",controlExists("Alles als gelesen markieren"));
+            }
+            int[] more=center(windowControl("Ältere Einträge laden",false));
+            try(var gate=factory.hold(NOTICES+"?before=4",200,older)){
+                click("Ältere Einträge laden");
+                probeRequest(gate,"Ältere Benachrichtigungen","Daten für „Benachrichtigungen“ werden gerade geladen.",more);
+            }
+            waitLabel("Ältere Testmeldung");assertEquals(1,factory.count(NOTICES+"?before=4"));
+            click("Weitere Aktionen");
+            View mark=windowControl("Alles als gelesen markieren",false);int[] markPoint=center(mark);
+            try(var gate=factory.hold(MARK_READ,200,"{}")){
+                tap(markPoint);gate.await();factory.reply(NOTICES,200,"{\"unread\":0,\"entries\":[]}");
+                probeRequest(gate,"Alle als gelesen markieren","Ungelesene Benachrichtigungen werden als gelesen markiert.",markPoint);
+                assertEquals(4,new JSONObject(gate.body).getJSONArray("ids").getInt(0));
+            }
+            waitLabel("Keine Benachrichtigungen.");click("Weitere Aktionen");
+            View empty=windowControl("Alles als gelesen markieren",false);
+            probeBlocked("Keine ungelesenen Benachrichtigungen","Keine ungelesenen Benachrichtigungen vorhanden.",center(empty),()->{
+                instrument.runOnMainSync(()->{assertTrue(empty.isAttachedToWindow());assertFalse(empty.isEnabled());});
+                assertEquals(1,factory.count(MARK_READ));
+            });
+            assertEquals(1,factory.count(MARK_READ));
+        });
+    }
+
+    private static String archiveReply(long next,boolean hasEntry){
+        return "{\"status\":{\"revision\":7},\"next_after\":"+next+",\"entries\":"+(hasEntry?"[{}]":"[]")+"}";
+    }
+
+    @Test public void latestConversationKeepsTheLoadingTooltipWhenPagingBack() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            selectDemo();click("Sessions");
+            String window="GET /v1/commands/run/archive/window?conversation=true";
+            String reason="Der OpenCode-Verlauf wird gerade geladen.";
+            try(var gate=factory.hold(window,200,"{\"entries\":[],\"next_before\":3}")){
+                click("Testsession");
+                probeRequest(gate,"Neuestes OpenCode-Fenster",reason,center(windowControl("Verlauf laden",false)));
+            }
+            try(var gate=factory.hold(window+"&before=3",200,"{\"entries\":[]}")){
+                int[] point=center(windowControl("Ältere Nachrichten laden",false));tap(point);
+                probeRequest(gate,"Älteres OpenCode-Fenster",reason,point);
+            }
+            assertEquals(1,factory.count(window));
+            assertEquals(1,factory.count(window+"&before=3"));
+            assertEquals(0,factory.count(ARCHIVE+"0"));
+        });
+    }
+
+    @Test public void delayedArchiveAndHistoryPagesKeepTheirTooltipAndBlockDuplicates() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            selectDemo();click("Sessions");
+            for(int after=1;after<16;after++)factory.reply(ARCHIVE+after+"&through_revision=7",200,archiveReply(after+1,true));
+            try(var gate=factory.hold(ARCHIVE+"0",200,archiveReply(1,true))){
+                click("Testsession");
+                gate.await(); // The modern window button is replaced before the legacy request starts.
+                probeRequest(gate,"OpenCode-Verlauf","Der OpenCode-Verlauf wird gerade geladen.",center(windowControl("Verlauf laden",false)));
+            }
+            try(var gate=factory.hold(ARCHIVE+"16&through_revision=7",200,archiveReply(16,false))){
+                int[] more=center(windowControl("Weitere Nachrichten laden",false));tap(more);
+                probeRequest(gate,"Weitere OpenCode-Nachrichten","Der OpenCode-Verlauf wird gerade geladen.",more);
+            }
+            click("OpenCode-Aktionen");
+            var archiveItem=dialogNode("Archiv und Anhänge");
+            try(var gate=factory.hold(ARCHIVE+"0",200,archiveReply(1,true))){
+                var clickable=archiveItem;
+                while(clickable!=null&&!clickable.isClickable())clickable=clickable.getParent();
+                assertNotNull("Archive menu item is not clickable",clickable);
+                assertTrue(clickable.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+                gate.await();
+                assertLabel("Factory  ›  Archiv");
+                probeRequest(gate,"Archiv öffnen","Das Archiv wird gerade geladen.",center(windowControl("Zurück",false)));
+                assertFalse("Archive back action must not open OpenCode",controlExists("OpenCode-Aktionen"));
+            }
+            try(var gate=factory.hold(ARCHIVE+"1&through_revision=7",200,archiveReply(1,false))){
+                click("Naechste Seite");
+                probeRequest(gate,"Nächste Archivseite","Die Archivseite wird gerade geladen.",center(windowControl("Zurück",false)));
+                assertFalse("Archive back action must not open OpenCode",controlExists("OpenCode-Aktionen"));
+            }
+            waitLabel("Ende des Archivs");
+            click("Navigation öffnen");click("Intents");
+            String history="GET /v1/tasks/intent/history";
+            try(var gate=factory.hold(history,200,"{\"entries\":[],\"next_before\":3}")){
+                click("Testintent");
+                probeRequest(gate,"Intent-Verlauf","Der Intent-Verlauf wird gerade geladen.",center(windowControl("Verlauf laden",false)));
+            }
+            try(var gate=factory.hold(history+"?before=3",200,"{\"entries\":[]}")){
+                int[] more=center(windowControl("Ältere Einträge laden",false));tap(more);
+                probeRequest(gate,"Älterer Intent-Verlauf","Der Intent-Verlauf wird gerade geladen.",more);
+            }
+            assertEquals(1,factory.count(history+"?before=3"));
+            assertEquals(2,factory.count(ARCHIVE+"0"));
+        });
+    }
+
+    private static boolean hasVisibleTooltipText(View view,String text){
+        if(!view.isShown())return false;
+        if(view instanceof TextView label&&text.contentEquals(label.getText()))return true;
+        if(view instanceof ViewGroup group){
+            for(int i=0;i<group.getChildCount();i++)if(hasVisibleTooltipText(group.getChildAt(i),text))return true;
+        }
+        return false;
+    }
+
     @Test public void actionButtonsKeepAHitAreaTallerThanTheirBackground() {
         instrument.runOnMainSync(()->{
             var context=instrument.getTargetContext();
@@ -115,6 +628,7 @@ public final class AppFlowTest {
         if(!view.isShown())return null;
         if(edit && view instanceof EditText && text.contentEquals(((EditText)view).getHint()))return view;
         if(!edit && view.isClickable() && (text.equals(view.getContentDescription())
+            || "Overview".equals(text) && String.valueOf(view.getContentDescription()).startsWith("Overview · ")
             || view instanceof TextView && !(view instanceof EditText) && text.contentEquals(((TextView)view).getText())
             || view instanceof Button && ((Button)view).getText().toString().startsWith(text)))return view;
         if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){View found=find(group.getChildAt(i),text,edit);if(found!=null)return found;}}
@@ -277,7 +791,10 @@ public final class AppFlowTest {
         try {
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel","invalid-test-key");
             View signIn=waitView("Anmelden",false);
-            instrument.runOnMainSync(()->{signIn.performClick();assertFalse(signIn.isEnabled());});
+            instrument.runOnMainSync(()->{
+                signIn.performClick();assertFalse(signIn.isEnabled());
+                assertEquals("Die Anmeldung läuft bereits.",signIn.getTooltipText());
+            });
             long rejectedBy=System.nanoTime()+20_000_000_000L;
             boolean[] ready={false};
             while(!ready[0]&&System.nanoTime()<rejectedBy){
@@ -285,6 +802,7 @@ public final class AppFlowTest {
                 if(!ready[0])Thread.sleep(50);
             }
             assertTrue("An invalid key must allow another attempt",ready[0]);
+            instrument.runOnMainSync(()->assertNull(signIn.getTooltipText()));
             assertNull("An invalid key must not be stored",vault.get("credentials"));
             fill("Zugangsschlüssel",key);click("Anmelden");
             waitView("Navigation öffnen",false);

@@ -69,7 +69,7 @@ pub enum InputAttachment {
     Image(PromptImage),
     File(PromptFile),
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchiveRead {
     Recent,
     Newer(u64),

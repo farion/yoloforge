@@ -210,7 +210,8 @@ impl Store {
                     }
                 };
                 let mut value = Question {
-                    orchestration_note: if try_automatic && external.kind == QuestionKind::Permission {
+                    orchestration_note: if try_automatic && (external.kind == QuestionKind::Permission
+                        || super::question_orchestrator::can_check_form(&command, &external.payload)) {
                         QUESTION_AUTOMATION_PENDING.into()
                     } else { String::new() },
                     id: QuestionId::new(),

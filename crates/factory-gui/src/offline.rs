@@ -2,6 +2,7 @@
 //! never starts work, and reuses the durable outbox for ambiguous responses.
 use crate::{
     app::{App, AMBER, MUTED},
+    design,
     dialogs::{Dialog, TaskDialog},
     model::Page,
     persistence::{CachedProjects, OfflineTask, TaskDraft},
@@ -317,8 +318,8 @@ pub fn local_tasks(ui: &mut egui::Ui, app: &mut App) {
                         draft.files.len()));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let edit = ui
-                        .add_enabled(task.sync_request.is_none(), egui::Button::new(crate::tr!("Bearbeiten")));
+                    let edit = design::button(ui, egui::Button::new(crate::tr!("Bearbeiten")),
+                        task.sync_request.is_some().then_some(crate::tr!("Der Intent wird gerade synchronisiert.")));
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(egui::Id::new(("test-offline-edit", task.id)), edit.rect)

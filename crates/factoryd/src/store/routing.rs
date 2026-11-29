@@ -595,6 +595,25 @@ pub(super) fn assigned_git(tx: &Transaction<'_>, id: TicketId) -> Result<Option<
     })
 }
 
+pub(super) fn session_context(
+    tx: &Transaction<'_>, project: ProjectId, root: CommandId,
+) -> Result<Option<String>> {
+    // Context transfer does not require a live OpenCode session or access to
+    // the old checkout. Only read the last saved result in this project.
+    let report: Option<String> = tx.query_row(
+        "SELECT json_extract(c.data,'$.result.agent.summary')
+         FROM commands c JOIN streams s ON s.id=c.stream_id
+         WHERE s.project_id=?1 AND c.state='succeeded'
+           AND COALESCE(json_extract(c.data,'$.agent_spec.continuation.root_command_id'),c.id)=?2
+           AND json_extract(c.data,'$.kind')='run_agent'
+           AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'')=''
+           AND json_extract(c.data,'$.result.agent.summary') IS NOT NULL
+         ORDER BY c.rowid DESC LIMIT 1",
+        params![project.to_string(), root.to_string()], |row| row.get(0),
+    ).optional()?;
+    Ok(report.map(|report| report.chars().take(6000).collect()))
+}
+
 pub(super) fn continue_task(
     tx: &Transaction<'_>,
     t: &mut Ticket,
@@ -695,6 +714,11 @@ fn retired_session(tx: &Transaction<'_>, root: CommandId, stream: StreamId) -> R
 
 pub(super) fn check_fixed_session(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<bool> {
     let Some(root) = ticket.requested_session else { return Ok(true); };
+    if ticket.session_prompt_request.is_none() {
+        // A selected session is a context reference, not an execution target.
+        // Even a missing reference must not park an otherwise runnable intent.
+        return Ok(true);
+    }
     let available = candidates(tx, ticket.project_id)?;
     if let Some(command) = available.iter().find(|c| c.session_root() == root) {
         if !cannot_continue(command) && !retired_session(tx, root, command.stream_id)? { return Ok(true); }

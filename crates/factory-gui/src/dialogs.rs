@@ -253,7 +253,8 @@ impl Dialog {
             if !app.in_flight.contains(request) {
                 return true;
             }
-            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-edit-loading", *id)));
+            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-edit-loading", *id)),
+                crate::tr!("Der Intent wird zur Bearbeitung geladen."));
             return false;
         }
         if let Self::Task(task) = self {
@@ -359,16 +360,15 @@ impl Dialog {
                 .constrain(false)
                 .default_size(content_size + frame.total_margin().sum()));
         }
+        let blocked = design::saving(matches!(self, Self::ProjectSettings(settings) if settings.is_saving()))
+            .or(matches!(self, Self::Task(task) if task.is_transferring(app))
+                .then_some(crate::tr!("Der Intent wird gerade übertragen.")));
         let response = modal.show(ctx, |ui| {
+            let mut draw = |ui: &mut egui::Ui| {
                 ui.set_width(width);
                 // Give the auto-sized Area the full available limit, not a fixed
                 // height or its previous small content height.
                  ui.set_max_height(content_size.y);
-                  if matches!(self, Self::ProjectSettings(settings) if settings.is_saving())
-                      || matches!(self, Self::Task(task) if task.is_transferring(app))
-                  {
-                     ui.disable();
-                 }
                 let header_top = ui.cursor().top();
                    if let Self::IntentView(root) = self {
                        close = app.tabs.iter().position(|tab| tab.root == *root)
@@ -409,7 +409,7 @@ impl Dialog {
                      }
                      ui.add_space(8.0);
                      ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                         let settings = design::accent_button(ui, egui::Button::new(crate::tr!("Zu den Modell-Anbietern")), true, BLUE.gamma_multiply(0.7));
+                         let settings = design::accent_button(ui, egui::Button::new(crate::tr!("Zu den Modell-Anbietern")), None, BLUE.gamma_multiply(0.7));
                          #[cfg(test)]
                          ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-continue"), settings.rect));
                          if settings.clicked() {
@@ -427,7 +427,7 @@ impl Dialog {
                      ui.label(crate::tr!("Alle Rollen verwenden dieses Modell, solange kein eigenes Rollenmodell gewählt ist."));
                      ui.add_space(8.0);
                      ui.horizontal(|ui| ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                         if design::accent_button(ui, egui::Button::new(crate::tr!("Zu den Default-Modellen")), true, BLUE.gamma_multiply(0.7)).clicked() {
+                         if design::accent_button(ui, egui::Button::new(crate::tr!("Zu den Default-Modellen")), None, BLUE.gamma_multiply(0.7)).clicked() {
                              close = true;
                          }
                      }));
@@ -467,11 +467,12 @@ impl Dialog {
                   ui.separator();
                    let footer_bottom = ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT;
                    design::settings_footer(ui, footer_bottom, |ui| {
-                       let confirm = design::server_compatibility_tooltip(
-                            ui.add_enabled(!incompatible && (!blocked || recovery_start) && admin && app.online && !app.local_runners_busy,
-                                egui::Button::new(if recovery_start { crate::tr!("Runner starten") } else { crate::tr!("Runner neu starten") })),
-                            incompatible,
-                        );
+                       let confirm = design::button(ui,
+                            egui::Button::new(if recovery_start { crate::tr!("Runner starten") } else { crate::tr!("Runner neu starten") }),
+                            design::offline(app.online).or(design::incompatible(incompatible))
+                                .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+                                .or((blocked && !recovery_start).then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))
+                                .or(design::pending(app.local_runners_busy)));
                       #[cfg(test)]
                       ui.ctx().data_mut(|d| {
                           d.insert_temp(egui::Id::new("test-runner-restart-confirm"), confirm.rect);
@@ -542,7 +543,8 @@ impl Dialog {
                     ui.label(crate::tr!("Zugangstoken")); ui.add(design::singleline(token).password(true).desired_width(f32::INFINITY));
                     ui.small(crate::tr!("Die Verbindung wird für den nächsten Start im Benutzerverzeichnis gespeichert."));
                     ui.horizontal(|ui| {
-                        if design::accent_button(ui,egui::Button::new(crate::tr!("Verbinden")),!app.connection_active(),BLUE.gamma_multiply(0.7)).clicked() {
+                        if design::accent_button(ui,egui::Button::new(crate::tr!("Verbinden")),
+                            app.connection_active().then_some(crate::tr!("Die Verbindung wird gerade hergestellt.")),BLUE.gamma_multiply(0.7)).clicked() {
                             match app.connect(server.clone(), token.clone()) {
                                 Ok(()) => close = true,
                                 Err(e) => app.notice_error(e),
@@ -567,8 +569,9 @@ impl Dialog {
                         ui.label(crate::tr!("Dieser Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen."));
                     }
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(!busy && app.online && !app.local_runners_busy,
-                            egui::Button::new(crate::tr!("Runner entfernen"))).clicked() {
+                        if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")),
+                            design::offline(app.online).or(design::pending(app.local_runners_busy))
+                                .or(busy.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
                             app.manage_local_runners(crate::local_runners::Action::Remove(*id));
                             close = true;
                         }
@@ -578,8 +581,11 @@ impl Dialog {
                 Self::RemoveOfflineTask(id) => {
                     ui.label(crate::tr!("Diese lokal vorbereitete Aufgabe samt Anhängen entfernen?"));
                     ui.horizontal(|ui| {
-                        let allowed = app.settings.offline_tasks.iter().any(|t| t.id == *id && t.sync_request.is_none());
-                        if ui.add_enabled(allowed, egui::Button::new(crate::tr!("Entfernen"))).clicked() {
+                        let blocked = match app.settings.offline_tasks.iter().find(|t| t.id == *id) {
+                            None => Some(crate::tr!("Der lokale Intent ist nicht mehr vorhanden.")),
+                            Some(task) => task.sync_request.is_some().then_some(crate::tr!("Der Intent wird gerade synchronisiert.")),
+                        };
+                        if design::button(ui, egui::Button::new(crate::tr!("Entfernen")), blocked).clicked() {
                             app.settings.offline_tasks.retain(|t| t.id != *id);
                             app.settings_dirty = true;
                             close = true;
@@ -644,6 +650,12 @@ impl Dialog {
             });
             #[cfg(test)]
             ui.ctx().data_mut(|data| data.insert_temp(modal_id.with("test-body-scroll"), (_body.inner_rect,_body.content_size)));
+            };
+            if blocked.is_some() {
+                design::action_scope(ui, blocked, draw);
+            } else {
+                draw(ui);
+            }
         });
         #[cfg(test)]
         if matches!(self, Self::ModelSetupRequired) {
@@ -862,7 +874,7 @@ impl TaskDialog {
 
     pub(crate) fn show_prompt_in_session(
         &mut self, ui: &mut egui::Ui, app: &mut App,
-        direct: Option<(bool, Option<factory_protocol::directs::DirectSelection>)>,
+        direct: Option<(Option<&'static str>, Option<factory_protocol::directs::DirectSelection>)>,
         history: Option<(TicketId, Option<CommandId>)>,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
@@ -914,12 +926,13 @@ impl TaskDialog {
             }
             let editable = self.request.is_none();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                 let submit = design::server_compatibility_tooltip(
-                     design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")),
-                         !incompatible && app.online && editable && direct.as_ref().map_or_else(
-                             || app.manual_session_idle(root), |(ready, _)| *ready), BLUE.gamma_multiply(0.7)),
-                     incompatible,
-                 );
+                 let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(!editable))
+                     .or(match direct.as_ref() {
+                         Some((blocked, _)) => *blocked,
+                         None if !app.manual_session_idle(root) => Some(crate::tr!("In dieser Session läuft noch ein Auftrag.")),
+                         _ => None,
+                     });
+                 let submit = design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")), blocked, BLUE.gamma_multiply(0.7));
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect));
                 if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
@@ -952,9 +965,7 @@ impl TaskDialog {
                 if let Some(id) = self.request {
                     if app.responses.get(&id).is_some_and(|r| r.as_ref().is_err_and(|e| e.uncertain))
                         || (!app.in_flight.contains(&id) && !app.responses.contains_key(&id)) {
-                         if design::server_compatibility_tooltip(
-                             ui.add_enabled(!incompatible, egui::Button::new(crate::tr!("Zustellung prüfen"))), incompatible,
-                         ).clicked() { app.retry(id); }
+                         if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")), design::incompatible(incompatible)).clicked() { app.retry(id); }
                     } else { ui.spinner(); }
                 }
             });
@@ -1101,12 +1112,12 @@ impl TaskDialog {
                 ui.label(crate::tr!("Verlauf wird geladen …"));
             }
         } else if self.history.error.is_some() {
-            if ui.button(crate::tr!("Verlauf erneut laden")).clicked() {
+            if design::button(ui, egui::Button::new(crate::tr!("Verlauf erneut laden")), None).clicked() {
                 self.history.error = None;
                 self.history.cursor = None;
             }
         } else if let Some(before) = self.history.next_before {
-            if ui.button(crate::tr!("Ältere Einträge laden")).clicked() {
+            if design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), None).clicked() {
                 self.history.loading = true;
                 app.backend.task_history(self.id, ticket, Some(before));
             }
@@ -1181,11 +1192,11 @@ impl TaskDialog {
             }
         }
         if !self.payloads_complete && app.online {
-            if ui
-                .add_enabled(
-                    self.draft.ticket.is_some_and(|id| !app.task_loading.contains_key(&id)),
-                    egui::Button::new(crate::tr!("Anhänge erneut laden")),
-                )
+            let blocked = match self.draft.ticket {
+                None => Some(crate::tr!("Kein gespeicherter Intent zum Nachladen vorhanden.")),
+                Some(id) => app.task_loading.contains_key(&id).then_some(crate::tr!("Anhänge werden bereits geladen.")),
+            };
+            if design::button(ui, egui::Button::new(crate::tr!("Anhänge erneut laden")), blocked)
                 .clicked()
             {
                 if let Some(id) = self.draft.ticket {
@@ -1381,20 +1392,19 @@ impl TaskDialog {
         }
         if self.compare_before_submit && self.request.is_none() {
             if let Some(current) = self.conflicting_ticket(app) {
-                ui.collapsing(crate::tr!("Serverstand vergleichen"), |ui| {
+                let comparison = ui.collapsing(crate::tr!("Serverstand vergleichen"), |ui| {
                     ui.add(
                         egui::Label::new(current.prompt.as_deref().unwrap_or(&current.description))
                             .wrap(),
                     );
-                    if ui
-                        .button(crate::tr!("Verglichenen Stand als Basis übernehmen"))
-                        .clicked()
+                    if design::button(ui, egui::Button::new(crate::tr!("Verglichenen Stand als Basis übernehmen")), None).clicked()
                     {
                         self.draft.revision = current.revision;
                         self.compare_before_submit = false;
                         self.dirty = true;
                     }
                 });
+                design::action_tooltip(ui, comparison.header_response, None);
             } else {
                 self.compare_before_submit = false;
             }
@@ -1418,6 +1428,7 @@ impl TaskDialog {
                             ui,
                             &image.name,
                             &design::attachment_details(&image.mime, &image.data),
+                            design::pending(locked),
                             |ui| {
                                 app.preview_image_surface(
                                     ui,
@@ -1436,6 +1447,7 @@ impl TaskDialog {
                             ui,
                             &file.name,
                             &design::attachment_details(&file.mime, &file.data),
+                            design::pending(locked),
                             |ui| design::file_thumbnail(ui, file),
                         ) {
                             remove_file = Some(i);
@@ -1516,7 +1528,7 @@ impl TaskDialog {
                 .responses
                 .get(&id)
                 .is_some_and(|v| v.as_ref().is_err_and(|e| !e.uncertain))
-                && ui.button(crate::tr!("Entwurf korrigieren")).clicked()
+                && design::button(ui, egui::Button::new(crate::tr!("Entwurf korrigieren")), None).clicked()
             {
                 self.request = None;
             }
@@ -1541,7 +1553,7 @@ impl TaskDialog {
         if let Some(error) = &self.model.error {
             ui.colored_label(RED, error);
             if let Some(ticket) = self.draft.ticket {
-                if ui.button(crate::tr!("Modellauswahl erneut laden")).clicked() && app.online {
+            if design::button(ui, egui::Button::new(crate::tr!("Modellauswahl erneut laden")), design::offline(app.online)).clicked() {
                     self.model.fetch(app, &format!("/v1/tasks/{ticket}/models"));
                 }
             }
@@ -1553,7 +1565,8 @@ impl TaskDialog {
         let available = app.models.ready_catalog();
         ui.add_enabled_ui(self.draft.ticket.is_none() || self.draft.model_loaded, |ui| {
             if crate::model_settings::choice(ui, ("task-implementer", self.id), &available,
-                &mut self.draft.implementer, &default_label)
+                &mut self.draft.implementer, &default_label, design::pending(self.request.is_some())
+                    .or((self.draft.ticket.is_some() && !self.draft.model_loaded).then_some(crate::tr!("Bitte die gespeicherte Modellauswahl abwarten."))))
             {
                 self.dirty = true;
                 self.draft.model_loaded = true;
@@ -1658,7 +1671,7 @@ impl TaskDialog {
                     {
                         let path = format!("/v1/tasks/{}/retry", ticket.id);
                         let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
-                        let retry = ui.add_enabled(app.online && !pending, egui::Button::new(crate::tr!("Erneut einreihen")));
+                        let retry = design::button(ui, egui::Button::new(crate::tr!("Erneut einreihen")), design::offline(app.online).or(design::pending(pending)));
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-retry", ticket.id)), retry.rect));
                         if retry.clicked() { app.requeue_task(&ticket); }
@@ -1682,7 +1695,7 @@ impl TaskDialog {
             let editable=self.request.is_none();
             if app.online && app.models.managed() {
                 let model_width = (ui.available_width() - 292.0).clamp(220.0, 420.0);
-                ui.add_enabled_ui(editable, |ui| {
+                design::action_scope(ui, design::pending(!editable), |ui| {
                     let _model_control = ui.scope(|ui| {
                         ui.set_width(model_width);
                         self.show_model(ui, app);
@@ -1721,13 +1734,14 @@ impl TaskDialog {
                         }
                     }).response.on_hover_text(crate::tr!("Zuordnung: {selected}", selected = selected))
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let combo = design::action_tooltip(ui, combo, design::pending(!editable));
                 #[cfg(test)]
                 ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-task-target",self.id)),combo.rect));
                 #[cfg(not(test))]
                 let _=combo;
             });
             }
-             let attachments = design::icon_button(ui,egui_phosphor::regular::PAPERCLIP,crate::tr!("Bilder und Dateien hinzufügen"),editable);
+             let attachments = design::icon_button(ui,egui_phosphor::regular::PAPERCLIP,crate::tr!("Bilder und Dateien hinzufügen"),design::pending(!editable));
              #[cfg(test)]
              ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-attachments", self.id)), attachments.rect));
              if attachments.clicked() {app.backend.pick_attachments(self.id);}
@@ -1747,7 +1761,7 @@ impl TaskDialog {
                       });
                  #[cfg(test)]
                  ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-mcps", self.id)), button.rect));
-                   button.on_hover_text(crate::tr!("MCPs für diese Aufgabe auswählen"))
+                   design::action_tooltip(ui, button, design::pending(!editable)).on_hover_text(crate::tr!("MCPs für diese Aufgabe auswählen"))
                        .on_hover_cursor(egui::CursorIcon::PointingHand);
                });
               }
@@ -1761,13 +1775,13 @@ impl TaskDialog {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;
             let advanced = design::icon_button(ui, egui_phosphor::regular::SLIDERS_HORIZONTAL,
-                if self.advanced { crate::tr!("Erweiterte Optionen ausblenden") } else { crate::tr!("Erweiterte Optionen anzeigen") }, true);
+                if self.advanced { crate::tr!("Erweiterte Optionen ausblenden") } else { crate::tr!("Erweiterte Optionen anzeigen") }, None);
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-advanced", self.id)), advanced.rect));
             if advanced.clicked() { self.advanced = !self.advanced; }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let local = !app.online || self.local_task.is_some();
-            let enabled = (app.online || self.draft.ticket.is_none()) && self.request.is_none();
+            let blocked = design::pending(self.request.is_some()).or(design::offline(app.online || self.draft.ticket.is_none()));
             let keep = app.settings.task_keep_open;
             let draft = !local && app.settings.task_as_draft;
             let label = match (local, draft, keep) {
@@ -1778,7 +1792,7 @@ impl TaskDialog {
                 (false, false, false) => crate::tr!("Einreihen"),
                 (false, false, true) => crate::tr!("Einreihen & neu"),
             };
-            let submit = design::accent_button(ui, egui::Button::new(label).min_size(egui::vec2(200.0, 36.0)), enabled, BLUE.gamma_multiply(0.7));
+            let submit = design::accent_button(ui, egui::Button::new(label).min_size(egui::vec2(200.0, 36.0)), blocked, BLUE.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-action", self.id, false)), submit.rect));
             if submit.clicked() || (submit.enabled() && submit_from_prompt) {
@@ -1789,14 +1803,14 @@ impl TaskDialog {
                     (true, true) => TaskSubmitAction::SaveDraftAndNew,
                 });
             }
-            ui.add_enabled_ui(enabled && self.request.is_none(), |ui| {
+            design::action_scope(ui, design::pending(self.request.is_some()).or(blocked), |ui| {
                 if !local {
-                    let draft = ui.checkbox(&mut app.settings.task_as_draft, crate::tr!("Entwurf"));
+                    let draft = design::action_widget(ui, egui::Checkbox::new(&mut app.settings.task_as_draft, crate::tr!("Entwurf")), None);
                     if draft.changed() { app.settings_dirty = true; }
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-as-draft", self.id)), draft.rect));
                 }
-                let keep = ui.checkbox(&mut app.settings.task_keep_open, crate::tr!("Nicht schließen"));
+                let keep = design::action_widget(ui, egui::Checkbox::new(&mut app.settings.task_keep_open, crate::tr!("Nicht schließen")), None);
                 if keep.changed() { app.settings_dirty = true; }
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-keep-open", self.id)), keep.rect));
@@ -1979,7 +1993,7 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
             }
         });
     }
-    ui.add_enabled_ui(pending.is_none(), |ui| {
+    design::action_scope(ui, design::pending(pending.is_some()), |ui| {
         if permission {
             permission_options(ui, &mut entry.decision);
         } else if let Some(schema) = visible.get(selected) {
@@ -1998,17 +2012,17 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
 
     ui.add_space(8.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        let enabled = app.online && pending.is_none();
+        let blocked = design::offline(app.online).or(design::pending(pending.is_some()));
         let label = if visible.len() > 1 { crate::tr!("Alle Antworten abschicken") } else { crate::tr!("Antwort abgeben") };
         // The transcript uses zero vertical button padding for compact rows.
         ui.spacing_mut().button_padding.y = 8.0;
         let submit = design::accent_button(
             ui, egui::Button::new(label),
-            enabled, BLUE.gamma_multiply(0.7),
+            blocked, BLUE.gamma_multiply(0.7),
         );
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-inline-question-submit", question.id)), submit.rect));
-        if submit.clicked() || (enabled && visible.len() <= 1 && submit_from_editor) {
+        if submit.clicked() || (submit.enabled() && visible.len() <= 1 && submit_from_editor) {
             match entry.payload() {
                 Ok(body) => {
                     entry.save_draft(app);
@@ -2105,7 +2119,8 @@ impl FormDialog {
             .is_some_and(|project| self.body["confirm_name"].as_str() == Some(project.name.as_str()));
         let button = design::dialog_footer(ui, |ui| {
             let button = design::accent_button(ui, egui::Button::new(crate::tr!("Projekt löschen")),
-                app.online && self.request.is_none() && confirmed, RED.gamma_multiply(0.7));
+                design::offline(app.online).or(design::pending(self.request.is_some()))
+                    .or((!confirmed).then_some(crate::tr!("Gib zur Bestätigung den vollständigen Projektnamen ein."))), RED.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("test-project-delete-confirm"), button.rect);
@@ -2114,7 +2129,7 @@ impl FormDialog {
             if let Some(id) = self.request {
                 if app.in_flight.contains(&id) {
                     ui.spinner();
-                } else if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Zustellung prüfen"))).clicked() {
+                } else if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")), design::offline(app.online)).clicked() {
                     app.retry(id);
                 }
             }
@@ -2127,7 +2142,7 @@ impl FormDialog {
         }
     }
 
-    fn project_fields(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
+    fn project_fields(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<&'static str> {
         use std::sync::mpsc::TryRecvError;
 
         if let Some(picker) = &self.folder_picker {
@@ -2179,8 +2194,9 @@ impl FormDialog {
                 "git" => crate::tr!("Git-Repository"),
                 _ => crate::tr!("Factory-verwaltet"),
             };
-            ui.add_enabled_ui(!path_locked, |ui| {
-                egui::ComboBox::from_id_salt("project-repository-kind")
+            let blocked = path_locked.then_some(crate::tr!("Die Projektquelle ist durch bestehende Arbeitsbereiche gesperrt."));
+            design::action_scope(ui, blocked, |ui| {
+                let selector = egui::ComboBox::from_id_salt("project-repository-kind")
                     .selected_text(selected)
                     .width(ui.available_width())
                     .show_ui(ui, |ui| {
@@ -2199,6 +2215,7 @@ impl FormDialog {
                             }
                         }
                     });
+                design::action_tooltip(ui, selector.response, None);
             });
         });
         if source == "local" {
@@ -2214,7 +2231,9 @@ impl FormDialog {
                         );
                         changed |= path_field.changed();
                         let folder = design::icon_button(
-                            ui, egui_phosphor::regular::FOLDER_OPEN, crate::tr!("Projektordner auswählen"), true,
+                            ui, egui_phosphor::regular::FOLDER_OPEN, crate::tr!("Projektordner auswählen"),
+                            design::pending(self.request.is_some()).or(design::picking(self.folder_picker.is_some()))
+                                .or(path_locked.then_some(crate::tr!("Die Projektquelle ist durch bestehende Arbeitsbereiche gesperrt."))),
                         );
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(
@@ -2274,7 +2293,7 @@ impl FormDialog {
                 self.runner_mapping_field(ui, app);
             });
         }
-        if let Some(error) = self.logo_picker.show(ui, &mut self.body, editing) {
+        if let Some(error) = self.logo_picker.show(ui, &mut self.body, editing, design::pending(self.request.is_some())) {
             app.notice_error(error);
         }
         if changed {
@@ -2285,10 +2304,10 @@ impl FormDialog {
             self.body["base_branch"] = json!(branch);
             self.body["_repository_kind"] = json!(source);
         }
-        !name.trim().is_empty()
-            && (source == "managed" || !path.trim().is_empty())
-            && self.folder_picker.is_none()
-            && !self.logo_picker.busy()
+        design::picking(self.folder_picker.is_some() || self.logo_picker.busy())
+            .or(name.trim().is_empty().then_some(crate::tr!("Gib einen Namen ein.")))
+            .or((source != "managed" && path.trim().is_empty())
+                .then_some(crate::tr!("Gib die Repository-Adresse oder den lokalen Repository-Pfad ein.")))
     }
 
     fn runner_mapping_field(&mut self, ui: &mut egui::Ui, app: &App) {
@@ -2321,6 +2340,7 @@ impl FormDialog {
             })
             .response
             .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let _runner_select = design::action_tooltip(ui, _runner_select, None);
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(
             egui::Id::new("test-project-runner-select"),
@@ -2369,7 +2389,7 @@ impl FormDialog {
         design::settings_field(ui, crate::tr!("Lokaler Runner"), |ui| {
             let selected = runners.iter().find(|candidate| candidate.id == runner)
                 .map_or_else(|| crate::tr!("Runner nicht verfügbar").into(), |candidate| candidate.name.clone());
-            egui::ComboBox::from_id_salt("project-mirror-runner")
+            let selector = egui::ComboBox::from_id_salt("project-mirror-runner")
                 .selected_text(selected).width(ui.available_width()).show_ui(ui, |ui| {
                     for candidate in &runners {
                         if design::navigation_row(ui, &candidate.name, candidate.id == runner, None).clicked() {
@@ -2378,6 +2398,7 @@ impl FormDialog {
                         }
                     }
                 });
+            design::action_tooltip(ui, selector.response, None);
         });
         if runner != previous {
             self.body["runner_id"] = json!(runner);
@@ -2395,7 +2416,7 @@ impl FormDialog {
                         .desired_width(width));
                     let folder = design::icon_button(
                         ui, egui_phosphor::regular::FOLDER_OPEN,
-                        crate::tr!("Testordner auswählen"), true,
+                        crate::tr!("Testordner auswählen"), design::pending(self.request.is_some()).or(design::picking(self.folder_picker.is_some())),
                     );
                     if folder.clicked() {
                         let (send, receive) = std::sync::mpsc::channel();
@@ -2602,9 +2623,9 @@ impl FormDialog {
         if !project_editor && !self.help.is_empty() {
             ui.label(crate::i18n::label(&self.help));
         }
-        let mut valid = true;
+        let mut invalid = None;
         if self.path.starts_with("/v1/projects/") && self.path.ends_with("/mirror") {
-            valid = self.project_mirror_fields(ui, app);
+            invalid = design::picking(!self.project_mirror_fields(ui, app));
         } else if self.path.starts_with("/v1/projects/") && self.path.ends_with("/supervisor") {
             let seconds = self.body["interval_seconds"].as_u64().unwrap_or(300);
             let mut minutes = seconds as f64 / 60.0;
@@ -2641,10 +2662,11 @@ impl FormDialog {
                                 ui.close();
                             }
                         }
-                    })
-                    .response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                     })
+                     .response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let limit_picker = design::action_tooltip(ui, limit_picker, None);
                 #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-project-limit-picker"), limit_picker.rect));
+                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-project-limit-picker"), limit_picker.rect));
                 #[cfg(not(test))]
                 let _ = limit_picker;
             });
@@ -2652,18 +2674,21 @@ impl FormDialog {
         } else if project_editor {
             let form_id = self.id;
             let fields = |ui: &mut egui::Ui| {
-                ui.add_enabled_ui(self.request.is_none(), |ui| {
+                design::action_scope(ui, design::pending(self.request.is_some()), |ui| {
                     if self.is_runner_mapping() {
                         if !self.help.is_empty() {
                             ui.label(crate::i18n::label(&self.help));
                             ui.add_space(design::SETTINGS_FIELD_GAP);
                         }
                         self.runner_mapping_field(ui, app);
-                        valid = self.path.rsplit('/').next().and_then(|id| id.parse::<ProjectId>().ok())
-                            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|p| p.id == id))
-                            .is_some_and(|p| self.body["runner_mapping"] != json!(p.runner_mapping.unwrap_or(ProjectRunnerMapping::Automatic)));
+                        invalid = match self.path.rsplit('/').next().and_then(|id| id.parse::<ProjectId>().ok())
+                            .and_then(|id| app.snapshot.as_ref()?.projects.iter().find(|p| p.id == id)) {
+                            Some(p) => (self.body["runner_mapping"] == json!(p.runner_mapping.unwrap_or(ProjectRunnerMapping::Automatic)))
+                                .then_some(crate::tr!("Wähle eine andere Runner-Zuordnung aus.")),
+                            None => Some(crate::tr!("Die aktuellen Projektdaten sind nicht verfügbar.")),
+                        };
                     } else {
-                        valid = self.project_fields(ui, app);
+                        invalid = self.project_fields(ui, app);
                     }
                 });
                 if let Some(error) = &self.error {
@@ -2695,8 +2720,9 @@ impl FormDialog {
                 .id_salt("management-dialog-scroll")
                 .max_height(height)
                 .show(ui, |ui| {
-                    ui.add_enabled_ui(self.request.is_none(), |ui| {
-                        valid = management_editor(ui, &mut self.body, "body", app, staged);
+                    design::action_scope(ui, design::pending(self.request.is_some()), |ui| {
+                        invalid = (!management_editor(ui, &mut self.body, "body", app, staged))
+                            .then_some(crate::tr!("Mindestens ein Feld enthält ungültiges JSON."));
                     });
                     if !staged {
                         ui.collapsing(
@@ -2716,7 +2742,7 @@ impl FormDialog {
             if !self.is_project_update() || app.in_flight.contains(&id) {
                 request_status(ui, app, id);
             } else if app.settings.pending.iter().any(|r| r.id == id)
-                && ui.add_enabled(app.online, egui::Button::new(crate::tr!("Identische Anfrage abgleichen"))).clicked()
+                && design::button(ui, egui::Button::new(crate::tr!("Identische Anfrage abgleichen")), design::offline(app.online)).clicked()
             {
                 app.retry(id);
             }
@@ -2790,9 +2816,11 @@ impl FormDialog {
                 }
             }
         }
+        let blocked = design::offline(app.online).or(design::pending(self.request.is_some()))
+            .or(invalid);
         let submit = if let Some(bottom) = settings_bottom {
             design::settings_footer(ui, bottom, |ui|
-                design::settings_save_button(ui, self.request.is_none() && app.online && valid).clicked())
+                design::settings_save_button(ui, blocked).clicked())
         } else if self.request.is_none() {
             design::accent_button(
                 ui, egui::Button::new(if project_editor && self.method == "POST" {
@@ -2802,7 +2830,7 @@ impl FormDialog {
                 } else {
                     crate::tr!("Bestätigen und ausführen")
                 }),
-                app.online && valid,
+                blocked,
                 BLUE.gamma_multiply(0.7),
             )
             .clicked()
@@ -2878,11 +2906,8 @@ impl FormDialog {
         let incompatible = capability.is_some_and(|cap| app.snapshot.as_deref()
             .is_some_and(|s| !server_supports(s, cap)));
         design::dialog_footer(ui, |ui| {
-            let confirm = design::server_compatibility_tooltip(
-                design::accent_button(ui, egui::Button::new(action),
-                    !incompatible && app.online && self.request.is_none(), color.gamma_multiply(0.7)),
-                incompatible,
-            );
+            let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()));
+            let confirm = design::accent_button(ui, egui::Button::new(action), blocked, color.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(_test_id), confirm.rect));
             if confirm.clicked() {
@@ -2892,9 +2917,8 @@ impl FormDialog {
             if let Some(id) = self.request.filter(|_| !rejected) {
                 if app.in_flight.contains(&id) {
                     ui.spinner();
-                } else if design::server_compatibility_tooltip(
-                    ui.add_enabled(app.online && !incompatible, egui::Button::new(crate::tr!("Zustellung prüfen"))), incompatible,
-                ).clicked() {
+                } else if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")),
+                    design::offline(app.online).or(design::incompatible(incompatible))).clicked() {
                     app.retry(id);
                 }
             }
@@ -2911,7 +2935,7 @@ impl FormDialog {
         let mut close = false;
         ui.horizontal(|ui| {
             let confirm = design::accent_button(ui, egui::Button::new(crate::tr!("Zugang widerrufen")),
-                app.online && self.request.is_none(), RED.gamma_multiply(0.7));
+                design::offline(app.online).or(design::pending(self.request.is_some())), RED.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-device-revoke-confirm"), confirm.rect));
             if confirm.clicked() {
@@ -2920,7 +2944,7 @@ impl FormDialog {
             if ui.button(if self.request.is_some() { crate::tr!("Zurück") } else { crate::tr!("Abbrechen") }).clicked() { close = true; }
             if let Some(id) = self.request {
                 if !app.in_flight.contains(&id) {
-                    if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Zustellung prüfen"))).clicked() { app.retry(id); }
+                    if design::button(ui, egui::Button::new(crate::tr!("Zustellung prüfen")), design::offline(app.online)).clicked() { app.retry(id); }
                 } else { ui.spinner(); }
             }
         });
@@ -3076,11 +3100,8 @@ pub fn request_status(ui: &mut egui::Ui, app: &mut App, id: u64) {
         }
     }
     if app.settings.pending.iter().any(|r| r.id == id)
-        && ui
-            .add_enabled(
-                app.online && !app.in_flight.contains(&id),
-                egui::Button::new(crate::tr!("Identische Anfrage abgleichen")),
-            )
+        && design::button(ui, egui::Button::new(crate::tr!("Identische Anfrage abgleichen")),
+            design::offline(app.online).or(design::pending(app.in_flight.contains(&id))))
             .clicked()
     {
         app.retry(id);
@@ -3100,19 +3121,16 @@ pub fn read_text(ui: &mut egui::Ui, text: &str, monospace: bool) {
         .min(pages - 1);
     if pages > 1 {
         ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(page > 0, egui::Button::new(crate::tr!("‹ Vorheriger Textabschnitt")))
+            if design::button(ui, egui::Button::new(crate::tr!("‹ Vorheriger Textabschnitt")),
+                (page == 0).then_some(crate::tr!("Der erste Abschnitt ist bereits sichtbar.")))
                 .clicked()
             {
                 page -= 1;
             }
             ui.label(crate::tr!("Abschnitt {} / {pages} · {} Bytes vollständig zugänglich", page + 1,
                 text.len(), pages = pages));
-            if ui
-                .add_enabled(
-                    page + 1 < pages,
-                    egui::Button::new(crate::tr!("Nächster Textabschnitt ›")),
-                )
+            if design::button(ui, egui::Button::new(crate::tr!("Nächster Textabschnitt ›")),
+                (page + 1 >= pages).then_some(crate::tr!("Der letzte Abschnitt ist bereits sichtbar.")))
                 .clicked()
             {
                 page += 1;
@@ -3176,14 +3194,16 @@ fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool, label: &st
         let label = egui::RichText::new(label).strong();
         let clicked = if multiple {
             let mut checked = selected;
-            ui.checkbox(&mut checked, label).on_hover_cursor(egui::CursorIcon::PointingHand).changed()
+            design::action_widget(ui, egui::Checkbox::new(&mut checked, label), None)
+                .on_hover_cursor(egui::CursorIcon::PointingHand).changed()
         } else {
-            ui.radio(selected, label).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+            design::action_widget(ui, egui::RadioButton::new(selected, label), None)
+                .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
         };
         let description_clicked = description.filter(|text| !text.trim().is_empty()).is_some_and(|text| {
             ui.horizontal(|ui| {
                 ui.add_space(20.0);
-                ui.add(egui::Label::new(egui::RichText::new(text).color(MUTED)).wrap().sense(egui::Sense::click()))
+                design::action_widget(ui, egui::Label::new(egui::RichText::new(text).color(MUTED)).wrap().sense(egui::Sense::click()), None)
                     .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
             }).inner
         });
@@ -3212,7 +3232,8 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
                 || u.starts_with("http://localhost")
                 || u.starts_with("http://127.0.0.1")
         }) {
-            ui.hyperlink_to(crate::tr!("Externes Formular öffnen"), url);
+            let link = ui.hyperlink_to(crate::tr!("Externes Formular öffnen"), url);
+            design::action_tooltip(ui, link, None);
         } else {
             ui.label(crate::tr!("Kein gültiger Link zum externen Formular vorhanden."));
         }
@@ -3270,10 +3291,10 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
     match schema["type"].as_str() {
         Some("boolean") => {
             ui.horizontal(|ui| {
-                if ui.radio(*value == true, crate::tr!("Ja")).clicked() {
+                if design::action_widget(ui, egui::RadioButton::new(*value == true, crate::tr!("Ja")), None).clicked() {
                     *value = json!(true);
                 }
-                if ui.radio(*value == false, crate::tr!("Nein")).clicked() {
+                if design::action_widget(ui, egui::RadioButton::new(*value == false, crate::tr!("Nein")), None).clicked() {
                     *value = json!(false);
                 }
             });
@@ -3391,7 +3412,7 @@ fn structured_editor(ui: &mut egui::Ui, value: &mut Value, key: &str) -> bool {
             valid
         }
         Value::Bool(v) => {
-            ui.checkbox(v, crate::tr!("Aktiviert"));
+            design::action_widget(ui, egui::Checkbox::new(v, crate::tr!("Aktiviert")), None);
             true
         }
         Value::String(v) => {
@@ -3547,7 +3568,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
                 },
                 |(_, label)| label.clone(),
             );
-            egui::ComboBox::from_id_salt(key)
+            let selector = egui::ComboBox::from_id_salt(key)
                 .selected_text(label)
                 .width(ui.available_width())
                 .show_ui(ui, |ui| {
@@ -3562,6 +3583,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
                         ui.selectable_value(value, v, label);
                     }
                 }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            design::action_tooltip(ui, selector, None);
             return true;
         }
         if matches!(key, "runner_ids" | "ticket_ids" | "depends_on") {
@@ -3580,7 +3602,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
             let mut values = value.as_array().cloned().unwrap_or_default();
             for (id, label) in options {
                 let mut checked = values.contains(&id);
-                if ui.checkbox(&mut checked, label).changed() {
+                if design::action_widget(ui, egui::Checkbox::new(&mut checked, label), None).changed() {
                     if checked {
                         values.push(id);
                     } else {
@@ -3594,7 +3616,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
     }
     if matches!(key, "work" | "orchestration" | "memory") {
         let mut unlimited = value.is_null();
-        if ui.checkbox(&mut unlimited, crate::tr!("Unbegrenzt")).changed() {
+        if design::action_widget(ui, egui::Checkbox::new(&mut unlimited, crate::tr!("Unbegrenzt")), None).changed() {
             *value = if unlimited { Value::Null } else { json!(0) };
         }
         if unlimited {
@@ -3620,8 +3642,8 @@ pub(crate) fn devices(ui: &mut egui::Ui, app: &mut App, devices: &[Device]) {
             ui.set_width(ui.available_width());
             ui.horizontal_top(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    let revoke = ui.add_enabled(app.online && app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin),
-                        egui::Button::new(crate::tr!("Widerrufen …")));
+                    let revoke = design::button(ui, egui::Button::new(crate::tr!("Widerrufen …")), design::offline(app.online)
+                        .or((!app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin)).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich."))));
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-device-revoke", device.id)), revoke.rect));
                     if revoke.clicked() {
@@ -3726,11 +3748,7 @@ pub(crate) fn read_content(ui: &mut egui::Ui, app: &mut App, value: &Value, path
                         timestamp(file.captured_unix_ms)));
                     ui.colored_label(MUTED, &file.sha256);
                     if let Some(command) = command {
-                        if ui
-                            .add_enabled(
-                                app.online,
-                                egui::Button::new(crate::tr!("SHA256-geprüft exportieren …")),
-                            )
+                        if design::button(ui, egui::Button::new(crate::tr!("SHA256-geprüft exportieren …")), design::offline(app.online))
                             .clicked()
                         {
                             app.backend.save_archive_file(

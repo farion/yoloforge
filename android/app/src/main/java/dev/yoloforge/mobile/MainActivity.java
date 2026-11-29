@@ -7,7 +7,10 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.Gravity;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
 import android.widget.*;
 import java.util.*;
 import java.util.concurrent.Executors;
@@ -46,6 +49,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean showQuestions;
     private String deepProblem;
     private FrameLayout frame;
+    private GestureDetector disabledTooltips;
     private LinearLayout surface;
     private FrameLayout flyout;
     private boolean flyoutClosing;
@@ -95,6 +99,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         @Override public void handleOnBackPressed(){if(detailBack!=null)detailBack.run();}
     };
     private void detailBack(Runnable action){detailBack=action;detailNavigation.setEnabled(action!=null);}
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event){
+        if(disabledTooltips==null)disabledTooltips=FactoryStyle.disabledTooltips(this,()->frame);
+        disabledTooltips.onTouchEvent(event);
+        return super.dispatchTouchEvent(event);
+    }
     private void readIntent(Intent intent){
         deepQuestion=intent.getStringExtra("question");deepProblem=null;showQuestions=false;
         android.net.Uri uri=intent.getData();
@@ -223,8 +233,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         if(flyout!=null){
             View pause=flyout.findViewWithTag("project-pause");
-            if(pause!=null){pause.setEnabled(online);pause.setAlpha(online?1f:.5f);}
+            if(pause!=null)updatePauseAvailability(pause);
         }
+    }
+    private void updatePauseAvailability(View pause){
+        actionAvailability(pause,online?null:"Keine Verbindung zur Factory.",pause.getContentDescription());
+        pause.setAlpha(online?1f:.5f);
     }
     private void screen(String title) {
         cancelOverviewExpiry();
@@ -272,13 +286,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         if("Benachrichtigungen".equals(title)){
             ImageButton menu=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
-            menu.setOnClickListener(v->{
-                PopupMenu actions=new PopupMenu(this,menu);
-                actions.getMenu().add("Aktualisieren").setOnMenuItemClickListener(item->{refresh();return true;});
-                actions.getMenu().add("Alles als gelesen markieren").setEnabled(unreadNotifications>0)
-                    .setOnMenuItemClickListener(item->{markAllNotificationsRead();return true;});
-                actions.show();
-            });
+            menu.setOnClickListener(v->showNotificationActions(menu));
         }else if("Inbox".equals(title)) iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",()->{showQuestions=true;refresh();});
         else if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Infrastructure","Diagnose").contains(title))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
@@ -300,6 +308,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         target.addView(button,new LinearLayout.LayoutParams(dp(46),dp(46)));
         if(action!=null)button.setOnClickListener(v->action.run());
         return button;
+    }
+    private void showNotificationActions(View anchor){
+        LinearLayout actions=new LinearLayout(this){
+            private final GestureDetector help=FactoryStyle.disabledTooltips(getContext(),()->this);
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                help.onTouchEvent(event);
+                return super.dispatchTouchEvent(event);
+            }
+        };
+        actions.setOrientation(LinearLayout.VERTICAL);actions.setPadding(dp(6),0,dp(6),0);
+        PopupWindow popup=new PopupWindow(actions,-2,-2,true);
+        popup.setBackgroundDrawable(fill(this,SHELL,4));popup.setElevation(dp(8));popup.setOutsideTouchable(true);
+        Button update=FactoryStyle.button(this,"Aktualisieren",false);
+        Button readAll=FactoryStyle.button(this,"Alles als gelesen markieren",false);
+        actions.addView(update,new LinearLayout.LayoutParams(-1,-2));
+        actions.addView(readAll,new LinearLayout.LayoutParams(-1,-2));
+        actionAvailability(readAll,unreadNotifications>0?null:"Keine ungelesenen Benachrichtigungen vorhanden.",null);
+        update.setOnClickListener(v->{popup.dismiss();refresh();});
+        readAll.setOnClickListener(v->{popup.dismiss();markAllNotificationsRead();});
+        popup.showAsDropDown(anchor,0,0,Gravity.END);
     }
     private void connectionFooter(LinearLayout target){
         divider(target);
@@ -345,11 +373,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ImageButton pause=iconButton(controls,paused?R.drawable.ic_play:R.drawable.ic_pause,
                 paused?"Projekt fortsetzen":"Projekt pausieren",()->toggleProjectPause(project));
             pause.setTag("project-pause");
-            pause.setEnabled(online);
-            if(!online)pause.setAlpha(.5f);
+            updatePauseAvailability(pause);
         }
         addControl(rows,controls,true);
-        chooser.setEnabled(array("projects").length()>0);
+        actionAvailability(chooser,array("projects").length()>0?null:"Es sind keine Projekte vorhanden.","Projekt auswählen");
         chooser.setOnClickListener(v->openProjectDropdown(scroll,chooser));
         intentShortcut(rows,project);
         navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
@@ -459,7 +486,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         ((LinearLayout.LayoutParams)edit.getLayoutParams()).bottomMargin=dp(14);
         return edit;
     }
-    private void projectEditor(JSONObject project){
+    void projectEditor(JSONObject project){
         boolean create=project==null;
         String path=create?"/v1/projects":projectPath(project), draftKey;
         try{draftKey=api().base+path;}catch(Exception e){toast("Bitte zuerst anmelden.");return;}
@@ -497,23 +524,51 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }catch(Exception e){toast("Projekt konnte nicht gespeichert werden.");}
         });
     }
-    private void confirmProjectDeletion(JSONObject project){
+    android.app.Dialog confirmProjectDeletion(JSONObject project){
         closeProjectDropdown();
         String name=project.optString("name");
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(24),dp(8),dp(24),dp(8));
+        content.setPadding(0,dp(8),0,dp(8));
         content.addView(label(this,"„"+name+"“ aus der Factory entfernen? Repository-Dateien und Historie bleiben erhalten. Laufende oder eingereihte Aufträge verhindern das Löschen.",14,TEXT));
         EditText confirmation=new EditText(this);FactoryStyle.input(confirmation,"Vollständiger Projektname");
         confirmation.setContentDescription("Vollständiger Projektname");confirmation.setSingleLine(true);
         LinearLayout.LayoutParams field=new LinearLayout.LayoutParams(-1,-2);field.topMargin=dp(12);content.addView(confirmation,field);
         ScrollView scroll=new ScrollView(this);scroll.addView(content);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Projekt löschen").setView(scroll)
-            .setNegativeButton("Abbrechen",null).setPositiveButton("Löschen",null).create();
+        android.app.Dialog dialog=new android.app.Dialog(this){
+            private final GestureDetector help=FactoryStyle.disabledTooltips(getContext(),()->getWindow().getDecorView());
+            @Override public boolean dispatchTouchEvent(MotionEvent event){
+                help.onTouchEvent(event);
+                return super.dispatchTouchEvent(event);
+            }
+        };
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(16),dp(12),dp(16),dp(12));panel.setBackground(fill(this,SHELL,8));
+        panel.setFocusableInTouchMode(true);
+        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
+        panel.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+        heading.addView(label(this,"Projekt löschen",20,TEXT),new LinearLayout.LayoutParams(0,-2,1));
+        iconButton(heading,R.drawable.ic_x,"Schließen",dialog::dismiss);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);
+        panel.addView(actions,new LinearLayout.LayoutParams(-1,-2));
+        Button cancel=FactoryStyle.button(this,"Abbrechen",false);
+        Button delete=FactoryStyle.button(this,"Löschen",true);delete.setId(android.R.id.button1);
+        actions.addView(cancel);actions.addView(delete);
+        cancel.setOnClickListener(v->dialog.dismiss());
+        dialog.setContentView(panel);
+        dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        panel.requestFocus();
         dialog.show();
-        Button delete=dialog.getButton(AlertDialog.BUTTON_POSITIVE);delete.setEnabled(false);
+        int viewport=getWindow().getDecorView().getWidth();
+        if(viewport==0)viewport=getResources().getDisplayMetrics().widthPixels;
+        dialog.getWindow().setLayout(Math.min(dp(488),Math.max(dp(1),viewport-dp(32))),
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+        String confirmationRequired="Gib zur Bestätigung den vollständigen Projektnamen ein.";
+        actionAvailability(delete,confirmationRequired,null);
         confirmation.addTextChangedListener(new android.text.TextWatcher(){
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after){}
-            @Override public void onTextChanged(CharSequence s,int start,int before,int count){delete.setEnabled(name.contentEquals(s));}
+            @Override public void onTextChanged(CharSequence s,int start,int before,int count){actionAvailability(delete,name.contentEquals(s)?null:confirmationRequired,null);}
             @Override public void afterTextChanged(android.text.Editable s){}
         });
         delete.setOnClickListener(v->{
@@ -523,6 +578,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 dialog.dismiss();
             }catch(Exception e){toast("Projekt konnte nicht gelöscht werden.");}
         });
+        return dialog;
     }
     private void toggleProjectPause(JSONObject project){
         try{
@@ -550,7 +606,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         create.setPaddingRelative(dp(14),0,dp(14),0);
         create.setTextSize(17);create.setContentDescription("Neuer Intent");
         row.addView(create,new LinearLayout.LayoutParams(0,dp(55),1));
-        create.setEnabled(project!=null);if(project==null)create.setAlpha(.5f);
+        actionAvailability(create,project==null?"Wähle zuerst ein Projekt aus.":null,null);
+        if(project==null)create.setAlpha(.5f);
         create.setOnClickListener(v->{closeFlyout();section=Section.INTENTS;compose();});
     }
     static android.graphics.Bitmap projectLogo(JSONObject project){
@@ -631,10 +688,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void loading(boolean active){
         if(loading!=null){frame.removeView(loading);loading=null;}
         if(!active)return;
-        loading=new FrameLayout(this);loading.setBackgroundColor(0x99000000);loading.setClickable(true);
+        loading=new FrameLayout(this){
+            // Consume input even while disabled for tooltip and accessibility semantics.
+            @Override public boolean onTouchEvent(MotionEvent event){return true;}
+        };loading.setBackgroundColor(0x99000000);loading.setClickable(true);
         ProgressBar spinner=new ProgressBar(this);spinner.setContentDescription("Wird geladen");
         loading.addView(spinner,new FrameLayout.LayoutParams(dp(40),dp(40),Gravity.CENTER));
         frame.addView(loading,new FrameLayout.LayoutParams(-1,-1));
+    }
+    void loading(String reason){
+        loading(true);
+        actionAvailability(loading,reason,null);
     }
     private void message(String value) { loading(false);if(value==null||!value.isEmpty())toast(value==null?"Verbindung fehlgeschlagen.":value); }
     private void toast(String value) { if(value!=null && !value.isEmpty())Toast.makeText(this,value,Toast.LENGTH_LONG).show(); }
@@ -655,7 +719,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(base.trim().isEmpty()){endpoint.setError("Factory-Adresse eingeben");return;}
             if(secret.isEmpty()){key.setError("Zugangsschlüssel eingeben");return;}
             int started=generation;
-            signIn.setEnabled(false); loading(true);
+            String inProgress="Die Anmeldung läuft bereits.";
+            actionAvailability(signIn,inProgress,null);loading(inProgress);
             worker.execute(()->{
                 try {
                     Api candidate=new Api(base,secret); JSONObject pending=vault.get("pending");
@@ -682,14 +747,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void loginFailed(int started, Button signIn, String reason) {
         if(generation!=started)return;
-        signIn.setEnabled(true); message("");
+        actionAvailability(signIn,null,null); message("");
         android.widget.Toast.makeText(this,reason,android.widget.Toast.LENGTH_LONG).show();
     }
     private void refresh() { refresh(null); }
     private void refresh(JSONObject verified) {
         if(frame==null)screen("Verbinden");
         if(!online){connecting=true;renderConnectionState();}
-        loading(true);
+        loading("Der Factory-Stand wird gerade geladen.");
         int started=generation;
         background(()->{JSONObject fresh;boolean viaInternet;String endpoint;
             try{Api client=api();endpoint=client.base;fresh=verified!=null?verified:loadSnapshot(client);viaInternet=FactoryRoute.internet(endpoint);}
@@ -802,11 +867,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         text("Zum Abschalten das Topic in ntfy abbestellen. Zustellung bei Doze und ohne Netz haengt von ntfy, dessen Cache und den Android-Energieeinstellungen ab.");
     }
     private void updates(){
-        screen("App-Updates");button("Zurueck",this::appSettings);loading(true);int started=generation;
+        screen("App-Updates");button("Zurueck",this::appSettings);loading("Es wird nach App-Updates gesucht.");int started=generation;
         background(()->{JSONObject release=Updates.latest();ui(()->{if(generation!=started)return;loading(false);text("Release "+release.optString("tag"));
             button("Update herunterladen und installieren",()->{
                 if(!getPackageManager().canRequestPackageInstalls()){startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())));message("Installation erlauben und danach erneut waehlen");return;}
-                loading(true);background(()->{java.io.File file=Updates.fetch(this,release);ui(()->{if(generation!=started)return;loading(false);try{
+                loading("Das App-Update wird gerade heruntergeladen.");background(()->{java.io.File file=Updates.fetch(this,release);ui(()->{if(generation!=started)return;loading(false);try{
                     Updates.verify(this,file);android.net.Uri uri=android.net.Uri.parse("content://"+BuildConfig.APPLICATION_ID+".updates/release-update.apk");startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
                 }catch(Exception e){message(e.getMessage());}});});
             });
@@ -936,7 +1001,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }catch(Exception e){android.util.Log.w("YoloForge","Draft could not be opened",e);toast("Entwurf konnte nicht geöffnet werden.");}
     }
     private void draftConflict(JSONObject ticket,JSONObject previous,JSONObject saved){
-        int started=generation;loading(true);
+        int started=generation;loading("Der Serverstand des Entwurfs wird gerade geladen.");
         background(()->{
             JSONObject server=api().request("GET","/v1/tasks/"+ticket.getString("id"),null);
             ui(()->{
@@ -977,7 +1042,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Button more=FactoryStyle.button(this,before==0?"Verlauf laden":"Ältere Einträge laden",false);
         addControl(timeline,more,false);
         more.setOnClickListener(v->{
-            more.setEnabled(false);
+            actionAvailability(more,"Der Intent-Verlauf wird gerade geladen.",null);
             int started=generation;
             worker.execute(()->{
                 try{
@@ -1008,7 +1073,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     });
                 }catch(Exception failure){
                     android.util.Log.w("YoloForge","Intent history read failed",failure);
-                    ui(()->{if(generation==started){more.setEnabled(true);toast("Verlauf konnte nicht geladen werden.");}});
+                    ui(()->{if(generation==started){actionAvailability(more,null,null);toast("Verlauf konnte nicht geladen werden.");}});
                 }
             });
         });
@@ -1152,7 +1217,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=Section.OVERVIEW;screen("Overview");
         JSONObject project=find("projects",projectId);
         CheckBox only=new CheckBox(this);only.setText("Nur aktuelles Projekt");
-        only.setEnabled(project!=null);only.setChecked(overviewOnlyProject&&project!=null);
+        actionAvailability(only,project==null?"Wähle zuerst ein Projekt aus.":null,null);
+        only.setChecked(overviewOnlyProject&&project!=null);
         page.addView(only);
         CheckBox preview=new CheckBox(this);preview.setText("Aktuellen Session-Text in den Kacheln anzeigen");preview.setChecked(overviewPreview);page.addView(preview);
         LinearLayout stages=new LinearLayout(this);boolean wide=getResources().getConfiguration().screenWidthDp>=760;
@@ -1284,7 +1350,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         section=Section.NOTIFICATIONS;screen("Benachrichtigungen");notificationPage(0);
     }
     private void markAllNotificationsRead(){
-        int started=generation;loading(true);
+        int started=generation;loading("Ungelesene Benachrichtigungen werden als gelesen markiert.");
         worker.execute(()->{
             try{
                 Api client=api();long before=0;
@@ -1347,7 +1413,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         try{
             Api client=api();String key=client.base+path;
             if(!online){JSONObject cached=releaseCache.get(key);if(cached!=null)render.accept(cached);return;}
-            loading(true);
+            loading("Die Release-Daten werden gerade geladen.");
             background(()->{
                 try{
                     JSONObject data=client.request("GET",path,null);
@@ -1518,7 +1584,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void directRunnerPicker(String project,String path,LinearLayout transcript,List<JSONObject> choices,String preferred){
         if(choices.isEmpty()){text("Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.");return;}
-        int started=generation;loading(true);
+        int started=generation;loading("Die Optionen für die Session werden gerade geladen.");
         background(()->{
             try{
                 DirectOptions options=DirectOptions.load(api(),project);
@@ -1541,7 +1607,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!options.mcps.isEmpty())sectionLabel(page,"MCPs für diese Session");
         for(DirectOptions.Mcp m:options.mcps){
             CheckBox box=new CheckBox(this);box.setText(m.name()+(m.required()?" · erforderlich":""));
-            box.setCompoundDrawablePadding(dp(12));box.setChecked(true);box.setEnabled(!m.required());
+            box.setCompoundDrawablePadding(dp(12));box.setChecked(true);
+            actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);
             if(!m.required())checked.add(m.id());
             box.setOnCheckedChangeListener((v,on)->{if(on)checked.add(m.id());else checked.remove(m.id());});addControl(page,box,true);
         }
@@ -1610,7 +1677,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void loadPage(String endpoint,String name,java.util.function.Consumer<JSONObject> ready){
         int started=generation;
-        loading(true);
+        loading("Daten für „"+name+"“ werden gerade geladen.");
         worker.execute(()->{
             try{JSONObject result=api().request("GET",endpoint,null);ui(()->{if(generation==started){loading(false);ready.accept(result);}});}
             catch(Exception failure){
@@ -1857,13 +1924,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(sent!=null)showSentPrompt(provisional,sent,"Angenommen · wartet auf OpenCode");
         long[] before={0};int[] sourceIndex={0};
         more.setOnClickListener(v->{
-            long cursor=before[0];int started=generation,source=sourceIndex[0];String commandId=sources.get(source);more.setEnabled(false);
+            long cursor=before[0];int started=generation,source=sourceIndex[0];String commandId=sources.get(source);
+            actionAvailability(more,"Der OpenCode-Verlauf wird gerade geladen.",null);
             worker.execute(()->{
                 try{
-                    JSONObject window=api().optionalObject("/v1/commands/"+commandId+"/archive/window?conversation=true"+(cursor==0?"":"&before="+cursor));
+                    JSONObject response;
+                    try{response=api().optionalObject("/v1/commands/"+commandId+"/archive/window?conversation=true"+(cursor==0?"":"&before="+cursor));}
+                    catch(Api.HttpFailure failure){if(source!=0||cursor!=0||failure.status!=404)throw failure;response=null;}
+                    JSONObject window=response;
                     ui(()->{
                         if(generation!=started)return;
-                        if(window==null&&source==0){
+                        if(window==null&&source==0&&cursor==0){
                             transcript.removeView(more);readTranscript(id,0,null,messages,new OpenCodeTranscript(messages,IntentFlow.spec(command)));return;
                         }
                         List<JSONObject> entries=records(window==null?null:window.optJSONArray("entries"));
@@ -1880,10 +1951,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         before[0]=window==null?0:window.optLong("next_before");
                         if(before[0]<=0||cursor>0&&before[0]>=cursor){before[0]=0;sourceIndex[0]++;}
                         if(sourceIndex[0]>=sources.size())more.setVisibility(View.GONE);
-                        else {more.setText("Ältere Nachrichten laden");more.setEnabled(true);}
+                        else {more.setText("Ältere Nachrichten laden");actionAvailability(more,null,null);}
                     });
                 }catch(Exception e){android.util.Log.w("YoloForge","OpenCode window read failed",e);ui(()->{
-                    if(generation==started){more.setEnabled(true);toast("OpenCode-Verlauf konnte nicht geladen werden.");}
+                    if(generation==started){actionAvailability(more,null,null);toast("OpenCode-Verlauf konnte nicht geladen werden.");}
                 });}
             });
         });
@@ -1919,7 +1990,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Button next=FactoryStyle.button(this,after==0?"Verlauf laden":"Weitere Nachrichten laden",false);
         addControl(page,next,false);
         next.setOnClickListener(v->{
-            next.setEnabled(false);
+            actionAvailability(next,"Der OpenCode-Verlauf wird gerade geladen.",null);
             int started=generation;
             worker.execute(()->{
                 try{
@@ -1962,7 +2033,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     });
                 }catch(Exception failure){
                     android.util.Log.w("YoloForge","OpenCode transcript read failed",failure);
-                    ui(()->{if(generation==started){next.setEnabled(true);toast("OpenCode-Verlauf konnte nicht geladen werden.");}});
+                    ui(()->{if(generation==started){actionAvailability(next,null,null);toast("OpenCode-Verlauf konnte nicht geladen werden.");}});
                 }
             });
         });
@@ -1973,7 +2044,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void archive(String id,long after,Long revision,Runnable back) {
         screen("Archiv");archiveCommand=id;archiveAfter=after;archiveRevision=revision;
-        button("Zurück",back);loading(true);int started=generation;
+        button("Zurück",back);
+        loading(revision!=null?"Die Archivseite wird gerade geladen.":"Das Archiv wird gerade geladen.");
+        int started=generation;
         background(()->{
             JSONObject result=api().request("GET","/v1/commands/"+id+"/archive?after="+after+(revision==null?"":"&through_revision="+revision),null);
             JSONObject state=result.optJSONObject("status");long frozen=revision==null?(state==null?0:state.optLong("revision")):revision;
@@ -2285,15 +2358,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(vault.get("pending")!=null){pendingScreen();return;}
         new Outbox(vault).prepare(api(),method,path,body);
         if(composing){if("/v1/tasks".equals(path))vault.put(draftKey(),null);else saveDraft();composing=false;}
-        if(path.equals("/v1/projects")||path.startsWith("/v1/projects/"))closeProjectDropdown();
-        else if(!(path.startsWith("/v1/tasks/")&&path.endsWith("/edit"))&&!sessionPromptPath(path))pendingScreen();
-        retry();
+        if(path.equals("/v1/projects")||path.startsWith("/v1/projects/")){
+            closeProjectDropdown();
+            String reason=path.equals("/v1/projects")?"Das Projekt wird gerade angelegt."
+                :path.endsWith("/pause")?body.optBoolean("paused")?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt."
+                :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
+                :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
+            retry(reason);
+        }else{
+            if(!(path.startsWith("/v1/tasks/")&&path.endsWith("/edit"))&&!sessionPromptPath(path))pendingScreen();
+            retry();
+        }
     }
     private void pendingScreen(){screen("Auftrag gespeichert");text("Bei Verbindungsabbruch bleibt der identische Auftrag mit derselben Request-ID gespeichert. Erneutes Senden erzeugt keinen zweiten Auftrag.");button("Erneut senden",this::retry);button("Neu anmelden",this::login);}
-    private void retry(){loading(true);background(()->{
+    private void retry(){retry("Der gespeicherte Auftrag wird gerade übermittelt.");}
+    private void retry(String reason){loading(reason);background(()->{
         JSONObject pending=vault.get("pending");if(pending==null){ui(this::refresh);return;}Api client=api();if(!client.base.equals(pending.getString("base")))throw new Exception("Auftrag gehoert zu einer anderen Factory");
         String path=pending.getString("path"), method=pending.optString("method","POST");
-        boolean create=path.equals("/v1/projects"), releaseMutation=path.contains("/releases")||path.endsWith("/release-agent");
+        boolean create=path.equals("/v1/projects"), releaseMutation=releaseMutationPath(path);
         boolean projectMutation=create||path.startsWith("/v1/projects/")&&!releaseMutation;
         JSONObject result;
         try{result=new Outbox(vault).send(client);}
@@ -2376,5 +2458,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(projectMutation&&!path.endsWith("/pause"))toast(create?"Projekt hinzugefügt.":"DELETE".equals(method)?"Projekt gelöscht.":"Projekt gespeichert.");
         });
     });}
+    private static boolean releaseMutationPath(String path){return path.contains("/releases")||path.endsWith("/release-agent");}
     private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}
 }

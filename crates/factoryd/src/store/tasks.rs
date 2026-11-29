@@ -799,20 +799,24 @@ impl Store {
 }
 
 pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    // Legacy runners do not archive commands whose prompt was never submitted.
+    const UNSENT: &str = "OpenCode continuation stopped before sending the prompt;";
     let candidates = {
         let mut query = tx.prepare(
             "SELECT t.data FROM tickets t JOIN commands c ON c.id=json_extract(t.data,'$.execution_command')
-             JOIN archive_status a ON a.command_id=c.id
+             LEFT JOIN archive_status a ON a.command_id=c.id
              WHERE t.project_id=?1 AND json_extract(t.data,'$.status') IN ('in_progress','blocked')
                AND c.state='failed' AND json_extract(c.data,'$.kind')='run_agent'
                AND instr(json_extract(c.data,'$.result.agent.summary'),?2)=1
-               AND json_extract(a.data,'$.final_scan_complete')=1
+               AND (json_extract(a.data,'$.final_scan_complete')=1
+                    OR (json_extract(c.data,'$.agent_spec.continuation.root_command_id') IS NOT NULL
+                        AND instr(json_extract(c.data,'$.result.agent.summary'),?3)=1))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-               AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=t.id AND e.kind='task.session_recovered')
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
              ORDER BY c.rowid",
         )?;
-        let rows = query.query_map(params![project.to_string(), SESSION_STOPPED_PREFIX], |row| row.get::<_, String>(0))?;
+        let rows = query.query_map(params![project.to_string(), SESSION_STOPPED_PREFIX,
+            format!("{SESSION_STOPPED_PREFIX}\n{UNSENT}")], |row| row.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     for raw in candidates {
@@ -934,8 +938,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         event(tx, "task.retried", id.to_string(), &serde_json::json!({"previous_command":failed.id, "fresh_session":true}))?;
         return Ok(ticket);
     }
-    if automatic && (!continue_session || failed.agent_spec.as_ref().is_none_or(|spec|
-        spec.read_only || spec.role == MERGER_ROLE || factory_protocol::directs::is_manual_role(&spec.role)))
+    if automatic && (!continue_session || !is_implementer(&failed)
+        || failed.agent_spec.as_ref().is_none_or(|spec| spec.read_only)
+        || super::manual_sessions::held(tx, owner.id)?)
     {
         return Err(StoreError::WorkConflict);
     }
@@ -943,7 +948,11 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     let mut next = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
         request_id: body.request_id, expected_revision: owner.revision, kind: failed.kind,
         prompt: (failed.kind == CommandKind::RunAgent).then(|| {
-            if continue_session {
+            if automatic {
+                embedded_prompt!("implementer/retry-intent.md",
+                    intent = ticket.prompt.as_deref().unwrap_or(&ticket.description),
+                    previous_outcome = serde_json::to_string(&failed.result).unwrap_or_default())
+            } else if continue_session {
                 embedded_prompt!("implementer/continue-failed-intent.md").into()
             } else {
                 embedded_prompt!("implementer/retry-intent.md",
@@ -951,7 +960,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
                     previous_outcome = serde_json::to_string(&failed.result).unwrap_or_default())
             }
         }),
-    }, continue_session.then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false)?;
+    }, (continue_session && !automatic).then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false)?;
     let normalized = |spec: &Option<WorkspaceSpec>| {
         let mut spec = spec.clone();
         if let Some(plan) = spec.as_mut().and_then(|s| s.target_git.as_mut()) { plan.resume = false; }
@@ -978,7 +987,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     ticket.revision.0 += 1;
     ticket.updated_unix_ms = super::super::unix_ms();
     ticket.routing_note = if automatic {
-        "Factory setzt die gestoppte Session für diesen Intent fort."
+        "Factory setzt den Intent in einer neuen Session auf demselben Worktree fort."
     } else {
         "Intent erneut eingereiht; vorhandene Ergebnisse werden vor Wiederholung geprüft"
     }.into();

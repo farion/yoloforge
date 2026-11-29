@@ -17,9 +17,22 @@ pub(crate) fn click_events(pos: egui::Pos2) -> Vec<egui::Event> {
 pub(crate) fn assert_server_compatibility_tooltip(
     ctx: &egui::Context,
     pos: egui::Pos2,
+    draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
+) {
+    assert_hover_tooltip(ctx, pos, crate::tr!("Funktion deaktiviert: Serverversion inkompatibel"), draw);
+}
+
+pub(crate) fn assert_hover_tooltip(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    reason: &str,
     mut draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
 ) {
     ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    // egui suppresses tooltip activation from pointer movement immediately after a click.
+    for _ in 0..8 {
+        let _ = draw(vec![]);
+    }
     let mut output = draw(vec![egui::Event::PointerMoved(pos)]);
     for _ in 0..7 {
         output = draw(vec![]);
@@ -28,7 +41,7 @@ pub(crate) fn assert_server_compatibility_tooltip(
     for shape in output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|line| line == crate::tr!("Funktion deaktiviert: Serverversion inkompatibel")), "{text:?}");
+    assert!(text.iter().any(|line| line == reason), "Missing tooltip {reason:?}: {text:?}");
 }
 
 fn enter_events(modifiers: egui::Modifiers) -> Vec<egui::Event> {
@@ -420,6 +433,7 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     assert!((notice.center().y - connection.center().y).abs() < 2.0, "The notice belongs in the existing footer row");
     for page in [Page::Infrastructure, Page::Diagnostics, Page::Overview] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-factory-navigation", page)))).unwrap();
+        assert_hover_tooltip(&ctx, rect.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
         let _ = render(&mut app, click_events(rect.center()));
         assert_eq!(app.page(), Page::Tasks);
     }
@@ -429,12 +443,36 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     let _ = render(&mut app, click_events(settings.center()));
     assert!(app.dialog.is_none());
     let (_, menu): (egui::Rect, egui::Rect) = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
+    assert_hover_tooltip(&ctx, menu.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
     let output = render(&mut app, click_events(menu.center()));
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(!text.iter().any(|t| t == "Projekteinstellungen"));
     app.new_task();
     assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if !task.read_only));
+    assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn open_project_menu_explains_why_actions_need_a_selected_project() {
+    let mut app = fixture();
+    app.settings.project = None;
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..4 { let _ = render(&mut app, vec![]); }
+    let (_, menu): (egui::Rect, egui::Rect) = ctx.data(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
+    let _ = render(&mut app, click_events(menu.center()));
+    for _ in 0..4 { let _ = render(&mut app, vec![]); }
+    let [_, settings, pause, usage, delete]: [egui::Rect; 5] =
+        ctx.data(|d| d.get_temp(egui::Id::new("test-project-menu-rows"))).unwrap();
+    for row in [settings, pause, usage, delete] {
+        assert_hover_tooltip(&ctx, row.center(), crate::tr!("Wähle zuerst ein Projekt aus."), |events| render(&mut app, events));
+    }
+    let _ = render(&mut app, click_events(delete.center()));
+    assert!(app.dialog.is_none());
     assert!(app.settings.pending.is_empty());
 }
 
@@ -1095,7 +1133,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
-    app.tabs[0].loading.insert(command, 999);
+    app.tabs[0].loading.insert(command, (999, ArchiveRead::Recent));
     app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
         status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
@@ -1652,6 +1690,47 @@ fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
 }
 
 #[test]
+fn overview_filter_explains_missing_project_without_blocking_other_controls() {
+    let mut app = fixture();
+    app.settings.page = Page::Overview;
+    let project = app.settings.project.take();
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+
+    draw(&mut app, vec![]);
+    let (filter, animation, _): (egui::Rect, egui::Rect, f32) = ctx
+        .data_mut(|d| d.get_temp(egui::Id::new("test-flow-checkboxes"))).unwrap();
+    let reason = crate::tr!("Wähle zuerst ein Projekt aus.");
+    assert_hover_tooltip(&ctx, filter.center(), reason, |events| draw(&mut app, events));
+    draw(&mut app, click_events(filter.center()));
+    assert!(!app.factory_flow.project_only);
+
+    assert_hover_tooltip(&ctx, animation.center(),
+        crate::tr!("Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten"),
+        |events| {
+            let output = draw(&mut app, events);
+            if ctx.pointer_hover_pos() == Some(animation.center()) {
+                let mut labels = vec![];
+                for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
+                assert!(!labels.iter().any(|label| label == reason));
+            }
+            output
+        });
+    let was_animated = app.factory_flow.motion;
+    draw(&mut app, click_events(animation.center()));
+    assert_ne!(app.factory_flow.motion, was_animated);
+
+    app.settings.project = project;
+    draw(&mut app, vec![]);
+    draw(&mut app, click_events(filter.center()));
+    assert!(app.factory_flow.project_only);
+}
+
+#[test]
 fn overview_navigation_gear_rotates_only_during_factory_activity() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
@@ -1755,8 +1834,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 }
 
 #[test]
-fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
-    use crate::app::{AMBER, BLUE, GREEN};
+fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
+    use crate::app::{AMBER, BLUE, GREEN, MUTED};
 
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1819,6 +1898,7 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
         (true, TicketState::Backlog, project),
         (false, TicketState::Cancelled, project),
         (false, TicketState::Validating, ProjectId::new()),
+        (true, TicketState::Backlog, ProjectId::new()),
     ] {
         s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
     }
@@ -1836,7 +1916,7 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(2, GREEN), (1, BLUE), (1, AMBER)][..]),
+        (Page::Tasks, &[(4, BLUE), (1, MUTED)][..]),
         (Page::Questions, &[(2, AMBER)][..]),
         (Page::Sessions, &[(4, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
@@ -2077,6 +2157,19 @@ fn task_pill_reflects_orchestration_before_worker_execution() {
     snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
     snapshot.commands[0].state = CommandState::Succeeded;
     assert_eq!(task_status(&snapshot, &ticket), "Wird vorbereitet");
+}
+
+#[test]
+fn failed_attempt_does_not_label_the_intent_as_failed() {
+    let app = fixture();
+    let mut snapshot = (*app.snapshot.unwrap()).clone();
+    snapshot.questions.clear();
+    snapshot.commands[0].state = CommandState::Failed;
+    snapshot.tickets[0].status = TicketState::Blocked;
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Implementieren"));
+
+    snapshot.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Warten auf Merger"));
 }
 
 #[test]
@@ -2465,6 +2558,8 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
 
 #[test]
 fn opencode_loads_older_history_at_the_top_without_an_archive_menu_or_duplicate_request() {
+    use crate::backend::ArchiveRead;
+
     let mut app=fixture();
     app.online=true;
     let project=app.settings.project.unwrap();
@@ -2481,9 +2576,80 @@ fn opencode_loads_older_history_at_the_top_without_an_archive_menu_or_duplicate_
             ..Default::default()
         },|ctx|app.draw_shell(ctx));
     }
-    assert_eq!(app.tabs[0].loading.get(&root),Some(&before));
+    assert_eq!(app.tabs[0].loading.get(&root),Some(&(before, ArchiveRead::Older(100))));
     assert_eq!(app.next_request,before+1,"One pending history request must not be sent repeatedly");
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn opencode_shows_when_history_is_loading_and_can_fetch_a_prompt_before_visible_tools() {
+    use crate::backend::{ArchiveRead, Event};
+
+    let mut app = fixture();
+    app.online = true;
+    let project = app.settings.project.unwrap();
+    let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = Vec::new();
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-load-older"))).unwrap();
+    let page = |sequence, message, next_before| Ok(Box::new(ArchiveWindow {
+        status: None, latest_sequence: 2, next_after: 2, next_before, more_newer: false,
+        entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }],
+    }));
+    let initial = "OpenCode-Verlauf wird geladen …".to_owned();
+    let loading = "Älterer Verlauf wird geladen …".to_owned();
+    let load = "Älteren Verlauf laden".to_owned();
+    let tool = "+ 1 Lesezugriff".to_owned();
+    let prompt = "Der ältere Prompt".to_owned();
+
+    app.tabs[0].loading.insert(root, (100, ArchiveRead::Recent));
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&initial), "{text:?}");
+    assert!(!text.iter().any(|s| s == "Noch keine archivierten Nachrichten verfügbar."));
+
+    app.backend.emit_for_test(Event::Archive(root, 100, ArchiveRead::Recent, page(2,
+        json!({"id":"tool-message","type":"assistant","content":[{"type":"tool","name":"read"}]}), Some(2))));
+    app.receive();
+    let _ = draw(&mut app, vec![]);
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&tool) && text.contains(&load), "{text:?}");
+    assert!(!text.contains(&initial) && !text.contains(&prompt));
+
+    let request = app.next_request;
+    let _ = draw(&mut app, click_events(button().center()));
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&loading) && text.contains(&tool), "{text:?}");
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Older(2))));
+    assert_eq!(app.next_request, request + 1);
+
+    app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Older(2), Err("HTTP failure".into())));
+    app.receive();
+    assert!(app.notices.iter().any(|toast| toast.0 == "Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen."));
+    app.tabs[0].follow = false;
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&load) && text.contains(&tool) && !text.contains(&loading), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains("HTTP failure")));
+    assert_eq!(app.next_request, request + 1, "Do not immediately retry a failed page at the top");
+    let _ = draw(&mut app, click_events(button().center()));
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request + 1, ArchiveRead::Older(2))));
+
+    app.backend.emit_for_test(Event::Archive(root, request + 1, ArchiveRead::Older(2), page(1,
+        json!({"id":"prompt-message","type":"user","text":prompt}), None)));
+    app.receive();
+    let _ = draw(&mut app, vec![]);
+    let text = draw(&mut app, vec![]);
+    let position = |line: &str| text.iter().position(|s| s == line).unwrap_or_else(|| panic!("Missing {line}: {text:?}"));
+    assert!(position(&prompt) < position(&tool));
+    assert!(!text.contains(&loading) && !text.contains(&load));
 }
 
 #[test]
@@ -3161,6 +3327,15 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let mut text = vec![];
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(!text.iter().any(|t| t == crate::tr!("Wird übertragen …")));
+        if action == "queue" {
+            for rect in [button_rect, close_rect, advanced_rect] {
+                assert_hover_tooltip(&ctx, rect.center(), crate::tr!("Der Intent wird gerade übertragen."), |events| {
+                    let (closed, output) = draw(&mut dialog, &mut app, events);
+                    assert!(!closed);
+                    output
+                });
+            }
+        }
         assert!(!draw(&mut dialog, &mut app, click_events(close_rect.center())).0);
         assert!(!draw(&mut dialog, &mut app, click_events(advanced_rect.center())).0);
         assert!(matches!(&dialog, Dialog::Task(task) if !task.advanced));
@@ -3947,7 +4122,7 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
             })
             .flat_map(|text| text.galley.rows.iter().map(|row| row.text()))
             .collect();
-        for label in ["YOLO-25", "YOLO-26", "Fertig", "Eingereiht", egui_phosphor::regular::TARGET] {
+        for label in ["YOLO-25", "YOLO-26", "Abgeschlossen", "Eingereiht", egui_phosphor::regular::TARGET] {
             assert!(text.iter().any(|entry| entry == label), "Missing {label}: {text:?}");
         }
         assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
@@ -4930,7 +5105,7 @@ fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() 
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|t| t == "In Bearbeitung"));
+    assert!(text.iter().any(|t| t == "Implementieren"));
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -5012,6 +5187,23 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
         app.receive();
         assert!(matches!(app.dialog, Some(Dialog::Task(_))));
     }
+}
+
+#[test]
+fn intent_edit_loading_overlay_explains_why_the_window_is_blocked() {
+    let mut app = fixture();
+    let id = app.snapshot.as_ref().unwrap().tickets[0].id;
+    let request = 42;
+    app.in_flight.insert(request);
+    let mut dialog = Dialog::TaskEditing { id, request, enqueue: false };
+    let ctx = app.backend.context().clone();
+    assert_hover_tooltip(&ctx, egui::pos2(160.0, 180.0),
+        crate::tr!("Der Intent wird zur Bearbeitung geladen."), |events| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
+                events, ..Default::default()
+            }, |ctx| assert!(!dialog.show(ctx, &mut app)))
+        });
 }
 
 #[test]
@@ -5147,7 +5339,7 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     ticket.execution_command = None;
     let id = ticket.id;
     snapshot.intent_routing_commands.insert(id, root);
-    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Orchestrator · Runner offline"));
+    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Runner offline"));
     app.view_intent(id);
     assert!(matches!(app.dialog, Some(Dialog::IntentView(session)) if session == root));
     assert!(!app.tabs[0].awaiting_session);
@@ -6151,7 +6343,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
     assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::GREEN)]);
+        [(1, crate::app::BLUE)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
@@ -7399,7 +7591,7 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 
 #[test]
 fn published_intent_opens_the_complete_implementer_session_read_only() {
-    use crate::backend::{ArchiveRead, Event};
+    use crate::backend::Event;
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -7468,9 +7660,9 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     for _ in 0..3 {
         app.tabs[0].next_poll = std::time::Instant::now();
         app.poll_tabs();
-        for (&id, &request) in &app.tabs[0].loading {
+        for (&id, &(request, mode)) in &app.tabs[0].loading {
             let sequence = 1 + executions.iter().position(|c| *c == id).unwrap() as u64;
-            app.backend.emit_for_test(Event::Archive(id, request, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+            app.backend.emit_for_test(Event::Archive(id, request, mode, Ok(Box::new(ArchiveWindow {
                 status: Some(ArchiveStatus { session_id: agent_session_id(root), revision: 1,
                     captured_unix_ms: sequence, final_scan_complete: true }),
                 entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence,
@@ -7495,7 +7687,7 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
         assert!(text.contains(&format!("Antwort aus Ausführung {sequence}.")), "{text:?}");
     }
     assert!(text.iter().any(|s| s.starts_with("gpt-test · 4.2s · ") && s.ends_with(" · Worktree integriert")), "{text:?}");
-    assert!(!text.iter().any(|s| s == crate::tr!("Abgeschlossen") || s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
     assert!(!app.session_prompts.contains_key(&root));
     assert!(app.settings.pending.is_empty());
 
