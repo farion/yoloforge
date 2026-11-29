@@ -15,6 +15,63 @@ import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
+    @Test public void internetRouteDoesNotLabelPrivateMixedOrSpecialAddresses()throws Exception{
+        var v4=java.net.InetAddress.getByName("8.8.8.8");var v6=java.net.InetAddress.getByName("2606:4700::1");
+        assertTrue(FactoryRoute.allPublic(v4,v6));assertFalse(FactoryRoute.allPublic());
+        for(String ip:Arrays.asList("127.0.0.1","10.0.2.2","192.168.1.20","100.64.1.2","169.254.1.2","192.0.2.1","::1","::ffff:192.168.1.20","fc00::1","2001:db8::1","3fff::1")){
+            var address=java.net.InetAddress.getByName(ip);
+            assertFalse(ip,FactoryRoute.publicAddress(address));assertFalse(ip,FactoryRoute.allPublic(v4,address));
+        }
+        assertFalse(FactoryRoute.internet("http://127.0.0.1:1234"));
+    }
+    @Test public void directOptionsLoadOnlyReadyModelsAndProjectGrantedMcps()throws Exception{
+        Map<String,String> responses=new LinkedHashMap<>();
+        responses.put("/v1/model-settings/setup","{\"managed\":true}");
+        responses.put("/v1/model-settings","{\"accesses\":[{\"id\":\"ready\",\"name\":\"Fixture Provider\",\"models\":[\"fixture-model\"]},{\"id\":\"unready\",\"models\":[\"unavailable\"]}]}");
+        responses.put("/v1/model-settings/accesses/ready/status","{\"state\":\"ready\"}");
+        responses.put("/v1/model-settings/accesses/unready/status","{\"state\":\"disconnected\"}");
+        responses.put("/v1/projects/demo/mcp/local","{\"required\":[\"req\"],\"optional\":[\"opt\",\"remote\"]}");
+        responses.put("/v1/mcp/local/choices","[{\"id\":\"req\",\"name\":\"Required\"},{\"id\":\"opt\",\"name\":\"Optional\"},{\"id\":\"remote\",\"name\":\"Remote\",\"remote\":true},{\"id\":\"hidden\",\"name\":\"Not granted\"}]");
+        try(ServerSocket server=new ServerSocket(0)){
+            var executor=Executors.newSingleThreadExecutor();
+            Future<?> responder=executor.submit(()->{try{
+                for(var entry:responses.entrySet())try(var socket=server.accept()){
+                    socket.setSoTimeout(10000);var input=new BufferedReader(new InputStreamReader(socket.getInputStream(),StandardCharsets.UTF_8));
+                    assertEquals("GET "+entry.getKey()+" HTTP/1.1",input.readLine());
+                    String line;while((line=input.readLine())!=null&&!line.isEmpty()){}
+                    byte[] body=entry.getValue().getBytes(StandardCharsets.UTF_8);
+                    socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+body.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                    socket.getOutputStream().write(body);
+                }
+            }catch(IOException error){throw new UncheckedIOException(error);}});
+            try{
+                DirectOptions options=DirectOptions.load(new Api("http://127.0.0.1:"+server.getLocalPort(),"fixture"),"demo");
+                responder.get(20,TimeUnit.SECONDS);
+                assertEquals(2,options.models.size());assertEquals("fixture-model / Fixture Provider",options.models.get(1).label());
+                assertEquals(3,options.mcps.size());assertTrue(options.mcps.get(0).required());
+                var defaults=options.selection("runner",0,Arrays.asList("opt","remote"));
+                assertTrue(defaults.isNull("model"));assertTrue(defaults.isNull("optional_mcps"));
+                var selection=options.selection("runner",1,Arrays.asList("req","remote","hidden"));
+                assertEquals("ready",selection.getJSONObject("model").getString("access_id"));
+                assertEquals("fixture-model",selection.getJSONObject("model").getString("model_id"));
+                assertEquals("[\"remote\"]",selection.getJSONArray("optional_mcps").toString());
+                assertEquals(0,options.selection("runner",0,Collections.emptyList()).getJSONArray("optional_mcps").length());
+            }finally{executor.shutdownNow();}
+        }
+    }
+    @Test public void releaseValuesKeepFalseZeroAndOptionalNullDistinct()throws Exception{
+        JSONObject checkbox=new JSONObject().put("kind","checkbox").put("required",true);
+        assertEquals(Boolean.FALSE,ProjectRelease.value(checkbox,false));
+        JSONObject number=new JSONObject().put("kind","number");
+        assertEquals(0L,ProjectRelease.value(number,"0"));
+        assertSame(JSONObject.NULL,ProjectRelease.value(number,""));
+        try{ProjectRelease.value(number,"Infinity");fail("Not a JSON number");}catch(IllegalArgumentException expected){}
+        JSONObject pin=new JSONObject().put("script","one").put("manifest_blob","manifest");
+        JSONObject ready=new JSONObject().put("configuration",new JSONObject().put("state","ready").put("definition",pin));
+        JSONObject changed=new JSONObject().put("configuration",new JSONObject().put("state","ready")
+            .put("definition",new JSONObject().put("script","one").put("manifest_blob","other")));
+        assertEquals(java.util.List.of(ready),ProjectRelease.matchingRunners(java.util.List.of(ready,changed),pin));
+    }
     @Test public void openCodeRendersArchivedMessagesAndCollapsesToolActivity()throws Exception {
         JSONObject user=new JSONObject("{\"type\":\"user\",\"text\":\"Zeige den Status\"}");
         JSONObject assistant=new JSONObject("""
@@ -34,7 +91,7 @@ public final class ContractTest {
                 var group=(android.widget.LinearLayout)rows.getChildAt(2);
                 var button=(android.widget.Button)group.getChildAt(0);
                 var details=(android.widget.LinearLayout)group.getChildAt(1);
-                assertEquals("+  Tool-Aktivität (2)",button.getText().toString());
+                assertEquals("2 Tools",button.getText().toString());
                 assertEquals(android.view.View.GONE,details.getVisibility());
                 button.performClick();
                 assertEquals(2,details.getChildCount());
@@ -53,6 +110,73 @@ public final class ContractTest {
         assertEquals("Alter Prompt",MainActivity.intentPrompt(intent));
         assertEquals("Model / Provider",MainActivity.intentModel(
             new JSONObject().put("model_id","Model").put("provider_id","Provider"),"provider_id"));
+    }
+    @Test public void releaseFailureNoticesSkipHistoryAndDuplicatesButSurviveRestart()throws Exception{
+        var notices=new ReleaseFailureNotices();
+        assertTrue(notices.observe("factory-a",releaseSnapshot("boot-a",10,9)).isEmpty());
+        var fresh=releaseSnapshot("boot-a",14,14,12,12,15,9);
+        assertEquals(List.of(12L,14L),notices.observe("factory-a",fresh).stream()
+            .map(event->event.optLong("sequence")).collect(java.util.stream.Collectors.toList()));
+        assertTrue(notices.observe("factory-a",fresh).isEmpty());
+        assertTrue(notices.observe("factory-a",releaseSnapshot("boot-a",13,13)).isEmpty());
+        assertEquals(1,notices.observe("factory-a",releaseSnapshot("boot-b",16,16)).size());
+        assertTrue(notices.observe("factory-b",fresh).isEmpty());
+    }
+    private static JSONObject releaseSnapshot(String boot,long cursor,long... sequences)throws Exception{
+        var failures=new org.json.JSONArray();
+        for(long sequence:sequences)failures.put(new JSONObject().put("sequence",sequence).put("project","demo"));
+        return new JSONObject().put("boot_id",boot).put("event_cursor",cursor).put("release_failures",failures);
+    }
+    @Test public void transcriptWrapsTableAndRendersTypedPatchAndPublication()throws Exception{
+        var answer=new JSONObject().put("type","assistant").put("text", """
+            | Feld | Wert |
+            | --- | --- |
+            | Pfad | `a|b` mit einem längeren Text für den Umbruch |
+
+            ~~~diff
+            --- a/demo.py
+            +++ b/demo.py
+            @@ -20 +30 @@
+            -old = True
+            +new = False
+            ~~~
+
+            ```text
+            return 123
+            ```
+            """).put("time",new JSONObject().put("created",0).put("completed",1000));
+        var publication=new JSONObject().put("type","factory_publication").put("publication",new JSONObject().put("outcome","managed"));
+        var spec=new JSONObject().put("prompt","Original\n\nInterne Vorgabe").put("user_prompt","Original");
+        var prompt=new JSONObject().put("type","user").put("text",spec.getString("prompt"));
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            for(int width:new int[]{220,900}){
+                var rows=new android.widget.LinearLayout(getInstrumentation().getTargetContext());
+                rows.setOrientation(android.widget.LinearLayout.VERTICAL);
+                var renderer=new OpenCodeTranscript(rows,spec);
+                renderer.append(prompt);renderer.append(answer);renderer.append(publication);renderer.finish();
+                var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
+                assertFalse(labels.stream().anyMatch(v->v.getText().toString().contains("Interne Vorgabe")));
+                assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1 Anweisung")));
+                assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1.0 s · Änderungen übernommen")));
+                var cell=labels.stream().filter(v->v.getText().toString().startsWith("Wert: a|b")).findFirst().orElseThrow();
+                rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);
+                rows.layout(0,0,width,rows.getMeasuredHeight());
+                assertNotNull(cell.getLayout());if(width==220)assertTrue(cell.getLineCount()>1);
+                assertTrue(labels.stream().anyMatch(v->v.getText().toString().trim().equals("20  -old = True")));
+                var added=labels.stream().filter(v->v.getText().toString().trim().equals("30  +new = False")).findFirst().orElseThrow();
+                assertNotNull(added.getBackground());
+                assertEquals(1,((android.text.Spanned)added.getText()).getSpans(0,added.length(),android.text.style.ForegroundColorSpan.class).length);
+                var plain=labels.stream().filter(v->v.getText().toString().equals("return 123")).findFirst().orElseThrow();
+                assertEquals(0,((android.text.Spanned)plain.getText()).getSpans(0,plain.length(),android.text.style.ForegroundColorSpan.class).length);
+            }
+        }catch(Throwable error){failure[0]=error;}});
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
+    private static void collectLabels(android.view.View view,List<android.widget.TextView> labels){
+        if(view instanceof android.widget.TextView text)labels.add(text);
+        if(view instanceof android.view.ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++)collectLabels(group.getChildAt(i),labels);
     }
     @Test public void updateTransportAndChecksumRejectForeignAssets()throws Exception {
         String hash=Updates.digest(new byte[]{0,1,2});assertEquals(hash,Updates.checksum(hash+"  yoloforge.apk\n","yoloforge.apk"));

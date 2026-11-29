@@ -57,7 +57,7 @@ final class Api {
     JSONArray array(String path) throws Exception {
         return (JSONArray) requestJson("GET",path,null);
     }
-    private Object requestJson(String method,String path,JSONObject body) throws Exception {
+    Object requestJson(String method,String path,JSONObject body) throws Exception {
         HttpURLConnection connection = open(path);
         try {
             connection.setRequestMethod(method);

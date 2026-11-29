@@ -23,8 +23,12 @@ final class Outbox {
         if(pending==null)return null;
         if(!api.base.equals(pending.getString("base")))throw new Exception("Auftrag gehoert zu einer anderen Factory");
         try{
-            JSONObject result=api.request(pending.optString("method","POST"),pending.getString("path"),pending.getJSONObject("body"));
-            clear(pending,false);return result;
+            JSONObject body=pending.getJSONObject("body");
+            if("/v1/tasks/submit".equals(pending.getString("path"))){
+                body=new JSONObject(body.toString());body.remove("request_id");
+            }
+            Object result=api.requestJson(pending.optString("method","POST"),pending.getString("path"),body);
+            clear(pending,false);return result instanceof JSONObject object?object:null;
         }
         catch(Api.HttpFailure error){if(Arrays.asList(400,403,404,409,422).contains(error.status)){
             clear(pending,true);
