@@ -23,7 +23,7 @@ impl Picker {
         self.receiver.is_some()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, body: &mut Value, editing: bool) -> Option<String> {
+    pub fn show(&mut self, ui: &mut Ui, body: &mut Value, editing: bool, blocked: Option<&str>) -> Option<String> {
         let mut error = None;
         if let Some(receiver) = &self.receiver {
             match receiver.try_recv() {
@@ -51,20 +51,21 @@ impl Picker {
                 if let Some(image) = &image {
                     show_image(ui, image, 64.0);
                 }
-                let choose = ui.add_enabled(
-                    !self.busy(),
+                let blocked = blocked.or(design::picking(self.busy()));
+                let choose = design::button(
+                    ui,
                     egui::Button::new(if image.is_some() {
                         crate::tr!("Bild ersetzen …")
                     } else {
                         crate::tr!("Bild auswählen …")
-                    }),
+                    }), blocked,
                 );
                 let remove = image.as_ref().map(|_| {
                     design::icon_button(
                         ui,
                         egui_phosphor::regular::TRASH,
                         crate::tr!("Projektlogo entfernen"),
-                        !self.busy(),
+                        blocked,
                     )
                 });
                 #[cfg(test)]
@@ -245,7 +246,7 @@ pub(crate) fn intent_button(ui: &mut Ui, image: Option<&ProjectLogo>, enabled: b
             ui,
             egui::Button::new(label)
                 .min_size(egui::vec2(button_width.max(1.0), ACTION_HEIGHT)),
-            enabled,
+            design::no_project(!enabled),
             BLUE.gamma_multiply(0.8),
         );
         let icon_anchor = action.rect.center() - egui::vec2(text.size().x / 2.0 + 6.0, 0.0);

@@ -187,8 +187,7 @@ impl Pane {
                 ui.spinner();
                 ui.label(crate::tr!("Skill-Freigaben werden geladen …"));
             } else if self.load_failed
-                && ui
-                    .add_enabled(app.online, egui::Button::new(crate::tr!("Erneut laden")))
+                && design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online))
                     .clicked()
             {
                 self.load_failed = false;
@@ -199,7 +198,7 @@ impl Pane {
             .access
             .as_ref()
             .is_none_or(|access| access.role == DeviceRole::Admin);
-        let editable = admin && app.online;
+        let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
         let source = app
             .snapshot
             .as_ref()
@@ -220,18 +219,18 @@ impl Pane {
                     }
                     let mut groups: BTreeMap<&str, Vec<_>> = BTreeMap::new();
                     for entry in catalog { groups.entry(&entry.reference.id).or_default().push(entry); }
-                    ui.add_enabled_ui(editable, |ui| {
+                    design::action_scope(ui, blocked, |ui| {
                         for (skill, versions) in groups {
                             let latest = versions.iter().map(|entry| entry.reference.version).max().unwrap();
                             let mut version = self.factory.iter().find(|entry| entry.id == skill).map(|entry| entry.version);
                             let previous = version;
                             ui.push_id(skill, |ui| ui.horizontal_wrapped(|ui| {
                                 let mut granted = version.is_some();
-                                let grant = ui.add_enabled(
-                                    granted || self.factory.len() < 8,
+                                let limited = !granted && self.factory.len() >= 8;
+                                let grant = design::action_widget(ui,
                                     egui::Checkbox::new(&mut granted, &versions[0].name),
-                                ).on_hover_text(&versions[0].description)
-                                    .on_disabled_hover_text(crate::tr!("Maximal acht Factory-Skills pro Projekt."));
+                                    limited.then_some(crate::tr!("Maximal acht Factory-Skills pro Projekt.")),
+                                ).on_hover_text(&versions[0].description);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-factory-skill-grant", skill)), grant.rect));
                                 if grant.changed() {
@@ -240,7 +239,7 @@ impl Pane {
                                         .map_or(latest, |entry| entry.version));
                                 }
                                 if let Some(version) = version.as_mut().filter(|v| versions.len() > 1 || **v != latest) {
-                                            egui::ComboBox::from_id_salt("factory-skill-version")
+                                            let selector = egui::ComboBox::from_id_salt("factory-skill-version")
                                                 .selected_text(format!("Version {version}"))
                                                 .show_ui(ui, |ui| {
                                                     for entry in versions {
@@ -251,6 +250,7 @@ impl Pane {
                                                         }
                                                     }
                                                 }).response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                            design::action_tooltip(ui, selector, None);
                                 } else {
                                     ui.label(format!("· Version {}", version.unwrap_or(latest)));
                                 }
@@ -278,15 +278,15 @@ impl Pane {
                     (Some([]), _) if ids.is_empty() => { ui.label(crate::tr!("Keine Repository-Skills im Basisbranch gefunden.")); }
                     _ => {}
                 }
-                ui.add_enabled_ui(editable, |ui| {
+                design::action_scope(ui, blocked, |ui| {
                     for skill in ids {
                         let mut granted = self.draft.contains(&skill);
                         let not_found = entries.is_some_and(|entries| !entries.contains(&skill));
                         let label = if not_found { crate::tr!("{skill} · nicht gefunden", skill = skill) } else { skill.clone() };
                         let can_toggle = granted || self.draft.len() < 32;
                         let grant = ui.push_id(&skill, |ui| {
-                            ui.add_enabled(can_toggle, egui::Checkbox::new(&mut granted, label))
-                                .on_disabled_hover_text(crate::tr!("Maximal 32 Repository-Skills pro Projekt."))
+                            design::action_widget(ui, egui::Checkbox::new(&mut granted, label),
+                                (!can_toggle).then_some(crate::tr!("Maximal 32 Repository-Skills pro Projekt.")))
                         }).inner;
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-repo-skill-grant", skill.as_str())), grant.rect));

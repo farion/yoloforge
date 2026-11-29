@@ -99,8 +99,7 @@ impl<T: Clone + DeserializeOwned> Editor<T> {
         }
         if self.saved.is_none() && self.pending.is_none() {
             if self.load_failed {
-                if ui
-                    .add_enabled(app.online, egui::Button::new(crate::tr!("Erneut laden")))
+                if design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online))
                     .clicked()
                 {
                     self.load_failed = false;
@@ -162,10 +161,11 @@ pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
         }
     }
     state.local_probe.update(ui, app);
-    let editable = app.online && !state.busy();
+    let blocked = design::offline(app.online).or(design::pending(state.busy()));
     let has_catalog = state.catalog.saved.is_some() || state.remote.entries.saved.is_some();
     design::section_heading(ui, crate::tr!("MCPs hinzufügen"));
-    let add = ui.add_enabled(editable && has_catalog, egui::Button::new(crate::tr!("MCP hinzufügen")));
+    let add = design::button(ui, egui::Button::new(crate::tr!("MCP hinzufügen")), blocked
+        .or((!has_catalog).then_some(crate::tr!("Lade zuerst den MCP-Katalog."))));
     #[cfg(test)]
     ui.ctx()
         .data_mut(|data| data.insert_temp(egui::Id::new("test-mcp-add"), add.rect));
@@ -195,7 +195,7 @@ pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
             if let Some(catalog) = local {
                 for entry in &catalog.entries {
                     let (edit, delete) =
-                        mcp_row(ui, &entry.id, &entry.name, crate::tr!("Lokal"), None, editable);
+                        mcp_row(ui, &entry.id, &entry.name, crate::tr!("Lokal"), None, blocked);
                     if edit {
                         if state
                             .edit_local
@@ -229,7 +229,7 @@ pub fn show_catalog(ui: &mut egui::Ui, app: &mut App, bottom: f32) {
                     &reference.name,
                     "Remote",
                     Some(status),
-                    editable,
+                    blocked,
                 );
                 if edit {
                     state.remote.status = None;
@@ -284,16 +284,16 @@ pub(crate) fn settings_modal<R>(
     (modal.inner.0, close)
 }
 
-fn dialog_actions(ui: &mut egui::Ui, label: &str, enabled: bool) -> bool {
+fn dialog_actions(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> bool {
     ui.separator();
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), design::SETTINGS_FOOTER_HEIGHT),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             if label == crate::tr!("Speichern") {
-                design::settings_save_button(ui, enabled).clicked()
+                design::settings_save_button(ui, blocked).clicked()
             } else {
-                ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+                design::button(ui, egui::Button::new(label), blocked).clicked()
             }
         },
     )
@@ -314,7 +314,7 @@ fn dropdown<T: Copy + PartialEq>(
         .iter()
         .find(|(value, _)| value == selected)
         .map_or("", |(_, label)| *label);
-    egui::ComboBox::from_id_salt(id)
+    let selector = egui::ComboBox::from_id_salt(id)
         .selected_text(label)
         .width(ui.available_width().clamp(132.0, 420.0))
         .show_ui(ui, |ui| {
@@ -327,6 +327,7 @@ fn dropdown<T: Copy + PartialEq>(
         })
         .response
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    design::action_tooltip(ui, selector, None);
 }
 
 impl Settings {
@@ -353,7 +354,7 @@ impl Settings {
             CatalogDialog::Delete { .. } => crate::tr!("MCP löschen"),
         };
         let busy = self.busy();
-        let editable = app.online && !busy;
+        let blocked = design::offline(app.online).or(design::pending(busy));
         let (_, close) = settings_modal(ctx, "mcp-catalog-dialog", title, |ui, max_height| {
             match &mode {
                 CatalogDialog::Delete {
@@ -366,7 +367,7 @@ impl Settings {
                         ui.label(crate::tr!("„{name}“ aus dem Factory-Katalog löschen?", name = name));
                         ui.label(crate::tr!("Ist der MCP in einem Projekt freigegeben, muss die Freigabe zuerst entfernt werden."));
                     });
-                    if dialog_actions(ui, crate::tr!("Löschen"), editable) {
+                    if dialog_actions(ui, crate::tr!("Löschen"), blocked) {
                         if *remote {
                             let body = RemoveRemoteMcp {
                                 request_id: RequestId::new(),
@@ -409,7 +410,7 @@ impl Settings {
                         .show(ui, |ui| {
                             let mut remote = matches!(mode, CatalogDialog::EditRemote)
                                 || (is_new && self.add_remote);
-                            ui.add_enabled_ui(is_new && editable, |ui| {
+                            design::action_scope(ui, blocked.or((!is_new).then_some(crate::tr!("Der Typ eines bestehenden MCPs kann nicht geändert werden."))), |ui| {
                                 design::settings_field(ui, crate::tr!("Typ"), |ui| {
                                     dropdown(
                                         ui,
@@ -439,15 +440,15 @@ impl Settings {
                                     self.edit_local.as_mut().map(|(_, _, draft)| draft)
                                 };
                                 if let Some(entry) = entry {
-                                    ui.add_enabled_ui(editable, |ui| {
-                                        entry_fields(ui, app, entry);
+                                    design::action_scope(ui, blocked, |ui| {
+                                        entry_fields(ui, app, entry, blocked);
                                         if !is_new {
                                             let saved = self
                                                 .catalog
                                                 .saved
                                                 .as_ref()
                                                 .is_some_and(|s| s.entries.contains(entry));
-                                            self.local_probe.show(ui, app, entry, revision, saved);
+                                            self.local_probe.show(ui, app, entry, revision, saved, blocked);
                                         }
                                     });
                                 }
@@ -459,10 +460,9 @@ impl Settings {
                         if dialog_actions(
                             ui,
                             crate::tr!("Speichern"),
-                            editable
-                                && self.remote.entries.saved.is_some()
-                                && self.remote.status == Some(true)
-                                && self.remote.draft.as_ref().is_some_and(RemoteDraft::valid),
+                            blocked.or(self.remote.entries.saved.is_none().then_some(crate::tr!("Lade zuerst den MCP-Katalog.")))
+                                .or(self.remote.draft.as_ref().map_or(Some(crate::tr!("Öffne zuerst einen MCP-Entwurf.")), RemoteDraft::invalid_reason))
+                                .or((self.remote.status != Some(true)).then_some(crate::tr!("Prüfe zuerst erfolgreich die Authentifizierung."))),
                         ) {
                             self.remote.submit(app);
                         }
@@ -481,7 +481,8 @@ impl Settings {
                         if dialog_actions(
                             ui,
                             crate::tr!("Speichern"),
-                            editable && valid && self.catalog.saved.is_some(),
+                            blocked.or(self.catalog.saved.is_none().then_some(crate::tr!("Lade zuerst den MCP-Katalog.")))
+                                .or((!valid).then_some(crate::tr!("Gib einen Namen und einen absoluten Programmpfad ein."))),
                         ) {
                             if let Some(mut catalog) = self.catalog.saved.clone() {
                                 catalog.revision = revision;
@@ -529,20 +530,20 @@ fn mcp_row(
     name: &str,
     kind: &str,
     connection: Option<ConnectionStatus>,
-    enabled: bool,
+    blocked: Option<&str>,
 ) -> (bool, bool) {
     ui.push_id(id, |ui| {
         ui.horizontal(|ui| {
             ui.set_min_width(ui.available_width());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let delete =
-                    design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("MCP löschen"), enabled)
+                    design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("MCP löschen"), blocked)
                         .clicked();
                 let edit = design::icon_button(
                     ui,
                     egui_phosphor::regular::PENCIL_SIMPLE,
                     crate::tr!("MCP bearbeiten"),
-                    enabled,
+                    blocked,
                 )
                 .clicked();
                 if let Some(connection) = connection {
@@ -624,6 +625,7 @@ impl LocalProbe {
         entry: &LocalMcp,
         revision: Revision,
         saved: bool,
+        blocked: Option<&str>,
     ) {
         let active = self.request.is_some() || self.job.is_some();
         if active {
@@ -659,7 +661,7 @@ impl LocalProbe {
         ui.horizontal_wrapped(|ui| {
             if !runners.is_empty() {
                 let old = self.runner;
-                egui::ComboBox::from_id_salt("local-mcp-probe-runner")
+                let selector = egui::ComboBox::from_id_salt("local-mcp-probe-runner")
                     .selected_text(
                         runners
                             .iter()
@@ -671,16 +673,14 @@ impl LocalProbe {
                             ui.selectable_value(&mut self.runner, Some(*id), name);
                         }
                     });
+                design::action_tooltip(ui, selector.response, None);
                 if old != self.runner {
                     self.result = None;
                 }
             }
-            if ui
-                .add_enabled(
-                    saved && self.runner.is_some(),
-                    egui::Button::new(crate::tr!("Gespeicherte Verbindung testen")),
-                )
-                .on_disabled_hover_text(crate::tr!("MCP speichern und einen unterstützten Runner zuordnen."))
+            if design::button(ui, egui::Button::new(crate::tr!("Gespeicherte Verbindung testen")), blocked
+                .or((!saved).then_some(crate::tr!("Speichere zuerst den MCP.")))
+                .or(self.runner.is_none().then_some(crate::tr!("Ordne einen unterstützten Runner zu."))))
                 .clicked()
             {
                 self.request = Some(ephemeral(
@@ -699,7 +699,7 @@ impl LocalProbe {
     }
 }
 
-fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp) {
+fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp, blocked: Option<&str>) {
     // Clean confirmed removals from this editable draft, without writing settings
     // until the user explicitly saves. Merely offline runners remain assigned.
     entry.runners.retain(|id| !app.runner_removed(*id));
@@ -720,7 +720,7 @@ fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp) {
                     .hint_text(design::input_hint(&format!("Argument {index}")))
                     .char_limit(512),
             );
-            if design::icon_button(ui, egui_phosphor::regular::X, crate::tr!("Argument entfernen"), true)
+            if design::icon_button(ui, egui_phosphor::regular::X, crate::tr!("Argument entfernen"), blocked)
                 .clicked()
             {
                 remove = Some(index);
@@ -731,11 +731,8 @@ fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp) {
     if let Some(index) = remove {
         entry.command.remove(index);
     }
-    if ui
-        .add_enabled(
-            entry.command.len() < 32,
-            egui::Button::new(crate::tr!("Argument hinzufügen")),
-        )
+    if design::button(ui, egui::Button::new(crate::tr!("Argument hinzufügen")), blocked
+        .or((entry.command.len() >= 32).then_some(crate::tr!("Maximal 32 Befehlsargumente sind erlaubt."))))
         .clicked()
     {
         entry.command.push(String::new());
@@ -766,7 +763,7 @@ fn entry_fields(ui: &mut egui::Ui, app: &App, entry: &mut LocalMcp) {
 
 fn runner_membership(ui: &mut egui::Ui, entry: &mut LocalMcp, id: RunnerId, name: &str) {
     let mut enabled = entry.enabled_on(id);
-    if ui.checkbox(&mut enabled, name).changed() {
+    if design::action_widget(ui, egui::Checkbox::new(&mut enabled, name), None).changed() {
         set_runner_enabled(entry, id, enabled);
     }
 }
@@ -811,7 +808,8 @@ pub(crate) fn show_project(ui: &mut egui::Ui, app: &mut App, id: ProjectId, bott
     editor.refresh(ui, app, &path);
     state.choices.refresh(ui, app, CHOICES);
     let admin = app.access.as_ref().is_none_or(|access| access.role == DeviceRole::Admin);
-    let editable = admin && app.online && editor.pending.is_none();
+    let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+        .or(design::pending(editor.pending.is_some()));
     if let (Some(saved), Some(draft), Some(choices)) = (&editor.saved, &mut editor.draft, &state.choices.saved) {
         let references: Vec<_> = choices.iter().filter_map(Choice::remote_reference).collect();
         if admin {
@@ -830,15 +828,15 @@ pub(crate) fn show_project(ui: &mut egui::Ui, app: &mut App, id: ProjectId, bott
                 }
                 for choice in choices {
                     let connection = choice.remote_reference().map(|reference| state.remote.connections.status(&reference));
-                    project_grant_row(ui, draft, choice, saved.required.contains(&choice.id), editable, connection);
+                    project_grant_row(ui, draft, choice, saved.required.contains(&choice.id), blocked, connection);
                 }
-                ui.add_enabled_ui(editable, |ui| {
+                design::action_scope(ui, blocked, |ui| {
                     let missing: Vec<_> = draft.required.iter().chain(&draft.optional)
                         .filter(|id| !choices.iter().any(|choice| &choice.id == *id))
                         .cloned().collect();
                     for id in missing {
                         let mut granted = true;
-                        if ui.checkbox(&mut granted, crate::tr!("{id} · nicht im Factory-Katalog", id = id)).changed() {
+                        if design::action_widget(ui, egui::Checkbox::new(&mut granted, crate::tr!("{id} · nicht im Factory-Katalog", id = id)), None).changed() {
                             draft.required.retain(|entry| entry != &id);
                             draft.optional.retain(|entry| entry != &id);
                         }
@@ -864,7 +862,7 @@ fn project_grant_row(
     draft: &mut ProjectLocalMcps,
     choice: &Choice,
     saved_required: bool,
-    editable: bool,
+    blocked: Option<&str>,
     connection: Option<ConnectionStatus>,
 ) {
     ui.push_id(&choice.id, |ui| {
@@ -880,12 +878,9 @@ fn project_grant_row(
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let label = format!("{} · {}", choice.name, if choice.remote { "Remote" } else { crate::tr!("Lokal") });
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    let grant = ui.add_enabled(editable && has_room, egui::Checkbox::new(&mut granted, &label));
-                    if !has_room {
-                        grant.on_disabled_hover_text(crate::tr!("Maximal acht MCPs pro Projekt."))
-                    } else {
-                        grant.on_hover_text(&label)
-                    }
+                    design::action_widget(ui, egui::Checkbox::new(&mut granted, &label),
+                        blocked.or((!has_room).then_some(crate::tr!("Maximal acht MCPs pro Projekt."))))
+                        .on_hover_text(&label)
                 }).inner
             }).inner
         }).inner;
@@ -1164,13 +1159,17 @@ impl RemoteDraft {
     }
 
     fn valid(&self) -> bool {
-        !self.name.trim().is_empty()
-            && self.url.starts_with("https://")
-            && self.auth_view != AuthView::Unchecked
-            && (self.auth_view != AuthView::Manual || self.manual_chosen)
-            && match &self.auth {
-                RemoteMcpAuth::None => true,
-                RemoteMcpAuth::Header { name, .. } => !name.trim().is_empty(),
+        self.invalid_reason().is_none()
+    }
+
+    fn invalid_reason(&self) -> Option<&'static str> {
+        self.name.trim().is_empty().then_some(crate::tr!("Gib einen Namen ein."))
+            .or((!self.url.starts_with("https://")).then_some(crate::tr!("Der Endpunkt muss mit https:// beginnen.")))
+            .or((self.auth_view == AuthView::Unchecked).then_some(crate::tr!("Prüfe zuerst die vom MCP angebotene Authentifizierung.")))
+            .or((self.auth_view == AuthView::Manual && !self.manual_chosen).then_some(crate::tr!("Wähle eine Authentifizierungsmethode aus.")))
+            .or_else(|| match &self.auth {
+                RemoteMcpAuth::None => None,
+                RemoteMcpAuth::Header { name, .. } => name.trim().is_empty().then_some(crate::tr!("Gib den Namen des Authentifizierungs-Headers ein.")),
                 RemoteMcpAuth::OAuth {
                     client_id,
                     authorization_url,
@@ -1178,14 +1177,13 @@ impl RemoteDraft {
                     redirect_uri,
                     ..
                 } => {
-                    !client_id.trim().is_empty()
-                        && [authorization_url, token_url]
-                            .iter()
-                            .all(|url| url.starts_with("https://"))
-                        && (redirect_uri == MCP_OAUTH_LOOPBACK_REDIRECT
-                            || redirect_uri.starts_with("https://"))
+                    client_id.trim().is_empty().then_some(crate::tr!("Gib die OAuth-Client-ID ein."))
+                        .or((![authorization_url, token_url].iter().all(|url| url.starts_with("https://")))
+                            .then_some(crate::tr!("OAuth-Autorisierungs- und Token-URL müssen mit https:// beginnen.")))
+                        .or((redirect_uri != MCP_OAUTH_LOOPBACK_REDIRECT && !redirect_uri.starts_with("https://"))
+                            .then_some(crate::tr!("Verwende für die OAuth-Weiterleitung eine HTTPS-Adresse oder die vorgegebene lokale Adresse.")))
                 }
-            }
+            })
     }
 }
 
@@ -1457,7 +1455,8 @@ impl RemoteEditor {
     }
 
     fn fields(&mut self, ui: &mut egui::Ui, app: &mut App) {
-        let editable = app.online && !self.busy();
+        let blocked = design::offline(app.online).or(design::pending(self.busy()));
+        let editable = blocked.is_none();
         ui.scope(|ui| {
             if let Some(draft) = &mut self.draft {
                 design::settings_field(ui, "Name", |ui| {
@@ -1480,13 +1479,9 @@ impl RemoteEditor {
                         self.verified_attempt = None;
                     }
                 });
-                if ui
-                    .add_enabled(
-                        editable
-                            && draft.url.starts_with("https://")
-                            && !draft.name.trim().is_empty(),
-                        egui::Button::new(crate::tr!("Authentifizierung prüfen")),
-                    )
+                if design::button(ui, egui::Button::new(crate::tr!("Authentifizierung prüfen")), blocked
+                    .or((!draft.url.starts_with("https://") || draft.name.trim().is_empty())
+                        .then_some(crate::tr!("Gib einen Namen und einen HTTPS-Endpunkt ein."))))
                     .clicked()
                 {
                     if (draft.auth_view == AuthView::Manual && draft.manual_chosen)
@@ -1534,7 +1529,7 @@ impl RemoteEditor {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(crate::tr!("Anmeldung im Browser abschließen …"));
-                        if ui.button(crate::tr!("Warten beenden")).clicked() {
+                        if design::button(ui, egui::Button::new(crate::tr!("Warten beenden")), None).clicked() {
                             self.oauth_wait = None;
                             self.status = Some(false);
                         }
@@ -2050,6 +2045,37 @@ mod tests {
     }
 
     #[test]
+    fn runner_assignment_explains_the_inherited_save_lock() {
+        let ctx = egui::Context::default();
+        let runner = RunnerId::new();
+        let mut entry = LocalMcp {
+            id: "test".into(),
+            name: "Test".into(),
+            command: vec!["/opt/mcp".into()],
+            runners: vec![runner],
+            all_runners: false,
+            excluded_runners: vec![],
+        };
+        let reason = design::saving(true).unwrap();
+        let mut draw = |events| ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                design::action_scope(ui, Some(reason), |ui| {
+                    runner_membership(ui, &mut entry, runner, "Test Runner");
+                });
+            });
+        });
+        let output = draw(vec![]);
+        let point = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == "Test Runner" =>
+                Some(text.pos + text.galley.size() / 2.0),
+            _ => None,
+        }).expect("the runner selection is visible");
+        crate::tests::assert_hover_tooltip(&ctx, point, reason, &mut draw);
+        let _ = draw(crate::tests::click_events(point));
+        assert!(entry.enabled_on(runner));
+    }
+
+    #[test]
     fn runner_assignment_hides_confirmed_removals_but_keeps_offline_runners() {
         let mut app = crate::tests::fixture();
         let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -2086,7 +2112,7 @@ mod tests {
         let mut output = None;
         for _ in 0..3 {
             output = Some(ctx.run(egui::RawInput::default(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| entry_fields(ui, &app, &mut entry));
+                egui::CentralPanel::default().show(ctx, |ui| entry_fields(ui, &app, &mut entry, None));
             }));
         }
         assert_eq!(entry.runners, vec![active, offline_id]);

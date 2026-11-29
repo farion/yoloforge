@@ -378,9 +378,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 8)))
         .show_inside(ui, |ui| {
     ui.horizontal(|ui| {
-        let allowed = app.online && !app.local_runners_busy
-            && app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
-        let start = ui.add_enabled(allowed, egui::Button::new(crate::tr!("Lokalen Runner starten")))
+        let blocked = crate::design::offline(app.online).or(crate::design::pending(app.local_runners_busy))
+            .or((!app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin))
+                .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
+        let start = crate::design::button(ui, egui::Button::new(crate::tr!("Lokalen Runner starten")), blocked)
             .on_hover_text(crate::tr!("Einen zusätzlichen Runner auf diesem Rechner starten und an die verbundene Factory hängen (Admin-Zugang erforderlich)."));
         #[cfg(test)]
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-local-runner-add"), start.rect));

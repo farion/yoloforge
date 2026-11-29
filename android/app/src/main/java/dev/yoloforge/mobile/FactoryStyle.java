@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
@@ -11,6 +12,10 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.StyleSpan;
 import android.view.Gravity;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
@@ -23,6 +28,59 @@ final class FactoryStyle {
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
 
     private FactoryStyle() {}
+
+    /** Keep the action genuinely disabled and expose its reason to hover and accessibility. */
+    static void actionAvailability(View view, String reason, CharSequence actionTooltip) {
+        view.setEnabled(reason==null);
+        view.setTooltipText(reason==null?actionTooltip:reason);
+        if(android.os.Build.VERSION.SDK_INT>=30)view.setStateDescription(reason);
+    }
+
+    /** Disabled Android views handle hover, but Android suppresses their native touch tooltips. */
+    static GestureDetector disabledTooltips(Context context, java.util.function.Supplier<View> root) {
+        return new GestureDetector(context,new GestureDetector.SimpleOnGestureListener(){
+            private View target;
+            private android.widget.PopupWindow tooltip;
+            @Override public boolean onDown(MotionEvent event){
+                if(tooltip!=null){tooltip.dismiss();tooltip=null;}
+                target=findTooltipTarget(root.get(),event.getRawX(),event.getRawY());
+                if(target!=null&&(target.isEnabled()||target.getTooltipText()==null))target=null;
+                return target!=null;
+            }
+            @Override public void onLongPress(MotionEvent event){
+                float x=event.getRawX(),y=event.getRawY();
+                if(target==null||target.isEnabled()||target.getTooltipText()==null
+                        ||target!=findTooltipTarget(root.get(),x,y))return;
+                android.widget.TextView label=new android.widget.TextView(context);
+                label.setText(target.getTooltipText());label.setTextColor(TEXT);label.setTextSize(14);
+                label.setPadding(dp(context,12),dp(context,8),dp(context,12),dp(context,8));
+                label.setMaxWidth(Math.min(dp(context,300),root.get().getWidth()));
+                label.setBackground(fill(context,INPUT,4));
+                android.widget.PopupWindow popup=new android.widget.PopupWindow(label,-2,-2,false);
+                popup.setTouchable(false);popup.setElevation(dp(context,4));
+                popup.showAsDropDown(target,0,dp(context,4),Gravity.CENTER_HORIZONTAL);
+                tooltip=popup;
+                label.postDelayed(()->{
+                    popup.dismiss();
+                    if(tooltip==popup)tooltip=null;
+                },2500);
+            }
+        });
+    }
+
+    private static View findTooltipTarget(View view,float x,float y){
+        if(view==null||!view.isShown())return null;
+        int[] position=new int[2];view.getLocationOnScreen(position);
+        Rect visible=new Rect();
+        if(!view.getLocalVisibleRect(visible)||!visible.contains((int)(x-position[0]),(int)(y-position[1])))return null;
+        if(view instanceof ViewGroup group){
+            for(int i=group.getChildCount()-1;i>=0;i--){
+                View target=findTooltipTarget(group.getChildAt(i),x,y);
+                if(target!=null)return target;
+            }
+        }
+        return view.isClickable()||view.getTooltipText()!=null?view:null;
+    }
 
     static int dp(Context context,int n) { return Math.round(n*context.getResources().getDisplayMetrics().density); }
 

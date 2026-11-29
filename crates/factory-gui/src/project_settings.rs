@@ -192,7 +192,7 @@ impl AndroidPush {
         }
         let Some(status) = &self.status else {
             if self.request.is_some() { ui.spinner(); }
-            else if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Konfiguration laden"))).clicked() {
+            else if design::button(ui, egui::Button::new(crate::tr!("Konfiguration laden")), design::offline(app.online)).clicked() {
                 self.send(app, false);
             }
             return;
@@ -205,8 +205,8 @@ impl AndroidPush {
             ui.label(crate::tr!("Für die Ersteinrichtung brauchst du zwei Dateien aus demselben Firebase-Projekt. Lade google-services.json in den Projekteinstellungen unter „Meine Apps“ für com.trigonmedia.yoloforge herunter. Den privaten JSON-Schlüssel findest du unter „Dienstkonten“ oder erstellst ihn dort neu."));
         }
         ui.add_space(design::SETTINGS_FIELD_GAP);
-        ui.add_enabled_ui(app.online, |ui| {
-            ui.checkbox(&mut self.enabled, crate::tr!("Android-Push aktivieren"));
+        design::action_scope(ui, design::offline(app.online), |ui| {
+            design::action_widget(ui, egui::Checkbox::new(&mut self.enabled, crate::tr!("Android-Push aktivieren")), None);
             ui.add_space(design::SETTINGS_FIELD_GAP);
             design::settings_field(ui, crate::tr!("Factory-Name in der Benachrichtigung"), |ui| {
                 ui.add(design::singleline(&mut self.label).desired_width(f32::INFINITY)
@@ -216,7 +216,8 @@ impl AndroidPush {
                 ui.add(design::multiline(&mut self.app_json).desired_width(f32::INFINITY).desired_rows(3)
                     .hint_text(design::input_hint(if configured { crate::tr!("Leer lassen, um die Datei zu behalten") }
                         else { crate::tr!("JSON-Inhalt einfügen") })));
-                ui.add_enabled(self.picker.is_none(), egui::Button::new(crate::tr!("Firebase-App-Datei auswählen …"))).clicked()
+                design::button(ui, egui::Button::new(crate::tr!("Firebase-App-Datei auswählen …")),
+                    design::offline(app.online).or(design::picking(self.picker.is_some()))).clicked()
             });
             let private_file = design::settings_field(ui, crate::tr!("Privater Firebase-Dienstkontoschlüssel (JSON)"), |ui| {
                 let mut output = design::multiline(&mut self.service_json).id_salt("android-push-private-key")
@@ -227,7 +228,8 @@ impl AndroidPush {
                 output.state.store(ui.ctx(), output.response.id);
                 #[cfg(test)]
                 ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-android-push-key"), (output.response.rect, ui.clip_rect())));
-                ui.add_enabled(self.picker.is_none(), egui::Button::new(crate::tr!("Dienstkonto-Datei auswählen …"))).clicked()
+                design::button(ui, egui::Button::new(crate::tr!("Dienstkonto-Datei auswählen …")),
+                    design::offline(app.online).or(design::picking(self.picker.is_some()))).clicked()
             });
             if public_file || private_file { self.pick(ui.ctx(), private_file); }
         });
@@ -337,7 +339,9 @@ impl ProjectSettings {
         let footer_gap = design::SETTINGS_FOOTER_HEIGHT + 24.0;
         let bottom = ui.cursor().top() + height;
         let view_height = (height - footer_gap).max(24.0);
-        let view_close = ui.add_enabled_ui(self.batch.is_none() && !self.confirm_close, |ui| {
+        let view_close = design::action_scope(ui, design::saving(self.is_saving())
+            .or(self.batch.is_some().then_some(crate::tr!("Prüfe die offene Anfrage zuerst erneut über „Speichern“.")))
+            .or(self.confirm_close.then_some(crate::tr!("Schließe zuerst die Bestätigung ab."))), |ui| {
             ui.set_max_height(view_height);
             self.show_mode(ui, app, view_height, false)
         }).inner;
@@ -349,8 +353,9 @@ impl ProjectSettings {
         let pending = self.has_pending(app, project);
         let running = self.is_saving();
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
-            let save = design::settings_save_button(ui, app.online && !running && (dirty || pending));
-            let cancel = ui.add_enabled(!running, egui::Button::new(crate::tr!("Abbrechen")));
+            let save = design::settings_save_button(ui, design::offline(app.online).or(design::saving(running))
+                .or((!dirty && !pending).then_some(crate::tr!("Keine Änderungen zum Speichern."))));
+            let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), design::saving(running));
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("test-project-settings-cancel"), cancel.rect);
@@ -371,7 +376,7 @@ impl ProjectSettings {
         let view_height = (height - design::SETTINGS_FOOTER_HEIGHT - 24.0).max(24.0);
         let saving = app.language_save.is_some() || crate::model_settings::factory_defaults_saving(app)
             || self.android_push.request.is_some_and(|(_, save)| save);
-        let view_close = ui.add_enabled_ui(!saving, |ui| {
+        let view_close = design::action_scope(ui, design::saving(saving), |ui| {
             ui.set_max_height(view_height);
             self.show_mode(ui, app, view_height, false)
         }).inner;
@@ -380,10 +385,12 @@ impl ProjectSettings {
             egui::Stroke::new(1.0_f32, design::SEPARATOR_COLOR));
         let language = self.language_draft.filter(|language| *language != app.settings.language);
         let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
-            let save = design::settings_save_button(ui,
-                !saving && (language.is_some() || crate::model_settings::factory_defaults_can_save(app)
-                    || self.android_push.can_save(app)));
-            let cancel = ui.add_enabled(!saving, egui::Button::new(crate::tr!("Abbrechen")));
+            let can_save = language.is_some() || crate::model_settings::factory_defaults_can_save(app) || self.android_push.can_save(app);
+            let blocked = if can_save { None } else {
+                design::offline(app.online).or(Some(crate::tr!("Keine speicherbaren Änderungen vorhanden.")))
+            };
+            let save = design::settings_save_button(ui, design::saving(saving).or(blocked));
+            let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), design::saving(saving));
             #[cfg(test)]
             ui.ctx().data_mut(|data| {
                 data.insert_temp(egui::Id::new("test-factory-settings-cancel"), cancel.rect);
@@ -448,12 +455,13 @@ impl ProjectSettings {
 
     pub(crate) fn overlay(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
         if self.is_saving() {
-            egui::Modal::new(egui::Id::new(("project-settings-saving", self.project))).show(ctx, |ui| {
+            let loading = egui::Modal::new(egui::Id::new(("project-settings-saving", self.project))).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(24.0));
                     ui.label(crate::tr!("Projekteinstellungen werden gespeichert …"));
                 });
             });
+            loading.backdrop_response.on_hover_text(crate::tr!("Projekteinstellungen werden gespeichert …"));
         } else if self.confirm_close {
             let Some(project) = self.project else { return false; };
             let response = egui::Modal::new(egui::Id::new(("discard-project-settings", project))).show(ctx, |ui| {
@@ -480,6 +488,7 @@ impl ProjectSettings {
             if response.inner.1 || response.should_close() {
                 self.confirm_close = false;
             }
+            response.backdrop_response.on_hover_text(crate::tr!("Schließe zuerst die Bestätigung ab."));
         }
         false
     }
@@ -802,7 +811,7 @@ impl ProjectSettings {
                                      }
                                  }
                                  Err(_) => {
-                                     if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Erneut laden"))).clicked() {
+                                     if design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online)).clicked() {
                                          if let Some(pane) = content(app, self.project, self.selected) {
                                              *panes.last_mut().unwrap() = pane;
                                          }
@@ -814,7 +823,7 @@ impl ProjectSettings {
                      }
                  }
                  let staging = matches!(panes.last(), Some(Dialog::Form(form)) if form.settings_dirty());
-                 let back=panes.len()>1 && !staging && ui.button(crate::tr!("Zurück zur Übersicht")).clicked();
+                 let back=panes.len()>1 && !staging && design::button(ui, egui::Button::new(crate::tr!("Zurück zur Übersicht")), None).clicked();
                  if back {if let Some(pane)=panes.pop() {
                      if !matches!(&pane, Dialog::Form(form) if form.settings_baseline.is_some()) {
                          pane.persist_drafts(app);
@@ -845,7 +854,7 @@ impl ProjectSettings {
                              }
                         });
                         if self.selected != ProjectSection::Devices {
-                            if let Some(Ok(value))=app.responses.get(request) {if ui.button(crate::tr!("Exportieren …")).clicked() {app.backend.save_json("yoloforge-projekteinstellungen.json",value.clone());}}
+                            if let Some(Ok(value))=app.responses.get(request) {if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")), None).clicked() {app.backend.save_json("yoloforge-projekteinstellungen.json",value.clone());}}
                         }
                         false
                     }
@@ -896,8 +905,9 @@ impl ProjectSettings {
                                         egui::Id::new(("test-language-option", language.label())), _option.rect));
                                 }
                             });
+                        let _combo = design::action_tooltip(ui, _combo.response, design::saving(saving));
                         #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-language-combo"), _combo.response.rect));
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-language-combo"), _combo.rect));
                 });
                 ui.add_space(design::SETTINGS_FIELD_GAP);
                 ui.label(crate::tr!("This setting applies only to this device."));
@@ -1235,24 +1245,27 @@ mod tests {
         let ctx = app.backend.context().clone();
         let mut render = |events| {
             let mut close = false;
-            let _ = ctx.run(egui::RawInput {
+            let output = ctx.run(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(950.0, 650.0))),
                 events, ..Default::default()
             }, |ctx| { close = dialog.show(ctx, &mut app); });
-            close
+            (close, output)
         };
-        let click = |key| {
+        let position = |key| {
             let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(key))).unwrap();
-            crate::tests::click_events(rect.center())
+            rect.center()
         };
         for _ in 0..3 {
-            assert!(!render(vec![]));
+            assert!(!render(vec![]).0);
         }
-        assert!(!render(click("test-project-settings-cancel")));
-        for _ in 0..2 {
-            assert!(!render(vec![]));
-        }
-        assert!(render(click("test-discard-project-settings")));
+        let cancel = position("test-project-settings-cancel");
+        assert!(!render(crate::tests::click_events(cancel)).0);
+        crate::tests::assert_hover_tooltip(&ctx, cancel, crate::tr!("Schließe zuerst die Bestätigung ab."), |events| {
+            let (closed, output) = render(events);
+            assert!(!closed);
+            output
+        });
+        assert!(render(crate::tests::click_events(position("test-discard-project-settings"))).0);
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.form_drafts.is_empty());
     }

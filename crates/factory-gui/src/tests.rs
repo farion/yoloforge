@@ -17,9 +17,22 @@ pub(crate) fn click_events(pos: egui::Pos2) -> Vec<egui::Event> {
 pub(crate) fn assert_server_compatibility_tooltip(
     ctx: &egui::Context,
     pos: egui::Pos2,
+    draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
+) {
+    assert_hover_tooltip(ctx, pos, crate::tr!("Funktion deaktiviert: Serverversion inkompatibel"), draw);
+}
+
+pub(crate) fn assert_hover_tooltip(
+    ctx: &egui::Context,
+    pos: egui::Pos2,
+    reason: &str,
     mut draw: impl FnMut(Vec<egui::Event>) -> egui::FullOutput,
 ) {
     ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    // egui suppresses tooltip activation from pointer movement immediately after a click.
+    for _ in 0..8 {
+        let _ = draw(vec![]);
+    }
     let mut output = draw(vec![egui::Event::PointerMoved(pos)]);
     for _ in 0..7 {
         output = draw(vec![]);
@@ -28,7 +41,7 @@ pub(crate) fn assert_server_compatibility_tooltip(
     for shape in output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|line| line == crate::tr!("Funktion deaktiviert: Serverversion inkompatibel")), "{text:?}");
+    assert!(text.iter().any(|line| line == reason), "Missing tooltip {reason:?}: {text:?}");
 }
 
 fn enter_events(modifiers: egui::Modifiers) -> Vec<egui::Event> {
@@ -420,6 +433,7 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     assert!((notice.center().y - connection.center().y).abs() < 2.0, "The notice belongs in the existing footer row");
     for page in [Page::Infrastructure, Page::Diagnostics, Page::Overview] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-factory-navigation", page)))).unwrap();
+        assert_hover_tooltip(&ctx, rect.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
         let _ = render(&mut app, click_events(rect.center()));
         assert_eq!(app.page(), Page::Tasks);
     }
@@ -429,12 +443,36 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     let _ = render(&mut app, click_events(settings.center()));
     assert!(app.dialog.is_none());
     let (_, menu): (egui::Rect, egui::Rect) = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
+    assert_hover_tooltip(&ctx, menu.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
     let output = render(&mut app, click_events(menu.center()));
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(!text.iter().any(|t| t == "Projekteinstellungen"));
     app.new_task();
     assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if !task.read_only));
+    assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn open_project_menu_explains_why_actions_need_a_selected_project() {
+    let mut app = fixture();
+    app.settings.project = None;
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..4 { let _ = render(&mut app, vec![]); }
+    let (_, menu): (egui::Rect, egui::Rect) = ctx.data(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
+    let _ = render(&mut app, click_events(menu.center()));
+    for _ in 0..4 { let _ = render(&mut app, vec![]); }
+    let [_, settings, pause, usage, delete]: [egui::Rect; 5] =
+        ctx.data(|d| d.get_temp(egui::Id::new("test-project-menu-rows"))).unwrap();
+    for row in [settings, pause, usage, delete] {
+        assert_hover_tooltip(&ctx, row.center(), crate::tr!("Wähle zuerst ein Projekt aus."), |events| render(&mut app, events));
+    }
+    let _ = render(&mut app, click_events(delete.center()));
+    assert!(app.dialog.is_none());
     assert!(app.settings.pending.is_empty());
 }
 
@@ -3155,6 +3193,15 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
         let mut text = vec![];
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(!text.iter().any(|t| t == crate::tr!("Wird übertragen …")));
+        if action == "queue" {
+            for rect in [button_rect, close_rect, advanced_rect] {
+                assert_hover_tooltip(&ctx, rect.center(), crate::tr!("Der Intent wird gerade übertragen."), |events| {
+                    let (closed, output) = draw(&mut dialog, &mut app, events);
+                    assert!(!closed);
+                    output
+                });
+            }
+        }
         assert!(!draw(&mut dialog, &mut app, click_events(close_rect.center())).0);
         assert!(!draw(&mut dialog, &mut app, click_events(advanced_rect.center())).0);
         assert!(matches!(&dialog, Dialog::Task(task) if !task.advanced));
@@ -4881,6 +4928,23 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
         app.receive();
         assert!(matches!(app.dialog, Some(Dialog::Task(_))));
     }
+}
+
+#[test]
+fn intent_edit_loading_overlay_explains_why_the_window_is_blocked() {
+    let mut app = fixture();
+    let id = app.snapshot.as_ref().unwrap().tickets[0].id;
+    let request = 42;
+    app.in_flight.insert(request);
+    let mut dialog = Dialog::TaskEditing { id, request };
+    let ctx = app.backend.context().clone();
+    assert_hover_tooltip(&ctx, egui::pos2(160.0, 180.0),
+        crate::tr!("Der Intent wird zur Bearbeitung geladen."), |events| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0))),
+                events, ..Default::default()
+            }, |ctx| assert!(!dialog.show(ctx, &mut app)))
+        });
 }
 
 #[test]
