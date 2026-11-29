@@ -655,12 +655,6 @@ fn peon_prompt_hint(ui: &egui::Ui) -> &'static str {
     })
 }
 
-/// OpenCode-like composer. The editor grows with its content; the surrounding
-/// dialog owns scrolling, so this never creates a second scroll area.
-pub fn task_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize) -> (egui::Response, bool) {
-    task_prompt_with_history(ui, text, rows, &[])
-}
-
 #[derive(Clone)]
 struct PromptHistoryCursor {
     index: usize,
@@ -668,6 +662,8 @@ struct PromptHistoryCursor {
     recalled: String,
 }
 
+/// OpenCode-like composer. The editor grows with its content; the surrounding
+/// dialog owns scrolling, so this never creates a second scroll area.
 pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usize, history: &[&str]) -> (egui::Response, bool) {
     use egui::{text::{CCursor, CCursorRange}, Event, Key};
     let id = ui.make_persistent_id("task-prompt-editor");
@@ -2124,7 +2120,7 @@ mod tests {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     hint = Some(peon_prompt_hint(ui));
-                    task_prompt(ui, &mut prompt, 3);
+                    task_prompt_with_history(ui, &mut prompt, 3, &[]);
                 });
             });
             let hint = hint.unwrap();
@@ -2178,7 +2174,7 @@ mod tests {
         let mut text = "Arbeitsauftrag".to_string();
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                task_prompt(ui, &mut text, 4);
+                task_prompt_with_history(ui, &mut text, 4, &[]);
             });
         });
         fn collect(shape: &egui::epaint::Shape, accent: &mut bool, editor: &mut bool) {
