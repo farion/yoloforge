@@ -1133,7 +1133,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
-    app.tabs[0].loading.insert(command, 999);
+    app.tabs[0].loading.insert(command, (999, ArchiveRead::Recent));
     app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
         status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
@@ -2557,6 +2557,8 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
 
 #[test]
 fn opencode_loads_older_history_at_the_top_without_an_archive_menu_or_duplicate_request() {
+    use crate::backend::ArchiveRead;
+
     let mut app=fixture();
     app.online=true;
     let project=app.settings.project.unwrap();
@@ -2573,9 +2575,80 @@ fn opencode_loads_older_history_at_the_top_without_an_archive_menu_or_duplicate_
             ..Default::default()
         },|ctx|app.draw_shell(ctx));
     }
-    assert_eq!(app.tabs[0].loading.get(&root),Some(&before));
+    assert_eq!(app.tabs[0].loading.get(&root),Some(&(before, ArchiveRead::Older(100))));
     assert_eq!(app.next_request,before+1,"One pending history request must not be sent repeatedly");
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn opencode_shows_when_history_is_loading_and_can_fetch_a_prompt_before_visible_tools() {
+    use crate::backend::{ArchiveRead, Event};
+
+    let mut app = fixture();
+    app.online = true;
+    let project = app.settings.project.unwrap();
+    let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = Vec::new();
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-load-older"))).unwrap();
+    let page = |sequence, message, next_before| Ok(Box::new(ArchiveWindow {
+        status: None, latest_sequence: 2, next_after: 2, next_before, more_newer: false,
+        entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }],
+    }));
+    let initial = "OpenCode-Verlauf wird geladen …".to_owned();
+    let loading = "Älterer Verlauf wird geladen …".to_owned();
+    let load = "Älteren Verlauf laden".to_owned();
+    let tool = "+ 1 Lesezugriff".to_owned();
+    let prompt = "Der ältere Prompt".to_owned();
+
+    app.tabs[0].loading.insert(root, (100, ArchiveRead::Recent));
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&initial), "{text:?}");
+    assert!(!text.iter().any(|s| s == "Noch keine archivierten Nachrichten verfügbar."));
+
+    app.backend.emit_for_test(Event::Archive(root, 100, ArchiveRead::Recent, page(2,
+        json!({"id":"tool-message","type":"assistant","content":[{"type":"tool","name":"read"}]}), Some(2))));
+    app.receive();
+    let _ = draw(&mut app, vec![]);
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&tool) && text.contains(&load), "{text:?}");
+    assert!(!text.contains(&initial) && !text.contains(&prompt));
+
+    let request = app.next_request;
+    let _ = draw(&mut app, click_events(button().center()));
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&loading) && text.contains(&tool), "{text:?}");
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Older(2))));
+    assert_eq!(app.next_request, request + 1);
+
+    app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Older(2), Err("HTTP failure".into())));
+    app.receive();
+    assert!(app.notices.iter().any(|toast| toast.0 == "Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen."));
+    app.tabs[0].follow = false;
+    let text = draw(&mut app, vec![]);
+    assert!(text.contains(&load) && text.contains(&tool) && !text.contains(&loading), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains("HTTP failure")));
+    assert_eq!(app.next_request, request + 1, "Do not immediately retry a failed page at the top");
+    let _ = draw(&mut app, click_events(button().center()));
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request + 1, ArchiveRead::Older(2))));
+
+    app.backend.emit_for_test(Event::Archive(root, request + 1, ArchiveRead::Older(2), page(1,
+        json!({"id":"prompt-message","type":"user","text":prompt}), None)));
+    app.receive();
+    let _ = draw(&mut app, vec![]);
+    let text = draw(&mut app, vec![]);
+    let position = |line: &str| text.iter().position(|s| s == line).unwrap_or_else(|| panic!("Missing {line}: {text:?}"));
+    assert!(position(&prompt) < position(&tool));
+    assert!(!text.contains(&loading) && !text.contains(&load));
 }
 
 #[test]
@@ -7517,7 +7590,7 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 
 #[test]
 fn published_intent_opens_the_complete_implementer_session_read_only() {
-    use crate::backend::{ArchiveRead, Event};
+    use crate::backend::Event;
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -7586,9 +7659,9 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     for _ in 0..3 {
         app.tabs[0].next_poll = std::time::Instant::now();
         app.poll_tabs();
-        for (&id, &request) in &app.tabs[0].loading {
+        for (&id, &(request, mode)) in &app.tabs[0].loading {
             let sequence = 1 + executions.iter().position(|c| *c == id).unwrap() as u64;
-            app.backend.emit_for_test(Event::Archive(id, request, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+            app.backend.emit_for_test(Event::Archive(id, request, mode, Ok(Box::new(ArchiveWindow {
                 status: Some(ArchiveStatus { session_id: agent_session_id(root), revision: 1,
                     captured_unix_ms: sequence, final_scan_complete: true }),
                 entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence,

@@ -55,7 +55,9 @@ pub struct SessionTab {
     pub archives: BTreeMap<CommandId, Vec<std::sync::Arc<ArchivedMessage>>>,
     pub cursors: BTreeMap<CommandId, u64>,
     pub statuses: BTreeMap<CommandId, ArchiveStatus>,
-    pub loading: BTreeMap<CommandId, u64>,
+    pub loading: BTreeMap<CommandId, (u64, ArchiveRead)>,
+    pub(crate) older_failed: BTreeSet<CommandId>,
+    pub(crate) catching_up: BTreeSet<CommandId>,
     pub error: Option<String>,
     pub follow: bool,
     pub show_versions: bool,
@@ -715,6 +717,8 @@ impl App {
             cursors: BTreeMap::new(),
             statuses: BTreeMap::new(),
             loading: BTreeMap::new(),
+            older_failed: BTreeSet::new(),
+            catching_up: BTreeSet::new(),
             error: None,
             follow: true,
             show_versions: false,
@@ -1455,6 +1459,8 @@ impl App {
                             tab.cursors.clear();
                             tab.statuses.clear();
                             tab.loading.clear();
+                            tab.older_failed.clear();
+                            tab.catching_up.clear();
                         }
                         self.notice(crate::tr!("Serverstand zurückgesetzt. Verlaufsdaten werden neu abgeglichen; offene Anfragen bleiben zur Prüfung erhalten."));
                     }
@@ -2181,8 +2187,9 @@ impl App {
                     crate::overview::receive_activity(self, root, request, result);
                 }
                 Event::Archive(id, request, mode, result) => {
+                    let mut failed_history = None;
                     for tab in &mut self.tabs {
-                        if tab.loading.get(&id) != Some(&request) {
+                        if tab.loading.get(&id) != Some(&(request, mode)) {
                             continue;
                         }
                         tab.loading.remove(&id);
@@ -2199,6 +2206,10 @@ impl App {
                                         .any(|e| e.sequence <= after || e.sample_revision == 0 || (tab.show_versions && matches!(mode, ArchiveRead::Older(before) if e.sequence >= before)))
                                 {
                                     tab.error = Some(crate::tr!("Ungültige Archivseite; bisheriger Verlauf bleibt erhalten.").into());
+                                    if matches!(mode, ArchiveRead::Older(_)) {
+                                        tab.older_failed.insert(id);
+                                        failed_history = Some(tab.project);
+                                    }
                                     continue;
                                 }
                                 tab.error = None;
@@ -2210,13 +2221,19 @@ impl App {
                                     tab.older.insert(id, p.next_before);
                                 }
                                 if matches!(mode, ArchiveRead::Older(_)) {
+                                    tab.older_failed.remove(&id);
                                     tab.scroll_to_start = true;
+                                } else if p.more_newer {
+                                    tab.catching_up.insert(id);
+                                    tab.next_poll = Instant::now();
+                                } else {
+                                    tab.catching_up.remove(&id);
                                 }
-                                 if let Some(status) = &p.status {
-                                     let mut status = status.clone();
-                                     status.final_scan_complete &= tab.cursors.get(&id)
-                                         .is_some_and(|cursor| *cursor >= p.latest_sequence);
-                                     tab.statuses.insert(id, status);
+                                if let Some(status) = &p.status {
+                                    let mut status = status.clone();
+                                    status.final_scan_complete &= tab.cursors.get(&id)
+                                        .is_some_and(|cursor| *cursor >= p.latest_sequence);
+                                    tab.statuses.insert(id, status);
                                 }
                                 let values = tab.archives.entry(id).or_default();
                                 for entry in &p.entries {
@@ -2239,12 +2256,19 @@ impl App {
                                         values.push(std::sync::Arc::new(entry.clone()));
                                     }
                                 }
-                                 if p.more_newer {
-                                     tab.next_poll = Instant::now();
+                            }
+                            Err(e) => {
+                                tab.error = Some(e.clone());
+                                if matches!(mode, ArchiveRead::Older(_)) {
+                                    tab.older_failed.insert(id);
+                                    failed_history = Some(tab.project);
                                 }
                             }
-                            Err(e) => tab.error = Some(e.clone()),
                         }
+                    }
+                    if let Some(project) = failed_history {
+                        self.project_notice(ToastKind::Error, Some(project),
+                            crate::tr!("Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen."));
                     }
                 }
                 Event::Attachment(target, result) => match result {
@@ -2435,12 +2459,12 @@ impl App {
                 for id in commands.into_iter().take(slots) {
                     let request = self.next_request;
                     self.next_request += 1;
-                    tab.loading.insert(id, request);
                     let mode = if tab.initialized.contains(&id) {
                         ArchiveRead::Newer(tab.cursors.get(&id).copied().unwrap_or(0))
                     } else {
                         ArchiveRead::Recent
                     };
+                    tab.loading.insert(id, (request, mode));
                     self.backend.archive(id, mode, request, tab.show_versions);
                 }
             }

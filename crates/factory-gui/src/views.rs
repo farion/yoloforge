@@ -2331,6 +2331,7 @@ impl App {
             let execution = viewed_execution(s, root, selected);
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
+        let current = execution.map(|command| command.id);
         let outcome = execution.and_then(|command| {
             let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
                 .filter_map(|t| t.execution_command)
@@ -2399,6 +2400,17 @@ impl App {
         }
         let follow = tab.follow;
         let show_versions = tab.show_versions;
+        let older_loading = tab.loading.values().any(|(_, mode)| matches!(mode, ArchiveRead::Older(_)));
+        let archive_loading = tab.loading.iter().any(|(id, (_, mode))|
+            matches!(mode, ArchiveRead::Recent) || tab.catching_up.contains(id));
+        let has_older = tab.older.values().any(Option::is_some);
+        let older_candidate = |explicit| tab.older.iter().filter_map(|(&id, &before)| {
+            let before = before?;
+            (!tab.loading.contains_key(&id) && (explicit || !tab.older_failed.contains(&id)))
+                .then_some((id, before))
+        }).min_by_key(|(id, _)| Some(*id) != current);
+        let manual_older = older_candidate(true);
+        let auto_older = older_candidate(false);
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if let Some(direct) = direct.as_ref() {
@@ -2410,7 +2422,28 @@ impl App {
         } else {
             vec![]
         };
-        if self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none() && outcome.is_none() && submitted.is_empty() && restored.is_empty() {
+        let mut load_older = false;
+        if self.online && (older_loading || archive_loading || has_older) {
+            ui.horizontal(|ui| {
+                if older_loading || archive_loading {
+                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.colored_label(MUTED, if older_loading {
+                        crate::tr!("Älterer Verlauf wird geladen …")
+                    } else {
+                        crate::tr!("OpenCode-Verlauf wird geladen …")
+                    });
+                }
+                if has_older && !older_loading {
+                    let button = design::button(ui, egui::Button::new(crate::tr!("Älteren Verlauf laden")),
+                        manual_older.is_none().then_some(crate::tr!("Für diesen Verlauf läuft bereits eine Anfrage.")));
+                    #[cfg(test)]
+                    ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-load-older"), button.rect));
+                    load_older = button.clicked();
+                }
+            });
+        }
+        if self.online && !archive_loading && !older_loading && !has_older && !prompt_blocked
+            && rows.is_empty() && !working && direct.is_none() && outcome.is_none() && submitted.is_empty() && restored.is_empty() {
             ui.label(crate::tr!("Noch keine archivierten Nachrichten verfügbar."));
         }
         let list_key = format!("archive/{root}");
@@ -2509,17 +2542,22 @@ impl App {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
                 >= scroll.content_size.y - 4.0;
         }
-        if self.online && scroll.state.offset.y <= 8.0
-            && (jump_to_start || !self.tabs[index].follow || (over_transcript && wheel > 0.0))
-        {
-            if let Some((command,before)) = self.tabs[index].older.iter()
-                .filter(|(id,_)| !self.tabs[index].loading.contains_key(id))
-                .find_map(|(id,before)|before.map(|before|(*id,before)))
-            {
+        if self.online && !older_loading {
+            let older = if load_older {
+                manual_older
+            } else if scroll.state.offset.y <= 8.0
+                && (jump_to_start || !self.tabs[index].follow || (over_transcript && wheel > 0.0)) {
+                auto_older
+            } else {
+                None
+            };
+            if let Some((command, before)) = older {
                 let request = self.next_request;
                 self.next_request += 1;
-                self.tabs[index].loading.insert(command,request);
-                self.backend.archive(command,ArchiveRead::Older(before),request,show_versions);
+                let mode = ArchiveRead::Older(before);
+                self.tabs[index].loading.insert(command, (request, mode));
+                self.backend.archive(command, mode, request, show_versions);
+                ui.ctx().request_repaint();
             }
         }
         self.put_list(list_key, list);
