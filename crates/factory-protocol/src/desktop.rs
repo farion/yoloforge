@@ -51,8 +51,13 @@ pub enum TaskHistoryLevel {
     Error,
 }
 
+pub const INTENT_CONTINUED_AFTER_FAILURE_NOTE: &str =
+    "Orchestrator setzt den fehlgeschlagenen Intent in derselben Session fort.";
+
 pub fn task_routing_level(note: &str) -> TaskHistoryLevel {
-    if note.contains("fehlgeschlagen") || note.contains("fehlt ein Modell") || note.contains("Projektmodell fehlt")
+    if note == INTENT_CONTINUED_AFTER_FAILURE_NOTE {
+        TaskHistoryLevel::Info
+    } else if note.contains("fehlgeschlagen") || note.contains("fehlt ein Modell") || note.contains("Projektmodell fehlt")
         || note.contains("blockiert") || note.contains("nicht mehr verfuegbar")
     {
         TaskHistoryLevel::Error
@@ -65,6 +70,12 @@ pub fn task_routing_level(note: &str) -> TaskHistoryLevel {
     } else {
         TaskHistoryLevel::Info
     }
+}
+
+#[test]
+fn continuing_a_failed_intent_is_informational() {
+    assert_eq!(task_routing_level(INTENT_CONTINUED_AFTER_FAILURE_NOTE), TaskHistoryLevel::Info);
+    assert_eq!(task_routing_level("Fortsetzung fehlgeschlagen"), TaskHistoryLevel::Error);
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AccessView {

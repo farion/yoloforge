@@ -721,6 +721,18 @@ mod tests {
             store.task_payload(sources[1].0).unwrap().execution_command,
             Some(merge.id)
         );
+        // Fill the only regular session slot on a different stream.
+        let mut occupant = sources[0].1.clone();
+        occupant.id = CommandId::new();
+        occupant.state = CommandState::Accepted;
+        {
+            let db = store.0.lock().unwrap();
+            db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES(?1,?2,?3,'accepted',?4)",
+                params![occupant.id.to_string(), occupant.stream_id.to_string(), runner.to_string(),
+                    serde_json::to_string(&occupant).unwrap()]).unwrap();
+            db.execute("UPDATE projects SET data=json_set(data,'$.max_sessions',1) WHERE id=?1",
+                [project.id.to_string()]).unwrap();
+        }
         store
             .acknowledge(
                 runner,
@@ -731,6 +743,8 @@ mod tests {
                 },
             )
             .unwrap();
+        store.0.lock().unwrap().execute("DELETE FROM commands WHERE id=?1",
+            [occupant.id.to_string()]).unwrap();
         if block != MergerBlock::OldPreflight {
             store.report_archive(runner, merge.id, ReportArchive {
                 ownership_epoch: merge.ownership_epoch,

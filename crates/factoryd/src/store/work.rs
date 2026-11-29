@@ -912,14 +912,23 @@ impl Store {
                             .map_err(|e| match e { StoreError::Invalid(_) => StoreError::WorkConflict, other => other })?;
                     }
                     let paused:bool=tx.query_row("SELECT COALESCE(json_extract(p.data,'$.paused'),0) FROM active_projects p JOIN streams s ON s.project_id=p.id WHERE s.id=?1",[value.stream_id.to_string()],|r|r.get(0))?;if paused{return Err(StoreError::WorkConflict);}
-                    if value.kind==CommandKind::RunAgent && value.agent_spec.as_ref().is_some_and(|a|!a.read_only) {
+                    // Merger jobs already have their own serialized publication queue.
+                    if value.kind == CommandKind::RunAgent
+                        && value.agent_spec.as_ref().is_some_and(|a| !a.read_only && a.role != MERGER_ROLE)
+                    {
                         let owner=stream(tx,value.stream_id)?;
                         let limit = tx.query_row(
                             "SELECT json_extract(data,'$.max_sessions') FROM active_projects WHERE id=?1",
                             [owner.project_id.to_string()],
                             |r| r.get::<_, Option<u8>>(0),
                         )?.unwrap_or_else(default_session_limit);
-                        let active:u64=tx.query_row("SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND c.state='accepted' AND json_extract(c.data,'$.kind')='run_agent' AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0",[owner.project_id.to_string()],|r|r.get(0))?;
+                        let active: u64 = tx.query_row(
+                            "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
+                             WHERE s.project_id=?1 AND c.state='accepted' AND json_extract(c.data,'$.kind')='run_agent'
+                               AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0
+                               AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'')<>?2",
+                            params![owner.project_id.to_string(), MERGER_ROLE], |r| r.get(0),
+                        )?;
                         if active>=u64::from(limit) {return Err(StoreError::WorkConflict);}
                     }
                     value.state = CommandState::Accepted;

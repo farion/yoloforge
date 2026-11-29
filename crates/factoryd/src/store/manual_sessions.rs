@@ -389,26 +389,26 @@ fn discussion_history(
     stream: &str,
     current: &RunnerCommand,
 ) -> Result<serde_json::Value> {
-    let mut query = tx.prepare("SELECT substr(COALESCE(json_extract(data,'$.agent_spec.user_prompt'),
-        json_extract(data,'$.agent_spec.prompt')),1,2500),
-        substr(json_extract(data,'$.result.agent.summary'),1,2500),id FROM commands WHERE stream_id=?1
+    // A fresh session cannot recover decisions omitted from this handoff.
+    let mut query = tx.prepare("SELECT COALESCE(json_extract(data,'$.agent_spec.user_prompt'),
+        json_extract(data,'$.agent_spec.prompt')),
+        json_extract(data,'$.result.agent.summary'),id FROM commands WHERE stream_id=?1
         AND json_extract(data,'$.kind')='run_agent'
         AND COALESCE(json_extract(data,'$.agent_spec.role'),'') IN ('','implementer')
-        ORDER BY rowid DESC LIMIT 8")?;
+        ORDER BY rowid")?;
     let mut rows = query.query([stream])?;
     let mut turns = Vec::new();
     while let Some(row) = rows.next()? {
         let command: String = row.get(2)?;
-        let mut q = tx.prepare("SELECT substr(json_object('form',json_extract(data,'$.external.payload'),
-            'answer',json_extract(data,'$.answer')),1,1500) FROM questions
-            WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid DESC LIMIT 4")?;
+        let mut q = tx.prepare("SELECT json_object('form',json_extract(data,'$.external.payload'),
+            'answer',json_extract(data,'$.answer')) FROM questions
+            WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid")?;
         let answers = q
             .query_map([command], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         turns.push(serde_json::json!({"user":row.get::<_, Option<String>>(0)?,
             "assistant":row.get::<_, Option<String>>(1)?, "answers":answers}));
     }
-    turns.reverse();
     Ok(
         serde_json::json!({"previous_root":current.session_root(), "previous_command":current.id, "turns":turns}),
     )

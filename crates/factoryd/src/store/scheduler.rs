@@ -1637,9 +1637,15 @@ impl Store {
                 if controller {
                     continue;
                 }
-                let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[s.id.to_string()],|r|r.get(0))?;
+                let (busy, merging): (bool, bool) = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted')
+                       AND COALESCE(json_extract(data,'$.agent_spec.role'),'')<>?2),
+                     EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted')
+                       AND json_extract(data,'$.agent_spec.role')=?2)",
+                    params![s.id.to_string(), MERGER_ROLE], |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
                 let finished:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id) WHERE r.stream_id=?1 AND (c.state IN ('failed','cancelled') OR (r.agent_id IS NOT NULL AND c.state='succeeded')))",[s.id.to_string()],|r|r.get(0))?;
-                let assigned = if !finished {
+                let assigned = if !finished && !merging {
                     let mut links = tx.prepare("SELECT ticket_id FROM stream_tickets WHERE stream_id=?1")?;
                     let ids = links.query_map([s.id.to_string()], |row| row.get::<_, String>(0))?
                         .collect::<rusqlite::Result<Vec<_>>>()?;

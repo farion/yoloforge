@@ -1069,7 +1069,8 @@ fn run_discussion_handoff(from_chat: bool) {
     assert_eq!(followup.session_root(), first.id);
     assert!(followup.agent_spec.as_ref().unwrap().discussion);
     assert_eq!(followup.agent_spec.as_ref().unwrap().prompt, "We decided on JSON only");
-    agent_reply(&store, &followup, "The outcome is JSON import. Please implement it now.");
+    let early_reply = format!("The outcome is JSON import. Please implement it now. {} Keep the legacy import alias.", "context ".repeat(350));
+    agent_reply(&store, &followup, &early_reply);
     let next = store.prompt_manual_session(first.id, PromptSession {
         request_id: RequestId::new(), prompt: "Bitte noch nicht umsetzen. UTF-8 verwenden.".into(), files: vec![], images: vec![],
     }).unwrap();
@@ -1078,6 +1079,16 @@ fn run_discussion_handoff(from_chat: bool) {
     final_archive(&store, &followup);
     agent_reply(&store, &next, "Agreed.");
     final_archive(&store, &next);
+    let mut decisions = Vec::new();
+    for point in 1..=25 {
+        let decision = format!("Agreed requirement #{point}: preserve field {point}.");
+        let turn = store.prompt_manual_session(first.id, PromptSession {
+            request_id: RequestId::new(), prompt: decision.clone(), files: vec![], images: vec![],
+        }).unwrap();
+        agent_reply(&store, &turn, "Agreed.");
+        final_archive(&store, &turn);
+        decisions.push(decision);
+    }
     assert_eq!(store.task_payload(ticket.id).unwrap().routing_note, DISCUSSION_OPEN_NOTE);
     let chat_handoff = if from_chat {
         let body = PromptSession {
@@ -1105,6 +1116,11 @@ fn run_discussion_handoff(from_chat: bool) {
     let spec = implementer.agent_spec.as_ref().unwrap();
     assert!(!spec.discussion && !spec.read_only);
     assert!(spec.prompt.contains("We decided on JSON only"));
+    assert!(spec.prompt.contains("Keep the legacy import alias."));
+    let mut context = spec.prompt.as_str();
+    for decision in decisions {
+        context = context.split_once(&decision).expect("every decision survives in order").1;
+    }
     if let Some(turn) = chat_handoff {
         assert!(spec.prompt.contains("Implement JSON import with UTF-8."));
         final_archive(&store, &turn);

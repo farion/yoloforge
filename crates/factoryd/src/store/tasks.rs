@@ -931,7 +931,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
         params![next.id.to_string(), ticket.id.to_string(), failed.id.to_string()])?;
     ticket.execution_command = Some(next.id);
     ticket.status = TicketState::InProgress;
-    super::routing::note(tx, ticket, "Orchestrator setzt den fehlgeschlagenen Intent in derselben Session fort.")?;
+    super::routing::note(tx, ticket, INTENT_CONTINUED_AFTER_FAILURE_NOTE)?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
     }))
