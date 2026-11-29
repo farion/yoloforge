@@ -2869,12 +2869,13 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
         crate::tr!("Fertig"), crate::tr!("Beantwortet"),
         crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
-        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Warten auf Session"),
     ].contains(&status) { GREEN }
     else if [
         crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
-        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"),
+        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
+        crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Warten auf Merger"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

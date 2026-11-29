@@ -595,7 +595,7 @@ async fn advance(
                         .await?
                         .as_array()
                         .context("Invalid session items")?
-                        .is_empty(),
+                        .iter().all(|item| !blocks_session_completion(kind, item)),
                     "Session has pending work before continuation"
                 );
             }
@@ -804,7 +804,7 @@ async fn settle_inactive(
             // pending user prompt. It cannot keep an idle turn alive forever.
             if client.session_items(&session, kind).await?
                 .as_array().context("Invalid session items")?.iter().any(|item|
-                    kind != "inbox" || item["type"] != "synthetic" || item["delivery"] != "steer")
+                    blocks_session_completion(kind, item))
             {
                 record_idle_observation(journal, record, false)?;
                 return Ok(progress(command, AgentPhase::Finalizing,
@@ -819,6 +819,17 @@ async fn settle_inactive(
             format!("{SESSION_STOPPED_PREFIX}\nOpenCode session stopped without a final response; worktree retained.")));
     }
     Ok(progress(command, AgentPhase::Finalizing, "OpenCode session is idle; checking for a final response"))
+}
+fn blocks_session_completion(kind: &str, item: &serde_json::Value) -> bool {
+    kind != "inbox" || item["type"] != "synthetic" || item["delivery"] != "steer"
+}
+
+#[test]
+fn synthetic_steer_does_not_block_completion_or_continuation() {
+    assert!(!blocks_session_completion("inbox", &serde_json::json!({"type":"synthetic","delivery":"steer"})));
+    assert!(blocks_session_completion("inbox", &serde_json::json!({"type":"user","delivery":"steer"})));
+    assert!(blocks_session_completion("inbox", &serde_json::json!({"type":"synthetic","delivery":"queue"})));
+    assert!(blocks_session_completion("form", &serde_json::json!({})));
 }
 fn final_response_follows_form(message: &serde_json::Value, summary: &str, boundary: Option<u64>) -> bool {
     boundary.is_none_or(|boundary| {

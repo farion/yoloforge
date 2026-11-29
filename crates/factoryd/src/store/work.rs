@@ -473,7 +473,7 @@ impl Store {
         if super::manual_sessions::held(tx, id)? != manual_turn {
             return Err(StoreError::WorkConflict);
         }
-        if role == MERGER_ROLE && tx.query_row(
+        if matches!(role, MERGER_ROLE | APPROVED_PUBLICATION_ROLE) && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
              WHERE s.project_id=?1 AND c.state IN ('pending','accepted')
                 AND json_extract(c.data,'$.agent_spec.role') IN (?2,?3))",

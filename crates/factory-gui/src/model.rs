@@ -366,63 +366,57 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
 
 /// Canonical user-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
-    if !t.draft && !matches!(t.status, TicketState::Done | TicketState::Cancelled) {
-        if intent_routing_command(s, t).is_some_and(|c| runner_offline_for_command(s, c)) {
-            return crate::tr!("Orchestrator · Runner offline");
-        }
-        if task_command(s, t).is_some_and(|c| runner_offline_for_command(s, c)) {
-            return crate::tr!("Runner offline");
-        }
-    }
-    if t.status == TicketState::Blocked && t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
-        return task_status(s, t);
-    }
-    if manually_completed_merger(s, t) {
+    if t.status == TicketState::Done || manually_completed_merger(s, t) {
         return crate::tr!("Abgeschlossen");
     }
     if t.status == TicketState::Cancelled {
         return crate::tr!("Abgebrochen");
     }
-    if delivery_retry_pending(t) {
+    if t.draft || t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
         return task_status(s, t);
     }
     let command = task_command(s, t);
-    if let Some(status) = command.and_then(|c| merger_pending_status(s, c)) {
-        return status;
+    let routing = intent_routing_command(s, t);
+    if routing.into_iter().chain(command).any(|c| runner_offline_for_command(s, c)) {
+        return crate::tr!("Runner offline");
     }
-    if command.is_some_and(|c| command_waits_for_answer(s, c)) {
+    if routing.into_iter().chain(command).any(|c| command_waits_for_answer(s, c)) {
         return crate::tr!("Braucht Antwort");
     }
-    let retry_wait =
-        command.is_none() && task_status(s, t) == crate::tr!("Wartet auf Wiederholung");
-    let failed = !retry_wait
-        && (command.is_some_and(|c| {
-            c.state == CommandState::Failed
-                || command_publication_blocked(c)
-                || c.agent_progress.as_ref().is_some_and(|p| {
-                    matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted)
-                })
-        }) || t.status == TicketState::Blocked
-            || (command.is_none()
-                && (t.routing_note
-                    .starts_with("Orchestrator-Vorbereitung fehlgeschlagen")
-                    || t.routing_note.starts_with("Orchestrator: Lauf fehlgeschlagen"))));
-    if failed {
-        let status = task_status(s, t);
-        if status == crate::tr!("Wartet auf Wiederholung") {
-            status
-        } else if command.is_some_and(command_publication_blocked) {
-            crate::tr!("Übernahme blockiert")
-        } else if command.is_some_and(|c| c.state == CommandState::Failed) {
-            crate::tr!("Fehlgeschlagen")
-        } else if validation_blocked(t) {
-            crate::tr!("Validierung blockiert")
-        } else {
-            crate::tr!("Blockiert")
-        }
-    } else {
-        task_status(s, t)
+    if let Some(merge) = command.filter(|c| is_merger(c)
+        || c.agent_spec.as_ref().is_some_and(|spec| spec.role == APPROVED_PUBLICATION_ROLE))
+    {
+        return if merge.state == CommandState::Accepted { crate::tr!("Mergen") }
+            else { crate::tr!("Warten auf Merger") };
     }
+    if t.routing_note == INTEGRATION_RETRY_NOTE || t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        return crate::tr!("Warten auf Merger");
+    }
+    if matches!(t.status, TicketState::Validating | TicketState::Review | TicketState::ReworkQueued)
+        || validation_blocked(t) || t.routing_note == SNAPSHOT_RETRY_NOTE
+    {
+        return crate::tr!("Review");
+    }
+    if routing_waits_for_session(&t.routing_note) {
+        return crate::tr!("Warten auf Session");
+    }
+    if command.is_some() {
+        return crate::tr!("Implementieren");
+    }
+    if routing.is_some_and(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending))
+        || t.routing_note.starts_with("Orchestrator entscheidet")
+        || t.routing_note == "Orchestrator wird vorbereitet"
+    {
+        return crate::tr!("Dispatching");
+    }
+    if task_runner_blocker(s, t).is_some() && s.scheduler_policies.iter()
+        .find(|p| p.project_id == t.project_id)
+        .is_some_and(|p| !s.runners.iter().any(|r| p.runner_ids.contains(&r.id)
+            && r.connection == ConnectionState::Online))
+    {
+        return crate::tr!("Runner offline");
+    }
+    crate::tr!("Eingereiht")
 }
 
 pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {
@@ -689,8 +683,8 @@ pub(crate) fn command_waits_for_answer(s: &Snapshot, c: &RunnerCommand) -> bool 
         return false;
     }
     let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
-    questions().any(needs_answer)
-        || (questions().next().is_none()
+    questions().any(|q| needs_answer(q) && !question_under_automation(q))
+        || (c.state == CommandState::Accepted && questions().next().is_none()
             && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput))
 }
 
@@ -727,6 +721,9 @@ pub fn session_status(s: &Snapshot, c: &RunnerCommand) -> &'static str {
         && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::WaitingInput)
     {
         let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
+        if questions().any(question_under_automation) {
+            return crate::tr!("In Bearbeitung");
+        }
         if questions().any(|q| q.state == QuestionState::AnswerQueued) {
             return question_status(QuestionState::AnswerQueued);
         }

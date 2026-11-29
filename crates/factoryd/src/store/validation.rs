@@ -106,6 +106,14 @@ fn unchanged_git_tree(report: &str) -> bool {
         && lines.next() == Some(NO_GIT_CHANGES_MARKER)
 }
 
+fn interrupted_snapshot(report: &str) -> bool {
+    let mut lines = report.lines();
+    if lines.next() != Some(PUBLICATION_PREPARED_PREFIX) {
+        return false;
+    }
+    lines.find(|line| *line != NO_GIT_CHANGES_MARKER) == Some(SESSION_STOPPED_PREFIX)
+}
+
 pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
@@ -340,6 +348,7 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
         "title": ticket.title, "acceptance_criteria": ticket.acceptance_criteria,
         "prior_report_and_requested_rework": prior,
         "latest_implementer_report": response(&source),
+        "implementer_stopped_without_final_response": response(&source).is_some_and(interrupted_snapshot),
         "user_clarification": super::questions::clarification_answer(tx, &ticket, "Review")?,
         "runner_reports_unchanged_git_tree": response(&source).is_some_and(unchanged_git_tree),
         "implementation_explicitly_started": super::manual_sessions::queued_discussion_context(tx, ticket.id, "discussion.implement")?.is_some(),
@@ -471,11 +480,25 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         // can slip in between the review decision and its exact continuation.
         ticket.status = TicketState::InProgress;
         super::scheduler::save_ticket(tx, &mut ticket)?;
+        let interrupted = response(&previous).is_some_and(interrupted_snapshot);
+        if interrupted && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",
+            [previous.id.to_string()], |r| r.get::<_, bool>(0),
+        )? {
+            tx.execute_batch("ROLLBACK TO priority_rework; RELEASE priority_rework")?;
+            continue;
+        }
         let result = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::RunAgent,
-            prompt: Some(embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)),
-        }, Some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false);
+            prompt: Some(if interrupted {
+                let goal = format!("{goal}\nOriginal intent: {}\nAcceptance criteria: {}",
+                    ticket.prompt.as_deref().unwrap_or(&ticket.description), ticket.acceptance_criteria);
+                embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)
+            } else {
+                embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)
+            }),
+        }, (!interrupted).then_some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false);
         match result {
             Ok(mut command) => {
                 defer_publication(tx, &mut command)?;

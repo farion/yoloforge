@@ -405,7 +405,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                 // Routing runs on a separate stream. Queued intents in the same
                 // project must not inherit this activity.
                 stage == Stage::Routing
-                    && task_display_status(s, ticket) == crate::tr!("Orchestrator prüft")
+                    && task_display_status(s, ticket) == crate::tr!("Dispatching")
                     && s.commands.iter().any(|c| {
                         c.agent_spec.as_ref().is_some_and(|spec| spec.role == "orchestrator")
                             && command_project(s, c) == Some(ticket.project_id)
@@ -463,13 +463,13 @@ impl Card<'_> {
         if [
             crate::tr!("Wartend"),
             crate::tr!("Wartet auf Runner"),
-            crate::tr!("Wartet auf Session"),
+            crate::tr!("Warten auf Session"),
             crate::tr!("Wartet auf Start"),
             crate::tr!("Merger wartet auf Runner"),
         ]
         .contains(&status)
             || (self.agent_running
-                && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung")].contains(&status))
+                && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Implementieren")].contains(&status))
         {
             BLUE
         } else {
@@ -1495,7 +1495,7 @@ mod tests {
         snapshot.commands[0].agent_spec.as_mut().unwrap().role = APPROVED_PUBLICATION_ROLE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
-        assert_eq!(tile.status_label(&snapshot), crate::tr!("Übernahme: {}", crate::tr!("Wartet auf Start")));
+        assert_eq!(tile.status_label(&snapshot), crate::tr!("Übernahme: {}", crate::tr!("Warten auf Merger")));
 
         snapshot.commands[0].agent_spec.as_mut().unwrap().role.clear();
         snapshot.commands[0].state = CommandState::Succeeded;
@@ -1510,13 +1510,13 @@ mod tests {
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
         assert!(!tile.failed);
-        assert_eq!(tile.status_label(&snapshot), crate::tr!("Integration wird erneut versucht"));
+        assert_eq!(tile.status_label(&snapshot), crate::tr!("Warten auf Merger"));
 
         snapshot.tickets[0].routing_note = SNAPSHOT_RETRY_NOTE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
         assert!(!tile.failed);
-        assert_eq!(tile.status(&snapshot), crate::tr!("Review-Snapshot wird erneut gesichert"));
+        assert_eq!(tile.status(&snapshot), crate::tr!("Review"));
         snapshot.tickets[0].status = TicketState::Blocked;
         assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Execution);
         snapshot.tickets[0].status = TicketState::Validating;
@@ -1570,12 +1570,11 @@ mod tests {
         let flow = FlowState::default();
         let lane = lanes(&s, &flow, None).into_iter().find(|lane| lane.stage == Stage::Validation).unwrap();
         assert_eq!(lane.cards.len(), 1);
-        assert_eq!(lane.cards[0].status_label(&s), crate::tr!("Runner unterstützt Merger nicht"));
-        assert_eq!(lane.cards[0].color(&s), AMBER);
+        assert_eq!(crate::model::merger_pending_status(&s, &s.commands[0]), Some(crate::tr!("Runner unterstützt Merger nicht")));
         drop(lane);
         s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
         let queued = card(&s, &s.tickets[0]);
-        assert_eq!(queued.status_label(&s), crate::tr!("Merger eingereiht"));
+        assert_eq!(queued.status_label(&s), crate::tr!("Warten auf Merger"));
         assert_eq!(queued.color(&s), BLUE);
         for page in [Page::Tasks, Page::Merger] {
             assert_eq!(crate::views::project_navigation_badges(&s, s.tickets[0].project_id, page).0,
@@ -1639,15 +1638,15 @@ mod tests {
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
-        assert_eq!(tile.status(&s), crate::tr!("Wird abgeschlossen"));
+        assert_eq!(tile.status(&s), crate::tr!("Implementieren"));
         assert_eq!(tile.color(&s), BLUE);
         assert!(!tile.success);
 
         s.questions.clear();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Factory prüft den OpenCode-Lauf"));
-        assert_eq!(tile.color(&s), AMBER);
+        assert_eq!(tile.status(&s), crate::tr!("Implementieren"));
+        assert_eq!(tile.color(&s), BLUE);
 
         complete(&mut s);
         let tile = card(&s, &s.tickets[0]);
@@ -1682,7 +1681,7 @@ mod tests {
                 panic!("{note}: expected one Orchestrator card");
             };
             assert_eq!(tile.ticket.id, s.tickets[0].id);
-            assert_eq!(tile.status(&s), crate::tr!("Wartet auf Session"));
+            assert_eq!(tile.status(&s), crate::tr!("Warten auf Session"));
             assert!(!tile.active);
         }
     }
@@ -1699,7 +1698,7 @@ mod tests {
         ticket.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewählten Session".into();
         let id = ticket.id;
 
-        let label = crate::tr!("Wartet auf Session");
+        let label = crate::tr!("Warten auf Session");
         let size = egui::vec2(1800.0, 1000.0);
         for (page, fill) in [(Page::Tasks, GREEN.gamma_multiply(0.15)),
             (Page::Overview, BLUE.gamma_multiply(0.45))] {
@@ -1778,8 +1777,8 @@ mod tests {
         s.tickets[0].execution_command = None;
         s.tickets[0].status = TicketState::Ready;
         for (note, status) in [
-            ("Session wartet auf freien Platz", crate::tr!("Wartet auf Session")),
-            ("Wartet auf verfügbaren Runner", crate::tr!("Wartend")),
+            ("Session wartet auf freien Platz", crate::tr!("Warten auf Session")),
+            ("Wartet auf verfügbaren Runner", crate::tr!("Eingereiht")),
             ("Wartet auf laufenden Orchestrator", crate::tr!("Eingereiht")),
         ] {
             s.tickets[0].routing_note = note.into();
@@ -1790,7 +1789,7 @@ mod tests {
         }
         s.tickets[0].routing_note = "Orchestrator entscheidet ueber die Session".into();
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Orchestrator prüft"));
+        assert_eq!(tile.status(&s), crate::tr!("Dispatching"));
         assert!(tile.status_gear_angle(true, 300).is_some());
         s.commands[0].state = CommandState::Pending;
         assert!(card(&s, &s.tickets[0]).status_gear_angle(true, 300).is_none());
@@ -2158,8 +2157,8 @@ mod tests {
         let ctx = app.backend.context().clone();
         let header = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-lane", "validation")))).unwrap();
         for (id, status) in [
-            (merge_id, crate::tr!("Merger: {}", crate::tr!("In Bearbeitung"))),
-            (review_id, crate::tr!("In Validierung").into()),
+            (merge_id, crate::tr!("Merger: {}", crate::tr!("Mergen"))),
+            (review_id, crate::tr!("Review").into()),
         ] {
             let card = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
             assert_eq!(card.left(), header.left());
@@ -2274,12 +2273,12 @@ mod tests {
         s.tickets[0].draft = false;
         s.tickets[0].status = TicketState::Validating;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("In Validierung"));
+        assert_eq!(tile.status(&s), crate::tr!("Review"));
         assert_eq!(tile.color(&s), BLUE);
         s.tickets[0].status = TicketState::Ready;
         assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
         s.tickets[0].routing_note = "Orchestrator kann noch nicht starten".into();
-        assert_eq!(card(&s, &s.tickets[0]).color(&s), AMBER);
+        assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
 
         fn luminance(color: Color32) -> f32 {
             let linear = |value: u8| {

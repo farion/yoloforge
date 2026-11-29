@@ -2903,6 +2903,12 @@
     "Wartet auf Start",
     "Waiting to start"
   ],
+  "Dispatching": ["Dispatching", "Dispatching"],
+  "Implementieren": ["Implementieren", "Implementing"],
+  "Review": ["Review", "Review"],
+  "Mergen": ["Mergen", "Merging"],
+  "Warten auf Merger": ["Warten auf Merger", "Waiting for merger"],
+  "Warten auf Session": ["Warten auf Session", "Waiting for session"],
   "Wartet auf Session": [
     "Wartet auf Session",
     "Waiting for Session"

@@ -1,4 +1,4 @@
-//! One durable evaluation per permission or explicitly documented form answer.
+//! One durable evaluation per eligible agent question.
 use super::*;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +94,11 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
     Ok(enabled && !super::controls::load(tx, target.stream_id)?.is_some_and(|c| c.state != PauseState::Released))
 }
 
+pub(super) fn can_check_form(target: &RunnerCommand, payload: &serde_json::Value) -> bool {
+    target.agent_spec.as_ref().is_some_and(|spec| !requests_interview(&spec.prompt))
+        && payload["fields"].as_array().is_some_and(|fields| !fields.is_empty())
+}
+
 pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64) -> Result<()> {
     let mut query = tx.prepare(
         "SELECT q.data FROM questions q JOIN events e ON e.kind='question.created' AND e.aggregate_id=q.id
@@ -185,12 +190,15 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             continue;
         }
         if q.external.kind == QuestionKind::Form {
-            // Never apply legacy model decisions to forms. Only explicitly
-            // registered, exact documented choices may bypass human input.
+            if q.orchestration_note != QUESTION_AUTOMATION_PENDING {
+                continue;
+            }
             if previous.is_none() && q.state == QuestionState::Pending {
                 try_documented_form(tx, &q)?;
+                if super::questions::load(tx, q.id)?.state != QuestionState::Pending {
+                    continue;
+                }
             }
-            continue;
         }
         if let Some(raw) = previous {
             let mut e: Evaluation = serde_json::from_str(&raw)?;
@@ -280,7 +288,11 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             // Preserve the whole form rather than silently dropping fields or choices.
             continue;
         }
-        let prompt = embedded_prompt!("orchestrator/evaluate-permission.md", evidence = evidence);
+        let prompt = if q.external.kind == QuestionKind::Form {
+            embedded_prompt!("orchestrator/evaluate-form.md", evidence = evidence)
+        } else {
+            embedded_prompt!("orchestrator/evaluate-permission.md", evidence = evidence)
+        };
         let pins = super::models::for_command(tx, &target)?;
         let mut c = Store::enqueue_with_model(
             tx,
@@ -395,6 +407,20 @@ fn valid_answer(q: &Question, answer: &serde_json::Value) -> bool {
     };
     if answer.to_string().len() > 32768 {
         return false;
+    }
+    if q.external.kind == QuestionKind::Form {
+        let Some(fields) = q.external.payload["fields"].as_array() else { return false; };
+        return !values.is_empty() && fields.iter().all(|field| {
+            let Some(key) = field["key"].as_str() else { return false; };
+            match values.get(key) {
+                None => field["required"] != true,
+                Some(value) => field["type"] == "string" && value.as_str().is_some_and(|text| {
+                    !text.trim().is_empty() && !text.chars().any(char::is_control)
+                        && field["options"].as_array().is_none_or(|options|
+                            options.iter().any(|option| option["value"].as_str() == Some(text)))
+                }),
+            }
+        }) && values.keys().all(|key| fields.iter().any(|field| field["key"].as_str() == Some(key)));
     }
     if q.external.kind != QuestionKind::Permission || values.len() != 1 {
         return false;

@@ -1836,7 +1836,7 @@ fn sidebar_shows_only_working_sessions_and_keeps_other_project_status_colors() {
     let output = output.unwrap();
     let mut width = None;
     for (page, expected) in [
-        (Page::Tasks, &[(2, GREEN), (1, BLUE), (1, AMBER)][..]),
+        (Page::Tasks, &[(2, GREEN), (2, BLUE)][..]),
         (Page::Questions, &[(2, AMBER)][..]),
         (Page::Sessions, &[(4, GREEN)][..]),
         (Page::ProjectActivity, &[(2, GREEN), (2, BLUE)][..]),
@@ -2077,6 +2077,19 @@ fn task_pill_reflects_orchestration_before_worker_execution() {
     snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
     snapshot.commands[0].state = CommandState::Succeeded;
     assert_eq!(task_status(&snapshot, &ticket), "Wird vorbereitet");
+}
+
+#[test]
+fn failed_attempt_does_not_label_the_intent_as_failed() {
+    let app = fixture();
+    let mut snapshot = (*app.snapshot.unwrap()).clone();
+    snapshot.questions.clear();
+    snapshot.commands[0].state = CommandState::Failed;
+    snapshot.tickets[0].status = TicketState::Blocked;
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Implementieren"));
+
+    snapshot.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Warten auf Merger"));
 }
 
 #[test]
@@ -3947,7 +3960,7 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
             })
             .flat_map(|text| text.galley.rows.iter().map(|row| row.text()))
             .collect();
-        for label in ["YOLO-25", "YOLO-26", "Fertig", "Eingereiht", egui_phosphor::regular::TARGET] {
+        for label in ["YOLO-25", "YOLO-26", "Abgeschlossen", "Eingereiht", egui_phosphor::regular::TARGET] {
             assert!(text.iter().any(|entry| entry == label), "Missing {label}: {text:?}");
         }
         assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
@@ -4930,7 +4943,7 @@ fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() 
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut text);
     }
-    assert!(text.iter().any(|t| t == "In Bearbeitung"));
+    assert!(text.iter().any(|t| t == "Implementieren"));
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -5147,7 +5160,7 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     ticket.execution_command = None;
     let id = ticket.id;
     snapshot.intent_routing_commands.insert(id, root);
-    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Orchestrator · Runner offline"));
+    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Runner offline"));
     app.view_intent(id);
     assert!(matches!(app.dialog, Some(Dialog::IntentView(session)) if session == root));
     assert!(!app.tabs[0].awaiting_session);
@@ -6151,7 +6164,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
     assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
-        [(1, crate::app::GREEN)]);
+        [(1, crate::app::AMBER)]);
     assert_eq!(task_runner_blocker(&s, &ticket),
         Some(crate::tr!("Kein zugeordneter Runner ist online. Prüfe die Runner-Zuordnung im Projekt.")));
     s.scheduler_policies[0].runner_ids = vec![s.runners[0].id];
@@ -7495,7 +7508,7 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
         assert!(text.contains(&format!("Antwort aus Ausführung {sequence}.")), "{text:?}");
     }
     assert!(text.iter().any(|s| s.starts_with("gpt-test · 4.2s · ") && s.ends_with(" · Worktree integriert")), "{text:?}");
-    assert!(!text.iter().any(|s| s == crate::tr!("Abgeschlossen") || s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
+    assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
     assert!(!app.session_prompts.contains_key(&root));
     assert!(app.settings.pending.is_empty());
 
