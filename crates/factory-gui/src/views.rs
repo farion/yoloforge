@@ -16,6 +16,23 @@ const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
 
+fn overview_filter_tooltip(ui: &egui::Ui, toolbar: egui::Rect, reason: &str) {
+    if !ui.rect_contains_pointer(toolbar) {
+        return;
+    }
+    // The project filter is the toolbar's only disabled click control.
+    // Use its actual response so this adds no widget and intercepts no input.
+    let ctx = ui.ctx();
+    let hits = ctx.interaction_snapshot(|snapshot| snapshot.contains_pointer.clone());
+    if let Some(response) = hits.into_iter().filter_map(|id| ctx.read_response(id)).find(|r| {
+        r.layer_id == ui.layer_id() && !r.enabled() && r.sense.senses_click()
+            && toolbar.contains_rect(r.rect)
+            && ctx.pointer_hover_pos().is_some_and(|pos| r.interact_rect.contains(pos))
+    }) {
+        design::disabled_tooltip(response, Some(reason));
+    }
+}
+
 fn queued_prompt_row<'a>(
     command: CommandId, id: String, created: u64, text: &str,
     names: impl Iterator<Item = &'a str>,
@@ -452,7 +469,14 @@ impl App {
                     return;
                 }
                 if self.page() == Page::Overview {
+                    let toolbar = egui::Rect::from_min_size(
+                        ui.available_rect_before_wrap().min,
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    );
                     crate::overview::show(ui, self);
+                    if let Some(reason) = design::no_project(self.settings.project.is_none()) {
+                        overview_filter_tooltip(ui, toolbar, reason);
+                    }
                     return;
                 }
                 if self.page() == Page::Infrastructure {

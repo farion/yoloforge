@@ -1690,6 +1690,47 @@ fn intent_history_colors_queued_mergers_blue_and_incompatible_runners_yellow() {
 }
 
 #[test]
+fn overview_filter_explains_missing_project_without_blocking_other_controls() {
+    let mut app = fixture();
+    app.settings.page = Page::Overview;
+    let project = app.settings.project.take();
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+
+    draw(&mut app, vec![]);
+    let (filter, animation, _): (egui::Rect, egui::Rect, f32) = ctx
+        .data_mut(|d| d.get_temp(egui::Id::new("test-flow-checkboxes"))).unwrap();
+    let reason = crate::tr!("Wähle zuerst ein Projekt aus.");
+    assert_hover_tooltip(&ctx, filter.center(), reason, |events| draw(&mut app, events));
+    draw(&mut app, click_events(filter.center()));
+    assert!(!app.factory_flow.project_only);
+
+    assert_hover_tooltip(&ctx, animation.center(),
+        crate::tr!("Lichtimpulse, Heartbeat und Kartenbewegungen ein-/ausschalten"),
+        |events| {
+            let output = draw(&mut app, events);
+            if ctx.pointer_hover_pos() == Some(animation.center()) {
+                let mut labels = vec![];
+                for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
+                assert!(!labels.iter().any(|label| label == reason));
+            }
+            output
+        });
+    let was_animated = app.factory_flow.motion;
+    draw(&mut app, click_events(animation.center()));
+    assert_ne!(app.factory_flow.motion, was_animated);
+
+    app.settings.project = project;
+    draw(&mut app, vec![]);
+    draw(&mut app, click_events(filter.center()));
+    assert!(app.factory_flow.project_only);
+}
+
+#[test]
 fn overview_navigation_gear_rotates_only_during_factory_activity() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();

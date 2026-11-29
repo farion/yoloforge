@@ -692,9 +692,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.settings_dirty = true;
                 app.factory_flow.positions.clear();
             }
-            let _filter = design::action_widget(ui,
+            let _filter = ui.add_enabled(
+                app.settings.project.is_some(),
                 egui::Checkbox::new(&mut app.factory_flow.project_only, crate::tr!("Nur aktuelles Projekt")),
-                design::no_project(app.settings.project.is_none()),
             );
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
