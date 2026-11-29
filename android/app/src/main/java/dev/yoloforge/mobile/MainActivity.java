@@ -1829,6 +1829,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(latest==null||!IntentFlow.field(shown,"id").equals(IntentFlow.field(latest,"id"))||sessionClosed(latest))return;
         if(ticket==null||!root.equals(IntentFlow.root(flow.command(ticket))))ticket=flow.sessionIntent(root);
         final JSONObject intent=ticket;
+        boolean discussionOpen=flow.manual(root)&&flow.supports("intent-discussion-v1")
+                &&"Diskussion offen".equals(IntentFlow.field(intent,"routing_note"));
+        if(discussionOpen){
+            String blocked=!online?"Keine Verbindung zur Factory."
+                    :(!flow.idle(root)||!"succeeded".equals(IntentFlow.field(latest,"state")))
+                    ?"Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.":null;
+            LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);
+            footer.setPadding(dp(10),0,dp(10),dp(8));
+            surface.addView(footer,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
+            Button close=FactoryStyle.button(this,"Ohne Umsetzung abschließen",false);
+            Button implement=FactoryStyle.button(this,"Umsetzung starten",true);
+            addControl(footer,close,true);
+            addControl(footer,implement,true);
+            actionAvailability(close,blocked,null);
+            actionAvailability(implement,blocked,null);
+            if(blocked==null){
+                close.setOnClickListener(v->discussion(intent,"close"));
+                implement.setOnClickListener(v->discussion(intent,"implement"));
+            }
+        }
         if(!online)return;
         if(!flow.manual(root)){
             if(flow.supports("intent-discussion-v1")&&"done".equals(IntentFlow.field(intent,"status")))
@@ -1837,12 +1857,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         if(!flow.idle(root))return;
-        if(flow.supports("intent-discussion-v1")&&"Diskussion offen".equals(IntentFlow.field(intent,"routing_note"))){
-            if("succeeded".equals(IntentFlow.field(latest,"state"))){
-                button("Diskussion abschließen",()->discussion(intent,"close"));
-                button("Umsetzung starten",()->discussion(intent,"implement"));
-            }
-        }else if(IntentFlow.hasReviewSnapshot(latest))button("An Factory übergeben",()->setManual(root,false));
+        if(!discussionOpen&&IntentFlow.hasReviewSnapshot(latest))button("An Factory übergeben",()->setManual(root,false));
         sessionComposer("/v1/commands/"+root+MANUAL_PROMPT,transcript,null);
     }
     private void setManual(String root,boolean manual){try{

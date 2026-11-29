@@ -215,7 +215,7 @@
   "Diskussion offen": ["Diskussion offen", "Discussion open"],
   "Aktuelle Diskussion öffnen": ["Aktuelle Diskussion öffnen", "Open current discussion"],
   "Diskussionsaktion nicht bestätigt. Details stehen im Log.": ["Diskussionsaktion nicht bestätigt. Details stehen im Log.", "Discussion action was not confirmed. See the log for details."],
-  "Diskussion abschließen": ["Diskussion abschließen", "Close discussion"],
+  "Ohne Umsetzung abschließen": ["Ohne Umsetzung abschließen", "Close without implementation"],
   "Diskussion fortsetzen": ["Diskussion fortsetzen", "Resume discussion"],
   "Umsetzung starten": ["Umsetzung starten", "Start implementation"],
   "Der laufende Factory-Prompt wird noch abgeschlossen.": ["Der laufende Factory-Prompt wird noch abgeschlossen.", "Waiting for the current Factory prompt to finish."],

@@ -2399,6 +2399,9 @@ impl App {
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
+                // The discussion footer uses the handoff that preserves discussion history.
+                if action == IntentAction::Implement && ticket.routing_note == DISCUSSION_OPEN_NOTE
+                    && server_supports(s, DISCUSSION_CAPABILITY) { continue; }
                 let blocked = base.or_else(|| intent_action_blocker(s, ticket, action));
                 let item = session_menu_item(ui, &format!("{} …", intent_action_label(action)), blocked);
                 #[cfg(test)]
@@ -2422,7 +2425,8 @@ impl App {
             }
         }
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
-        let resume_discussion = self.discussion_ticket(root, false).is_some();
+        let resume_discussion = !manual && self.discussion_ticket(root, false).is_some();
+        let handoff = manual && self.discussion_ticket(root, true).is_none();
         let takeover = !manual && self.snapshot.as_ref().is_some_and(|s|
             can_prompt_session(s, project, root) && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
                 s.commands.iter().rev().find(|c| c.stream_id == first.stream_id).is_some_and(|latest|
@@ -2430,7 +2434,7 @@ impl App {
                     && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
                         && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)
                         && t.routing_note != INTEGRATION_RETRY_NOTE))));
-        if takeover || manual || resume_discussion {
+        if takeover || handoff || resume_discussion {
             if intent.is_some() { ui.separator(); }
             self.manual_session_action(ui, root, manual);
         } else if intent.is_none() {
@@ -2477,6 +2481,12 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut new_prompt = None;
+        if let Some(ticket) = manual.then(|| self.discussion_ticket(root, true)).flatten() {
+            egui::TopBottomPanel::bottom(egui::Id::new(("discussion-footer", root)))
+                .show_separator_line(false)
+                .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
+                .show_inside(ui, |ui| self.discussion_footer(ui, root, ticket));
+        }
         if can_prompt {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
                 .show_separator_line(false)
@@ -2692,30 +2702,46 @@ impl App {
         self.put_list(list_key, list);
     }
 
-    pub(crate) fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
-        if let Some(ticket) = self.discussion_ticket(root, manual) {
-            let path = format!("/v1/tasks/{}/discussion", ticket);
-            let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
-            let ready = !manual || (self.manual_session_idle(root) && self.snapshot.as_ref()
-                .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
-                .is_some_and(|c| c.state == CommandState::Succeeded));
-            let actions = if manual {
-                vec![(crate::tr!("Diskussion abschließen"), DiscussionAction::Close),
-                    (crate::tr!("Umsetzung starten"), DiscussionAction::Implement)]
-            } else {
-                vec![(crate::tr!("Diskussion fortsetzen"), DiscussionAction::Resume)]
-            };
-            for (label, action) in actions {
-                if session_menu_item(ui, label, design::offline(self.online).or(design::pending(pending))
-                    .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")))).clicked()
-                {
-                    if matches!(action, DiscussionAction::Resume) {
-                        if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
-                            tab.intent = Some(ticket);
-                        }
-                    }
+    fn discussion_footer(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {
+        let path = format!("/v1/tasks/{ticket}/discussion");
+        let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+        let ready = self.manual_session_idle(root) && self.snapshot.as_ref()
+            .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
+            .is_some_and(|c| c.state == CommandState::Succeeded);
+        let blocked = design::offline(self.online).or(design::pending(pending))
+            .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true), |ui| {
+            for (label, action) in [
+                (crate::tr!("Umsetzung starten"), DiscussionAction::Implement),
+                (crate::tr!("Ohne Umsetzung abschließen"), DiscussionAction::Close),
+            ] {
+                let button = egui::Button::new(label);
+                let main = matches!(action, DiscussionAction::Implement);
+                let response = if main {
+                    design::accent_button(ui, button, blocked, BLUE.gamma_multiply(0.7))
+                } else {
+                    design::button(ui, button.frame_when_inactive(false), blocked)
+                };
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-discussion-action", main)),
+                    (response.rect, response.enabled())));
+                if response.clicked() {
                     self.write(label, "POST", path.clone(), json!(SetDiscussion { request_id: RequestId::new(), action }));
                 }
+            }
+        });
+    }
+
+    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
+        if let Some(ticket) = (!manual).then(|| self.discussion_ticket(root, false)).flatten() {
+            let path = format!("/v1/tasks/{}/discussion", ticket);
+            let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
+            let label = crate::tr!("Diskussion fortsetzen");
+            if session_menu_item(ui, label, design::offline(self.online).or(design::pending(pending))).clicked() {
+                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
+                    tab.intent = Some(ticket);
+                }
+                self.write(label, "POST", path, json!(SetDiscussion { request_id: RequestId::new(), action: DiscussionAction::Resume }));
             }
             return;
         }
