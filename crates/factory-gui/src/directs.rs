@@ -133,7 +133,7 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         .show_inside(ui, |ui| {
             let mut composer = app.session_prompts.remove(&direct.id)
                 .unwrap_or_else(|| TaskDialog::session(app, direct.project_id, direct.id));
-            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((blocked, selection)), None));
+            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((blocked, selection))));
             app.session_prompts.insert(direct.id, composer);
         });
 }

@@ -1428,10 +1428,11 @@ impl Store {
             }
             tx.execute_batch("RELEASE validation_start")?;
             let mut all = tickets(&tx, p.project_id)?;
+            let priority = super::intent_actions::priority_implementations(&tx, p.project_id)?;
             if let Some(ticket) = all.values().filter(|t| !t.draft && t.requested_session.is_none()
                 && matches!(t.status, TicketState::Backlog | TicketState::Ready)
                 && t.depends_on.iter().all(|id| all.get(id).is_some_and(|t| t.status == TicketState::Done)))
-                .min_by_key(|t| (std::cmp::Reverse(t.priority), t.created_unix_ms, t.id))
+                .min_by_key(|t| (!priority.contains(&t.id), std::cmp::Reverse(t.priority), t.created_unix_ms, t.id))
             {
                 refresh_automatic_runner(&tx, &mut p, ticket)?;
             }
@@ -1662,7 +1663,7 @@ impl Store {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            ready.sort_by_key(|t| (std::cmp::Reverse(t.priority), t.created_unix_ms, t.id));
+            ready.sort_by_key(|t| (!priority.contains(&t.id), std::cmp::Reverse(t.priority), t.created_unix_ms, t.id));
             for mut t in ready {
                 if t.execution_command.is_none() && !super::routing::check_fixed_session(&tx, &mut t)? {
                     continue;
@@ -1740,7 +1741,9 @@ impl Store {
                 let mut routing_policy = p.clone();
                 routing_policy.runner_ids = vec![runner];
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
-                let routed = match super::routing::route(&tx, &routing_policy, &mut t, seed.as_ref()) {
+                let route = if priority.contains(&t.id) { Ok(super::routing::Route::New) }
+                    else { super::routing::route(&tx, &routing_policy, &mut t, seed.as_ref()) };
+                let routed = match route {
                     Ok(route) => route,
                     Err(StoreError::Invalid(reason))
                         if super::token_budgets::budget_reason(reason) =>
@@ -1812,7 +1815,7 @@ impl Store {
                 let resumed_prompt: Option<String> = tx.query_row("SELECT json_extract(e.payload,'$.prompt')
                     FROM events e WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
                     AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
-                    AND n.kind='scheduler.started' AND n.sequence>e.sequence)
+                    AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence)
                     ORDER BY sequence DESC LIMIT 1", [t.id.to_string()], |row| row.get(0)).optional()?;
                 if let Some(resumed_prompt) = resumed_prompt { prompt = resumed_prompt; }
                 let context_kind = match t.routing_note.as_str() {

@@ -353,6 +353,24 @@ pub struct RetryTask {
     pub previous_command: CommandId,
 }
 
+pub const INTENT_ACTION_CAPABILITY: &str = "intent-actions-v1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntentAction {
+    Requeue,
+    Implement,
+    Validate,
+    Merge,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunIntentAction {
+    pub request_id: RequestId,
+    pub expected_revision: Revision,
+    pub action: IntentAction,
+}
+
 pub const DELETE_FAILED_TASK_CAPABILITY: &str = "delete-failed-intent-v1";
 pub const CANCEL_INTENT_CAPABILITY: &str = "cancel-intent-v1";
 pub const DELETE_INACTIVE_TASK_CAPABILITY: &str = "delete-inactive-intent-v1";

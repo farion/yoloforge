@@ -4,7 +4,7 @@ const MERGER_POLICY_MARKER: &str = "factory_merge_policy=pinned-target-v2";
 const OLD_MERGER_PREFLIGHT: &str = "Merger konnte nicht starten: Projektordner enthaelt eigene Aenderungen; nichts ueberschrieben";
 
 /// The Merger may only publish through this path if its parent is an approved
-/// publication command and the recorded Reviewer approved that exact source.
+/// publication command and that exact source has a Reviewer or operator approval.
 pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Result<Option<(RunnerCommand, RunnerCommand)>> {
     let Some(spec) = command.agent_spec.as_ref() else { return Ok(None) };
     let approval = if direct_merge_source(command).is_some() {
@@ -22,15 +22,18 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
         return Ok(None);
     };
     let raw: Option<String> = tx.query_row("SELECT source.data FROM commands source
-        JOIN validations v ON v.source_id=source.id AND v.retired=0
-        JOIN commands reviewer ON reviewer.id=v.reviewer_id
-        WHERE source.id=?1 AND source.stream_id=?2 AND source.state='succeeded' AND reviewer.state='succeeded'
-          AND (json_extract(CASE WHEN json_valid(json_extract(reviewer.data,'$.result.agent.summary'))
+        WHERE source.id=?1 AND source.stream_id=?2 AND source.state='succeeded'
+          AND (EXISTS(SELECT 1 FROM validations v JOIN commands reviewer ON reviewer.id=v.reviewer_id
+            WHERE v.source_id=source.id AND v.retired=0 AND reviewer.state='succeeded'
+            AND (json_extract(CASE WHEN json_valid(json_extract(reviewer.data,'$.result.agent.summary'))
               THEN json_extract(reviewer.data,'$.result.agent.summary') ELSE '{}' END,'$.action')='approve'
             OR EXISTS(SELECT 1 FROM events e WHERE e.kind='validation.rework_limit_reached'
-              AND e.aggregate_id=v.ticket_id AND json_extract(e.payload,'$.source_command_id')=source.id
-              AND json_extract(e.payload,'$.reviewer_id')=reviewer.id))",
-        params![source.to_string(), command.stream_id.to_string()], |r| r.get(0)).optional()?;
+               AND e.aggregate_id=v.ticket_id AND json_extract(e.payload,'$.source_command_id')=source.id
+               AND json_extract(e.payload,'$.reviewer_id')=reviewer.id)))
+            OR EXISTS(SELECT 1 FROM events e WHERE e.kind='publication.manually_approved'
+              AND json_extract(e.payload,'$.source_command_id')=source.id
+              AND json_extract(e.payload,'$.command_id')=?3))",
+        params![source.to_string(), command.stream_id.to_string(), approval.id.to_string()], |r| r.get(0)).optional()?;
     Ok(raw.map(|raw| serde_json::from_str(&raw).map(|s| (approval, s))).transpose()?)
 }
 
@@ -113,6 +116,20 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent, prompt: Some(prompt),
         }, model.as_ref(), &source) {
             Ok(mut next) => {
+                if !merge {
+                    // A direct retry has a new command ID. Carry forward only
+                    // an approval already bound to the same immutable source.
+                    let prior: Option<String> = tx.query_row("SELECT payload FROM events
+                        WHERE kind='publication.manually_approved' AND aggregate_id=?1
+                          AND json_extract(payload,'$.command_id')=?2 AND json_extract(payload,'$.source_command_id')=?3",
+                        params![ticket.id.to_string(), approval.id.to_string(), source.id.to_string()], |r| r.get(0)).optional()?;
+                    if let Some(prior) = prior {
+                        let mut evidence: serde_json::Value = serde_json::from_str(&prior)?;
+                        evidence["command_id"] = serde_json::json!(next.id);
+                        evidence["retry_of"] = serde_json::json!(approval.id);
+                        event(tx, "publication.manually_approved", ticket.id.to_string(), &evidence)?;
+                    }
+                }
                 if merge {
                     next.agent_spec.as_mut().ok_or(StoreError::Internal)?.prompt.push_str(&embedded_prompt!(
                         "merger/reviewed-delivery-refs.md", approval_id = approval.id, command_id = next.id));

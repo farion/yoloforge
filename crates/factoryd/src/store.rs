@@ -843,6 +843,7 @@ mod merger;
 mod setup;
 mod supervisor;
 mod tasks;
+mod intent_actions;
 mod task_history;
 mod numbering;
 mod termination;

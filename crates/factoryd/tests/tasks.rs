@@ -37,6 +37,110 @@ fn configure_models(s: &Store) {
 }
 
 #[tokio::test]
+async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work() {
+    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Explicit actions".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let submit = |prompt: &str| SubmitTask {
+        task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+            project_id: project.id, requested_session: None, prompt: prompt.into(), images: vec![] },
+        edit_token: None, draft: false, files: vec![],
+    };
+    let normal = post_prompt(&s, "/v1/tasks/submit", &submit("Ordinary queued intent")).await;
+    let ticket = post_prompt(&s, "/v1/tasks/submit", &submit("Implement this immediately")).await;
+    let requeue = RunIntentAction { request_id: RequestId::new(), expected_revision: ticket.revision, action: IntentAction::Requeue };
+    let reopened = post_prompt(&s, &format!("/v1/tasks/{}/action", ticket.id), &requeue).await;
+    assert_eq!(reopened.status, TicketState::Backlog);
+    assert_eq!(reopened.execution_command, None);
+    assert_eq!(s.run_intent_action(ticket.id, requeue, None).unwrap().revision, reopened.revision);
+    assert!(s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
+        expected_revision: reopened.revision, action: IntentAction::Merge }, None).is_err());
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
+        expected_revision: reopened.revision, action: IntentAction::Implement }, None).unwrap();
+    s.scheduler_tick().unwrap();
+    let pending = s.pending(runner).unwrap();
+    let assign = s.task_payload(ticket.id).unwrap();
+    let preparation = pending.iter().find(|c| Some(c.id) == assign.execution_command).unwrap();
+    assert_eq!(preparation.kind, CommandKind::PrepareWorkspace);
+    assert!(s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
+        expected_revision: assign.revision, action: IntentAction::Requeue }, None).is_err());
+    prepare(&s, preparation);
+    s.scheduler_tick().unwrap();
+    let current = s.task_payload(ticket.id).unwrap();
+    let implementer = s.pending(runner).unwrap().into_iter().find(|c| Some(c.id) == current.execution_command).unwrap();
+    assert!(is_implementer(&implementer));
+    assert!(implementer.agent_spec.as_ref().unwrap().prompt.contains(ticket.prompt.as_deref().unwrap()));
+    assert_ne!(s.task_payload(normal.id).unwrap().execution_command, Some(implementer.id));
+    agent_reply(&s, &implementer, &format!("{PUBLICATION_PREPARED_PREFIX}\nImplementation report"));
+    let current = s.task_payload(ticket.id).unwrap();
+    let validating = s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
+        expected_revision: current.revision, action: IntentAction::Validate }, None).unwrap();
+    assert_eq!((validating.status, validating.execution_command), (TicketState::Validating, Some(implementer.id)));
+    s.scheduler_tick().unwrap();
+    for c in s.pending(runner).unwrap().iter().filter(|c| c.kind == CommandKind::PrepareWorkspace) { prepare(&s, c); }
+    s.scheduler_tick().unwrap();
+    let review = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|spec| spec.review_of == Some(ticket.id))).unwrap();
+    assert_eq!(review.agent_spec.as_ref().unwrap().review_source, Some(implementer.id));
+    assert!(s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
+        expected_revision: validating.revision, action: IntentAction::Merge }, None).is_err());
+}
+
+#[test]
+fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_reviewer() {
+    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Manual approval".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let ticket = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Change".into(),
+        description: "Change".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let implementer = s.pending(runner).unwrap().pop().unwrap();
+    let stale = s.task_payload(ticket.id).unwrap().revision;
+    agent_reply(&s, &implementer, &format!("{PUBLICATION_PREPARED_PREFIX}\nImplementation report"));
+    let current = s.task_payload(ticket.id).unwrap();
+    let device = DeviceId::new();
+    let merge = |revision| RunIntentAction { request_id: RequestId::new(), expected_revision: revision, action: IntentAction::Merge };
+    assert!(s.run_intent_action(ticket.id, merge(stale), Some(device)).is_err());
+    let request = merge(current.revision);
+    let queued = s.run_intent_action(ticket.id, request.clone(), Some(device)).unwrap();
+    assert_eq!(s.run_intent_action(ticket.id, request.clone(), Some(device)).unwrap().execution_command, queued.execution_command);
+    let [merger]: [RunnerCommand; 1] = s.pending(runner).unwrap().try_into().unwrap();
+    assert_eq!(merger.id, queued.execution_command.unwrap());
+    assert_eq!(direct_merge_source(&merger), Some(implementer.id));
+    assert_eq!(merger.workspace_spec, implementer.workspace_spec);
+    let evidence = s.events(0, 500).unwrap().events.into_iter().find(|e| e.kind == "publication.manually_approved").unwrap().payload;
+    assert_eq!(evidence["device_id"], serde_json::json!(device));
+    assert_eq!(evidence["request_id"], serde_json::json!(request.request_id));
+    assert_eq!(evidence["source_command_id"], serde_json::json!(implementer.id));
+    assert_eq!(evidence["command_id"], serde_json::json!(merger.id));
+    assert!(s.task_history(ticket.id, None).unwrap().entries.iter().any(|entry|
+        entry.message.contains("ohne Reviewer-Freigabe manuell freigegeben")));
+    agent_reply(&s, &merger, &format!("{PUBLICATION_BLOCKED_PREFIX}\nTemporary publication failure"));
+    s.merger_tick().unwrap();
+    let [retry]: [RunnerCommand; 1] = s.pending(runner).unwrap().try_into().unwrap();
+    assert_eq!(direct_merge_source(&retry), Some(implementer.id));
+    assert_ne!(retry.id, merger.id);
+    agent_reply(&s, &retry, PUBLICATION_CONFIRMED_PREFIX);
+    let finished = s.task_payload(ticket.id).unwrap();
+    assert_eq!(finished.status, TicketState::Done);
+    assert!(s.run_intent_action(ticket.id, merge(finished.revision), Some(device)).is_err());
+}
+
+#[tokio::test]
 async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
     let store = Store::open(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {

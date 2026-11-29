@@ -18,7 +18,7 @@ impl Store {
                 UNION SELECT agent_id FROM scheduler_runs WHERE ticket_id=?1 AND agent_id IS NOT NULL
                   UNION SELECT json_extract(data,'$.execution_command') FROM tickets WHERE id=?1
                   UNION SELECT json_extract(payload,'$.execution_command') FROM events WHERE aggregate_id=?1 AND kind='ticket.updated'
-                 UNION SELECT json_extract(payload,'$.previous_command') FROM events WHERE aggregate_id=?1 AND kind IN ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued')
+                  UNION SELECT json_extract(payload,'$.previous_command') FROM events WHERE aggregate_id=?1 AND kind IN ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued','intent.action')
                   UNION SELECT json_extract(payload,'$.previous_root') FROM events WHERE aggregate_id=?1 AND kind IN ('discussion.restart','discussion.implement')
                   UNION SELECT json_extract(payload,'$.previous_command') FROM events WHERE aggregate_id=?1 AND kind IN ('discussion.restart','discussion.implement')
                   UNION SELECT source_id FROM validations WHERE ticket_id=?1
@@ -43,7 +43,7 @@ impl Store {
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
                       'question.created','question.updated','validation.snapshot_recovered','validation.rework_queued','validation.approved',
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
-                      'publication.recovered','publication.retry_queued',
+                       'publication.recovered','publication.retry_queued','intent.action','publication.manually_approved',
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft')
              ORDER BY sequence DESC LIMIT 101",
         )?;
@@ -88,6 +88,14 @@ fn summarize(kind: &str, data: &serde_json::Value) -> Option<(String, TaskHistor
         "task.saved" if data["draft"] == true => line("Entwurf gespeichert", Info),
         "task.saved" => line("Aufgabe eingereiht", Info),
         "task.retried" => line("Intent erneut eingereiht", Info),
+        "intent.action" => line(match data["action"].as_str()? {
+            "requeue" => "Intent erneut eingereiht",
+            "implement" => "Implementierung ohne Orchestrator eingereiht",
+            "validate" => "Validierung manuell eingereiht",
+            "merge" => "Manuell freigegebener Stand ist beim Merger eingereiht",
+            _ => return None,
+        }, Info),
+        "publication.manually_approved" if data["retry_of"].is_null() => line("Git-Snapshot ohne Reviewer-Freigabe manuell freigegeben", Warning),
         "task.session_recovered" => line("Factory setzt die gestoppte Session fort", Info),
         "task.merger_recovered" => line("Factory reiht den Merger mit demselben Snapshot erneut ein", Info),
         "publication.recovered" => line("Gesichertes Ergebnis auf dem Zielbranch bestätigt", Success),

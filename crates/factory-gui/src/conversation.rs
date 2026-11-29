@@ -588,7 +588,7 @@ pub(crate) struct ExecutionOutcome {
 }
 
 impl ExecutionOutcome {
-    pub(crate) fn show(self, ui: &mut egui::Ui, app: &mut App, retry: Option<&Ticket>) {
+    pub(crate) fn show(self, ui: &mut egui::Ui, app: &mut App) {
         if self.factory_failure {
             transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
                     ui.horizontal(|ui| {
@@ -597,20 +597,6 @@ impl ExecutionOutcome {
                     });
                     if let Some(reason) = self.fallback {
                         ui.add(egui::Label::new(RichText::new(reason).monospace()).wrap().selectable(true));
-                    }
-                    if let Some(ticket) = retry {
-                        let path = format!("/v1/tasks/{}/retry", ticket.id);
-                        let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
-                        let height = line_height(ui);
-                        ui.add_space(height);
-                        if design::button(ui,
-                            egui::Button::new(RichText::new(crate::tr!("Erneut einreihen")).monospace())
-                                .min_size(egui::vec2(0.0, height + 14.0)),
-                            design::offline(app.online).or(design::pending(pending)))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                        {
-                            app.requeue_task(ticket);
-                        }
                     }
             });
             return;
@@ -1735,7 +1721,7 @@ mod tests {
                 ui.push_id(sequence,|ui| {message(ui,&mut app,command,&ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:1,message:value},false);});
             }
             ExecutionOutcome { label: "Fehlgeschlagen", color: RED, fallback: Some("Fehlergrund".into()),
-                factory_failure: true, hide_label: false }.show(ui, &mut app, None);
+                 factory_failure: true, hide_label: false }.show(ui, &mut app);
         });});
         fn collect(shape: &egui::epaint::Shape, rects: &mut Vec<(egui::Rect, Color32)>) {
             match shape {

@@ -239,11 +239,15 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     }});
     store.scheduler_tick().unwrap();
     let publication = store.pending(runner).unwrap().pop().unwrap();
-    assert_eq!(publication.agent_spec.as_ref().unwrap().role, APPROVED_PUBLICATION_ROLE);
+    assert_eq!(publication.agent_spec.as_ref().unwrap().role, MERGER_ROLE);
+    assert_eq!(direct_merge_source(&publication), Some(work.id));
+    assert_eq!(publication.workspace_spec, work.workspace_spec);
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command, Some(publication.id));
     complete(&store, &publication, CommandOutput::Agent { agent: AgentProgress {
         session_id: publication.session_id(), message_id: agent_message_id(publication.id),
         phase: AgentPhase::Succeeded, summary: PUBLICATION_CONFIRMED_PREFIX.into(),
     }});
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::Done);
     store.scheduler_tick().unwrap();
     let pending = store.pending(runner).unwrap();
     assert_eq!(pending.len(), 1);

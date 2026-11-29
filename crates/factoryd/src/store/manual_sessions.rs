@@ -351,7 +351,10 @@ pub(super) fn queued_discussion_context(
     id: TicketId,
     kind: &str,
 ) -> Result<Option<String>> {
-    Ok(tx.query_row("SELECT payload FROM events WHERE aggregate_id=?1 AND kind=?2 ORDER BY sequence DESC LIMIT 1",
+    Ok(tx.query_row("SELECT e.payload FROM events e WHERE e.aggregate_id=?1 AND e.kind=?2
+        AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
+          AND n.kind='intent.action' AND json_extract(n.payload,'$.action') IN ('requeue','implement'))
+        ORDER BY e.sequence DESC LIMIT 1",
         params![id.to_string(), kind], |r| r.get(0)).optional()?)
 }
 
@@ -359,7 +362,7 @@ pub(super) fn pending_discussion_action(tx: &Connection, id: TicketId) -> Result
     Ok(tx
         .query_row(
             "SELECT kind FROM events WHERE aggregate_id=?1
-        AND kind IN ('discussion.restart','discussion.implement','scheduler.started')
+        AND kind IN ('discussion.restart','discussion.implement','scheduler.started','intent.action')
         ORDER BY sequence DESC LIMIT 1",
             [id.to_string()],
             |r| r.get::<_, String>(0),

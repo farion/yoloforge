@@ -135,6 +135,7 @@ struct QuestionAnswer {
     decision: String,
 }
 pub struct FormDialog {
+    pub(crate) intent_parent: Option<CommandId>,
     pub(crate) settings_baseline: Option<Value>,
     pub id: RequestId,
     pub title: String,
@@ -225,6 +226,7 @@ impl Dialog {
     }
     pub fn form(title: &str, help: &str, method: &str, path: String, body: Value) -> Self {
         Self::Form(FormDialog {
+            intent_parent: None,
             settings_baseline: None,
             id: RequestId::new(),
             title: title.into(),
@@ -287,7 +289,7 @@ impl Dialog {
         }
         if let Self::Form(form) = self {
             if form.intent_confirmation().is_some() {
-                content_size.x = content_size.x.min(if form.method == "DELETE" { 440.0 } else { 520.0 });
+                content_size.x = content_size.x.min(if form.method == "DELETE" || form.path.ends_with("/action") { 440.0 } else { 520.0 });
             }
         }
         if matches!(self, Self::Read { path, .. } if is_project_usage(path)) {
@@ -868,14 +870,13 @@ impl TaskDialog {
         composer
     }
 
-    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, history: Option<(TicketId, Option<CommandId>)>) -> Option<u64> {
-        self.show_prompt_in_session(ui, app, None, history)
+    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<u64> {
+        self.show_prompt_in_session(ui, app, None)
     }
 
     pub(crate) fn show_prompt_in_session(
         &mut self, ui: &mut egui::Ui, app: &mut App,
         direct: Option<(Option<&'static str>, Option<factory_protocol::directs::DirectSelection>)>,
-        history: Option<(TicketId, Option<CommandId>)>,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
         let incompatible = direct.is_some() && app.snapshot.as_deref()
@@ -920,10 +921,6 @@ impl TaskDialog {
             }).inner;
         let mut submitted = None;
         ui.horizontal(|ui| {
-            app.session_history_button(ui, history);
-            if direct.is_none() {
-                app.manual_session_action(ui, root, true);
-            }
             let editable = self.request.is_none();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                  let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(!editable))
@@ -2605,6 +2602,10 @@ impl FormDialog {
             Some((crate::tr!("Lösung annehmen"), BLUE, "test-inbox-solution-confirm"))
         } else if self.method == "POST" && self.path.ends_with("/return-to-draft") {
             Some((crate::tr!("Session und Worktree verwerfen"), RED, "test-inbox-draft-confirm"))
+        } else if self.method == "POST" && self.path.ends_with("/action") {
+            let action = serde_json::from_value::<IntentAction>(self.body["action"].clone()).ok()?;
+            Some((crate::views::intent_action_label(action),
+                if action == IntentAction::Merge { AMBER } else { BLUE }, "test-session-intent-action-confirm"))
         } else { None }
     }
 
@@ -2899,7 +2900,8 @@ impl FormDialog {
         // Do not silently retarget the confirmation if the Intent changed.
         let rejected = self.request.is_some_and(|id| app.responses.get(&id)
             .is_some_and(|r| r.as_ref().is_err_and(|error| !error.uncertain)));
-        let capability = if self.method != "DELETE" { None }
+        let capability = if self.path.ends_with("/action") { Some(INTENT_ACTION_CAPABILITY) }
+            else if self.method != "DELETE" { None }
             else if self.path.ends_with("/intent") { Some(DELETE_TASK_CAPABILITY) }
             else if self.path.ends_with("/inactive") { Some(DELETE_INACTIVE_TASK_CAPABILITY) }
             else { Some(DELETE_FAILED_TASK_CAPABILITY) };
