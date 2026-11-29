@@ -1005,44 +1005,12 @@ fn overview_question_session(s: &Snapshot, ticket: &Ticket) -> Option<CommandId>
 }
 
 fn text(ui: &egui::Ui, position: Pos2, value: &str, size: f32, color: Color32, width: f32) {
-    text_rows(ui, position, value, size, color, width, 1);
-}
-
-fn text_rows(
-    ui: &egui::Ui,
-    position: Pos2,
-    value: &str,
-    size: f32,
-    color: Color32,
-    width: f32,
-    rows: usize,
-) {
-    text_font(
-        ui,
-        position,
-        value,
-        FontId::proportional(size),
-        color,
-        width,
-        rows,
-    );
-}
-
-fn text_font(
-    ui: &egui::Ui,
-    position: Pos2,
-    value: &str,
-    font: FontId,
-    color: Color32,
-    width: f32,
-    rows: usize,
-) {
     let galley = ui.painter().layout_job(design::elided_text_job(
         value.to_owned(),
-        font,
+        FontId::proportional(size),
         color,
         width.max(1.0),
-        rows,
+        1,
     ));
     ui.painter().galley(position, galley, color);
 }
@@ -1074,14 +1042,20 @@ fn edge(ui: &egui::Ui, from: Pos2, to: Pos2, color: Color32, active: bool, clock
     }
 }
 
-fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
-    let galley = ui.painter().layout_job(design::elided_text_job(
-        task_intent_text(card.ticket),
+const CARD_INSET: f32 = 12.0;
+
+fn card_prompt_galley(ui: &egui::Ui, prompt: String, card_width: f32) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_job(design::elided_text_job(
+        prompt,
         FontId::proportional(12.0),
         ui.visuals().text_color(),
-        (width - 24.0).max(1.0),
+        (card_width - 2.0 * CARD_INSET).max(1.0),
         3,
-    ));
+    ))
+}
+
+fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
+    let galley = card_prompt_galley(ui, task_intent_text(card.ticket), width);
     let rows = galley.rows.len().clamp(1, 3);
     design::FLOW_CARD_SIZE.y - (3 - rows) as f32 * 16.0
 }
@@ -1194,23 +1168,15 @@ fn draw_card(
     } else {
         c.ticket.key.clone()
     };
-    draw_card_pills(
+    let title = task_intent_text(c.ticket);
+    draw_card_content(
         ui,
         rect,
         &reference,
+        card_prompt_galley(ui, title.clone(), rect.width()),
         &status,
         color.gamma_multiply(0.45),
         c.status_gear_angle(animate, clock),
-    );
-    let title = task_intent_text(c.ticket);
-    text_rows(
-        ui,
-        rect.left_top() + egui::vec2(12.0, 48.0),
-        &title,
-        12.0,
-        ui.visuals().text_color(),
-        rect.width() - 24.0,
-        3,
     );
     let actor = card_actor(s, c);
     let profile = c.command
@@ -1331,24 +1297,25 @@ fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
     }
 }
 
-fn draw_card_pills(
+fn draw_card_content(
     ui: &egui::Ui,
     card: Rect,
     reference: &str,
+    prompt: std::sync::Arc<egui::Galley>,
     status: &str,
     status_fill: Color32,
     gear_angle: Option<f32>,
 ) {
-    const INSET: f32 = 12.0;
     const PADDING: f32 = 6.0;
     const HEIGHT: f32 = 18.0;
     const FONT_SIZE: f32 = 10.5;
+    const GAP: f32 = 4.0;
     let status = if status == crate::tr!("In Bearbeitung") {
         crate::tr!("Bearbeitung")
     } else {
         status
     };
-    let available = card.width() - 2.0 * INSET;
+    let available = card.width() - 2.0 * CARD_INSET;
     let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
     let layout = |value: &str, color, space: f32| {
         let mut size = FONT_SIZE;
@@ -1364,10 +1331,11 @@ fn draw_card_pills(
     let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0);
     let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space);
     let reference_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(INSET, 8.0), egui::vec2(reference_width, HEIGHT),
+        card.left_top() + egui::vec2(CARD_INSET, 8.0), egui::vec2(reference_width, HEIGHT),
     );
+    let prompt_pos = reference_rect.left_bottom() + egui::vec2(0.0, GAP);
     let status_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(INSET, 28.0), egui::vec2(status_width, HEIGHT),
+        prompt_pos + egui::vec2(0.0, prompt.size().y + GAP), egui::vec2(status_width, HEIGHT),
     );
     let paint = |rect: Rect, galley: std::sync::Arc<egui::Galley>, fill, color, space| {
         ui.painter().rect_filled(rect, 6, fill);
@@ -1378,6 +1346,7 @@ fn draw_card_pills(
         );
     };
     paint(reference_rect, reference, design::FLOW_ID_FILL, design::FLOW_ID_TEXT, 0.0);
+    ui.painter().galley(prompt_pos, prompt, ui.visuals().text_color());
     paint(status_rect, status, status_fill, design::FLOW_STATUS_TEXT, icon_space);
     if let Some(angle) = gear_angle {
         design::paint_gear(ui, status_rect.left_center() + egui::vec2(12.0, 0.0), 12.0, design::FLOW_STATUS_TEXT, angle);
@@ -1427,7 +1396,7 @@ mod tests {
     }
 
     #[test]
-    fn card_pills_stack_left_without_truncating_the_reference_or_status() {
+    fn card_pills_frame_the_prompt_without_truncating_the_reference_or_status() {
         use crate::i18n::{Language, set_language};
 
         let app = crate::tests::fixture();
@@ -1436,17 +1405,20 @@ mod tests {
         for (language, working) in [(Language::German, "Bearbeitung"), (Language::English, "Working")] {
             set_language(language);
             for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x, 360.0] {
-                for (reference, status, expected, gear) in [
-                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3)),
-                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3)),
+                for (reference, status, expected, gear, rows) in [
+                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3), 1),
+                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3), 2),
                     ("88888888-8888-8888-8888-888888888888", crate::tr!("Review-Snapshot wird erneut gesichert"),
-                        crate::tr!("Review-Snapshot wird erneut gesichert"), None),
+                        crate::tr!("Review-Snapshot wird erneut gesichert"), None, 3),
                 ] {
+                    let prompt = ["First line", "Second line", "Third line"][..rows].join("\n");
                     let mut tile = Rect::NOTHING;
                     let output = ctx.run(egui::RawInput::default(), |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
-                            tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
-                            draw_card_pills(ui, tile, reference, status, status_fill, gear);
+                            let height = design::FLOW_CARD_SIZE.y - (3 - rows) as f32 * 16.0;
+                            tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, height));
+                            let galley = card_prompt_galley(ui, prompt.clone(), width);
+                            draw_card_content(ui, tile, reference, galley, status, status_fill, gear);
                         });
                     });
                     let pill = |fill| output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -1457,14 +1429,17 @@ mod tests {
                     let status_pill = pill(status_fill);
                     assert_eq!(status_pill.left(), tile.left() + 12.0);
                     assert_eq!(status_pill.left(), id_pill.left());
-                    assert!(id_pill.bottom() < status_pill.top());
+                    let text = |label: &str| output.shapes.iter().find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.job.text == label => Some(t),
+                        _ => None,
+                    }).unwrap();
+                    let prompt = text(&prompt);
+                    assert_eq!(prompt.galley.rows.len(), rows);
+                    assert!(id_pill.bottom() < prompt.pos.y);
+                    assert!(prompt.pos.y + prompt.galley.size().y < status_pill.top());
                     for (pill, label) in [(id_pill, reference), (status_pill, expected)] {
                         assert!(tile.shrink(1.0).contains_rect(pill));
-                        assert!(pill.bottom() < tile.top() + 48.0, "Pills must stay above the title");
-                        let text = output.shapes.iter().find_map(|shape| match &shape.shape {
-                            egui::Shape::Text(t) if t.galley.job.text == label => Some(t),
-                            _ => None,
-                        }).unwrap();
+                        let text = text(label);
                         assert!(!text.galley.elided && text.galley.rows.len() == 1);
                         assert!(pill.contains_rect(text.galley.rect.translate(text.pos.to_vec2())), "{label} at width {width}");
                     }
