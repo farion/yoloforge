@@ -922,6 +922,25 @@ impl App {
         self.open_task_for_edit(id, true);
     }
 
+    fn apply_queued_draft(&mut self, submitted: &SaveTask, value: &Value) {
+        let (Some(id), Ok(mut ticket), Some(snapshot)) = (
+            submitted.id, serde_json::from_value::<Ticket>(value.clone()), &mut self.snapshot,
+        ) else { return; };
+        if ticket.id != id || ticket.project_id != submitted.project_id || ticket.draft
+            || ticket.revision.0 <= submitted.expected_revision.0
+        {
+            return;
+        }
+        let Some(index) = snapshot.tickets.iter().position(|t|
+            t.id == id && t.draft && t.revision.0 < ticket.revision.0)
+        else { return; };
+        if snapshot.payloads_deferred {
+            for image in &mut ticket.images { image.data.clear(); }
+            for file in &mut ticket.files { file.data.clear(); }
+        }
+        std::sync::Arc::make_mut(snapshot).tickets[index] = ticket;
+    }
+
     fn open_task_for_edit(&mut self, id: TicketId, enqueue: bool) {
         let ticket = self
             .snapshot
@@ -1482,6 +1501,16 @@ impl App {
                                 .filter(|newer| newer.update_seq.0 > question.update_seq.0)
                             {
                                 *question = (**newer).clone();
+                            }
+                        }
+                        // A poll started before the queue receipt must not bring back an older draft.
+                        let queued: std::collections::HashMap<_, _> = old.tickets.iter()
+                            .filter(|t| !t.draft).map(|t| (t.id, t)).collect();
+                        for ticket in s.tickets.iter_mut().filter(|t| t.draft) {
+                            if let Some(newer) = queued.get(&ticket.id)
+                                .filter(|newer| newer.revision.0 > ticket.revision.0)
+                            {
+                                *ticket = (**newer).clone();
                             }
                         }
                     }
@@ -2100,6 +2129,7 @@ impl App {
                         }
                     }
                     if let Ok(value) = &result {
+                        let mut queued_submission = None;
                         if let Some(request) = self.settings.pending.iter().find(|r| r.id == id) {
                             self.settings.form_drafts.retain(|draft| {
                                 draft.server != request.server
@@ -2107,25 +2137,29 @@ impl App {
                                     || draft.method != request.method
                                     || !crate::dialogs::same_form_body(&request.method, &request.path, &draft.body, &request.body)
                             });
-                             if let Some((submitted, implementer, local_mcps)) =
-                                crate::model_settings::submitted(&request.path, &request.body) {
-                                    self.settings.task_drafts.retain(|d| {
-                                        !(d.server == request.server
-                                            && d.project == submitted.task.project_id
-                                            && d.ticket == submitted.task.id
-                                            && d.prompt == submitted.task.prompt
-                                            && d.images == submitted.task.images
-                                            && d.files == submitted.files
-                                         && d.implementer == implementer
-                                         && d.local_mcps == local_mcps)
-                                    });
-                                    task_notice = Some(if submitted.draft {
-                                        crate::tr!("Entwurf gespeichert.").into()
-                                    } else if let Some(key) = value["key"].as_str().filter(|key| !key.trim().is_empty()) {
-                                        crate::tr!("Intent {key} eingereiht.", key = key)
-                                    } else {
-                                        crate::tr!("Aufgabe eingereiht.").into()
-                                    });
+                            if let Some((submitted, implementer, local_mcps)) =
+                                crate::model_settings::submitted(&request.path, &request.body)
+                            {
+                                self.settings.task_drafts.retain(|d| {
+                                    !(d.server == request.server
+                                        && d.project == submitted.task.project_id
+                                        && d.ticket == submitted.task.id
+                                        && d.prompt == submitted.task.prompt
+                                        && d.images == submitted.task.images
+                                        && d.files == submitted.files
+                                        && d.implementer == implementer
+                                        && d.local_mcps == local_mcps)
+                                });
+                                task_notice = Some(if submitted.draft {
+                                    crate::tr!("Entwurf gespeichert.").into()
+                                } else if let Some(key) = value["key"].as_str().filter(|key| !key.trim().is_empty()) {
+                                    crate::tr!("Intent {key} eingereiht.", key = key)
+                                } else {
+                                    crate::tr!("Aufgabe eingereiht.").into()
+                                });
+                                if !submitted.draft && submitted.task.id.is_some() && request.server == self.server {
+                                    queued_submission = Some(submitted.task);
+                                }
                             }
                             if request.path.starts_with("/v1/questions/") && request.path.ends_with("/answer") {
                                 if let Ok(question) =
@@ -2151,6 +2185,9 @@ impl App {
                                     }
                                 }
                             }
+                        }
+                        if let Some(submitted) = queued_submission {
+                            self.apply_queued_draft(&submitted, value);
                         }
                     }
                     if let Some(local) = offline_task {

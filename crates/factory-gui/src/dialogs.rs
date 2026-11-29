@@ -1657,6 +1657,7 @@ impl TaskDialog {
         if self.enqueue_on_open && (!app.models.managed() || self.draft.model_loaded) {
             self.enqueue_on_open = false;
             self.submit(app, TaskSubmitAction::Queue);
+            ui.ctx().request_repaint();
         }
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {

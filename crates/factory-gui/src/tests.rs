@@ -5286,6 +5286,89 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
 }
 
 #[test]
+fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
+    use crate::backend::{Event, Failure};
+
+    for success in [false, true] {
+        let mut app = fixture();
+        app.set_page(Page::Tasks);
+        app.task_filter = TaskBucket::Draft.index();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.payloads_deferred = true;
+        snapshot.commands.clear();
+        snapshot.streams.clear();
+        snapshot.questions.clear();
+        let draft = &mut snapshot.tickets[0];
+        draft.draft = true;
+        draft.status = TicketState::Backlog;
+        draft.execution_command = None;
+        draft.prompt = Some("Einzureihender Testentwurf".into());
+        let mut draft = draft.clone();
+        let ctx = app.backend.context().clone();
+        let input = |events| egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),
+            events, ..Default::default()
+        };
+        let draw = |app: &mut App, events| ctx.run(input(events), |ctx| app.draw_shell(ctx));
+        let draft_list_is_empty = |app: &mut App| {
+            let mut text = Vec::new();
+            for shape in draw(app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+            text.iter().any(|line| line == crate::tr!("Keine Entwürfe"))
+        };
+        for _ in 0..3 { assert!(!draft_list_is_empty(&mut app)); }
+        let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-queue", draft.id)))).unwrap();
+        let _ = draw(&mut app, click_events(queue.center()));
+        let Some(Dialog::TaskEditing { request, enqueue: true, .. }) = app.dialog else {
+            panic!("Queue action must reserve the draft first");
+        };
+        assert!(draft_list_is_empty(&mut app), "Hide the draft before the server responds");
+        assert!(app.snapshot.as_ref().unwrap().tickets[0].draft);
+
+        let token = serde_json::from_value(app.settings.pending[0].body["request_id"].clone()).unwrap();
+        draft.revision.0 += 1;
+        draft.files.push(PromptFile::from_bytes("test.txt".into(), b"Anhang").unwrap());
+        app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskEdit {
+            ticket: draft.clone(), edit_token: token, local_mcps: vec![],
+        }))));
+        app.receive();
+        assert!(draft_list_is_empty(&mut app), "Keep it hidden between reservation and submission");
+        let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
+        let Some(Dialog::Task(task)) = &app.dialog else { panic!("Expected submitting task"); };
+        let submit = task.request.expect("Queue action must submit automatically");
+        assert!(draft_list_is_empty(&mut app));
+        let stale = app.snapshot.as_ref().unwrap().as_ref().clone();
+        let mut queued = draft.clone();
+        queued.draft = false;
+        queued.revision.0 += 1;
+        app.backend.emit_for_test(Event::Request(submit, if success {
+            Ok(json!(queued))
+        } else {
+            Err(Failure { message: "Revision conflict".into(), uncertain: false })
+        }));
+        app.receive();
+        assert_eq!(draft_list_is_empty(&mut app), success);
+        let snapshot = app.snapshot.as_ref().unwrap();
+        let ticket = &snapshot.tickets[0];
+        assert_eq!(ticket.id, draft.id);
+        assert_eq!(ticket.draft, !success);
+        assert!(ticket.files[0].data.is_empty());
+        if success {
+            assert_eq!(task_bucket(snapshot, ticket), TaskBucket::Current);
+            app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
+            app.receive();
+            assert!(draft_list_is_empty(&mut app), "An older snapshot must not resurrect the draft");
+            let mut newer_draft = stale;
+            newer_draft.tickets[0].revision.0 = queued.revision.0 + 1;
+            app.backend.emit_for_test(Event::Snapshot(Ok(newer_draft)));
+            app.receive();
+            assert!(!draft_list_is_empty(&mut app), "A newer server draft remains visible");
+        } else {
+            assert_eq!(app.settings.task_drafts[0].files, draft.files);
+        }
+    }
+}
+
+#[test]
 fn reopening_an_uncertain_task_save_reconciles_the_original_request_not_a_new_edit() {
     let mut app = fixture();
     app.online = true;
