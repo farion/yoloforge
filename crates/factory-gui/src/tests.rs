@@ -921,8 +921,14 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
         }, |ctx| app.draw_shell(ctx));
     };
     let action = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(action_id)).unwrap();
+    let open_menu = |app: &mut App| {
+        let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        draw(app, click_events(button.center()));
+        draw(app, vec![]);
+    };
     for _ in 0..3 { draw(&mut app, vec![]); }
     assert!(!app.session_prompts.contains_key(&root));
+    open_menu(&mut app);
     assert!(action().1);
     draw(&mut app, click_events(action().0.center()));
     let pending = app.settings.pending[0].clone();
@@ -931,6 +937,7 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(true))));
     app.receive();
     draw(&mut app, vec![]);
+    open_menu(&mut app);
     assert!(!action().1);
     assert!(!app.session_prompts.contains_key(&root));
 
@@ -2055,6 +2062,82 @@ fn return_to_draft_confirmation_stays_compact() {
     }).unwrap();
     assert!(confirm.bottom() - title.y < 235.0, "confirmation footer is too far from the title");
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
+    for size in [egui::vec2(680.0, 480.0), egui::vec2(1440.0, 1000.0)] {
+        for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
+            let mut app = fixture();
+            app.online = true;
+            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            s.server_capabilities.push(INTENT_ACTION_CAPABILITY.into());
+            s.questions.clear();
+            let command = &mut s.commands[0];
+            let root = command.id;
+            command.state = CommandState::Succeeded;
+            command.agent_spec.as_mut().unwrap().defer_publication = true;
+            let mut agent = command.agent_progress.clone().unwrap();
+            agent.phase = AgentPhase::Succeeded;
+            agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot ready");
+            command.result = Some(CommandOutput::Agent { agent });
+            let ticket = &mut s.tickets[0];
+            ticket.execution_command = Some(root);
+            ticket.status = TicketState::Blocked;
+            let (id, revision) = (ticket.id, ticket.revision);
+            app.view_intent(id);
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events, ..Default::default()
+            }, |ctx| app.draw_dialog(ctx));
+            let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
+            let menu_id = egui::Id::new(("test-session-intent-action", action as u8));
+            let open = |app: &mut App| {
+                for _ in 0..3 { let _ = draw(app, vec![]); }
+                ctx.data_mut(|d| d.remove::<(egui::Rect, bool)>(menu_id));
+                let _ = draw(app, click_events(rect("test-session-more").center()));
+                let _ = draw(app, vec![]);
+                let (item, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(menu_id)).expect("Expected open actions menu");
+                assert!(enabled, "{action:?}");
+                let _ = draw(app, vec![egui::Event::PointerMoved(item.center())]);
+                let (item, _) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(menu_id)).unwrap();
+                let [moved, press, release]: [_; 3] = click_events(item.center()).try_into().unwrap();
+                let _ = draw(app, vec![moved, press]);
+                let _ = draw(app, vec![release]);
+            };
+            for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+            assert!(ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(menu_id)).is_none());
+            open(&mut app);
+            let Some(Dialog::Form(form)) = &app.dialog else { panic!("Expected {action:?} confirmation"); };
+            let modal = egui::Id::new(("factory-form", form.id));
+            let _ = draw(&mut app, vec![]);
+            let confirm = rect("test-session-intent-action-confirm");
+            let (body, scroll) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(modal.with("test-confirmation-body"))).unwrap();
+            let bounds = ctx.memory(|m| m.area_rect(modal)).unwrap();
+            let close = rect("test-dialog-close-rect");
+            assert!(!scroll && bounds.width() <= 491.0 && bounds.height() < 290.0,
+                "{size:?} {action:?}: {bounds:?}, {body:?}, {close:?}, {confirm:?}");
+            assert!(bounds.contains_rect(close) && bounds.contains_rect(confirm) && close.bottom() < body.top());
+            assert!((12.0..=44.0).contains(&(confirm.top() - body.bottom())));
+            assert!((20.0..=36.0).contains(&(bounds.bottom() - confirm.bottom())));
+            assert!(app.settings.pending.is_empty());
+            let _ = draw(&mut app, vec![]);
+            let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+            assert!(matches!(app.dialog, Some(Dialog::IntentView(r)) if r == root));
+            assert!(app.settings.pending.is_empty());
+            open(&mut app);
+            assert!(matches!(app.dialog, Some(Dialog::Form(_))), "{size:?} {action:?}: menu did not reopen confirmation");
+            for _ in 0..2 { let _ = draw(&mut app, vec![]); }
+            let point = rect("test-session-intent-action-confirm").center();
+            let _ = draw(&mut app, vec![egui::Event::PointerMoved(point)]);
+            let _ = draw(&mut app, click_events(point));
+            let [request] = app.settings.pending.as_slice() else { panic!("{size:?} {action:?}: expected one confirmed write"); };
+            assert_eq!(request.path, format!("/v1/tasks/{id}/action"));
+            let body: RunIntentAction = serde_json::from_value(request.body.clone()).unwrap();
+            assert_eq!((body.action, body.expected_revision), (action, revision));
+        }
+    }
 }
 
 #[test]
@@ -3752,16 +3835,16 @@ fn every_task_bucket_opens_the_unified_intent_view() {
         assert_eq!(tab.awaiting_session, draft);
         assert!(tab.preview);
         assert_eq!(app.active_tab, 0);
-        let history_button = egui::Id::new("test-intent-history-button");
+        let more = egui::Id::new("test-session-more");
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
-            ctx.data_mut(|d| d.remove::<egui::Rect>(history_button));
+            ctx.data_mut(|d| d.remove::<egui::Rect>(more));
             for _ in 0..4 {
                 let _ = ctx.run(egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     ..Default::default()
                 }, |ctx| app.draw_dialog(ctx));
             }
-            assert_eq!(ctx.data(|d| d.get_temp::<egui::Rect>(history_button)).is_some(), !draft);
+            assert!(ctx.data(|d| d.get_temp::<egui::Rect>(more)).is_some());
         }
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.task_drafts.is_empty());
@@ -3809,14 +3892,11 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         assert!(title.right() < pill.left() && pill.right() < rect("test-intent-promote").left());
         assert!(title.y_range().intersects(pill.y_range()));
         assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
-        let history = rect("test-intent-history-button");
-        assert!(bounds.contains_rect(history));
-        assert!(history.top() > bounds.center().y);
+        let more = rect("test-session-more");
+        assert!(bounds.contains_rect(more) && more.top() < bounds.center().y);
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-history-button"))).is_none());
         let submit = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let (_, transcript) = ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
-        assert!((history.center().y - submit.center().y).abs() <= 1.0);
-        assert!((history.left() - transcript.left()).abs() <= 1.0);
-        assert!(history.right() < submit.left());
         assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
                 && rect.fill.a() > 0 && (rect.rect.min - transcript.min).length() <= 1.0
@@ -3851,6 +3931,10 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
             assert!((actual - f32::from(expected)).abs() <= 1.0,
                 "{size:?}: expected a {expected} pt black inset, got {actual} pt");
         }
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let history = rect("test-intent-history-button");
+        assert!(history.top() < bounds.center().y);
         let _ = draw(&mut app, click_events(history.center()));
         let Some(Dialog::IntentHistory { task, parent: Some(parent) }) = &app.dialog else {
             panic!("Expected a separate history dialog");

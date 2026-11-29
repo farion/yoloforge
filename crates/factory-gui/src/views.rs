@@ -16,6 +16,71 @@ const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
 
+pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
+    match action {
+        IntentAction::Requeue => crate::tr!("Neu einreihen"),
+        IntentAction::Implement => crate::tr!("Jetzt implementieren"),
+        IntentAction::Validate => crate::tr!("Jetzt validieren"),
+        IntentAction::Merge => crate::tr!("Jetzt mergen"),
+    }
+}
+
+fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> egui::Response {
+    let button = egui::Button::selectable(false, label).min_size(egui::vec2(ui.available_width(), 24.0));
+    let response = design::button(ui, button, blocked).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() { ui.close(); }
+    response
+}
+
+fn intent_action_blocker(snapshot: &Snapshot, ticket: &Ticket, action: IntentAction) -> Option<&'static str> {
+    if ticket.draft { return Some(crate::tr!("Gib den Entwurf zuerst frei.")); }
+    let lookup = |id| snapshot.commands.iter().find(|command| command.id == id);
+    let execution = ticket.execution_command.and_then(lookup);
+    let streams = [execution, ticket.requested_session.and_then(lookup)].map(|command| command.map(|c| c.stream_id));
+    if snapshot.commands.iter().any(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)
+        && (streams.contains(&Some(c.stream_id)) || Some(&c.id) == snapshot.intent_routing_commands.get(&ticket.id)
+            || snapshot.streams.iter().any(|stream| stream.id == c.stream_id && stream.ticket_ids.contains(&ticket.id))
+            || c.agent_spec.as_ref().is_some_and(|spec| spec.review_of == Some(ticket.id))))
+        || (ticket.execution_command.is_some() && execution.is_none() && ticket.status == TicketState::InProgress)
+    {
+        return Some(crate::tr!("Für den Intent läuft noch ein Auftrag oder er ist bereits eingeplant."));
+    }
+    if action != IntentAction::Requeue && snapshot.projects.iter().any(|p| p.id == ticket.project_id && p.paused) {
+        return Some(crate::tr!("Setze zuerst das pausierte Projekt fort."));
+    }
+    if matches!(action, IntentAction::Validate | IntentAction::Merge) {
+        let result = |c: &RunnerCommand| matches!(&c.result, Some(CommandOutput::Agent { agent })
+            if publication_was_confirmed(&agent.summary));
+        let source = execution.and_then(|c| {
+            let source = publication_session_source(snapshot, c)?;
+            if source.id != c.id && result(c) { return None; }
+            Some(source)
+        });
+        let Some((source, report)) = source.and_then(|c| match &c.result {
+            Some(CommandOutput::Agent { agent }) if c.state == CommandState::Succeeded && !c.requires_target_git()
+                && c.agent_spec.as_ref().is_some_and(|spec| !spec.read_only)
+                && agent.phase == AgentPhase::Succeeded && !agent.summary.trim().is_empty() => Some((c, agent.summary.as_str())),
+            _ => None,
+        }) else { return Some(crate::tr!("Kein abgeschlossener Arbeitsstand vorhanden. Starte zuerst die Implementierung.")); };
+        if snapshot.commands.iter().rev().take_while(|c| c.id != source.id).any(|c|
+            Some(c.id) != ticket.execution_command && c.stream_id == source.stream_id && c.kind == CommandKind::RunAgent
+                && (retired_worktree_after_publication(c) || c.agent_spec.as_ref().is_none_or(|spec| spec.role != MERGER_ROLE)))
+        {
+            return Some(crate::tr!("Ein neuerer Lauf hat den Arbeitsstand abgelöst. Starte die Implementierung erneut."));
+        }
+        if snapshot.questions.iter().any(|q| q.command_id == source.id
+            && matches!(q.state, QuestionState::Pending | QuestionState::AnswerQueued | QuestionState::Rejected)) {
+            return Some(crate::tr!("Kläre zuerst die offenen Fragen oder reihe den Intent neu ein."));
+        }
+        if action == IntentAction::Merge && (report.lines().next() != Some(PUBLICATION_PREPARED_PREFIX)
+            || report.lines().nth(1) == Some(NO_GIT_CHANGES_MARKER) || !implementer_needs_review_snapshot(source))
+        {
+            return Some(crate::tr!("Kein unveröffentlichter Git-Snapshot mit Änderungen vorhanden."));
+        }
+    }
+    None
+}
+
 fn overview_filter_tooltip(ui: &egui::Ui, toolbar: egui::Rect, reason: &str) {
     if !ui.rect_contains_pointer(toolbar) {
         return;
@@ -2104,13 +2169,14 @@ impl App {
         } else {
             (egui_phosphor::regular::APP_WINDOW, crate::tr!("Als Dialog öffnen"))
         };
-        let (close, switch, sidebar) = if tab.direct_id.is_none() {
-            let (close, [switch, sidebar]) = design::content_header(ui, &tab.title,
-                [switch_action, sidebar_action], status, true, dialog);
-            (close, switch, Some(sidebar))
+        let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
+        let (close, switch, sidebar, more) = if tab.direct_id.is_none() {
+            let (close, [more, switch, sidebar]) = design::content_header(ui, &tab.title,
+                [more_action, switch_action, sidebar_action], status, true, dialog);
+            (close, switch, Some(sidebar), Some(more))
         } else {
             let (close, [switch]) = design::content_header(ui, &tab.title, [switch_action], status, true, dialog);
-            (close, switch, None)
+            (close, switch, None, None)
         };
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(if dialog {
@@ -2136,6 +2202,20 @@ impl App {
             if sidebar.clicked() {
                 self.tabs[index].sidebar_visible = !self.tabs[index].sidebar_visible;
             }
+        }
+        if let Some(more) = more {
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-more"), more.rect));
+            let menu = egui::Popup::menu(&more).show(|ui| {
+                ui.set_min_width(220.0);
+                self.session_more_menu(ui, index, dialog, intent)
+            });
+            if let Some(menu) = menu.as_ref().filter(|menu| more.layer_id.order == menu.response.layer_id.order) {
+                // The same preview modal can return after a confirmation. Keep
+                // its menu above the preview's foreground input layer.
+                ui.memory_mut(|memory| memory.areas_mut().set_sublayer(more.layer_id, menu.response.layer_id));
+            }
+            if menu.is_some_and(|menu| menu.inner) { return dialog; }
         }
         let tab = &self.tabs[index];
         if let Some((s, ticket)) = intent {
@@ -2234,7 +2314,7 @@ impl App {
         };
         let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(session_bounds));
         session.shrink_clip_rect(session_bounds);
-        self.session_content(&mut session, index, dialog);
+        self.session_content(&mut session, index);
     }
 
     fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -2293,36 +2373,75 @@ impl App {
         });
     }
 
-    pub(crate) fn session_history_button(&mut self, ui: &mut egui::Ui, history: Option<(TicketId, Option<CommandId>)>) {
-        if let Some((intent, parent)) = history {
-            let button = ui.button(crate::tr!("Verlauf")).on_hover_cursor(egui::CursorIcon::PointingHand);
-            #[cfg(test)]
-            ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-button"), button.rect));
-            if button.clicked() { self.view_intent_history(intent, parent); }
-        }
-    }
-
-    fn session_content(&mut self, ui: &mut egui::Ui, index: usize, dialog: bool) {
+    fn session_more_menu(&mut self, ui: &mut egui::Ui, index: usize, dialog: bool, intent: Option<(&Snapshot, &Ticket)>) -> bool {
         let root = self.tabs[index].root;
-        let history = self.tabs[index].intent.filter(|id| {
-            !self.snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot.tickets.iter().any(|ticket| ticket.id == *id && task_bucket(snapshot, ticket) == TaskBucket::Draft)
-            })
-        }).map(|intent| (intent, dialog.then_some(root)));
+        let parent = dialog.then_some(root);
         let project = self.tabs[index].project;
-        if let Some(target) = self.tabs[index].intent.and_then(|id| {
-            let s = self.snapshot.as_ref()?;
-            let ticket = s.tickets.iter().find(|t| t.id == id && t.routing_note == DISCUSSION_OPEN_NOTE)?;
-            let cmd = task_session_command(s, ticket)?;
-            (cmd.session_root() != root && cmd.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
-                .then_some(cmd.session_root())
-        }) {
-            if ui.button(crate::tr!("Aktuelle Diskussion öffnen")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                self.open_question_session(project, target);
-                self.dialog = None;
-                return;
+        if let Some((s, ticket)) = intent {
+            if !ticket.draft {
+                let button = session_menu_item(ui, crate::tr!("Verlauf"), None);
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-button"), button.rect));
+                if button.clicked() { self.view_intent_history(ticket.id, parent); }
+            }
+            if let Some(target) = task_session_command(s, ticket).filter(|cmd| ticket.routing_note == DISCUSSION_OPEN_NOTE
+                && cmd.session_root() != root && cmd.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
+            {
+                if session_menu_item(ui, crate::tr!("Aktuelle Diskussion öffnen"), None).clicked() {
+                    self.open_question_session(project, target.session_root());
+                    return true;
+                }
+            }
+            let path = format!("/v1/tasks/{}/action", ticket.id);
+            let pending = self.settings.pending.iter().any(|r| r.server == self.server &&
+                (r.path == path || r.path == format!("/v1/tasks/{}/retry", ticket.id)));
+            let supported = server_supports(s, INTENT_ACTION_CAPABILITY);
+            let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
+            ui.separator();
+            for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
+                let blocked = base.or_else(|| intent_action_blocker(s, ticket, action));
+                let item = session_menu_item(ui, &format!("{} …", intent_action_label(action)), blocked);
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-intent-action", action as u8)),
+                    (item.rect, item.enabled())));
+                if item.clicked() {
+                    let help = match action {
+                        IntentAction::Requeue => crate::tr!("Der Intent wird erneut dem Orchestrator vorgelegt. Bisherige Sessions und Arbeitsstände bleiben erhalten."),
+                        IntentAction::Implement => crate::tr!("Der Implementer erhält einen neuen Auftrag mit Vorrang, ohne erneute Orchestrierung. Bisherige Arbeitsstände bleiben erhalten; Runner und Projektvorgaben gelten weiterhin."),
+                        IntentAction::Validate => crate::tr!("Der Reviewer prüft den gespeicherten Arbeitsstand erneut. Ein früheres Review wird dafür nicht übernommen."),
+                        IntentAction::Merge => crate::tr!("Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn in den Zielbranch, sobald die Git-Prüfungen erfolgreich sind."),
+                    };
+                    let mut confirmation = Dialog::form(intent_action_label(action),
+                        &format!("{}\n{help}", design::elide(&task_intent_text(ticket).split_whitespace().collect::<Vec<_>>().join(" "), 80)),
+                        "POST", path.clone(), json!(RunIntentAction {
+                            request_id: RequestId::new(), expected_revision: ticket.revision, action,
+                        }));
+                    if let Dialog::Form(form) = &mut confirmation { form.intent_parent = parent; }
+                    self.dialog = Some(confirmation);
+                }
             }
         }
+        let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
+        let resume_discussion = self.discussion_ticket(root, false).is_some();
+        let takeover = !manual && self.snapshot.as_ref().is_some_and(|s|
+            can_prompt_session(s, project, root) && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
+                s.commands.iter().rev().find(|c| c.stream_id == first.stream_id).is_some_and(|latest|
+                    latest.session_root() == root && implementer_needs_review_snapshot(latest)
+                    && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
+                        && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)
+                        && t.routing_note != INTEGRATION_RETRY_NOTE))));
+        if takeover || manual || resume_discussion {
+            if intent.is_some() { ui.separator(); }
+            self.manual_session_action(ui, root, manual);
+        } else if intent.is_none() {
+            ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
+        }
+        false
+    }
+
+    fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
+        let root = self.tabs[index].root;
+        let project = self.tabs[index].project;
         let direct = self.tabs[index].direct_id.and_then(|id|
             self.snapshot.as_ref()?.directs.iter().find(|d| d.id == id)).cloned();
         let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
@@ -2330,32 +2449,12 @@ impl App {
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
-        let resume_discussion = self.discussion_ticket(root, false).is_some();
         let finishing_factory_turn = manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
         let can_prompt = manual && !prompt_blocked && !finishing_factory_turn && !self.tabs[index].awaiting_session;
-        let takeover = direct.is_none() && !manual && self.snapshot.as_ref().is_some_and(|s|
-            can_prompt_session(s, project, root) && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
-                s.commands.iter().rev().find(|c| c.stream_id == first.stream_id).is_some_and(|latest|
-                    latest.session_root() == root && implementer_needs_review_snapshot(latest)
-                    && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
-                        && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)
-                        && t.routing_note != INTEGRATION_RETRY_NOTE))));
-        if (history.is_some() || takeover || manual || resume_discussion) && !can_prompt {
-            egui::TopBottomPanel::bottom(egui::Id::new(("intent-view-footer", root)))
-                .show_separator_line(false).frame(egui::Frame::new().inner_margin(egui::Margin { top: 8, ..egui::Margin::ZERO }))
-                .show_inside(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        self.session_history_button(ui, history);
-                        if takeover || manual || resume_discussion {
-                            self.manual_session_action(ui, root, manual);
-                        }
-                        if finishing_factory_turn {
-                            ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
-                        }
-                    });
-                });
+        if finishing_factory_turn {
+            ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
         if self.tabs[index].awaiting_session {
             ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
@@ -2377,11 +2476,6 @@ impl App {
             conversation::execution_outcome(shown,
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
-        let retry = execution.and_then(|command| {
-            let snapshot = self.snapshot.as_ref()?;
-            snapshot.tickets.iter().find(|ticket| ticket.execution_command == Some(command.id)
-                && retryable_task(snapshot, ticket)).cloned()
-        });
         let mut new_prompt = None;
         if can_prompt {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
@@ -2390,7 +2484,7 @@ impl App {
                 .show_inside(ui, |ui| {
                     let mut composer = self.session_prompts.remove(&root)
                         .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
-                     new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, history)).inner;
+                     new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self)).inner;
                     self.session_prompts.insert(root, composer);
                 });
             #[cfg(test)]
@@ -2519,7 +2613,7 @@ impl App {
             });
             let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             if let Some(outcome) = outcome.filter(|_| !working && !prompt_blocked) {
-                outcome.show(ui, self, retry.as_ref());
+                 outcome.show(ui, self);
             }
             for (id, (prompt, status, color)) in submitted {
                 let height = conversation::line_height(ui);
@@ -2612,9 +2706,8 @@ impl App {
                 vec![(crate::tr!("Diskussion fortsetzen"), DiscussionAction::Resume)]
             };
             for (label, action) in actions {
-                if design::button(ui, egui::Button::new(label), design::offline(self.online).or(design::pending(pending))
-                    .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist."))))
-                    .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                if session_menu_item(ui, label, design::offline(self.online).or(design::pending(pending))
+                    .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")))).clicked()
                 {
                     if matches!(action, DiscussionAction::Resume) {
                         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
@@ -2637,7 +2730,7 @@ impl App {
         let blocked = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
             .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
             .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")));
-        let button = design::button(ui, egui::Button::new(label), blocked).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let button = session_menu_item(ui, label, blocked);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),
             (button.rect, button.enabled())));

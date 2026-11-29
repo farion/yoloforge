@@ -446,9 +446,8 @@ fn valid_answer(q: &Question, answer: &serde_json::Value) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
-    #[test]
-    fn model_cannot_grant_broad_or_sensitive_permissions() {
-        let mut q = Question {
+    fn question(kind: QuestionKind, payload: serde_json::Value) -> Question {
+        Question {
             orchestration_note: String::new(),
             id: QuestionId::new(),
             command_id: CommandId::new(),
@@ -458,15 +457,34 @@ mod tests {
             answer: None,
             answer_request: None,
             external: ExternalQuestion {
-                kind: QuestionKind::Form,
-                external_id: "form".into(),
-                payload: json!({"fields":[{"key":"decision","type":"string"}]}),
+                kind,
+                external_id: "test-question".into(),
+                payload,
             },
-        };
-        assert!(!valid_answer(&q, &json!({"decision":"once"})));
-        q.external.kind = QuestionKind::Permission;
-        q.external.payload = json!({"action":"read","resources":["src/lib.rs"]});
+        }
+    }
+
+    #[test]
+    fn model_form_answers_must_match_the_form_schema() {
+        let form = question(QuestionKind::Form, json!({"fields":[
+            {"key":"choice","type":"string","required":true,"options":[{"value":"keep"}]}
+        ]}));
+        assert!(valid_answer(&form, &json!({"choice":"keep"})));
+        assert!(!valid_answer(&form, &json!({"decision":"once"})));
+        assert!(!valid_answer(&form, &json!({"choice":"keep","decision":"once"})));
+        assert!(!valid_answer(&form, &json!({"choice":"not an option"})));
+
+        // A form may legitimately declare this field. Its answer is still
+        // delivered as form data, not as a reply to a permission request.
+        let form = question(QuestionKind::Form, json!({"fields":[{"key":"decision","type":"string"}]}));
+        assert!(valid_answer(&form, &json!({"decision":"once"})));
+    }
+
+    #[test]
+    fn model_cannot_grant_broad_or_sensitive_permissions() {
+        let mut q = question(QuestionKind::Permission, json!({"action":"read","resources":["src/lib.rs"]}));
         assert!(valid_answer(&q, &json!({"decision":"once"})));
+        assert!(!valid_answer(&q, &json!({"choice":"keep"})));
         assert!(!valid_answer(&q, &json!({"decision":"always"})));
         for resource in ["/etc/hosts", "../private", ".env", "src/**", "C:/temp"] {
             q.external.payload["resources"] = json!([resource]);

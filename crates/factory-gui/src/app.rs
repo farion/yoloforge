@@ -1120,6 +1120,7 @@ impl App {
         let keep = match &self.dialog {
             Some(Dialog::IntentView(root)) => Some(*root),
             Some(Dialog::IntentHistory { parent, .. }) => *parent,
+            Some(Dialog::Form(form)) => form.intent_parent,
             _ => None,
         };
         for index in (0..self.tabs.len()).rev() {
@@ -1136,9 +1137,12 @@ impl App {
         let active_tab = self.active_tab;
         let close = dialog.show(ctx, self);
         if close && self.dialog.is_none() && self.active_tab == active_tab {
-            if let Dialog::IntentHistory { parent: Some(root), .. } = &dialog {
-                self.dialog = Some(Dialog::IntentView(*root));
-            }
+            let parent = match &dialog {
+                Dialog::IntentHistory { parent, .. } => *parent,
+                Dialog::Form(form) => form.intent_parent,
+                _ => None,
+            };
+            self.dialog = parent.map(Dialog::IntentView);
         }
         if !close && self.dialog.is_none() {
             self.dialog = Some(dialog);
@@ -1796,6 +1800,37 @@ impl App {
                         if let Err(error) = &result {
                             self.project_notice(ToastKind::Error, toast_project,
                                 crate::tr!("Zurück zum Entwurf konnte nicht angefordert werden. Details stehen im Log."));
+                            self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.method == "POST" && r.path.starts_with("/v1/tasks/") && r.path.ends_with("/action")).cloned()
+                    {
+                        if let Ok(value) = &result {
+                            let receipt = serde_json::from_value::<RunIntentAction>(request.body.clone()).ok()
+                                .zip(serde_json::from_value::<Ticket>(value.clone()).ok())
+                                .filter(|(action, ticket)| request.path == format!("/v1/tasks/{}/action", ticket.id)
+                                    && ticket.revision.0 > action.expected_revision.0);
+                            if let Some((action, ticket)) = receipt {
+                                if let Some(snapshot) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
+                                    if let Some(current) = std::sync::Arc::make_mut(snapshot).tickets.iter_mut()
+                                        .find(|t| t.id == ticket.id && t.revision.0 < ticket.revision.0)
+                                    { *current = ticket; }
+                                }
+                                task_notice = Some(match action.action {
+                                    IntentAction::Requeue => crate::tr!("Intent erneut eingereiht."),
+                                    IntentAction::Implement => crate::tr!("Implementierung eingereiht."),
+                                    IntentAction::Validate => crate::tr!("Validierung eingereiht."),
+                                    IntentAction::Merge => crate::tr!("Merge-Auftrag eingereiht."),
+                                }.into());
+                            } else {
+                                result = Err(Failure { message: "Unexpected intent action receipt".into(), uncertain: true });
+                            }
+                        }
+                        if let Err(error) = &result {
+                            self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
+                                if error.uncertain { crate::tr!("Aktion nicht bestätigt. Bitte Anfrage abgleichen.") }
+                                else { crate::tr!("Aktion konnte nicht eingereiht werden. Öffne das Menü erneut. Details stehen im Log.") });
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                         }
                     }

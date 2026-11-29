@@ -51,6 +51,13 @@ pub(super) async fn retry_task(
     db_call(body.request_id, move || app.store.retry_task(id, body)).await
 }
 
+pub(super) async fn run_intent_action(
+    State(app): State<App>, Path(id): Path<TicketId>,
+    axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunIntentAction>,
+) -> Response {
+    db_call(body.request_id, move || app.store.run_intent_action(id, body, principal.device_id)).await
+}
+
 pub(super) async fn accept_intent_solution(
     State(app): State<App>, Path(id): Path<TicketId>,
     Json(body): Json<AcceptIntentSolution>,

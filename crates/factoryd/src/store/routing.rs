@@ -181,13 +181,13 @@ pub(super) fn route(
     let restart: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
         WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
-            AND n.kind='scheduler.started' AND n.sequence>e.sequence))",
+            AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
     if restart { return Ok(Route::New); }
     let fresh_retry: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
         WHERE e.aggregate_id=?1 AND e.kind='task.retried' AND json_extract(e.payload,'$.fresh_session')=1
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
-            AND n.kind='scheduler.started' AND n.sequence>e.sequence))",
+            AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("discussion.restart") {

@@ -91,7 +91,7 @@ enum Decision {
     Uncertain { reason: String, next_step: String },
 }
 
-fn response(command: &RunnerCommand) -> Option<&str> {
+pub(super) fn response(command: &RunnerCommand) -> Option<&str> {
     match &command.result {
         Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Succeeded => {
             Some(&agent.summary)
@@ -329,7 +329,8 @@ pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()
           WHERE t.project_id=?1 AND json_extract(t.data,'$.status')='validating'
            AND NOT EXISTS(SELECT 1 FROM delivery_retries d WHERE d.ticket_id=t.id AND d.step='review' AND d.next_ms>?2)
            AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.retired=0)
-         ORDER BY json_extract(t.data,'$.updated_unix_ms'), t.rowid LIMIT 1",
+          ORDER BY (json_extract(t.data,'$.routing_note')='Validierung manuell eingereiht.') DESC,
+            json_extract(t.data,'$.updated_unix_ms'), t.rowid LIMIT 1",
         params![policy.project_id.to_string(), super::super::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
     let Some((ticket, source)) = candidate else { return Ok(()); };
