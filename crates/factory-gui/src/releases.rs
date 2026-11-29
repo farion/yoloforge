@@ -470,7 +470,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
         ui.horizontal_wrapped(|ui| {
             let (status, color) = pill(run.status, run.cancel_requested);
-            design::compact_status_pill(ui, status, color, 150.0);
+            ui.vertical(|ui| crate::app::badge(ui, status, color));
             ui.label(runner);
             if running
                 && !run.cancel_requested
@@ -946,3 +946,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod detail_tests;
