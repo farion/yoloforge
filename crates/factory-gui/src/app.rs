@@ -39,6 +39,7 @@ pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<Proje
 pub struct SessionTab {
     pub intent: Option<TicketId>,
     pub preview: bool,
+    pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub direct_id: Option<CommandId>,
     pub direct_options: crate::directs::Options,
@@ -697,6 +698,7 @@ impl App {
         self.tabs.push(SessionTab {
             intent: None,
             preview: false,
+            sidebar_visible: true,
             awaiting_session: false,
             direct_id,
             direct_options: Default::default(),
@@ -1027,6 +1029,10 @@ impl App {
     }
 
     pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
+        self.show_intent_run(id, execution, false);
+    }
+
+    pub(crate) fn show_intent_run(&mut self, id: TicketId, execution: Option<CommandId>, as_tab: bool) {
         let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
             let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == id)?;
             let command = match execution {
@@ -1057,10 +1063,13 @@ impl App {
                 .unwrap_or_else(|| (CommandId::new(), title));
             self.push_session_tab(project, root, title, None);
             let tab = self.tabs.last_mut().unwrap();
-            tab.preview = true;
+             tab.preview = !as_tab;
             self.tabs.len() - 1
         });
         let tab = &mut self.tabs[index];
+        if as_tab {
+            tab.preview = false;
+        }
         tab.awaiting_session = session.is_none();
         let execution = session.and_then(|(root, execution, title)| {
             tab.root = root;
@@ -2511,7 +2520,12 @@ impl App {
                 if let Some(direct) = tab.direct_id.and_then(|id|
                     snapshot.directs.iter().find(|direct| direct.id == id))
                 {
-                    if let Some(root) = direct.root_command_id { tab.root = root; }
+                    if let Some(root) = direct.root_command_id {
+                        if matches!(self.dialog, Some(Dialog::IntentView(current)) if current == tab.root) {
+                            self.dialog = Some(Dialog::IntentView(root));
+                        }
+                        tab.root = root;
+                    }
                     tab.title = crate::directs::title(snapshot, direct);
                 } else if let Some(command) = snapshot
                     .commands

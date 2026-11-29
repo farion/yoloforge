@@ -1443,17 +1443,18 @@ pub fn settings_save_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response 
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
-    dialog_header_with_actions(ui, title, [], None, false).0
+    content_header(ui, title, [], None, false, true).0.expect("dialog close button")
 }
 
-/// Header actions are ordered from the close button toward the title.
-pub fn dialog_header_with_actions<const N: usize>(
+/// Header actions are ordered from the right edge (or close button) toward the title.
+pub fn content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
-    status: Option<(&str, Color32)>, single_line: bool,
-) -> (egui::Response, [egui::Response; N]) {
+    status: Option<(&str, Color32)>, single_line: bool, with_close: bool,
+) -> (Option<egui::Response>, [egui::Response; N]) {
     let width = ui.available_width();
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
-    let available = (width - (N + 1) as f32 * control_step).max(1.0);
+    let close_slot = usize::from(with_close);
+    let available = (width - (N + close_slot) as f32 * control_step).max(1.0);
     let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
         .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), color)
         .size().x + 13.0).min(available * 0.45));
@@ -1510,24 +1511,31 @@ pub fn dialog_header_with_actions<const N: usize>(
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title"), title_rect));
     }
 
-    let response = ui.interact(close_rect, id.with("close"), egui::Sense::click());
-    let label = crate::tr!("Dialog schließen · Entwürfe behalten");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
-    if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(close_rect, 4, HOVER_FILL);
-    }
-    let color = ui.style().interact(&response).text_color();
-    let icon_pos = icon_center - icon.mesh_bounds.center().to_vec2();
     ui.painter().galley(title_pos, galley, ui.visuals().text_color());
-    ui.painter().galley(icon_pos, icon, color);
-    #[cfg(test)]
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
+    let close = with_close.then(|| {
+        let response = ui.interact(close_rect, id.with("close"), egui::Sense::click());
+        let label = crate::tr!("Dialog schließen · Entwürfe behalten");
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        });
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(close_rect, 4, HOVER_FILL);
+        }
+        let color = ui.style().interact(&response).text_color();
+        let icon_pos = icon_center - icon.mesh_bounds.center().to_vec2();
+        ui.painter().galley(icon_pos, icon, color);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    });
     let extra = std::array::from_fn(|index| {
         let (glyph, label) = actions[index];
-        let rect = close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0));
+        let rect = if with_close {
+            close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
+        } else {
+            let center = row.right_top() - egui::vec2(ICON_BUTTON_SIZE / 2.0 + index as f32 * control_step, -icon_half.y);
+            egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
+        };
         let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
         if response.hovered() || response.has_focus() {
@@ -1537,9 +1545,7 @@ pub fn dialog_header_with_actions<const N: usize>(
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
         response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
-    (response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label), extra)
+    (close, extra)
 }
 
 #[cfg(test)]
