@@ -370,86 +370,9 @@ impl Dialog {
                      ui.disable();
                  }
                 let header_top = ui.cursor().top();
-                  if let Self::IntentView(root) = self {
-                      let sidebar_id = egui::Id::new("intent-preview-sidebar-visible");
-                      let mut sidebar_visible = ui.data(|data| data.get_temp::<bool>(sidebar_id)).unwrap_or(true);
-                      let tab = app.tabs.iter().find(|tab| tab.root == *root);
-                     let status = tab.and_then(|tab| app.snapshot.as_ref().and_then(|s| {
-                         let ticket = s.tickets.iter().find(|t| Some(t.id) == tab.intent)?;
-                         let status = task_display_status(s, ticket);
-                         Some((crate::overview::intent_status_label(s, ticket), crate::views::status_color(status)))
-                     }));
-                      let sidebar_action = if sidebar_visible {
-                          (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
-                      } else {
-                          (egui_phosphor::regular::SIDEBAR_SIMPLE, crate::tr!("Sidebar einblenden"))
-                      };
-                      let (close_button, [promote, sidebar]) = design::dialog_header_with_actions(
-                          ui, tab.map_or(&title, |tab| &tab.title),
-                          [(egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen")), sidebar_action],
-                          status.as_ref().map(|(label, color)| (label.as_ref(), *color)), true,
-                      );
-                      #[cfg(test)]
-                      ui.data_mut(|data| {
-                          data.insert_temp(egui::Id::new("test-intent-promote"), promote.rect);
-                          data.insert_temp(egui::Id::new("test-intent-sidebar-toggle"), sidebar.rect);
-                      });
-                      let Some(index) = app.tabs.iter().position(|tab| tab.root == *root) else { close = true; return; };
-                      if promote.clicked() {
-                          app.tabs[index].preview = false;
-                          app.active_tab = index + 1;
-                          close = true;
-                          return;
-                      }
-                      if sidebar.clicked() {
-                          sidebar_visible = !sidebar_visible;
-                          ui.data_mut(|data| data.insert_temp(sidebar_id, sidebar_visible));
-                      }
-                      header_close = close_button.clicked();
-                      let selected = app.tabs[index].selected_execution;
-                      let snapshot = app.snapshot.clone();
-                      if let Some((s, ticket)) = snapshot.as_deref().and_then(|s| {
-                          let id = app.tabs[index].intent?;
-                          Some((s, s.tickets.iter().find(|ticket| ticket.id == id)?))
-                      }) {
-                          let runs = intent_runs(s, ticket);
-                          if runs.len() > 1 {
-                              let mut choice = None;
-                              ui.horizontal_wrapped(|ui| {
-                                  for role in ["Orchestrator", "Implementer", "Reviewer", "Merger"] {
-                                      let group: Vec<_> = runs.iter().copied()
-                                          .filter(|run| intent_run_role(run) == role).collect();
-                                      let Some(latest) = group.last() else { continue; };
-                                      let active = group.iter().any(|run| Some(run.id) == selected
-                                          || (selected.is_none() && run.session_root() == *root));
-                                      if ui.selectable_label(active, role).clicked() {
-                                          choice = Some(latest.id);
-                                      }
-                                      if active && group.len() > 1 {
-                                          let number = group.iter().position(|run| Some(run.id) == selected)
-                                              .map_or(group.len(), |index| index + 1);
-                                          egui::ComboBox::from_id_salt(("intent-run-attempt", ticket.id, role))
-                                              .selected_text(crate::tr!("Versuch {}", number))
-                                              .show_ui(ui, |ui| {
-                                                  for (index, run) in group.iter().enumerate() {
-                                                      if ui.selectable_label(index + 1 == number,
-                                                          crate::tr!("Versuch {}", index + 1)).clicked() {
-                                                          choice = Some(run.id);
-                                                      }
-                                                  }
-                                              });
-                                      }
-                                  }
-                              });
-                              if let Some(id) = choice {
-                                  app.view_intent_run(ticket.id, Some(id));
-                                  return;
-                              }
-                          }
-                      }
-                      ui.separator();
-                      let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
-                      app.intent_preview(ui, index, body_height, sidebar_visible);
+                   if let Self::IntentView(root) = self {
+                       close = app.tabs.iter().position(|tab| tab.root == *root)
+                           .is_none_or(|index| app.session_view(ui, index, content_size.y, true));
                       return;
                   }
                   header_close = design::dialog_header(ui, &title).clicked();

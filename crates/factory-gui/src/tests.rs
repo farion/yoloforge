@@ -3778,6 +3778,120 @@ fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar()
 }
 
 #[test]
+fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        let intent = snapshot.tickets[0].id;
+        snapshot.tickets[0].key = "PARITY-42".into();
+        let mut review = snapshot.commands[0].clone();
+        review.id = CommandId::new();
+        review.created_unix_ms = 1;
+        let spec = review.agent_spec.as_mut().unwrap();
+        spec.role = "reviewer".into();
+        spec.read_only = true;
+        spec.review_of = Some(intent);
+        let first_review = review.id;
+        snapshot.commands.push(review.clone());
+        review.id = CommandId::new();
+        review.created_unix_ms = 2;
+        let latest_review = review.id;
+        snapshot.commands.push(review);
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| {
+            if app.active_tab > 0 { app.draw_shell(ctx); }
+            app.draw_dialog(ctx);
+        });
+        let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
+        let toggle = egui::Id::new("test-intent-sidebar-toggle");
+        let close = egui::Id::new("test-dialog-close-rect");
+        let promote = egui::Id::new("test-intent-promote");
+        let open_dialog = egui::Id::new("test-session-open-dialog");
+        let reviewer = egui::Id::new(("test-session-role", "Reviewer"));
+        let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
+            egui::Id::new("test-opencode-scroll"),
+        )).unwrap().1;
+        let sidebar_drawn = |output: &egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            text.iter().any(|text| text == "PARITY-42")
+        };
+
+        app.view_intent(intent);
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, vec![]);
+        assert!(rect(reviewer).bottom() < transcript().top());
+        let _ = draw(&mut app, click_events(rect(toggle).center()));
+        let _ = draw(&mut app, click_events(rect(promote).center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
+        ctx.data_mut(|data| {
+            for id in [close, promote, reviewer, toggle, egui::Id::new("test-intent-title-pill")] {
+                data.remove::<egui::Rect>(id);
+            }
+        });
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        assert!(!sidebar_drawn(&output), "Promotion keeps the sidebar hidden");
+        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(close)).is_none());
+        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());
+        assert!(rect(toggle).right() < rect(open_dialog).left());
+        assert!(rect(egui::Id::new("test-intent-title-pill")).right() < rect(toggle).left());
+        assert!(rect(reviewer).bottom() < transcript().top());
+        let expanded = transcript();
+        let output = draw(&mut app, click_events(rect(toggle).center()));
+        assert!(sidebar_drawn(&output));
+        assert!(transcript().left() > expanded.left() + 100.0);
+        assert!((transcript().right() - expanded.right()).abs() < 1.0);
+
+        let (original_tab, original_run) = (app.active_tab, app.tabs[app.active_tab - 1].selected_execution);
+        let _ = draw(&mut app, click_events(rect(open_dialog).center()));
+        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        assert!(sidebar_drawn(&output));
+        assert!(rect(toggle).right() < rect(promote).left());
+        assert!(rect(promote).right() < rect(close).left());
+        assert!(rect(reviewer).bottom() < transcript().top());
+        let _ = draw(&mut app, click_events(rect(close).center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, original_tab);
+        assert_eq!(app.tabs.len(), 1);
+        assert!(!app.tabs[original_tab - 1].preview);
+        assert_eq!(app.tabs[original_tab - 1].selected_execution, original_run);
+
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect(open_dialog).center()));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect(promote).center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, original_tab);
+        assert_eq!(app.tabs.len(), 1, "Switching back must reuse the existing tab");
+
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect(reviewer).center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(latest_review));
+        let _ = draw(&mut app, vec![]);
+        let menu = rect(egui::Id::new("test-session-attempt-menu"));
+        assert!(menu.bottom() < transcript().top());
+        let _ = draw(&mut app, click_events(menu.center()));
+        let _ = draw(&mut app, vec![]);
+        let first = rect(egui::Id::new(("test-session-attempt", first_review)));
+        let _ = draw(&mut app, click_events(first.center()));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(first_review));
+        assert!(app.settings.pending.is_empty());
+    }
+}
+
+#[test]
 fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
