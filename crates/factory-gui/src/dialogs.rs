@@ -866,13 +866,14 @@ impl TaskDialog {
         composer
     }
 
-    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<u64> {
-        self.show_prompt_in_session(ui, app, None)
+    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>) -> Option<u64> {
+        self.show_prompt_in_session(ui, app, None, blocked)
     }
 
     pub(crate) fn show_prompt_in_session(
         &mut self, ui: &mut egui::Ui, app: &mut App,
         direct: Option<(Option<&'static str>, Option<factory_protocol::directs::DirectSelection>)>,
+        session_blocked: Option<&'static str>,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
         let incompatible = direct.is_some() && app.snapshot.as_deref()
@@ -922,12 +923,13 @@ impl TaskDialog {
                  let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(!editable))
                      .or(match direct.as_ref() {
                          Some((blocked, _)) => *blocked,
-                         None if !app.manual_session_idle(root) => Some(crate::tr!("In dieser Session läuft noch ein Auftrag.")),
-                         _ => None,
+                          None => session_blocked,
                      });
                  let submit = design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")), blocked, BLUE.gamma_multiply(0.7));
                 #[cfg(test)]
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect));
+                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect));
+                 #[cfg(test)]
+                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-enabled", root)), submit.enabled()));
                 if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
                     if !self.has_prompt_content() {
                         self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());

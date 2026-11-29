@@ -120,6 +120,106 @@ fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
     )
 }
 
+fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
+    if !matches!(ticket.status, TicketState::InProgress | TicketState::Validating
+        | TicketState::ReworkQueued | TicketState::Blocked)
+        || matches!(ticket.routing_note.as_str(), INTEGRATION_RETRY_NOTE | DISCUSSION_OPEN_NOTE)
+    {
+        return Err(StoreError::WorkConflict);
+    }
+    let root = latest.session_root().to_string();
+    tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held)
+        VALUES(?1,?2,?3,1) ON CONFLICT(root_id) DO UPDATE SET ticket_id=excluded.ticket_id,held=1,review_source=NULL",
+        params![root, owner.id.to_string(), ticket.id.to_string()])?;
+    let reviewer: Option<String> = tx.query_row("SELECT reviewer_id FROM validations
+        WHERE source_id=?1 AND retired=0", [latest.id.to_string()], |r| r.get(0)).optional()?;
+    tx.execute("UPDATE validations SET retired=1 WHERE source_id=?1 AND retired=0", [latest.id.to_string()])?;
+    if let Some(reviewer) = reviewer {
+        super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
+    }
+    ticket.status = TicketState::InProgress;
+    ticket.routing_note = HELD_NOTE.into();
+    event(tx, "session.manual", root, &true)
+}
+
+fn has_deferred(tx: &Connection, root: CommandId) -> Result<bool> {
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM deferred_manual_turns WHERE root_id=?1
+        AND json_extract(data,'$.state')='pending')", [root.to_string()], |r| r.get(0))?)
+}
+
+pub(super) fn deferred_turns(tx: &Connection) -> Result<Vec<RunnerCommand>> {
+    let mut stmt = tx.prepare("SELECT q.data FROM deferred_manual_turns q JOIN manual_sessions m ON m.root_id=q.root_id
+        JOIN tickets t ON t.id=m.ticket_id JOIN active_projects p ON p.id=t.project_id
+        WHERE m.held=1 AND json_extract(t.data,'$.status') NOT IN ('cancelled','done')")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    rows.map(|row| {
+        let mut cmd: RunnerCommand = serde_json::from_str(&row?)?;
+        if let Some(spec) = &mut cmd.agent_spec {
+            for image in &mut spec.images { image.data.clear(); }
+            for file in &mut spec.files { file.data.clear(); }
+        }
+        Ok(cmd)
+    }).collect()
+}
+
+fn assign_turn(tx: &Transaction<'_>, command: &RunnerCommand, ticket: &mut Ticket) -> Result<()> {
+    let root = command.session_root();
+    tx.execute("INSERT INTO manual_session_turns(command_id,root_id) VALUES(?1,?2)",
+        params![command.id.to_string(), root.to_string()])?;
+    tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2",
+        params![command.id.to_string(), ticket.id.to_string()])?;
+    ticket.execution_command = Some(command.id);
+    ticket.status = TicketState::InProgress;
+    super::scheduler::save_ticket(tx, ticket)?;
+    event(tx, "session.manual_prompt", root.to_string(), &command.id)
+}
+
+pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
+    // Until the predecessor is settled, keep it as the Intent's execution.
+    // Its questions, pause and cancellation must still target that execution.
+    let rows = {
+        let mut stmt = tx.prepare("SELECT data FROM deferred_manual_turns WHERE json_extract(data,'$.state')='pending'")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for raw in rows {
+        let mut command: RunnerCommand = serde_json::from_str(&raw)?;
+        let root = command.session_root();
+        let remove = || tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=?1", [root.to_string()]);
+        let (previous, mut owner, mut ticket) = match context(tx, root) {
+            Ok(value) => value,
+            Err(StoreError::NotFound | StoreError::WorkConflict) => { remove()?; continue; }
+            Err(error) => return Err(error),
+        };
+        if !held(tx, owner.id)? || command.agent_spec.as_ref().and_then(|s| s.continuation.as_ref())
+            .is_none_or(|c| c.previous_command_id != previous.id)
+        {
+            remove()?;
+            continue;
+        }
+        if matches!(previous.state, CommandState::Pending | CommandState::Accepted) { continue; }
+        if !super::work::can_continue_after(&previous, false) {
+            command.state = CommandState::Failed;
+            tx.execute("UPDATE deferred_manual_turns SET data=?2 WHERE root_id=?1",
+                params![root.to_string(), serde_json::to_string(&command)?])?;
+            ticket.status = TicketState::Blocked;
+            ticket.routing_note = "Der Chat-Prompt wurde nicht gesendet: Die bisherige Session kann nicht fortgesetzt werden. Kopiere den Prompt aus dem Verlauf und starte den Intent in der Desktop-App über „Jetzt implementieren“ neu.".into();
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
+            continue;
+        }
+        if !idle(tx, &previous)? || super::releases::locked(tx, owner.project_id)? || super::termination::active(tx, owner.id)?
+            || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
+            || tx.query_row("SELECT COALESCE(json_extract(data,'$.paused'),0) FROM active_projects WHERE id=?1",
+                [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
+        { continue; }
+        Store::queue_command(tx, &mut owner, &command)?;
+        assign_turn(tx, &command, &mut ticket)?;
+        remove()?;
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn set_discussion(&self, id: TicketId, body: SetDiscussion) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("intent.discussion/{id}"), &body, |tx| {
@@ -187,26 +287,9 @@ impl Store {
                 return Ok(manual);
             }
             if body.manual {
-                if !matches!(ticket.status, TicketState::InProgress | TicketState::Validating
-                    | TicketState::ReworkQueued | TicketState::Blocked)
-                    || matches!(ticket.routing_note.as_str(), INTEGRATION_RETRY_NOTE)
-                {
-                    return Err(StoreError::WorkConflict);
-                }
-                tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held)
-                    VALUES(?1,?2,?3,1) ON CONFLICT(root_id) DO UPDATE SET ticket_id=excluded.ticket_id,held=1,review_source=NULL",
-                    params![root.to_string(), owner.id.to_string(), ticket.id.to_string()])?;
-                let reviewer: Option<String> = tx.query_row("SELECT reviewer_id FROM validations
-                    WHERE source_id=?1 AND retired=0", [latest.id.to_string()], |r| r.get(0)).optional()?;
-                tx.execute("UPDATE validations SET retired=1 WHERE source_id=?1 AND retired=0",
-                    [latest.id.to_string()])?;
-                if let Some(reviewer) = reviewer {
-                    super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
-                }
-                ticket.status = TicketState::InProgress;
-                ticket.routing_note = HELD_NOTE.into();
+                take_over(tx, &latest, &owner, &mut ticket)?;
             } else {
-                if !idle(tx, &latest)? || latest.state != CommandState::Succeeded
+                if has_deferred(tx, root)? || !idle(tx, &latest)? || latest.state != CommandState::Succeeded
                     || !matches!(&latest.result, Some(CommandOutput::Agent { agent })
                         if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX))
                 {
@@ -216,9 +299,9 @@ impl Store {
                     params![latest.id.to_string(), root.to_string()])?;
                 ticket.status = TicketState::Validating;
                 ticket.routing_note.clear();
+                event(tx, "session.manual", root.to_string(), &false)?;
             }
             super::scheduler::save_ticket(tx, &mut ticket)?;
-            event(tx, "session.manual", root.to_string(), &body.manual)?;
             Ok(body.manual)
         });
         if result.is_ok() {
@@ -232,19 +315,25 @@ impl Store {
         root: CommandId,
         body: PromptSession,
     ) -> Result<RunnerCommand> {
-        self.mutate(
+        self.prompt_manual_session_receipt(root, body).map(|receipt| receipt.command)
+    }
+
+    pub(crate) fn prompt_manual_session_receipt(&self, root: CommandId, body: PromptSession) -> Result<ManualPromptReceipt> {
+        let result = self.mutate(
             body.request_id,
             &format!("session.manual_prompt/{root}"),
             &body,
             |tx| {
                 let (previous, owner, mut ticket) = context(tx, root)?;
-                let discussion_reply = ticket.routing_note == DISCUSSION_OPEN_NOTE
-                    && previous.state == CommandState::Succeeded
-                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
-                    && !tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
-                        AND json_extract(data,'$.state') IN ('pending','answer_queued','rejected'))",
-                        [previous.id.to_string()], |row| row.get::<_, bool>(0))?;
-                if !held(tx, owner.id)? || (!discussion_reply && !idle(tx, &previous)?) {
+                let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
+                let discussion_reply = discussion && previous.state == CommandState::Succeeded
+                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
+                let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
+                    AND (json_extract(data,'$.state') IN ('pending','answer_queued','rejected')
+                        OR (?2 AND json_extract(data,'$.state')='unknown')))",
+                    params![previous.id.to_string(), previous.state == CommandState::Accepted], |row| row.get::<_, bool>(0))?;
+                let deferred = !discussion_reply && !idle(tx, &previous)?;
+                if question_open || has_deferred(tx, root)? || discussion && deferred {
                     return Err(StoreError::WorkConflict);
                 }
                 if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty()
@@ -253,6 +342,9 @@ impl Store {
                 }
                 validate_images(&body.images).map_err(StoreError::Invalid)?;
                 validate_files(&body.files).map_err(StoreError::Invalid)?;
+                if !held(tx, owner.id)? {
+                    take_over(tx, &previous, &owner, &mut ticket)?;
+                }
                 let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
                 let model = ModelSelection {
                     access_id: spec.profile.provider_id.clone(),
@@ -279,11 +371,11 @@ impl Store {
                     previous.id,
                     &model,
                     (&skills, &mcps),
+                    deferred,
                 )?;
                 let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
                 spec.images = body.images.clone();
                 spec.files = body.files.clone();
-                let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
                 if discussion {
                     discussion_spec(&mut command)?;
                     let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
@@ -292,25 +384,25 @@ impl Store {
                         spec.prompt = format!("{}\n\n{}", embedded_prompt!("discussion/finish-for-implementation.md"), body.prompt);
                     }
                 }
-                super::work::save_command(tx, &command, "pending")?;
-                tx.execute(
-                    "INSERT INTO manual_session_turns(command_id,root_id) VALUES(?1,?2)",
-                    params![command.id.to_string(), root.to_string()],
-                )?;
-                tx.execute(
-                    "UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2",
-                    params![command.id.to_string(), ticket.id.to_string()],
-                )?;
-                ticket.execution_command = Some(command.id);
-                ticket.status = TicketState::InProgress;
                 if !discussion {
                     ticket.routing_note = HELD_NOTE.into();
                 }
-                super::scheduler::save_ticket(tx, &mut ticket)?;
-                event(tx, "session.manual_prompt", root.to_string(), &command.id)?;
-                Ok(command)
+                if deferred {
+                    tx.execute("INSERT INTO deferred_manual_turns(root_id,data) VALUES(?1,?2)
+                        ON CONFLICT(root_id) DO UPDATE SET data=excluded.data",
+                        params![root.to_string(), serde_json::to_string(&command)?])?;
+                    super::scheduler::save_ticket(tx, &mut ticket)?;
+                    event(tx, "session.manual_prompt_queued", root.to_string(), &command.id)?;
+                } else {
+                    super::work::save_command(tx, &command, "pending")?;
+                    tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=?1", [root.to_string()])?;
+                    assign_turn(tx, &command, &mut ticket)?;
+                }
+                Ok(ManualPromptReceipt { command, waiting_for_previous: deferred })
             },
-        )
+        );
+        if result.is_ok() { self.wake_scheduler(); }
+        result
     }
 }
 

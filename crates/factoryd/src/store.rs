@@ -21,7 +21,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 56;
+pub const SCHEMA_VERSION: u32 = 57;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -40,6 +40,7 @@ pub struct DurableSnapshot {
     pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     pub manual_sessions: Vec<CommandId>,
+    pub deferred_manual_turns: Vec<RunnerCommand>,
     pub draft_resets: Vec<DraftReset>,
     pub intent_problems: Vec<IntentProblem>,
     pub directs: Vec<factory_protocol::directs::Direct>,
@@ -275,6 +276,9 @@ impl Store {
         }
         if version < 56 {
             tx.execute_batch(include_str!("../migrations/056_oauth_completion.sql"))?;
+        }
+        if version < 57 {
+            tx.execute_batch(include_str!("../migrations/057_deferred_manual_turns.sql"))?;
         }
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
@@ -752,12 +756,14 @@ impl Store {
             }).collect::<Result<_>>()?
         };
         let manual_sessions = manual_sessions::list(&tx)?;
+        let deferred_manual_turns = manual_sessions::deferred_turns(&tx)?;
         let release_failures = releases::failure_notices(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
             release_failures,
             intent_routing_commands,
             manual_sessions,
+            deferred_manual_turns,
             draft_resets,
             intent_problems,
             directs,

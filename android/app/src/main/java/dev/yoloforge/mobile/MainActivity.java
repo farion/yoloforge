@@ -787,6 +787,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
             ui(()->{
             if(generation!=started)return;
+            IntentFlow previousFlow=new IntentFlow(snapshot);
+            JSONObject previousRun=openRun==null?null:previousFlow.find("commands",openRun);
+            boolean following=previousRun!=null&&openRun.equals(IntentFlow.field(previousFlow.latestRun(IntentFlow.root(previousRun)),"id"));
             overviewText.clear();snapshot=fresh;internetRoute=viaInternet;setOnline(true);
             showReleaseFailures(endpoint,fresh);
             if(projectId!=null && find("projects",projectId)==null)projectId=null;
@@ -814,6 +817,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(releaseDetail!=null&&projectId!=null){releaseDetail(releaseDetail);return;}
             JSONObject ticket=openTicket==null?null:find("tickets",openTicket);
             JSONObject run=openRun==null?null:find("commands",openRun);
+            if(run!=null&&following){
+                JSONObject newest=new IntentFlow(fresh).latestRun(IntentFlow.root(run));
+                JSONObject spec=IntentFlow.spec(newest);
+                if(spec!=null&&spec.optBoolean("manual_turn"))run=newest;
+            }
             if(run!=null){session(run,ticket,ticket==null?this::showSection:()->intentDetails(ticket));return;}
             if(ticket!=null){intentDetails(ticket);return;}
             showSection();
@@ -1914,6 +1922,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(latest==null||!IntentFlow.field(shown,"id").equals(IntentFlow.field(latest,"id"))||sessionClosed(latest))return;
         if(ticket==null||!root.equals(IntentFlow.root(flow.command(ticket))))ticket=flow.sessionIntent(root);
         final JSONObject intent=ticket;
+        boolean manual=flow.manual(root),chat=flow.supports("session-chat-v1");
+        JSONObject deferred=flow.deferredManualTurn(root);
+        boolean waiting="pending".equals(IntentFlow.field(deferred,"state"));
         boolean discussionOpen=flow.manual(root)&&flow.supports("intent-discussion-v1")
                 &&"Diskussion offen".equals(IntentFlow.field(intent,"routing_note"));
         if(discussionOpen){
@@ -1934,16 +1945,43 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 implement.setOnClickListener(v->discussion(intent,"implement"));
             }
         }
-        if(!online)return;
-        if(!flow.manual(root)){
-            if(flow.supports("intent-discussion-v1")&&"done".equals(IntentFlow.field(intent,"status")))
-                button("Diskussion fortsetzen",()->discussion(intent,"resume"));
-            else if(flow.supports("manual-session-v1")&&flow.canTakeOver(intent,latest))button("Session übernehmen",()->setManual(root,true));
-            return;
+        if(!manual){
+            if(flow.supports("intent-discussion-v1")&&"done".equals(IntentFlow.field(intent,"status"))){
+                if(online)button("Diskussion fortsetzen",()->discussion(intent,"resume"));
+                return;
+            }
+            if(!flow.canTakeOver(intent,latest))return;
+            if(!chat){
+                if(online&&flow.supports("manual-session-v1"))button("Session übernehmen",()->setManual(root,true));
+                return;
+            }
+        }else if(!chat&&(!online||!flow.idle(root)))return;
+        if(manual&&!discussionOpen){
+            String blocked=!online?"Keine Verbindung zur Factory."
+                :waiting||!flow.idle(root)?"In dieser Session läuft noch ein Auftrag."
+                :!IntentFlow.hasReviewSnapshot(latest)?"Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.":null;
+            if(chat||blocked==null){
+                Button handoff=FactoryStyle.button(this,"An Factory übergeben",false);
+                if(chat){
+                    LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END);
+                    footer.setPadding(dp(10),0,dp(10),dp(8));
+                    surface.addView(footer,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
+                    footer.addView(handoff,new LinearLayout.LayoutParams(-2,-2));
+                }else addControl(page,handoff,true);
+                actionAvailability(handoff,blocked,null);
+                if(blocked==null)handoff.setOnClickListener(v->setManual(root,false));
+            }
         }
-        if(!flow.idle(root))return;
-        if(!discussionOpen&&IntentFlow.hasReviewSnapshot(latest))button("An Factory übergeben",()->setManual(root,false));
-        sessionComposer("/v1/commands/"+root+MANUAL_PROMPT,transcript,null);
+        if(deferred!=null){
+            JSONObject spec=IntentFlow.spec(deferred);
+            if(spec!=null)showSentPrompt(transcript,spec,waiting?"Eingereiht – wartet auf den laufenden Turn":"Nicht gesendet · Session kann nicht fortgesetzt werden");
+        }
+        String blocked=!online?"Keine Verbindung zur Factory."
+            :flow.promptBlocked(root)?"Beantworte zuerst die offene Frage in dieser Session."
+            :waiting?"Ein Chat-Prompt wartet bereits auf den laufenden Turn."
+            :deferred!=null?"Diese Session kann nicht fortgesetzt werden. Starte den Intent in der Desktop-App über „Jetzt implementieren“ neu."
+            :discussionOpen&&!flow.idle(root)?"In dieser Session läuft noch ein Auftrag.":null;
+        sessionComposer("/v1/commands/"+root+MANUAL_PROMPT,transcript,null,blocked);
     }
     private void setManual(String root,boolean manual){try{
         write("/v1/commands/"+root+"/manual",newRequest().put("manual",manual));
@@ -1951,6 +1989,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String sessionDraftKey(String base,String path){return "session-prompt:"+base+":"+path;}
     private interface Selection {JSONObject get()throws JSONException;}
     private void sessionComposer(String path,LinearLayout transcript,Selection selection){
+        sessionComposer(path,transcript,selection,null);
+    }
+    private void sessionComposer(String path,LinearLayout transcript,Selection selection,String blocked){
         try{
             String key=sessionDraftKey(api().base,path);
             JSONObject saved=vault.get(key);
@@ -1973,6 +2014,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             actions.addView(remove);remove.setOnClickListener(v->{attachments.clear();files.clear();update.run();persist.run();});update.run();
             sessionAttachment=uri->{try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}};
             Button send=FactoryStyle.button(this,"Prompten",true);actions.addView(send);
+            actionAvailability(send,blocked,null);
             send.setOnClickListener(v->{
                 String value=input.getText().toString();
                 if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){input.setError("Text oder Anhang erforderlich");return;}
@@ -2563,7 +2605,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(cleared)inlineDrafts.clear();
                 if(!command.isEmpty())sentSessionPrompts.put(command,pending.optJSONObject("body"));
                 if(path.startsWith("/v1/directs/"))openDirect=result.optString("id");
-                else openRun=command;
+                else if(!result.optBoolean("waiting_for_previous"))openRun=command;
                 refresh();
             });return;
         }

@@ -1133,7 +1133,7 @@ fn run_discussion_handoff(from_chat: bool) {
 
 #[test]
 fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
-    for (changed, decision_only) in [(true, false), (false, false), (true, true)] {
+    for (changed, decision_only, fail_initial) in [(true, false, false), (false, false, false), (true, true, false), (false, false, true)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
         let s = Store::open(&path).unwrap();
@@ -1158,22 +1158,54 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         let change_mode = |manual| SetSessionManual { request_id: RequestId::new(), manual };
         let prompt = || PromptSession { request_id: RequestId::new(),
             prompt: "Revised goal: only decide the format".into(), files: vec![], images: vec![] };
-        assert!(s.prompt_manual_session(first.id, prompt()).is_err());
-        assert!(s.set_session_manual(first.id, change_mode(true)).unwrap());
+        let mut empty = prompt();
+        empty.prompt.clear();
+        assert!(s.prompt_manual_session(first.id, empty).is_err());
+        assert!(s.snapshot().unwrap().manual_sessions.is_empty(), "Rejected prompts must not take over");
+        let body = prompt();
+        let turn = s.prompt_manual_session(first.id, body.clone()).unwrap();
+        assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
+        assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
+        assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(first.id));
         assert!(s.set_session_manual(first.id, change_mode(false)).is_err());
         assert!(s.prompt_manual_session(first.id, prompt()).is_err());
         assert!(s.prompt_session(first.id, prompt()).is_err(), "Legacy clients cannot queue an Intent into a held session");
+        assert_eq!(s.pending(runner).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [first.id]);
+        if fail_initial {
+            complete(&s, &first, CommandOutput::Agent { agent: AgentProgress {
+                session_id: first.session_id(), message_id: agent_message_id(first.id),
+                phase: AgentPhase::Failed, summary: "OpenCode failed before finishing".into(),
+            }});
+            s.scheduler_tick().unwrap();
+            let snapshot = s.snapshot().unwrap();
+            assert!(s.pending(runner).unwrap().is_empty());
+            assert_eq!(snapshot.deferred_manual_turns[0].state, CommandState::Failed);
+            assert_eq!(snapshot.tickets[0].status, TicketState::Blocked);
+            assert!(snapshot.intent_problems.iter().any(|p| p.ticket_id == intent.id
+                && p.reason.contains("Jetzt implementieren")));
+            assert_eq!(s.run_intent_action(intent.id, RunIntentAction {
+                request_id: RequestId::new(), expected_revision: snapshot.tickets[0].revision,
+                action: IntentAction::Implement,
+            }, None).unwrap().status, TicketState::Backlog);
+            continue;
+        }
         agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nOriginal work"));
-        final_archive(&s, &first);
         s.scheduler_tick().unwrap();
-        assert!(s.pending(runner).unwrap().is_empty());
+        assert!(s.pending(runner).unwrap().is_empty(), "A result alone must not start the chat turn");
+        assert!(s.run_intent_action(intent.id, RunIntentAction {
+            request_id: RequestId::new(), expected_revision: s.task_payload(intent.id).unwrap().revision,
+            action: IntentAction::Validate,
+        }, None).is_err(), "Review must not bypass a queued chat turn");
 
         drop(s);
         let s = Store::open(&path).unwrap();
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
-        let body = prompt();
-        let turn = s.prompt_manual_session(first.id, body.clone()).unwrap();
         assert_eq!(s.prompt_manual_session(first.id, body).unwrap().id, turn.id);
+        assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
+        final_archive(&s, &first);
+        s.scheduler_tick().unwrap();
+        assert!(s.snapshot().unwrap().deferred_manual_turns.is_empty());
+        assert_eq!(s.pending(runner).unwrap().iter().map(|c| c.id).collect::<Vec<_>>(), [turn.id]);
         assert_eq!(turn.session_root(), first.id);
         assert_eq!(turn.stream_id, first.stream_id);
         let spec = turn.agent_spec.as_ref().unwrap();

@@ -126,6 +126,11 @@ impl Store {
 }
 
 fn require_idle(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM deferred_manual_turns q JOIN manual_sessions m ON m.root_id=q.root_id
+        WHERE m.ticket_id=?1 AND m.held=1 AND json_extract(q.data,'$.state')='pending')",
+        [ticket.id.to_string()], |r| r.get::<_, bool>(0))? {
+        return Err(StoreError::Invalid("Ein Chat-Prompt wartet bereits auf den laufenden Turn."));
+    }
     let busy: bool = tx.query_row("SELECT EXISTS(
         SELECT 1 FROM commands c WHERE c.state IN ('pending','accepted') AND (
             c.id=?2 OR json_extract(c.data,'$.agent_spec.review_of')=?1
