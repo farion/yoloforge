@@ -1,5 +1,6 @@
 {
   "Versuch {}": ["Versuch {}", "Attempt {}"],
+  "Review-Runde {}": ["Review-Runde {}", "Review round {}"],
   "Noch keine Ausgabe": ["Noch keine Ausgabe", "No output yet"],
   "Factory Prompt": ["Factory Prompt", "Factory Prompt"],
   "Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.": ["Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.", "The runner is still saving the last reply. You can continue after that."],

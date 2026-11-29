@@ -501,9 +501,17 @@ impl Card<'_> {
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
         let label = self.base_status_label(s);
         let Some(run) = current_intent_run(s, self.ticket) else { return label; };
+        let reviewer = intent_run_role(run) == "Reviewer";
+        let source = run.agent_spec.as_ref().and_then(|spec| spec.review_source);
+        if reviewer && source.is_none() {
+            return label;
+        }
+        let mut roots = std::collections::HashSet::new();
         let attempt = crate::model::intent_runs(s, self.ticket).into_iter()
             .filter(|candidate| intent_run_role(candidate) == intent_run_role(run))
-            .position(|candidate| candidate.id == run.id)
+            .filter(|candidate| !reviewer || candidate.agent_spec.as_ref().and_then(|spec| spec.review_source) == source)
+            .filter(|candidate| roots.insert(candidate.session_root()))
+            .position(|candidate| candidate.session_root() == run.session_root())
             .map_or(1, |index| index + 1);
         if attempt > 1 {
             format!("{label} · {}", crate::tr!("Versuch {}", attempt)).into()

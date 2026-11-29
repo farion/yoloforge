@@ -2153,14 +2153,32 @@ impl App {
                 if button.clicked() {
                     choice = Some(latest.id);
                 }
-                if active && group.len() > 1 {
-                    let number = group.iter().position(|run| Some(run.id) == selected)
-                        .map_or(group.len(), |index| index + 1);
+                let mut attempts: Vec<&RunnerCommand> = Vec::new();
+                let key = |run: &RunnerCommand| {
+                    if role == "Reviewer" {
+                        run.agent_spec.as_ref().and_then(|spec| spec.review_source).unwrap_or(run.session_root())
+                    } else {
+                        run.session_root()
+                    }
+                };
+                for run in group.iter().copied() {
+                    if let Some(slot) = attempts.iter_mut().find(|prior| key(prior) == key(run)) {
+                        *slot = run;
+                    } else {
+                        attempts.push(run);
+                    }
+                }
+                if active && attempts.len() > 1 {
+                    let selected_key = group.iter().find(|run| run.session_root() == root).map(|run| key(run));
+                    let number = attempts.iter().position(|run| Some(key(run)) == selected_key)
+                        .map_or(attempts.len(), |index| index + 1);
+                    let label = |number| if role == "Reviewer" { crate::tr!("Review-Runde {}", number) }
+                        else { crate::tr!("Versuch {}", number) };
                     let _menu = egui::ComboBox::from_id_salt(("intent-run-attempt", ticket.id, role))
-                        .selected_text(crate::tr!("Versuch {}", number))
+                        .selected_text(label(number))
                         .show_ui(ui, |ui| {
-                            for (index, run) in group.iter().enumerate() {
-                                let option = ui.selectable_label(index + 1 == number, crate::tr!("Versuch {}", index + 1));
+                            for (index, run) in attempts.iter().enumerate() {
+                                let option = ui.selectable_label(index + 1 == number, label(index + 1));
                                 #[cfg(test)]
                                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), option.rect));
                                 if option.clicked() {

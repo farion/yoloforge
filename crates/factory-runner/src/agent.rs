@@ -900,7 +900,7 @@ mod tests {
             defer_publication: false,
             manual_turn: false,
             repo_skills: Some(vec![]), factory_skills: vec![], local_mcps: vec![], remote_mcps: vec![],
-            files: vec![], images: vec![], role: String::new(), review_of: None, read_only: false,
+            files: vec![], images: vec![], role: String::new(), review_of: None, review_source: None, read_only: false,
             continuation: Some(SessionContinuation {
                 root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
             }),
@@ -1008,6 +1008,7 @@ mod tests {
                 images: vec![],
                 read_only: false,
                 review_of: None,
+                review_source: None,
                 continuation: None,
                 prompt: "Implement it".into(),
                 profile: ExecutionProfile {

@@ -810,6 +810,7 @@ impl Store {
                 files,
                 role: role.into(),
                 review_of: None,
+                review_source: None,
                 images,
                 read_only: supervised,
                 continuation,

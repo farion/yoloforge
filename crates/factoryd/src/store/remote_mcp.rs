@@ -267,6 +267,7 @@ mod tests {
                 images: vec![],
                 role: String::new(),
                 review_of: None,
+                review_source: None,
                 read_only: false,
                 continuation: None,
                 prompt: "Read docs".into(),
