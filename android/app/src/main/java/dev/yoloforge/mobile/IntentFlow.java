@@ -48,8 +48,8 @@ final class IntentFlow {
         return switch(role(command)){
             case "orchestrator","orchestrator-question" -> "Orchestrator";
             case "reviewer" -> "Reviewer";
-            case "merger" -> "Merger";
-            case "approved-publication" -> "Git";
+            case "merger" -> field(spec(command),"prompt").startsWith("factory_direct_merge=")?"Git Merge":"Merger";
+            case "approved-publication" -> "Git Merge";
             case "direct" -> "Direct";
             case "release-agent" -> "Release-Agent";
             default -> "Implementer";
@@ -176,7 +176,7 @@ final class IntentFlow {
         for(JSONObject run:list("commands"))if(agent(run)&&(run==routing
             || field(run,"id").equals(field(ticket,"execution_command"))
             || field(ticket,"id").equals(field(spec(run),"review_of"))
-            || Arrays.asList("Implementer","Merger").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
+            || Arrays.asList("Implementer","Merger","Git Merge").contains(runRole(run))&&sameStream(run,ticket)))runs.add(run);
         runs.sort(Comparator.comparingLong((JSONObject run)->run.optLong("created_unix_ms")).thenComparing(run->field(run,"id")));
         return runs;
     }
@@ -185,19 +185,22 @@ final class IntentFlow {
         return spec!=null&&spec.optBoolean("discussion");
     }
     private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
+    private static boolean mergerStage(JSONObject run){return "Merger".equals(runRole(run));}
     record RunChoice(JSONObject run,String label){
         boolean matches(JSONObject selected){
             return sessionStage(run)&&sessionStage(selected)
                 ? discussion(run)==discussion(selected)&&root(run).equals(root(selected))
+                : mergerStage(run)&&mergerStage(selected)?root(run).equals(root(selected))
                 : field(run,"id").equals(field(selected,"id"));
         }
-        String selectedLabel(){return sessionStage(run)?label:runRole(run);}
+        String selectedLabel(){return sessionStage(run)||mergerStage(run)?label:runRole(run);}
     }
     List<RunChoice> runChoices(JSONObject ticket){
         Map<String,JSONObject> sessions=new LinkedHashMap<>();
         for(JSONObject run:runs(ticket)){
             String key=discussion(run)?"discussion:"+root(run)
-                : sessionStage(run)?"implementation:"+root(run):field(run,"id");
+                : sessionStage(run)?"implementation:"+root(run)
+                : mergerStage(run)?"merger:"+root(run):field(run,"id");
             // Keep the first chronological slot, but open its latest conversation turn.
             sessions.put(key,run);
         }
@@ -205,8 +208,9 @@ final class IntentFlow {
         List<RunChoice> choices=new ArrayList<>();
         for(JSONObject run:sessions.values()){
             String stage=runRole(run);
-            String label=discussion(run)?"Diskussion":(sessionStage(run)?"Implementierung – Versuch ":stage+" · Versuch ")
-                +attempts.merge(stage,1,Integer::sum);
+            String label=discussion(run)?"Diskussion":"Git Merge".equals(stage)?stage:
+                (sessionStage(run)?"Implementierung – Versuch ":mergerStage(run)?"Merger Versuch ":stage+" · Versuch ")
+                    +attempts.merge(stage,1,Integer::sum);
             choices.add(new RunChoice(run,label));
         }
         return choices;
@@ -369,11 +373,12 @@ final class IntentFlow {
         if(runnerOffline(route))return "Orchestrator · Runner offline";
         if("merger".equals(role(command))&&"pending".equals(field(command,"state"))){
             JSONObject runner=runner(command);
-            if(!"online".equals(field(runner,"connection")))return "Merger wartet auf Runner";
+            String step=runRole(command);
+            if(!"online".equals(field(runner,"connection")))return step+" wartet auf Runner";
             JSONArray caps=runner.optJSONArray("capabilities");
             if(field(spec(command),"prompt").contains("\nfactory_merge_recovery=workspace-preflight")&&!contains(caps,"merger-recovery-v1"))
                 return "Merger-Wiederaufnahme braucht einen neueren Runner";
-            return contains(caps,"merger-v1")?"Merger eingereiht":"Runner unterstützt Merger nicht";
+            return contains(caps,"merger-v1")?step+" eingereiht":"Runner unterstützt "+step+" nicht";
         }
         if(needsAnswer(command))return "Braucht Antwort";
         if(runnerOffline(command))return "Runner offline";
@@ -383,7 +388,7 @@ final class IntentFlow {
         if("rework_queued".equals(state))return "Nacharbeit hat Vorrang";
         if(publicationBlocked(command)||publicationUnconfirmed(command))return sessionStatus(command);
         if(failed(ticket,command))return "failed".equals(field(command,"state"))?"Fehlgeschlagen":"Blockiert";
-        if("merger".equals(role(command)))return "Merger: "+sessionStatus(command);
+        if("merger".equals(role(command)))return runRole(command)+": "+sessionStatus(command);
         if("approved-publication".equals(role(command)))return "Übernahme: "+sessionStatus(command);
         if("validating".equals(state))return "In Validierung";
         JSONObject project=find("projects",field(ticket,"project_id"));

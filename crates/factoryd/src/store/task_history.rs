@@ -143,6 +143,10 @@ fn summarize(kind: &str, data: &serde_json::Value) -> Option<(String, TaskHistor
             let labels = match data["agent_spec"]["role"].as_str() {
                 Some("orchestrator") => Some(("Orchestrator eingereiht", "Orchestrator prüft", "Orchestrator-Lauf abgeschlossen", "Orchestrator-Lauf fehlgeschlagen")),
                 Some("reviewer") => Some(("Reviewer eingereiht", "Reviewer prüft", "Reviewer-Lauf abgeschlossen", "Reviewer-Lauf fehlgeschlagen")),
+                Some(APPROVED_PUBLICATION_ROLE) => Some(git_merge_labels()),
+                Some(MERGER_ROLE) if data["agent_spec"]["prompt"].as_str()
+                    .and_then(|prompt| prompt.strip_prefix(DIRECT_MERGE_PREFIX))
+                    .is_some_and(|source| source.parse::<CommandId>().is_ok()) => Some(git_merge_labels()),
                 Some(MERGER_ROLE) => Some(("Merger eingereiht", "Merger übernimmt das Ergebnis", "Merger-Lauf abgeschlossen", "Merger-Lauf fehlgeschlagen")),
                 _ => None,
             };
@@ -176,5 +180,24 @@ fn summarize(kind: &str, data: &serde_json::Value) -> Option<(String, TaskHistor
             }
         }
         _ => None,
+    }
+}
+
+fn git_merge_labels() -> (&'static str, &'static str, &'static str, &'static str) {
+    ("Git Merge eingereiht", "Git Merge läuft", "Git Merge abgeschlossen", "Git Merge fehlgeschlagen")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn git_merge_history_distinguishes_git_and_agent() {
+        let source = CommandId::new();
+        let mut event = serde_json::json!({"kind":"run_agent", "state":"failed",
+            "agent_spec":{"role":MERGER_ROLE, "prompt":format!("{DIRECT_MERGE_PREFIX}{source}")}});
+        assert_eq!(summarize("command.updated", &event).unwrap().0, "Git Merge fehlgeschlagen");
+        event["agent_spec"]["prompt"] = serde_json::json!(format!("{MERGE_PARENT_PREFIX}{source}"));
+        assert_eq!(summarize("command.updated", &event).unwrap().0, "Merger-Lauf fehlgeschlagen");
     }
 }

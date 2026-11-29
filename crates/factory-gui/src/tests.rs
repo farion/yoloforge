@@ -4382,7 +4382,7 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     snapshot.tickets[0].execution_command = Some(continued.id);
     let continued_id = continued.id;
     snapshot.commands.push(continued);
-    assert_eq!(intent_implementation_attempt(snapshot, &snapshot.tickets[0], &snapshot.commands[0]), Some(1));
+    assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &snapshot.commands[0], "Implementer"), Some(1));
     assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
 
     let ctx = app.backend.context().clone();
@@ -4429,6 +4429,58 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     let first_choice = rect(egui::Id::new(("test-session-attempt", continued_id)));
     let _ = draw(&mut app, click_events(first_choice.center()));
     assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
+}
+
+#[test]
+fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        let ticket = snapshot.tickets[0].id;
+        let mut git = snapshot.commands[0].clone();
+        let source = git.id;
+        git.id = CommandId::new();
+        git.created_unix_ms += 1;
+        git.state = CommandState::Failed;
+        let spec = git.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{source}");
+        let git_id = git.id;
+        let mut agent = git.clone();
+        agent.id = CommandId::new();
+        agent.created_unix_ms += 1;
+        agent.state = CommandState::Accepted;
+        agent.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{git_id}");
+        let agent_id = agent.id;
+        snapshot.tickets[0].execution_command = Some(agent_id);
+        snapshot.commands.extend([git, agent.clone()]);
+        assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Merger"), Some(1));
+        assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
+
+        app.view_intent_run(ticket, Some(agent_id));
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let rect = |role| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
+        let _ = draw(&mut app, vec![]);
+        let mut text = Vec::new();
+        for shape in draw(&mut app, vec![]).shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|text| text == "Git Merge"));
+        assert!(text.iter().any(|text| text == "Merger Versuch 1"));
+        assert!(!text.iter().any(|text| text.contains("Versuch 2")));
+        assert!(rect("Git Merge").right() < rect("Merger").left());
+        let _ = draw(&mut app, click_events(rect("Git Merge").center()));
+        assert_eq!(app.tabs[0].selected_execution, Some(git_id));
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        agent.id = CommandId::new();
+        agent.created_unix_ms += 1;
+        snapshot.commands.push(agent.clone());
+        assert_eq!(intent_stage_attempt(snapshot, &snapshot.tickets[0], &agent, "Merger"), Some(2));
+    }
 }
 
 #[test]
