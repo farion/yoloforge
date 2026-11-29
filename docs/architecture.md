@@ -13,7 +13,7 @@ erteilt ein Verbindungsabbruch keinem zweiten Runner Schreibrechte.
 
 - Eine Person mit mehreren Projekten und parallelen Arbeitsstreams.
 - Laptop: Ubuntu 26.04; Server: Ubuntu 24.04.
-- Zentraler Rust-Dienst in Docker, lokale Rust-TUI mit Ratatui.
+- Zentraler Rust-Dienst in Docker, native YoloForge-Desktop-Oberfläche.
 - Remote-Zugang über SSH zum Host und von dort zum Container.
 - Mehrere TUIs dürfen dasselbe Projekt gleichzeitig bedienen.
 - Agenten laufen von Anfang an lokal und auf dem Server.
@@ -26,23 +26,23 @@ erteilt ein Verbindungsabbruch keinem zweiten Runner Schreibrechte.
 | --- | --- |
 | `factoryd` | Verbindlicher Factory-Zustand, API, Scheduling, Ereignisse, Runner-Zuordnung |
 | `factory-runner` | Aufträge ausführen, Workspaces und OpenCode-Anbindung verwalten, Ergebnisse melden |
-| `factory` | CLI/Ratatui-Client, Verbindungsverwaltung, Projekt- und Streambedienung |
+| `factory` | CLI-Client, Verbindungsverwaltung, Projekt- und Streambedienung |
 | OpenCode-Service | Sessions, Modellzugriff, Tool-Ausführung und Agentenkontext |
 | Android-App (später) | Mobile Bedienung und zentrale Fragen-Inbox |
 
 Runner und OpenCode-Service existieren jeweils lokal und auf dem Server.
-Eine TUI besitzt weder einen Stream noch einen Agentenprozess.
-Der lokale Runner läuft als `systemd --user`-Dienst unabhängig vom TUI-Prozess.
+Die Desktop-Oberfläche besitzt weder einen Stream noch einen Agentenprozess.
+Der lokale Runner läuft als `systemd --user`-Dienst unabhängig von der Desktop-Oberfläche.
 
 ### Technische Vorschläge
 
-- Rust, Tokio, Axum, Serde; Ratatui/Crossterm für die Oberfläche.
+- Rust, Tokio, Axum, Serde; egui/SDL3 für die Desktop-Oberfläche.
 - SQLite mit Migrationen für den zentralen Zustand; ausschließlich `factoryd`
   greift auf diese Datenbank zu.
 - HTTP/JSON für Befehle und Snapshots, SSE für Factory-Ereignisse.
 - Runner holen Befehle per Long-Poll und melden Zustandsänderungen per HTTP.
 - OpenCode hinter einem versionierten Adapter statt direkter API-Abhängigkeiten
-  in Fachlogik und TUI.
+  in Fachlogik und Oberfläche.
 - Git über das installierte CLI; intern verwaltetes Bare-Repository je Projekt
   als Checkpoint-Austauschpunkt, getrennt vom optionalen Upstream.
 
@@ -54,7 +54,7 @@ Der detaillierte Einrichtungs- und Release-Vertrag steht in
 [Zugang, Verbindungen und Deployment](access-and-deployment.md).
 SSH-Host, öffentliche Geräteschlüssel und Ansible-Updates verwaltet der Betreiber.
 Die Factory verwaltet eigene Geräteidentitäten und wiederverwendbare Anbieter-
-verbindungen pro Ausführungsort; die TUI richtet fehlende Projektzugänge gezielt ein.
+verbindungen pro Ausführungsort; die Desktop-Oberfläche richtet fehlende Projektzugänge gezielt ein.
 
 Das erste Server-Deployment enthält `factoryd`, Server-Runner und OpenCode.
 Ob sie in einem Image oder getrennten Compose-Services laufen, entscheidet der
@@ -68,8 +68,8 @@ Verbindung läuft durch einen SSH-Tunnel zum Host. Im Container läuft kein SSHD
 SSH-Hostprüfung bleibt aktiv; Geräte erhalten eigene widerrufbare API-Tokens.
 
 Der lokale Runner baut seine Verbindung selbst auf. Der Laptop benötigt keinen
-eingehend erreichbaren Dienst. Runner und TUI dürfen nicht vom Tunnel-Lifecycle
-eines einzelnen TUI-Fensters abhängen: der Runner besitzt seine eigene Verbindung.
+eingehend erreichbaren Dienst. Runner und Desktop-Client dürfen nicht vom Tunnel-Lifecycle
+eines einzelnen Desktop-Fensters abhängen: der Runner besitzt seine eigene Verbindung.
 
 Git-Transport zum internen Repository muss denselben SSH-Zugang nutzen. Der Spike
 prüft einen eingeschränkten Host-Helper, der Git-Aufrufe an das Container-Repository
@@ -89,7 +89,7 @@ weiterreicht; allgemeiner Docker-Zugriff für Clients ist nicht erforderlich.
 
 ## Lokale Entwicklung
 
-Der lokale Agent arbeitet im lokalen Stream-Worktree. Die TUI zeigt dessen Pfad
+Der lokale Agent arbeitet im lokalen Stream-Worktree. Die Desktop-Oberfläche zeigt dessen Pfad
 und Start-/Testbefehle. Für manuelle Bearbeitung gibt es eine bestätigte Pause,
 die auch aktive schreibende Tools berücksichtigt.
 

@@ -161,7 +161,7 @@ fn publication_command(
         "--id",
         &runner.to_string(),
         "--name",
-        "hosting-tui",
+        "hosting-helper",
         "--server",
         &p.server,
         "--journal",

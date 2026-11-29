@@ -39,15 +39,6 @@ Beide Mutationen unterstützen `--request-id` für unverändertes Replay.
 `TARGET_COMMIT` ist der vollständige aktuelle Commit des lokalen Projekt-
 Basisbranches auf dem Runner, zum Beispiel aus `git rev-parse main`.
 
-In der **TUI**: `4` → Stream → `Enter`, dann mit `Tab` die Aktionen
-**Checkpoint erstellen**, **An anderen Runner übergeben**, **Checkpoint prüfen**
-oder **Review integrieren** wählen. Die Quell-Command-ID ist sichtbar und an
-die Dialogrevision gebunden. Bei Übergabe steht in der ersten Eingabezeile die
-angezeigte Ziel-Runner-ID, darunter die Begründung. Beim Review wird der
-Zielbranch-Commit eingegeben. `Ctrl-S` sendet, `Esc` schließt. Unklare Zustellung
-friert den Request über Schließen/Öffnen hinweg ein; erneutes `Ctrl-S` wiederholt
-denselben Request. Offline wird nicht gesendet.
-
 ## Ausführung und Schutz vor konkurrierenden Änderungen
 
 1. Nur der jüngste erfolgreiche Checkpoint des Streams kann geprüft werden.

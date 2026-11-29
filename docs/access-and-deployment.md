@@ -18,7 +18,6 @@ die SSH-Serverkonfiguration automatisch und benötigt keinen Docker-Socket.
 Das Projekt wird auf GitHub gehostet. Geplante Release-Artefakte:
 
 - versioniertes Server-Image in GHCR mit festem Tag und Digest;
-- Linux-Binaries für TUI und Runner, Prüfsummen und Versionsinformationen;
 - Compose-Beispiel, Konfigurationsreferenz und systemd-User-Unit;
 - später Android-APK.
 
@@ -32,12 +31,6 @@ Jede Verbindung benötigt zwei getrennte Nachweise:
 
 1. SSH authentifiziert das Gerät am Host und schützt den Tunnel.
 2. Ein Factory-Credential identifiziert den API-Client und dessen Rechte.
-
-Die TUI unterstützt SSH-Hostalias, Benutzer, Port, Schlüsseldatei und ssh-agent.
-Sie nutzt vorhandene OpenSSH-Konfiguration. Hostschlüssel werden verifiziert;
-ein geänderter Schlüssel wird nicht still akzeptiert. Android verwaltet ein eigenes
-Schlüsselpaar und einen bekannten Host-Fingerprint. Der Betreiber installiert
-den öffentlichen Schlüssel auf dem Server. Private Schlüssel bleiben am Gerät.
 
 Der SSH-Zugang darf auf die erforderliche Weiterleitung eingeschränkt werden.
 Ein eventuell benötigter Git-Transport verwendet separat einen eingeschränkten
@@ -85,42 +78,9 @@ nicht mit einem OpenAI-API-Key oder dessen Abrechnung gleichzusetzen. Beide
 Ausführungsorte verwenden eigene Anmeldungen desselben Accounts; Limits werden
 nicht pro Runner vervielfacht. Refresh-Tokens werden nicht zwischen Services kopiert.
 
-Die TUI startet Anmeldungen gezielt lokal oder remote. Browser-/Device-Flows
-werden nur verwendet, wenn die konkrete Integration sie unterstützt. Der Spike
-prüft insbesondere die headless Server-Anmeldung und den zugehörigen Credential-
-Speicher. Abgelaufene oder widerrufene Zugänge werden als Handlungsbedarf angezeigt.
-
 Git-SSH erlaubt Clone/Fetch/Push, aber nicht automatisch Issues oder Pull Requests.
 API-Rechte werden separat geprüft. Forgejo-Verbindungen enthalten ihre Instanz-URL.
 Die Unterstützung verschiedener Login-Verfahren wird pro Anbieter ausgewiesen.
-
-Ein Secret, das in der TUI für den Server eingegeben wird, wird gezielt über den
-authentifizierten Tunnel zur zuständigen Credential-Verwaltung übertragen und
-nicht im allgemeinen Command-Journal persistiert. Erstimplementierung: Zugriff auf
-den nativen OpenCode-Credential-Speicher, statt eines selbstgebauten OAuth-Refreshers.
-Für andere Secrets sind Speicherformat und Schutzmechanismus vor Umsetzung festzulegen.
-Persistente Docker-Volumes alleine bieten keine Verschlüsselung.
-
-## TUI: Verbindungen und neuer Projektassistent
-
-Die Verbindungsübersicht zeigt je Konto und Ausführungsort:
-`nicht eingerichtet`, `Anmeldung läuft`, `verbunden`, `erneute Anmeldung nötig`,
-`Berechtigung fehlt`, `Prüfung fehlgeschlagen`.
-Ein nicht erreichbarer Runner bedeutet nicht automatisch ungültige Credentials.
-
-Der Projektassistent fragt:
-
-1. Bestehendes Repository verbinden; neues Repository bei unterstützter API optional erstellen.
-2. Hosting-Anbieter/Forgejo-Instanz und vorhandene Verbindung auswählen.
-3. Ausführungsort Laptop, Server oder beide festlegen.
-4. LLM-Verbindung und Modell auswählen.
-5. Toolchain, Build-, Test- und Startbefehle erfassen.
-6. Zugriff pro Ausführungsort prüfen und nur fehlende Zugänge einrichten.
-
-Projekte speichern Referenzen auf Verbindungen, keine Secret-Werte. Die Prüfung
-unterscheidet Lesen, Schreiben und Plattform-API. Ein Klon-Test allein beweist
-keine Push-Berechtigung. Projekte können bei fehlenden Zugängen als Entwurf bleiben;
-nicht verfügbare Ausführungsorte werden sichtbar blockiert.
 
 ## Release- und Update-Vertrag
 

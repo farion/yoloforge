@@ -1341,6 +1341,9 @@ mod tests {
             assert_eq!(ctx.data_mut(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(enabled));
         }
         app.access.as_mut().unwrap().role = DeviceRole::Admin;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners.clear();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| { assert!(!dialog.show(ctx, &mut app)); });
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(true));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.clear();
         let _ = ctx.run(egui::RawInput::default(), |ctx| { assert!(!dialog.show(ctx, &mut app)); });
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-runner-restart-confirm-enabled"))), Some(false));

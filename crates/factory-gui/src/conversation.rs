@@ -509,19 +509,43 @@ pub fn working_indicator(ui: &mut egui::Ui) {
         egui::Sense::hover(),
     );
     if ui.is_rect_visible(rect) {
-        let time = ui.input(|input| input.time) as f32;
-        let count = 3;
+        let time = ui.input(|input| input.time);
+        let count = 8;
+        // The whole wave leaves the row before the next pass starts
+        // in the opposite direction. Inactive positions are small dots.
+        let width = 6;
+        let pass = (count + width - 1) as f64 * 0.05;
+        let right_pause = 0.22;
+        let left_pause = 0.45;
+        let turn = pass + right_pause;
+        let phase = time.rem_euclid(turn + pass + left_pause);
+        let moving_right = phase < turn;
+        let (elapsed, pause) = if moving_right { (phase, right_pause) } else { (phase - turn, left_pause) };
+        let head = (elapsed / 0.05).floor() as usize;
+        let idle = ((elapsed - pass) / pause).clamp(0.0, 1.0) as f32;
+        let dot = Color32::from_rgb(48, 64, 102).gamma_multiply(1.0 - idle * 0.35);
+        let trail = [
+            Color32::from_rgb(117, 151, 244),
+            Color32::from_rgb(86, 114, 193),
+            Color32::from_rgb(62, 83, 145),
+            Color32::from_rgb(44, 60, 106),
+            Color32::from_rgb(32, 44, 77),
+            Color32::from_rgb(27, 36, 61),
+        ];
         for index in 0..count {
-            let phase = (time * 1.6 - index as f32 * 0.17) * std::f32::consts::TAU;
-            let pulse = 0.5 + 0.5 * phase.sin();
-            ui.painter().circle_filled(
-                egui::pos2(rect.left() + 26.0 + index as f32 * 12.0, rect.center().y),
-                2.2 + pulse * 1.3,
-                BLUE.gamma_multiply(0.45 + pulse * 0.55),
+            let position = if moving_right { index } else { count - 1 - index };
+            let color = head.checked_sub(position).and_then(|age| trail.get(age)).copied();
+            ui.painter().rect_filled(
+                egui::Rect::from_center_size(
+                    egui::pos2(rect.left() + 26.0 + index as f32 * 10.0, rect.center().y),
+                    egui::Vec2::splat(if color.is_some() { 8.0 } else { 3.0 }),
+                ),
+                0,
+                color.unwrap_or(dot),
             );
         }
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(40));
+            .request_repaint_after(std::time::Duration::from_millis(16));
     }
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet"))
@@ -907,23 +931,54 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
         for (index, (range, code)) in blocks.into_iter().enumerate() {
             viewer(ui, app, &safe[start..range.start]);
             ui.push_id(("transcript-block", index), |ui| {
-                if let Some(code) = code {
+                if let Some((language, code)) = code {
                     // CommonMark uses a TextEdit here, which has its own text
                     // viewport. Code in the transcript should wrap like tool
                     // output and never scroll independently of the transcript.
                     let background = ui.visuals().extreme_bg_color;
-                    egui::Frame::new().fill(background).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        read_text(ui, code.strip_suffix('\n').unwrap_or(&code), true);
-                    });
+                    let gap = line_height(ui) * 0.5;
+                    if range.start > start && !safe[start..range.start].trim().is_empty() {
+                        ui.add_space(gap);
+                    }
+                    egui::Frame::new()
+                        .fill(background)
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            let code = code.strip_suffix('\n').unwrap_or(&code);
+                            let language = language.as_deref().or_else(|| inferred_code_language(code));
+                            if let Some(language) = language.filter(|_| code.len() <= 16 * 1024) {
+                                use egui_extras::syntax_highlighting::{highlight, CodeTheme};
+                                let mut job = highlight(ui.ctx(), ui.style(), &CodeTheme::dark(CLI_FONT_SIZE), code, language);
+                                job.wrap.max_width = ui.available_width();
+                                job.wrap.break_anywhere = true;
+                                ui.add(egui::Label::new(job).wrap().selectable(true));
+                            } else {
+                                read_text(ui, code, true);
+                            }
+                        });
+                    if !safe[range.end..].trim().is_empty() {
+                        ui.add_space(gap);
+                    }
                 } else {
-                    read_text(ui, safe[range.clone()].trim_end_matches('\n'), true);
+                    wrapped_markdown_table(ui, index, &safe[range.clone()]);
                 }
             });
             start = range.end;
         }
         viewer(ui, app, &safe[start..]);
     }
+}
+
+fn inferred_code_language(code: &str) -> Option<&'static str> {
+    // Be conservative with unlabelled blocks: logs and command output are
+    // also rendered as code. These markers identify Rust snippets.
+    (code.contains("embedded_prompt!(") || code.contains("format!(")
+        || code.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with("use ") && line.ends_with(';') && line.contains("::")
+                || (line.starts_with("fn ") || line.starts_with("pub fn ")) && line.contains('(')
+        })).then_some("rs")
 }
 
 fn markdown_needs_plain_wrap(ui: &egui::Ui, text: &str) -> bool {
@@ -933,16 +988,26 @@ fn markdown_needs_plain_wrap(ui: &egui::Ui, text: &str) -> bool {
         || line.as_bytes().windows(8).any(|run| run == b"        ") && line.chars().count() > columns)
 }
 
-fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, String)> {
-    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, (Option<String>, String))> {
+    use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
     let mut blocks = Vec::new();
     let mut code = None;
     for (event, range) in Parser::new_ext(text, Options::ENABLE_TABLES).into_offset_iter() {
         match event {
-            Event::Start(Tag::CodeBlock(_)) => code = Some(String::new()),
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let language = match kind {
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next()
+                        .map(|name| match name.to_ascii_lowercase().as_str() {
+                            "rust" => "rs".to_owned(),
+                            other => other.to_owned(),
+                        }),
+                    CodeBlockKind::Indented => None,
+                };
+                code = Some((language, String::new()));
+            }
             Event::Text(text) => {
-                if let Some(code) = &mut code {
+                if let Some((_, code)) = &mut code {
                     code.push_str(&text);
                 }
             }
@@ -958,7 +1023,69 @@ fn markdown_code_blocks(text: &str) -> Vec<(Range<usize>, String)> {
 }
 
 /// CommonMark's grid sizes each column to its longest cell without wrapping.
-/// When it won't fit, keep the table's text in the CLI flow as wrappable lines.
+/// When it won't fit, render a grid with wrapped cells instead.
+fn wrapped_markdown_table(ui: &mut egui::Ui, id: usize, text: &str) {
+    use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+    let mut columns = 0;
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut cell = String::new();
+    for event in Parser::new_ext(text, Options::ENABLE_TABLES) {
+        match event {
+            Event::Start(Tag::Table(alignments)) => columns = alignments.len(),
+            Event::Start(Tag::TableCell) => cell.clear(),
+            Event::Text(text) | Event::Code(text) => cell.push_str(&text),
+            Event::SoftBreak | Event::HardBreak => cell.push('\n'),
+            Event::End(TagEnd::TableCell) => row.push(std::mem::take(&mut cell)),
+            Event::End(TagEnd::TableHead | TagEnd::TableRow) => rows.push(std::mem::take(&mut row)),
+            _ => {}
+        }
+    }
+    if columns == 0 { return; }
+    let width = (ui.available_width() / columns as f32).max(1.0);
+    let inset = egui::Margin::symmetric(10, 8);
+    let text_width = (width - inset.sum().x).max(1.0);
+    let code_background = ui.visuals().extreme_bg_color;
+    let gap = line_height(ui) * 0.5;
+    ui.add_space(gap);
+    let left = ui.cursor().left();
+    let right = ui.available_rect_before_wrap().right();
+    egui::Grid::new(("wrapped-markdown-table", id))
+        .spacing([0.0, 0.0]).min_col_width(0.0).max_col_width(width)
+        .show(ui, |ui| {
+            for (index, row) in rows.into_iter().enumerate() {
+                let background = ui.painter().add(egui::Shape::Noop);
+                let mut bounds = egui::Rect::NOTHING;
+                for cell in row {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.wrap.max_width = text_width;
+                    job.wrap.break_anywhere = true;
+                    job.append(&cell, 0.0, egui::TextFormat::simple(FontId::monospace(CLI_FONT_SIZE),
+                        if index == 0 { EMPHASIS } else { TEXT }));
+                    let cell = egui::Frame::new().inner_margin(inset).show(ui, |ui| {
+                        ui.set_width(text_width);
+                        ui.add(egui::Label::new(job).wrap().selectable(true));
+                    });
+                    bounds = bounds.union(cell.response.rect);
+                }
+                if bounds.is_positive() {
+                    bounds.min.x = left;
+                    bounds.max.x = right;
+                    ui.painter().set(background, egui::Shape::rect_filled(
+                        bounds, 0,
+                        match index {
+                            0 => Color32::from_rgb(48, 57, 72),
+                            n if n % 2 == 0 => code_background,
+                            _ => Color32::from_rgb(32, 39, 51),
+                        },
+                    ));
+                }
+                ui.end_row();
+            }
+        });
+    ui.add_space(gap);
+}
+
 fn wide_markdown_tables(ui: &egui::Ui, text: &str) -> Vec<Range<usize>> {
     use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
@@ -1870,6 +1997,25 @@ mod tests {
             vec![Part::Text("Noch einmal"), Part::Text("Noch einmal")]
         );
     }
+    #[test]
+    fn unlabelled_rust_snippet_renders_multiple_syntax_colors() {
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let code = "let prompt = embedded_prompt!(\"orchestrator/recovery-approval.md\");";
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                markdown(ui, &mut app, &format!("```\n{code}\n```"));
+            });
+        });
+        let job = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == code => Some(&text.galley.job),
+            _ => None,
+        }).unwrap();
+        let first = job.sections[0].format.color;
+        assert!(job.sections.iter().any(|section| section.format.color != first));
+    }
+
     #[test]
     fn transcript_wraps_long_paths_and_padded_log_lines_inside_the_row() {
         let mut app = crate::tests::fixture();

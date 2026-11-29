@@ -67,8 +67,8 @@ Remote-SSH und Factory-Prozesszuschnitt bleiben offen.
 ### F-101: Rust-Workspace und gemeinsame Verträge
 
 Status: **umgesetzt**. Sechs Crates, typisierte IDs/Zustände, versioniertes
-JSON-Protokoll und ein ausführbarer Server/Runner/TUI-Verbindungsdurchstich.
-HTTP-Integrationstests und Prozess-Smoke-Test inklusive echter Ratatui-PTY,
+JSON-Protokoll und ein ausführbarer Server/Runner-Verbindungsdurchstich.
+HTTP-Integrationstests und Prozess-Smoke-Test,
 zwei Runnern, mehreren Clients und Wiederanmeldung nach Server-Neustart bestehen.
 [Entwicklungsanleitung](development.md). Persistenz ergänzt F-102.
 
@@ -78,14 +78,14 @@ der Adapter führt im Grundgerüst nur lesende Statusabfragen aus.
 
 - Voraussetzung: F-004.
 - Crates: `factory-core`, `factory-protocol`, `factory-opencode`, `factoryd`,
-  `factory-runner`, `factory-tui`.
+  `factory-runner`.
 - Typisierte IDs, Revisionen, Zustände, Fehler und API-Versionierung.
 
 ### F-102: Persistenz und konkurrierende Client-Befehle
 
 Status: **umgesetzt**. SQLite-Migrationen v1/v2, atomare
 Mutationen/Eventlog/Request-Antworten, persistente Deduplizierung und Revisionskonflikte.
-CLI zum Anlegen/Bearbeiten, TUI-Ansichten und JSON-Eventseiten sind vorhanden.
+CLI zum Anlegen/Bearbeiten, JSON-Eventseiten sind vorhanden.
 Tests prüfen konkurrierende Verbindungen, Replay nach Neustart, veraltete Revisionen
 und vollständigen Rollback bei Fehler im Event-Insert. Streams mit exklusiver
 Ticketzuordnung und dauerhafte Diagnose-Aufträge sind implementiert. Migration
@@ -156,44 +156,6 @@ verifizierte Pause/Resume laufender Prozesse und Fortsetzung nach Interrupt.
 - Adapter implementieren: Start, Prompt, Verlauf, Events, Pause, Rückfragen,
   Permissions und Wiederabgleich.
 
-### F-107: Ratatui-MVP
-
-Status: **Ansichten und Antwortdialoge vorhanden**. Runner, Projekte, Tickets,
-Streams, Aufträge und persistente Fragen (`6`) sind sichtbar. `Enter` öffnet
-Formular-/Permission-Dialoge mit Schemaansicht, Unicode-Eingabe, typisierten
-Feldern und asynchronem Versand. Unklare Zustellung verwendet dieselbe Request-ID;
-Konflikte erhalten den Entwurf und verlangen explizites Neuladen. Ein echter
-PTY-/HTTP-Test prüft Antworten, Permissions, Mehrclient-Konflikt und Serverausfall.
-Stream-Steuerung über `4` → `Enter`: Vorbereitung, Agentstart, persistenter
-Pausewunsch und Freigabe bestätigter Pre-Execution-Holds. PTY-Test prüft Pause/Resume;
-Store-/Runner-Tests prüfen Neustart, veraltete Reports und einmalige Interrupt-Absicht.
-Verwaltungsdialoge: Projektanlage und Profilkonfiguration, Ticketanlage und
-revisionsgeschützte Bearbeitung sowie Streamanlage mit Runner-/Ticketauswahl.
-Unklare Requests werden identisch wiederholt; Konflikt-Rebase behält lokale
-Änderungen und übernimmt fremde Änderungen an unveränderten Feldern. Ein echter
-PTY-/HTTP-Test deckt den kompletten Verwaltungsablauf einschließlich Konflikt ab.
-Projekt-Metadaten sind über `e` und CLI/API revisionsgeschützt bearbeitbar.
-Repository/Basisbranch bleiben ab der ersten Streamanlage festgeschrieben;
-Metadaten- und Profiländerungen teilen eine Revision. Neustart-/Race-Tests und
-PTY-Abnahme bestehen.
-Auftragsdetails über `5` → `Enter` zeigen Prompt, unveränderliches Profil,
-Workspace, Fortschritt/Ergebnis und einen cursorbasiert nachgeladenen Factory-
-Ereignisverlauf. Die Anzeige ist begrenzt und behält ihren Stand bei Netzfehlern;
-PTY-Test prüft Inhalte und Offline-Anzeige. Zusätzlich überträgt der Runner einen
-dauerhaften Sessionauszug mit bis zu 32 Nachrichten / 128 KiB Text und sichtbaren
-Kürzungen. Toolinput/-ausgaben und abschließender Kontext wurden mit zwei echten
-Agenten einschließlich Factory-/Runner-Neustart geprüft. Alte/konkurrierende
-Quellrevisionen werden abgewiesen; gescheiterte Reads erhalten den letzten Stand.
-Das paginierte projizierte Nachrichtenarchiv ist inzwischen implementiert.
-Offen: binäre Anhänge, bestätigte Pause laufender Prozesse und Session-Fortsetzung
-nach einem Interrupt.
-
-- Voraussetzungen: F-103, F-106.
-- Projektwahl, Ticketliste, Streams samt Runner, Sessionverlauf und Eingabe.
-- Stream starten, Aufgabe zuordnen, pausieren/fortsetzen, Fragen beantworten.
-- Lokalen Workspace-Pfad sowie Start-/Testbefehle anzeigen.
-- Verbindung, ausstehende Befehle und Versionskonflikte sichtbar machen.
-
 ### F-108: Installationspakete und Dokumentation
 
 - Voraussetzungen: F-107.
@@ -206,7 +168,7 @@ nach einem Interrupt.
 
 - Voraussetzungen: F-103.
 - OpenSSH-Konfiguration/Agent, Hostprüfung, Bootstrap und einmaliges Enrollment.
-- TUI-/Runner-Rollen trennen, Widerruf einschließlich aktiver API-Verbindungen.
+- Client-/Runner-Rollen trennen, Widerruf einschließlich aktiver API-Verbindungen.
 - SSH-Schlüsselfreischaltung bleibt beim Betreiber.
 
 #### F-110: Verbindungsverwaltung und Projektassistent

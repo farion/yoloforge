@@ -1,6 +1,12 @@
 //! Shared interaction geometry, following the user rules in ../AGENTS.md.
 use egui::{self, Color32, RichText};
 
+mod action_state;
+pub use action_state::{
+    action_scope, action_tooltip, action_widget, button, disabled_tooltip, incompatible, no_project,
+    offline, pending, picking, saving,
+};
+
 pub const INPUT_MARGIN: egui::Margin = egui::Margin::symmetric(13, 11);
 pub const ICON_BUTTON_SIZE: f32 = 36.0;
 pub const FOOTER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 10);
@@ -45,68 +51,6 @@ pub fn install_interact_cursor(ctx:&egui::Context) {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
     }));
-}
-
-/// A missing reason means the action is available. Use the disabled-hover API:
-/// egui does not report ordinary hover on disabled widgets.
-pub fn button(ui: &mut egui::Ui, button: egui::Button<'_>, blocked: Option<&str>) -> egui::Response {
-    action_widget(ui, button, blocked)
-}
-
-pub fn action_widget(ui: &mut egui::Ui, widget: impl egui::Widget, blocked: Option<&str>) -> egui::Response {
-    let response = ui.add_enabled(blocked.is_none(), widget);
-    action_tooltip(ui, response, blocked)
-}
-
-const BLOCKED_ACTION: &str = "factory-blocked-action";
-
-/// Like `add_enabled_ui`, but children can report why their parent disabled them.
-pub fn action_scope<R>(ui: &mut egui::Ui, blocked: Option<&'static str>, draw: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
-    let mut builder = egui::UiBuilder::new();
-    if let Some(reason) = blocked {
-        builder = builder.disabled().ui_stack_info(egui::UiStackInfo::default().with_tag_value(BLOCKED_ACTION, reason));
-    }
-    ui.scope_builder(builder, draw)
-}
-
-/// Attach an explanation to a custom control or an egui widget in an action scope.
-pub fn action_tooltip(ui: &egui::Ui, response: egui::Response, blocked: Option<&str>) -> egui::Response {
-    if response.enabled() {
-        return response;
-    }
-    let inherited = ui.stack().iter().filter_map(|frame| frame.tags().get_downcast::<&'static str>(BLOCKED_ACTION)).last().copied();
-    disabled_tooltip(response, inherited.or(blocked))
-}
-
-pub fn disabled_tooltip(response: egui::Response, blocked: Option<&str>) -> egui::Response {
-    match blocked {
-        Some(reason) => response.on_disabled_hover_text(reason),
-        None => response,
-    }
-}
-
-pub fn offline(online: bool) -> Option<&'static str> {
-    (!online).then_some(crate::tr!("Keine Verbindung zum Server."))
-}
-
-pub fn pending(pending: bool) -> Option<&'static str> {
-    pending.then_some(crate::tr!("Eine Anfrage wird noch verarbeitet."))
-}
-
-pub fn saving(saving: bool) -> Option<&'static str> {
-    saving.then_some(crate::tr!("Änderungen werden gerade gespeichert."))
-}
-
-pub fn picking(picking: bool) -> Option<&'static str> {
-    picking.then_some(crate::tr!("Ein Auswahldialog ist bereits geöffnet."))
-}
-
-pub fn no_project(missing: bool) -> Option<&'static str> {
-    missing.then_some(crate::tr!("Wähle zuerst ein Projekt aus."))
-}
-
-pub fn incompatible(incompatible: bool) -> Option<&'static str> {
-    incompatible.then_some(crate::tr!("Funktion deaktiviert: Serverversion inkompatibel"))
 }
 
 pub fn accent_button(
@@ -714,7 +658,88 @@ fn peon_prompt_hint(ui: &egui::Ui) -> &'static str {
 /// OpenCode-like composer. The editor grows with its content; the surrounding
 /// dialog owns scrolling, so this never creates a second scroll area.
 pub fn task_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize) -> (egui::Response, bool) {
-    let response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT);
+    task_prompt_with_history(ui, text, rows, &[])
+}
+
+#[derive(Clone)]
+struct PromptHistoryCursor {
+    index: usize,
+    draft: String,
+    recalled: String,
+}
+
+pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usize, history: &[&str]) -> (egui::Response, bool) {
+    use egui::{text::{CCursor, CCursorRange}, Event, Key};
+    let id = ui.make_persistent_id("task-prompt-editor");
+    let history_id = id.with("prompt-history");
+    let mut changed = false;
+    if ui.is_enabled() && ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
+        && !ui.data(|d| d.get_temp::<bool>(id.with("prompt-ime-composing")).unwrap_or(false))
+        && !ui.input(|i| i.events.iter().any(|event| matches!(event, Event::Ime(_))))
+    {
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let has_selection = state.cursor.char_range().is_some_and(|range| !range.is_empty());
+        let mut cursor = state.cursor.char_range().map_or(text.chars().count(), |r| r.primary.index);
+        let mut recall = ui.data(|d| d.get_temp::<PromptHistoryCursor>(history_id))
+            .filter(|r| r.recalled == *text && r.index < history.len());
+        let mut moved = false;
+        let mut cleared = false;
+        ui.input_mut(|input| input.events.retain(|event| {
+            if cleared && matches!(event, Event::Copy) { return false; }
+            let Event::Key { key, pressed: true, modifiers, .. } = event else { return true; };
+            let byte = text.char_indices().nth(cursor).map_or(text.len(), |(i, _)| i);
+            if modifiers.ctrl && !modifiers.shift && !modifiers.alt && !modifiers.mac_cmd {
+                let target = match key {
+                    Key::A => text[..byte].rfind('\n').map_or(0, |i| i + 1),
+                    Key::E => text[byte..].find('\n').map_or(text.len(), |i| byte + i),
+                    Key::C if !has_selection => {
+                        changed |= !text.is_empty();
+                        text.clear();
+                        recall = None;
+                        cleared = true;
+                        0
+                    }
+                    _ => return true,
+                };
+                cursor = text[..target].chars().count();
+            } else if *modifiers == egui::Modifiers::NONE && !history.is_empty() {
+                match key {
+                    Key::ArrowUp => {
+                        let index = recall.as_ref().map_or(history.len(), |r| r.index).saturating_sub(1);
+                        let draft = recall.take().map_or_else(|| text.clone(), |r| r.draft);
+                        *text = history[index].to_owned();
+                        recall = Some(PromptHistoryCursor { index, draft, recalled: text.clone() });
+                    }
+                    Key::ArrowDown if recall.is_some() => {
+                        let mut r = recall.take().unwrap();
+                        r.index += 1;
+                        if let Some(next) = history.get(r.index) {
+                            *text = (*next).to_owned();
+                            r.recalled = text.clone();
+                            recall = Some(r);
+                        } else {
+                            *text = r.draft;
+                        }
+                    }
+                    _ => return true,
+                }
+                cursor = text.chars().count();
+                changed = true;
+            } else { return true; }
+            moved = true;
+            false
+        }));
+        if moved {
+            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
+            state.store(ui.ctx(), id);
+            ui.data_mut(|d| {
+                if let Some(recall) = recall { d.insert_temp(history_id, recall); }
+                else { d.remove::<PromptHistoryCursor>(history_id); }
+            });
+        }
+    }
+    let mut response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT);
+    if changed { response.mark_changed(); }
     prompt_submit(ui, response)
 }
 
@@ -766,6 +791,38 @@ pub fn task_prompt_read_only(ui: &mut egui::Ui, text: &str, rows: usize) -> egui
     task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui), egui::Modifiers::NONE)
 }
 
+fn prompt_background(rect: egui::Rect) -> egui::Shape {
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, 0, Color32::from_rgb(30, 35, 43)),
+        egui::Shape::rect_filled(
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(6.0, rect.height())),
+            0,
+            crate::app::BLUE,
+        ),
+    ])
+}
+
+pub fn task_prompt_preview(ui: &mut egui::Ui, text: &str, rows: usize) {
+    let background = ui.painter().add(egui::Shape::Noop);
+    let width = ui.available_width();
+    let panel = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            let width = (width - 32.0).max(1.0);
+            ui.set_min_width(width);
+            let job = elided_text_job(
+                text.to_owned(),
+                egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE),
+                ui.visuals().text_color(),
+                width,
+                rows,
+            );
+            let galley = ui.painter().layout_job(job);
+            ui.add(egui::Label::new(galley).selectable(false));
+        });
+    ui.painter().set(background, prompt_background(panel.response.rect));
+}
+
 fn task_prompt_buffer(
     ui: &mut egui::Ui,
     text: &mut dyn egui::TextBuffer,
@@ -798,20 +855,7 @@ fn task_prompt_buffer(
             );
             ui.add_space(height);
         });
-    ui.painter().set(
-        background,
-        egui::epaint::Shape::Vec(vec![
-            egui::epaint::Shape::rect_filled(panel.response.rect, 0, Color32::from_rgb(30, 35, 43)),
-            egui::epaint::Shape::rect_filled(
-                egui::Rect::from_min_size(
-                    panel.response.rect.left_top(),
-                    egui::vec2(6.0, panel.response.rect.height()),
-                ),
-                0,
-                crate::app::BLUE,
-            ),
-        ]),
-    );
+    ui.painter().set(background, prompt_background(panel.response.rect));
     let response = editor.expect("Prompt editor rendered");
     #[cfg(test)]
     ui.ctx()
@@ -1432,17 +1476,18 @@ pub fn settings_save_button(ui: &mut egui::Ui, blocked: Option<&str>) -> egui::R
 }
 
 pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
-    dialog_header_with_actions(ui, title, [], None, false).0
+    content_header(ui, title, [], None, false, true).0.expect("dialog close button")
 }
 
-/// Header actions are ordered from the close button toward the title.
-pub fn dialog_header_with_actions<const N: usize>(
+/// Header actions are ordered from the right edge (or close button) toward the title.
+pub fn content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
-    status: Option<(&str, Color32)>, single_line: bool,
-) -> (egui::Response, [egui::Response; N]) {
+    status: Option<(&str, Color32)>, single_line: bool, with_close: bool,
+) -> (Option<egui::Response>, [egui::Response; N]) {
     let width = ui.available_width();
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
-    let available = (width - (N + 1) as f32 * control_step).max(1.0);
+    let close_slot = usize::from(with_close);
+    let available = (width - (N + close_slot) as f32 * control_step).max(1.0);
     let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
         .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), color)
         .size().x + 13.0).min(available * 0.45));
@@ -1499,24 +1544,31 @@ pub fn dialog_header_with_actions<const N: usize>(
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title"), title_rect));
     }
 
-    let response = ui.interact(close_rect, id.with("close"), egui::Sense::click());
-    let label = crate::tr!("Dialog schließen · Entwürfe behalten");
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
-    });
-    if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(close_rect, 4, HOVER_FILL);
-    }
-    let color = ui.style().interact(&response).text_color();
-    let icon_pos = icon_center - icon.mesh_bounds.center().to_vec2();
     ui.painter().galley(title_pos, galley, ui.visuals().text_color());
-    ui.painter().galley(icon_pos, icon, color);
-    #[cfg(test)]
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
+    let close = with_close.then(|| {
+        let response = ui.interact(close_rect, id.with("close"), egui::Sense::click());
+        let label = crate::tr!("Dialog schließen · Entwürfe behalten");
+        response.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label)
+        });
+        if response.hovered() || response.has_focus() {
+            ui.painter().rect_filled(close_rect, 4, HOVER_FILL);
+        }
+        let color = ui.style().interact(&response).text_color();
+        let icon_pos = icon_center - icon.mesh_bounds.center().to_vec2();
+        ui.painter().galley(icon_pos, icon, color);
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
+        action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+    });
     let extra = std::array::from_fn(|index| {
         let (glyph, label) = actions[index];
-        let rect = close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0));
+        let rect = if with_close {
+            close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
+        } else {
+            let center = row.right_top() - egui::vec2(ICON_BUTTON_SIZE / 2.0 + index as f32 * control_step, -icon_half.y);
+            egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
+        };
         let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
         if response.hovered() || response.has_focus() {
@@ -1526,13 +1578,38 @@ pub fn dialog_header_with_actions<const N: usize>(
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
         action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
-    (action_tooltip(ui, response, None)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(label), extra)
+    (close, extra)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_header_keeps_optional_close_and_explains_inherited_blockers() {
+        for (with_close, probe_close) in [(true, true), (true, false), (false, false)] {
+            let ctx = egui::Context::default();
+            let reason = super::saving(true).unwrap();
+            let target = std::cell::Cell::new(egui::Rect::NOTHING);
+            let draw = |events| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                events,
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    super::action_scope(ui, Some(reason), |ui| {
+                        let (close, [switch]) = super::content_header(ui, "OpenCode",
+                            [(egui_phosphor::regular::BROWSERS, "Switch view")], None, true, with_close);
+                        assert_eq!(close.is_some(), with_close);
+                        assert!(!switch.enabled());
+                        assert!(close.as_ref().is_none_or(|button| !button.enabled()));
+                        target.set(if probe_close { close.unwrap().rect } else { switch.rect });
+                    });
+                });
+            });
+            let _ = draw(vec![]);
+            crate::tests::assert_hover_tooltip(&ctx, target.get().center(), reason, draw);
+        }
+    }
+
     #[test]
     fn disabled_buttons_explain_local_and_inherited_blockers_without_activating() {
         use egui::{Event, PointerButton};
@@ -2066,6 +2143,33 @@ mod tests {
             assert!(output.shapes.iter().any(|shape| find(&shape.shape, hint)));
             assert!(prompt.is_empty());
         }
+    }
+
+    #[test]
+    fn prompt_arrows_recall_multiline_history_and_restore_the_draft() {
+        let ctx = egui::Context::default();
+        let mut text = "draft\nsecond line".to_owned();
+        let mut draw = |key: Option<egui::Key>| {
+            let events = key.into_iter().map(|key| egui::Event::Key {
+                key, physical_key: None, pressed: true, repeat: false,
+                modifiers: if key == egui::Key::C { egui::Modifiers::CTRL } else { egui::Modifiers::NONE },
+            }).collect();
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, submit) = task_prompt_with_history(ui, &mut text, 3,
+                        &["old prompt", "new\nprompt"]);
+                    response.request_focus();
+                    assert!(!submit);
+                });
+            });
+            text.clone()
+        };
+        draw(None::<egui::Key>);
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), "new\nprompt");
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), "old prompt");
+        assert_eq!(draw(Some(egui::Key::ArrowDown)), "new\nprompt");
+        assert_eq!(draw(Some(egui::Key::ArrowDown)), "draft\nsecond line");
+        assert_eq!(draw(Some(egui::Key::C)), "");
     }
 
     #[test]

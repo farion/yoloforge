@@ -38,6 +38,9 @@ impl App {
         }
         if let Some(snapshot) = &self.snapshot {
             self.factory_flow.observe(&self.server, snapshot, self.online, crate::overview::now_ms());
+            if let Some(delay) = self.factory_flow.next_expiry_in() {
+                ctx.request_repaint_after(delay);
+            }
         }
         // Migrate the former settings page from saved desktop navigation.
         if self.settings.page == Page::Settings {
@@ -318,8 +321,8 @@ impl App {
                               ui.add_space(10.0);
                               ui.colored_label(MUTED, "FACTORY");
                               let working = self.online && snapshot.as_deref().is_some_and(crate::overview::factory_is_working);
-                              let attention = self.online
-                                  .then(|| snapshot.as_deref().and_then(crate::overview::factory_attention))
+                               let attention = (self.online && !working)
+                                   .then(|| snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow)))
                                   .flatten();
                               for page in [
                                 Page::Overview,
@@ -345,13 +348,19 @@ impl App {
                                                        egui_phosphor::regular::CLOCK, status_color(crate::tr!("Wartend")),
                                                       crate::tr!("Wartende Intents"),
                                                   ),
-                                              Some(crate::overview::FactoryAttention::Questions) =>
-                                                  design::navigation_row_with_status_icon(
-                                                      ui, page.icon(), page.title(), selected,
-                                                      egui_phosphor::regular::QUESTION, AMBER,
-                                                      crate::tr!("Antwort erforderlich"),
-                                                  ),
-                                              None => design::navigation_row_with_icon(
+                                               Some(crate::overview::FactoryAttention::Questions) =>
+                                                   design::navigation_row_with_status_icon(
+                                                       ui, page.icon(), page.title(), selected,
+                                                       egui_phosphor::regular::QUESTION, AMBER,
+                                                       crate::tr!("Antwort erforderlich"),
+                                                   ),
+                                               Some(crate::overview::FactoryAttention::Completed) =>
+                                                   design::navigation_row_with_status_icon(
+                                                       ui, page.icon(), page.title(), selected,
+                                                       egui_phosphor::regular::CHECK, GREEN,
+                                                       crate::tr!("Nur erledigte Intents"),
+                                                   ),
+                                               None => design::navigation_row_with_icon(
                                                   ui, Some(page.icon()), page.title(), selected, None,
                                               ),
                                           }
@@ -383,7 +392,10 @@ impl App {
         }
         let direct_tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
             .is_some_and(|tab| tab.direct_id.is_some());
-        if self.active_tab > 0 && !direct_tab {
+        if self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
+            .is_some_and(|tab| tab.direct_id.is_none() && tab.intent.is_none() && tab.sidebar_visible
+                && !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == tab.root))
+        {
             self.session_sidebar(ctx);
         }
         egui::TopBottomPanel::top("breadcrumb")
@@ -832,13 +844,15 @@ impl App {
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
                                   let editable = t.draft || s.editable_tasks.contains_key(&t.id);
-                                  let mut labels = if editable {
+                                  let mut labels = if t.draft {
+                                    vec![crate::tr!("Bearbeiten"), crate::tr!("Einreihen")]
+                                } else if editable {
                                     vec![crate::tr!("Anzeigen"), crate::tr!("Bearbeiten")]
                                 } else {
                                     vec![crate::tr!("Anzeigen")]
                                  };
                                   let retryable = retryable_task(&s, t);
-                                  let cancellable = !matches!(t.status, TicketState::Done | TicketState::Cancelled)
+                                  let cancellable = !t.draft && !matches!(t.status, TicketState::Done | TicketState::Cancelled)
                                       && server_supports(&s, CANCEL_INTENT_CAPABILITY);
                                   let full_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_TASK_CAPABILITY);
                                   let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
@@ -909,6 +923,11 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                         }
+                                        if t.draft {
+                                            if ui.add_enabled(self.online, egui::Button::new(crate::tr!("Einreihen"))).clicked() {
+                                                self.enqueue_draft(t.id);
+                                            }
+                                        } else {
                                          let view = ui.button(crate::tr!("Anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand);
                                         #[cfg(test)]
                                         ui.ctx().data_mut(|d| {
@@ -920,6 +939,7 @@ impl App {
                                           if view.clicked() {
                                                self.view_intent(t.id);
                                           }
+                                        }
                                           if cancellable && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
                                               crate::tr!("Intent abbrechen"), design::offline(self.online)
                                                   .or(design::pending(s.draft_resets.iter().any(|r| r.ticket_id == t.id)
@@ -1898,9 +1918,6 @@ impl App {
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
         let index = self.active_tab - 1;
-        let Some(tab) = self.tabs.get(index) else { return };
-        let root = tab.root;
-        let project = tab.project;
         let max_width = (ctx.content_rect().width() * 0.8).max(1.0);
         let _panel = egui::SidePanel::left("session-activity-sidebar")
             .default_width(500.0_f32.min(max_width))
@@ -1909,12 +1926,18 @@ impl App {
             .frame(egui::Frame::new()
                 .fill(egui::Color32::from_rgb(19, 22, 28))
                 .inner_margin(18))
-            .show(ctx, |ui| {
-                if self.tabs[index].intent.is_some() {
-                    self.intent_list(ui, index);
-                    return;
-                }
-                let Some(snapshot) = self.snapshot.clone() else { return };
+            .show(ctx, |ui| self.session_activities(ui, index));
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp(
+            egui::Id::new("test-session-sidebar-width"),
+            (_panel.response.rect, max_width),
+        ));
+    }
+
+    fn session_activities(&mut self, ui: &mut egui::Ui, index: usize) {
+        let tab = &self.tabs[index];
+        let (root, project) = (tab.root, tab.project);
+                 let Some(snapshot) = self.snapshot.clone() else { return };
                 let activities = session_activity(&snapshot, root);
                 ui.strong(crate::tr!("Aufgaben und Fragen"));
                 ui.add_space(10.0);
@@ -2003,12 +2026,6 @@ impl App {
                             });
                         }
                     });
-            });
-        #[cfg(test)]
-        ctx.data_mut(|d| d.insert_temp(
-            egui::Id::new("test-session-sidebar-width"),
-            (_panel.response.rect, max_width),
-        ));
     }
 
     fn session_tab(&mut self, ui: &mut egui::Ui) {
@@ -2017,26 +2034,148 @@ impl App {
             self.active_tab = 0;
             return;
         }
-        self.session_content(ui, index);
+        // The dialog renders this same tab state instead of rendering it twice.
+        if !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == self.tabs[index].root) {
+            self.session_view(ui, index, ui.available_height(), false);
+        }
     }
 
-    pub(crate) fn intent_preview(&mut self, ui: &mut egui::Ui, index: usize, height: f32, sidebar_visible: bool) {
+    /// The same header switches between the two presentations. Only the dialog has a close button.
+    pub(crate) fn session_view(&mut self, ui: &mut egui::Ui, index: usize, height: f32, dialog: bool) -> bool {
+        let header_top = ui.cursor().top();
+        let tab = &self.tabs[index];
+        let snapshot = self.snapshot.clone();
+        let intent = snapshot.as_deref().and_then(|s| {
+            let id = tab.intent?;
+            Some((s, s.tickets.iter().find(|ticket| ticket.id == id)?))
+        });
+        let status = intent.map(|(s, ticket)| (
+            crate::overview::intent_status_label(s, ticket), status_color(task_display_status(s, ticket)),
+        ));
+        let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
+        let sidebar_action = if tab.sidebar_visible {
+            (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
+        } else {
+            (egui_phosphor::regular::SIDEBAR_SIMPLE, crate::tr!("Sidebar einblenden"))
+        };
+        let switch_action = if dialog {
+            (egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen"))
+        } else {
+            (egui_phosphor::regular::APP_WINDOW, crate::tr!("Als Dialog öffnen"))
+        };
+        let (close, switch, sidebar) = if tab.direct_id.is_none() {
+            let (close, [switch, sidebar]) = design::content_header(ui, &tab.title,
+                [switch_action, sidebar_action], status, true, dialog);
+            (close, switch, Some(sidebar))
+        } else {
+            let (close, [switch]) = design::content_header(ui, &tab.title, [switch_action], status, true, dialog);
+            (close, switch, None)
+        };
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new(if dialog {
+            "test-intent-promote"
+        } else {
+            "test-session-open-dialog"
+        }), switch.rect));
+        if switch.clicked() {
+            if dialog {
+                self.tabs[index].preview = false;
+                self.active_tab = index + 1;
+            } else {
+                self.dialog = Some(Dialog::IntentView(tab.root));
+            }
+            return dialog;
+        }
+        if close.is_some_and(|button| button.clicked()) {
+            return true;
+        }
+        if let Some(sidebar) = sidebar {
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-sidebar-toggle"), sidebar.rect));
+            if sidebar.clicked() {
+                self.tabs[index].sidebar_visible = !self.tabs[index].sidebar_visible;
+            }
+        }
+        let tab = &self.tabs[index];
+        if let Some((s, ticket)) = intent {
+            if let Some(run) = Self::session_run_controls(ui, s, ticket, tab.root, tab.selected_execution) {
+                self.show_intent_run(ticket.id, Some(run), !dialog);
+                return dialog;
+            }
+        }
+        ui.separator();
+        let body_height = (height - (ui.cursor().top() - header_top)).max(0.0);
+        self.session_body(ui, index, body_height, dialog);
+        false
+    }
+
+    fn session_run_controls(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
+        root: CommandId, selected: Option<CommandId>,
+    ) -> Option<CommandId> {
+        let runs = intent_runs(snapshot, ticket);
+        if runs.len() <= 1 {
+            return None;
+        }
+        let mut choice = None;
+        ui.horizontal_wrapped(|ui| {
+            for role in ["Orchestrator", "Implementer", "Reviewer", "Merger"] {
+                let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_role(run) == role).collect();
+                let Some(latest) = group.last() else { continue; };
+                let active = group.iter().any(|run| Some(run.id) == selected
+                    || (selected.is_none() && run.session_root() == root));
+                let button = ui.selectable_label(active, role).on_hover_cursor(egui::CursorIcon::PointingHand);
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
+                if button.clicked() {
+                    choice = Some(latest.id);
+                }
+                if active && group.len() > 1 {
+                    let number = group.iter().position(|run| Some(run.id) == selected)
+                        .map_or(group.len(), |index| index + 1);
+                    let _menu = egui::ComboBox::from_id_salt(("intent-run-attempt", ticket.id, role))
+                        .selected_text(crate::tr!("Versuch {}", number))
+                        .show_ui(ui, |ui| {
+                            for (index, run) in group.iter().enumerate() {
+                                let option = ui.selectable_label(index + 1 == number, crate::tr!("Versuch {}", index + 1));
+                                #[cfg(test)]
+                                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), option.rect));
+                                if option.clicked() {
+                                    choice = Some(run.id);
+                                }
+                            }
+                        });
+                    #[cfg(test)]
+                    ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-attempt-menu"), _menu.response.rect));
+                }
+            }
+        });
+        choice
+    }
+
+    fn session_body(&mut self, ui: &mut egui::Ui, index: usize, height: f32, dialog: bool) {
         let width = ui.available_width();
         let (_, bounds) = ui.allocate_space(egui::vec2(width, height));
+        let tab = &self.tabs[index];
+        let has_intent = tab.intent.is_some();
+        let sidebar_visible = tab.sidebar_visible && tab.direct_id.is_none() && (has_intent || dialog);
         let session_bounds = if sidebar_visible {
             let sidebar_width = (width * 0.34).min(360.0);
             let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
             let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
                 .max_rect(left.with_max_x(left.right() - 12.0)));
             sidebar.shrink_clip_rect(left);
-            self.intent_list(&mut sidebar, index);
+            if has_intent {
+                self.intent_list(&mut sidebar, index);
+            } else {
+                self.session_activities(&mut sidebar, index);
+            }
             right
         } else {
             bounds
         };
         let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(session_bounds));
         session.shrink_clip_rect(session_bounds);
-        self.session_content(&mut session, index);
+        self.session_content(&mut session, index, dialog);
     }
 
     fn intent_list(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -2104,10 +2243,13 @@ impl App {
         }
     }
 
-    fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
-        let title = self.tabs[index].title.clone();
+    fn session_content(&mut self, ui: &mut egui::Ui, index: usize, dialog: bool) {
         let root = self.tabs[index].root;
-        let history = self.tabs[index].intent.map(|intent| (intent, self.tabs[index].preview.then_some(root)));
+        let history = self.tabs[index].intent.filter(|id| {
+            !self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.tickets.iter().any(|ticket| ticket.id == *id && task_bucket(snapshot, ticket) == TaskBucket::Draft)
+            })
+        }).map(|intent| (intent, dialog.then_some(root)));
         let project = self.tabs[index].project;
         if let Some(target) = self.tabs[index].intent.and_then(|id| {
             let s = self.snapshot.as_ref()?;
@@ -2160,14 +2302,6 @@ impl App {
             ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
             return;
         }
-        if !self.tabs[index].preview {
-        let _title = ui.add(egui::Label::new(design::elided_text_job(
-            title.clone(),egui::FontId::monospace(20.0),ui.visuals().text_color(),
-            ui.available_width(),1,
-        ))).on_hover_text(&title);
-        #[cfg(test)]
-        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-opencode-title"),_title.rect));
-        }
         let selected = self.tabs[index].selected_execution;
         let (execution, published) = self.snapshot.as_ref().map_or((None, false), |s| {
             let execution = viewed_execution(s, root, selected);
@@ -2211,9 +2345,10 @@ impl App {
                 .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
             preparing || working_session_command(s, root, tab.selected_execution)
                 .is_some_and(|id| !s.commands.iter().any(|c| c.id == id && runner_offline_for_command(s, c))
-                    && !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
-                    && tab.archives.get(&id)
-                    .is_none_or(|entries| !conversation::current_turn_ended(entries)))
+                    && (s.commands.iter().any(|c| c.id == id
+                        && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing))
+                        || (!tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
+                            && tab.archives.get(&id).is_none_or(|entries| !conversation::current_turn_ended(entries)))))
         });
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.remove::<egui::Rect>(egui::Id::new("test-opencode-working")));
@@ -2291,9 +2426,7 @@ impl App {
                 1
             });
             let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
-            if working && !prompt_blocked {
-                conversation::working_indicator(ui);
-            } else if let Some(outcome) = outcome.filter(|_| !prompt_blocked) {
+            if let Some(outcome) = outcome.filter(|_| !working && !prompt_blocked) {
                 outcome.show(ui, self, retry.as_ref());
             }
             for (id, (prompt, status, color)) in submitted {
@@ -2318,6 +2451,11 @@ impl App {
                         conversation::question(ui, question, Some(self));
                     }
                 });
+            }
+            if working && !prompt_blocked {
+                let gap = conversation::line_height(ui);
+                ui.add_space(gap);
+                conversation::working_indicator(ui);
             }
             // Virtual rows already end with a blank line. The content after them
             // needs the same clearance, inside the scroll area so it follows the end.
@@ -2727,7 +2865,8 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
-        crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Zustand ungeklärt"),
+        crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
+        crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),
@@ -2742,12 +2881,13 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
         crate::tr!("Fertig"), crate::tr!("Beantwortet"),
         crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
-        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"),
+        crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Warten auf Session"),
     ].contains(&status) { GREEN }
     else if [
         crate::tr!("Eingereiht"), crate::tr!("Antwort eingereiht"), crate::tr!("Merger eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
-        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"),
+        crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
+        crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Warten auf Merger"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

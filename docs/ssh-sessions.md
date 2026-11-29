@@ -1,18 +1,10 @@
 # Originale OpenCode-Session auf SSH-Runnern
 
-Die TUI kann eine Session ueber einen vom Benutzer provisionierten SSH-Zugang
-oeffnen. Auf dem Zielhost muessen `factory-runner` mit `--open-session` und
+Der Runner-Helfer kann über einen bestehenden SSH-Zugang aufgerufen werden. Auf dem Zielhost muessen `factory-runner` mit `--open-session` und
 `opencode` im PATH liegen. Der laufende Runner wird dabei nicht neu registriert,
 nicht gestoppt und sein Journal nur lesend geoeffnet.
 
 ## Verbindung zuordnen
-
-In der TUI: **1 (Runner) → Runner auswaehlen → s**. Host/Alias, Factory-URL
-aus Sicht des Runners, absoluter Journalpfad und optional Registrierung eintragen.
-**Ctrl-S** speichert, **Ctrl-D** entfernt die lokale Zuordnung, **Ctrl-R** laedt
-neu (verwirft den Entwurf), **Esc** schliesst. Auch offline nutzbar. Die Runner-ID
-bleibt beim Bearbeiten fest; konkurrierende Dateiänderungen werden nicht
-ueberschrieben. Schreiben erfolgt atomar unter einer lokalen Dateisperre.
 
 Lokale Datei `$XDG_CONFIG_HOME/yoloforge/ssh.json`, standardmaessig
 `~/.config/yoloforge/ssh.json`; alternativ `YOLOFORGE_SSH_CONFIG`:
@@ -34,22 +26,17 @@ gesetzt werden. Die Konfiguration enthaelt keine Passwoerter. SSH-Alias,
 Schluessel und Host-Key-Pruefung werden von der vorhandenen SSH-Konfiguration
 uebernommen; es gibt keine automatische Provisionierung.
 
-Danach oeffnet **Enter auf einer Session** die originale OpenCode-TUI per `ssh -t`.
+Auf dem Runner-Host öffnet `factory-runner --open-session COMMAND_ID` die vorhandene Session im Terminal. Für einen interaktiven SSH-Aufruf ist `ssh -t` nötig.
 OpenCode liest seine Service-Zugangsdaten ausschliesslich auf dem Runner-Host.
 Der Helfer prueft Journalidentitaet, konkrete Command-ID, aufgezeichneten
-OpenCode-Endpunkt, existierende Session und Arbeitsordner. Beim Beenden kehrt
-die lokale YoloForge-TUI zurueck. Es wird kein neuer Prompt gesendet.
+OpenCode-Endpunkt, existierende Session und Arbeitsordner. Es wird kein neuer Prompt gesendet.
 
 ## Remote-Bereitschaft und Anmeldung
 
-Bei einem Projekt mit vorhandener Agent-Session und SSH-Zuordnung verwendet
-**r** in der Projektliste `ssh -T` mit BatchMode und Zeitlimit. Der neue Helfer
+Für eine vorhandene Agent-Session kann der Helfer nichtinteraktiv verwendet werden.
 `factory-runner --open-session COMMAND_ID --session-readiness` prueft dieselbe
 Identitaets-/Workspacebindung und liest Provider-/MCP-Status auf dem Runner.
 Er braucht keinen Factory-Token und nimmt keinen Runner-Prozesslock.
-Die TUI zeigt das aktuelle Projektmodell separat vom gepinnten Ausfuehrungsmodell.
-**o** oeffnet die vorhandene entfernte Session zur nativen OpenCode-Anmeldung.
-Vor der ersten Agent-Session ist Remote-Projektbereitschaft noch nicht verfuegbar.
 
 ## Abnahme und Grenzen
 
@@ -59,8 +46,7 @@ Vor der ersten Agent-Session ist Remote-Projektbereitschaft noch nicht verfuegba
   ohne Factory-Token mit erfolgreicher Rueckkehr geoeffnet.
 - Der Bereitschaftshelfer wurde lokal gegen die echte OpenAI-Session ohne
   Factory-Token bei laufendem Runner geprueft.
-- Vor der ersten Agent-Session verwendet die TUI jetzt den bestaetigten
-  PrepareWorkspace-Auftrag: derselbe lesende Journalhelfer oeffnet den nativen
+- Vor der ersten Agent-Session kann der bestätigte PrepareWorkspace-Auftrag verwendet werden: derselbe lesende Journalhelfer oeffnet den nativen
   OpenCode-Projekt-Anmeldeeinstieg oder liest Bereitschaft. `--inspect-model`
   uebergibt ausschliesslich das explizite aktuelle Projektmodell fuer die Diagnose,
   ohne Profil-/Sessionaenderung. Ein Test prueft die GET-Aufrufe ohne Agentzustand,

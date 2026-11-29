@@ -1483,7 +1483,7 @@ impl FactoryClient {
         } else {
             match name {
                 "yoloforge-gui" => "desktop",
-                "factory" | "yoloforge" => "tui",
+                "factory" | "yoloforge" => "cli",
                 "factory-runner" => "runner",
                 _ => "api",
             }
@@ -1492,7 +1492,7 @@ impl FactoryClient {
             "x-factory-client-kind",
             header::HeaderValue::from_static(kind),
         );
-        if matches!(kind, "desktop" | "tui" | "runner") {
+        if matches!(kind, "desktop" | "cli" | "runner") {
             headers.insert("x-factory-client-version",
                 header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")));
         }

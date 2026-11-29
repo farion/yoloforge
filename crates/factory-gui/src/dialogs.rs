@@ -76,6 +76,7 @@ pub enum Dialog {
     TaskEditing {
         id: TicketId,
         request: u64,
+        enqueue: bool,
     },
     Form(FormDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
@@ -109,6 +110,7 @@ pub struct TaskDialog {
     pub request: Option<u64>,
     compare_before_submit: bool,
     submit_action: TaskSubmitAction,
+    pub(crate) enqueue_on_open: bool,
     history: TaskHistory,
     model: crate::model_settings::Load<Option<factory_protocol::models::TaskModels>>,
 }
@@ -203,6 +205,7 @@ impl Dialog {
             request: None,
             compare_before_submit: false,
             submit_action: TaskSubmitAction::Queue,
+            enqueue_on_open: false,
             history: TaskHistory::default(),
             model: Default::default(),
         }))
@@ -246,7 +249,7 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
-        if let Self::TaskEditing { id, request } = self {
+        if let Self::TaskEditing { id, request, .. } = self {
             if !app.in_flight.contains(request) {
                 return true;
             }
@@ -367,45 +370,9 @@ impl Dialog {
                 // height or its previous small content height.
                  ui.set_max_height(content_size.y);
                 let header_top = ui.cursor().top();
-                  if let Self::IntentView(root) = self {
-                      let sidebar_id = egui::Id::new("intent-preview-sidebar-visible");
-                      let mut sidebar_visible = ui.data(|data| data.get_temp::<bool>(sidebar_id)).unwrap_or(true);
-                      let tab = app.tabs.iter().find(|tab| tab.root == *root);
-                     let status = tab.and_then(|tab| app.snapshot.as_ref().and_then(|s| {
-                         let ticket = s.tickets.iter().find(|t| Some(t.id) == tab.intent)?;
-                         let status = task_display_status(s, ticket);
-                         Some((crate::overview::intent_status_label(s, ticket), crate::views::status_color(status)))
-                     }));
-                      let sidebar_action = if sidebar_visible {
-                          (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
-                      } else {
-                          (egui_phosphor::regular::SIDEBAR_SIMPLE, crate::tr!("Sidebar einblenden"))
-                      };
-                      let (close_button, [promote, sidebar]) = design::dialog_header_with_actions(
-                          ui, tab.map_or(&title, |tab| &tab.title),
-                          [(egui_phosphor::regular::ARROW_SQUARE_OUT, crate::tr!("Als Tab öffnen")), sidebar_action],
-                          status.as_ref().map(|(label, color)| (label.as_ref(), *color)), true,
-                      );
-                      #[cfg(test)]
-                      ui.data_mut(|data| {
-                          data.insert_temp(egui::Id::new("test-intent-promote"), promote.rect);
-                          data.insert_temp(egui::Id::new("test-intent-sidebar-toggle"), sidebar.rect);
-                      });
-                      let Some(index) = app.tabs.iter().position(|tab| tab.root == *root) else { close = true; return; };
-                      if promote.clicked() {
-                          app.tabs[index].preview = false;
-                          app.active_tab = index + 1;
-                          close = true;
-                          return;
-                      }
-                      if sidebar.clicked() {
-                          sidebar_visible = !sidebar_visible;
-                          ui.data_mut(|data| data.insert_temp(sidebar_id, sidebar_visible));
-                      }
-                      header_close = close_button.clicked();
-                      ui.separator();
-                      let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
-                      app.intent_preview(ui, index, body_height, sidebar_visible);
+                   if let Self::IntentView(root) = self {
+                       close = app.tabs.iter().position(|tab| tab.root == *root)
+                           .is_none_or(|index| app.session_view(ui, index, content_size.y, true));
                       return;
                   }
                   header_close = design::dialog_header(ui, &title).clicked();
@@ -1036,7 +1003,10 @@ impl TaskDialog {
     }
 
     fn show_history(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
-        if self.draft.ticket.is_none() || self.draft.server != app.server {
+        let Some(id) = self.draft.ticket else { return false };
+        if self.draft.server != app.server || app.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.tickets.iter().any(|ticket| ticket.id == id && task_bucket(snapshot, ticket) == TaskBucket::Draft)
+        }) {
             return false;
         }
         ui.add_space(8.0);
@@ -1494,7 +1464,49 @@ impl TaskDialog {
                 self.draft.files.remove(i);
                 self.dirty = true;
             }
-            let (prompt, submit) = design::task_prompt(ui, &mut self.draft.prompt, 3);
+            let snapshot = app.snapshot.clone();
+            let mut history = Vec::new();
+            if let Some(s) = snapshot.as_deref() {
+                if let Some(root) = self.draft.requested_session.filter(|_| self.session_prompt) {
+                    let session_root = s.directs.iter().find(|direct| direct.id == root)
+                        .and_then(|direct| direct.root_command_id).unwrap_or(root);
+                    history = s.commands.iter().filter(|c| c.session_root() == session_root)
+                        .filter_map(|c| {
+                            let spec = c.agent_spec.as_ref()?;
+                            spec.user_prompt.as_deref().or_else(|| {
+                                (spec.manual_turn || spec.discussion || spec.role == factory_protocol::directs::ROLE)
+                                    .then(|| spec.prompt.strip_prefix(DISCUSSION_INSTRUCTIONS)
+                                        .and_then(|rest| rest.strip_prefix('\n'))
+                                        .map(|rest| rest.strip_prefix(DISCUSSION_REPOSITORY_INSTRUCTIONS).unwrap_or(rest).trim_start_matches('\n'))
+                                        .unwrap_or(&spec.prompt))
+                            })
+                                .map(|text| (c.created_unix_ms, text))
+                        }).collect();
+                    if let Some(tab) = app.tabs.iter().find(|tab| tab.root == session_root || tab.root == root) {
+                        let mut seen = std::collections::HashSet::new();
+                        for entry in tab.archives.values().flatten().rev() {
+                            let message = &entry.message;
+                            if message["type"].as_str().or(message["role"].as_str()) != Some("user")
+                                || !seen.insert(message["id"].as_str().unwrap_or_default())
+                            { continue; }
+                            if let Some(text) = message["text"].as_str().or_else(|| match crate::conversation::parts(message).as_slice() {
+                                [crate::conversation::Part::Text(text)] => Some(*text),
+                                _ => None,
+                            }) {
+                                if !history.iter().any(|(_, known)| *known == text) {
+                                    history.push((message["time"]["created"].as_u64().unwrap_or(entry.captured_unix_ms), text));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    history = s.tickets.iter().filter(|t| !t.draft && t.project_id == self.draft.project)
+                        .filter_map(|t| t.prompt.as_deref().map(|text| (t.created_unix_ms, text))).collect();
+                }
+            }
+            history.sort_by_key(|(time, _)| *time);
+            let history: Vec<_> = history.into_iter().map(|(_, text)| text).filter(|text| !text.trim().is_empty()).collect();
+            let (prompt, submit) = design::task_prompt_with_history(ui, &mut self.draft.prompt, 3, &history);
             if !self.focused && prompt.enabled() && ui.is_visible() && !ui.is_sizing_pass()
                 && (!self.session_prompt || app.dialog.is_none())
                 && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
@@ -1507,7 +1519,6 @@ impl TaskDialog {
             }
             submit
         }).inner;
-        if !self.session_prompt { self.show_history(ui, app); }
         if let Some(error) = &self.error {
             ui.colored_label(RED, error);
         }
@@ -1643,6 +1654,10 @@ impl TaskDialog {
     }
 
     fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool) -> bool {
+        if self.enqueue_on_open && (!app.models.managed() || self.draft.model_loaded) {
+            self.enqueue_on_open = false;
+            self.submit(app, TaskSubmitAction::Queue);
+        }
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;

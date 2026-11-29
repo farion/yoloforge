@@ -69,8 +69,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Dialoggröße und den Abstand Text–Buttons auf kleinem und großem Fenster,
   nicht nur, ob die Buttons sichtbar sind.
 - **Aufgabendialog:** nur ein Scrollbereich für den gesamten Inhalt, kein
-  verschachtelter Aufgaben- oder Prompt-Scrollbereich. Historie bestehender
-  Aufgaben direkt unter dem Prompt mit Zeitstempeln anzeigen; Fehler rot,
+  verschachtelter Aufgaben- oder Prompt-Scrollbereich. Draft-Fenster zeigen
+  und laden keinen Verlauf. Historie anderer bestehender Aufgaben direkt
+  unter dem Prompt mit Zeitstempeln anzeigen; Fehler rot,
   Warnungen gelb und Erfolg grün. Standardformular bei ausreichender Fensterhöhe
   ohne Scrollen vollständig anzeigen. Prompt im
   OpenCode-Stil: dezente dunkle Fläche, linke blaue 6-pt-Linie, Monospace in
@@ -134,8 +135,14 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Buttons und Pulldowns zeigen bei Hover den Hand-Cursor; obere Tabs haben
   genau einen Titel-Tooltip (das Schließen-X hat seinen eigenen Aktionshinweis).
 - **OpenCode-Ansicht:** CLI-artiger, durchgehender Monospace-Verlauf über die
-  verfügbare Breite mit 14 pt Schrift für Text, Toolausgaben und Patch-Code;
-  gemeinsam über `CLI_FONT_SIZE` steuern, ohne die übrige GUI zu verkleinern.
+   verfügbare Breite mit 14 pt Schrift für Text, Toolausgaben und Patch-Code;
+   gemeinsam über `CLI_FONT_SIZE` steuern, ohne die übrige GUI zu verkleinern.
+   Tab und Dialog zeigen dieselben Kopfaktionen; nur der Dialog hat im
+   Inhaltskopf ein Schließen-X. Die Aktion zum Ansichtswechsel ist bewusst
+   spiegelbildlich: „Als Tab öffnen“ im Dialog, „Als Dialog öffnen“ im Tab.
+   Sie öffnet dieselbe Session im Dialog, ohne den vorhandenen Tab zu schließen.
+   Schließen oder „Als Tab öffnen“ führt zum vorhandenen Tab zurück, ohne ihn
+   zu duplizieren.
   Markdown und Code rendern, Nutzernachrichten mit linker
   Akzentlinie, kompakte benannte Toolzeilen. Keine schmalen Archivkarten und
   keine Rohdaten-/Exportknöpfe pro Nachricht im normalen Lesefluss. Technische

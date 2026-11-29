@@ -559,7 +559,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
 }
 
 #[test]
-fn only_approved_form_answers_and_once_only_permissions_are_automated() {
+fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
     for (human, reply, expected) in [
         (
             false,
@@ -665,7 +665,7 @@ fn only_approved_form_answers_and_once_only_permissions_are_automated() {
         }).unwrap()[0].clone();
         let alerts = || s.notifications("test-operator", None).unwrap().entries.into_iter()
             .filter(|n| n.question_id == Some(question.id)).count();
-        assert_eq!(alerts(), usize::from(form && expected.is_none()));
+        assert_eq!(alerts(), usize::from(form && expected.is_none() && reply.starts_with("interview")));
         if reply == "permission timeout" {
             let db = rusqlite::Connection::open(&path).unwrap();
             db.execute("UPDATE events SET created_unix_ms=0 WHERE kind='question.created' AND aggregate_id=?1",
@@ -678,6 +678,32 @@ fn only_approved_form_answers_and_once_only_permissions_are_automated() {
             continue;
         }
         s.scheduler_tick().unwrap();
+        if matches!(reply, "ordinary form" | "conflicting form") {
+            let prep = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
+            prepare(&s, &prep);
+            s.scheduler_tick().unwrap();
+            let evaluation = s.pending(runner).unwrap().into_iter()
+                .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator-question")).unwrap();
+            let reply = if reply == "ordinary form" {
+                r#"{"action":"answer","answer":{"color":"blue"},"reason":"The intent says use blue"}"#
+            } else {
+                r#"{"action":"escalate","reason":"Project answers conflict; choose blue or green"}"#
+            };
+            agent_reply(&s, &evaluation, reply);
+            s.scheduler_tick().unwrap();
+            let evaluated = s.snapshot().unwrap().questions.pop().unwrap();
+            if reply.contains("\"action\":\"answer\"") {
+                assert_eq!(evaluated.state, QuestionState::AnswerQueued);
+                assert_eq!(evaluated.answer, Some(serde_json::json!({"color":"blue"})));
+                assert_eq!(alerts(), 0);
+            } else {
+                assert_eq!(evaluated.state, QuestionState::Pending);
+                assert!(evaluated.orchestration_note.starts_with("human:"));
+                assert_eq!(alerts(), 1);
+            }
+            continue;
+        }
         if form {
             drop(s);
             let s = Store::open(&path).unwrap();
@@ -1167,14 +1193,15 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty());
     s.merger_tick().unwrap();
     let blocked = s.task_payload(intent.id).unwrap();
-    assert_eq!(blocked.status, TicketState::Blocked);
-    assert_ne!(blocked.routing_note, SNAPSHOT_RETRY_NOTE,
-        "Do not advertise a retry while no runner can claim it");
+    assert_eq!(blocked.status, TicketState::InProgress);
+    assert_eq!(blocked.routing_note, SNAPSHOT_RETRY_NOTE);
+    assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty(),
+        "Queued recovery still requires a final archive");
     final_archive(&s, &run);
     // Model the deployed legacy state and restart, as with WOAI-4.
     drop(s);
     rusqlite::Connection::open(&path).unwrap().execute(
-        "UPDATE tickets SET data=json_set(data,'$.status','blocked','$.routing_note','Automatische Übernahme blockiert; Änderungen liegen im Arbeitsbereich.') WHERE id=?1",
+        "UPDATE tickets SET data=json_set(data,'$.status','blocked','$.routing_note','Review-Snapshot ausstehend; Lösung in der Inbox.') WHERE id=?1",
         [intent.id.to_string()]).unwrap();
     let s = Store::open(&path).unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
@@ -1196,11 +1223,10 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     db.execute("UPDATE tickets SET data=json_set(data,'$.updated_unix_ms',0) WHERE id=?1",
         [intent.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Blocked);
-    assert!(s.desktop_snapshot().unwrap().intent_problems.iter().any(|problem|
-        problem.ticket_id == intent.id && problem.command_id == run.id && problem.reason.contains("Lösung:")));
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    assert_eq!(s.task_payload(intent.id).unwrap().routing_note, SNAPSHOT_RETRY_NOTE);
     assert_eq!(s.pending_review_snapshot_recoveries(runner).unwrap(), vec![run.id],
-        "Inbox escalation must not prevent safe automatic recovery");
+        "Age must not park a claimable recovery");
     assert!(!s.claim_publication_recovery(runner, run.id, grant_id).unwrap());
     assert!(!s.claim_review_snapshot_recovery(RunnerId::new(), run.id, grant_id).unwrap());
     assert!(s.claim_review_snapshot_recovery(runner, run.id, grant_id).unwrap());
@@ -1420,7 +1446,7 @@ fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
 }
 
 #[test]
-fn stopped_intent_recovers_once_in_the_same_archived_session() {
+fn stopped_intent_recovers_in_a_fresh_session_on_the_same_worktree() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open(&path).unwrap();
@@ -1456,15 +1482,18 @@ fn stopped_intent_recovers_once_in_the_same_archived_session() {
     let pending = s.pending(runner).unwrap();
     assert_eq!(pending.len(), 1);
     let next = &pending[0];
-    assert_eq!(next.session_id(), first.session_id());
+    assert_ne!(next.session_id(), first.session_id());
     assert_eq!(next.workspace_spec, first.workspace_spec);
-    assert_eq!(next.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+    assert!(next.agent_spec.as_ref().unwrap().continuation.is_none());
     assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
     stopped(&s, next);
     final_archive(&s, next);
     s.scheduler_tick().unwrap();
-    assert!(s.pending(runner).unwrap().is_empty());
-    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
+    let pending = s.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_ne!(pending[0].session_id(), next.session_id());
+    assert_eq!(pending[0].workspace_spec, first.workspace_spec);
+    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(pending[0].id));
 }
 
 #[test]
@@ -1627,6 +1656,15 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
 
 #[test]
 fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
+    reviewer_requeues_remaining_work(false);
+}
+
+#[test]
+fn reviewer_requeues_interrupted_implementation_on_the_same_worktree() {
+    reviewer_requeues_remaining_work(true);
+}
+
+fn reviewer_requeues_remaining_work(interrupted: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open(&path).unwrap();
@@ -1659,7 +1697,8 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
             },
         }).unwrap();
     };
-    agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\n{NO_GIT_CHANGES_MARKER}\n\nAgentenergebnis:\nI implemented step one."));
+    let evidence = if interrupted { SESSION_STOPPED_PREFIX } else { NO_GIT_CHANGES_MARKER };
+    agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\n{evidence}\n\nAgentenergebnis:\nI implemented step one."));
     sample(&s, &first, 1, "Implementer response");
     assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Implementer response");
     assert!(s.snapshot().unwrap().intent_session_activity.is_empty());
@@ -1676,7 +1715,9 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     assert!(spec.read_only && spec.images.is_empty() && spec.files.is_empty());
     assert!(spec.prompt.contains("Implement all three steps"));
     assert!(spec.prompt.contains("I implemented step one."));
-    assert!(spec.prompt.contains("\"runner_reports_unchanged_git_tree\":true"));
+    assert!(spec.prompt.contains("return rework even if the same test already failed on the baseline"));
+    assert!(spec.prompt.contains(&format!("\"runner_reports_unchanged_git_tree\":{}", !interrupted)));
+    assert!(spec.prompt.contains(&format!("\"implementer_stopped_without_final_response\":{interrupted}")));
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
     agent_reply(&s, &review, r#"{"action":"rework","followup":"Implement steps two and three."}"#);
     sample(&s, &review, 1, "Review in progress");
@@ -1700,8 +1741,14 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     assert_eq!(pending.len(), 1);
     let rework = &pending[0];
     assert_eq!(rework.stream_id, first.stream_id);
-    assert_eq!(rework.session_id(), first.session_id());
-    assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+    assert_eq!(rework.workspace_spec, first.workspace_spec);
+    if interrupted {
+        assert_ne!(rework.session_id(), first.session_id());
+        assert!(rework.agent_spec.as_ref().unwrap().continuation.is_none());
+    } else {
+        assert_eq!(rework.session_id(), first.session_id());
+        assert_eq!(rework.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+    }
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("Implement steps two and three."));
     assert!(rework.agent_spec.as_ref().unwrap().prompt.contains("call the question tool"));
     assert_eq!(current(&s, intent.id).execution_command, Some(rework.id));
@@ -1974,7 +2021,7 @@ fn published_session_cannot_be_reused_even_after_reopening_it() {
 }
 
 #[tokio::test]
-async fn fixed_session_waits_then_offers_reassignment_after_merge_and_limit_survives_restart() {
+async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_missing_context() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open(&path).unwrap();
@@ -2051,21 +2098,15 @@ async fn fixed_session_waits_then_offers_reassignment_after_merge_and_limit_surv
     }
     for _ in 0..2 { s.scheduler_tick().unwrap(); }
     let problems = s.desktop_snapshot().unwrap().intent_problems;
-    let matching: Vec<_> = problems.iter().filter(|p| p.ticket_id == orphan.id).collect();
-    assert_eq!(matching.len(), 1);
-    assert_eq!(matching[0].solution, Some(IntentSolution::ReassignSession));
-    assert_eq!(matching[0].command_id, missing);
+    assert!(problems.iter().all(|p| p.ticket_id != orphan.id),
+        "A missing context reference is not a blocker for a new intent");
     let before = s.task_payload(orphan.id).unwrap();
     assert_eq!(before.requested_session, Some(missing));
-    let reassigned = s.accept_intent_solution(orphan.id, AcceptIntentSolution {
-        request_id: RequestId::new(), expected_revision: before.revision, previous_command: missing,
-    }).unwrap();
-    assert_eq!(reassigned.requested_session, None);
-    assert_eq!(reassigned.execution_command, None);
-    assert_eq!(reassigned.prompt, orphan.prompt);
-    s.delete_inactive_task(orphan.id, DeleteInactiveTask {
-        request_id: RequestId::new(), expected_revision: reassigned.revision, execution_command: None,
-    }).unwrap();
+    assert_eq!(before.prompt, orphan.prompt);
+    let separate = before.execution_command.and_then(|id| s.snapshot().unwrap().commands.into_iter().find(|run| run.id == id)).unwrap();
+    assert_eq!(separate.kind, CommandKind::PrepareWorkspace);
+    assert_ne!(separate.stream_id, c.stream_id);
+    s.delete_task(orphan.id, DeleteTask { request_id: RequestId::new() }).unwrap();
     assert!(!s
         .snapshot()
         .unwrap()

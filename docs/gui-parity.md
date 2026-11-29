@@ -1,7 +1,7 @@
 # GUI-Funktionszuordnung
 
-Diese Matrix ordnet die bisherigen TUI-Verwaltungswege dem nativen Client zu.
-CLI/TUI bleiben vorhanden. Native OpenCode-Interaktion wird entsprechend der
+Diese Matrix beschreibt die Verwaltungswege im Desktop-Client.
+Die nichtinteraktive CLI bleibt verfügbar. Native OpenCode-Interaktion wird entsprechend der
 Anforderung nicht nachgebaut; die neue Sessionansicht ist bewusst schreibgeschützt.
 
 | Bereich / bisheriger Ablauf | GUI-Einstieg |
@@ -23,7 +23,7 @@ Anforderung nicht nachgebaut; die neue Sessionansicht ist bewusst schreibgeschü
 | Formulare / Permissions | Fragen → gemeinsame Fragegruppe öffnen |
 | Fragenhistorie und Eskalationsgrund | Fragen, inklusive erledigter Fragen; Originaldaten im Dialog |
 | Sessionauszüge und vollständiges Archiv | Schreibgeschützter OpenCode-Tab, Versionsansicht und Originaldaten |
-| Originale OpenCode-TUI öffnen | Bewusst ersetzt durch native Lesetabs; keine Chat-/Terminalsteuerung |
+| Originale OpenCode-Session anzeigen | Bewusst ersetzt durch native Lesetabs; keine Chat-/Terminalsteuerung |
 | Archiv-/Dateiexport | OpenCode-Tab → vollständiger Export / Dateiarchiv |
 | Pause und Resume | Session-/Auftragsverwaltung → Arbeitsbereich pausieren / fortsetzen |
 | Kontrollwiederholung mit Containerbeweis | Verwaltungsmenü, wenn entsprechender bestätigter Beweis vorliegt |
@@ -34,7 +34,7 @@ Anforderung nicht nachgebaut; die neue Sessionansicht ist bewusst schreibgeschü
 | Ergebnisveröffentlichung / Hosting | Geprüftes Ergebnis veröffentlichen → lokaler/SSH-Runner-Helfer |
 | Repository-Fetch | Auftragsverwaltung → Repository-Refs abrufen |
 | Native Provider-/MCP-Readiness | Auftragsverwaltung → Modell-/Provider-Bereitschaft prüfen |
-| SSH-Profile | Runner → SSH-Verbindung konfigurieren; gemeinsam genutztes Profilformat mit TUI |
+| SSH-Profile | Runner → SSH-Verbindung konfigurieren; lokales Profilformat |
 | Supervisor-Konfiguration und Historie | Orchestrator; Konfiguration aus aktueller Policy oder Verwaltungsmenü |
 | Wissen anlegen / lesen / ablösen / Kontext | Projektverwaltung → Wissen / Wissenskontext |
 | Nutzung, Kosten, Tokenbudget | Projektverwaltung → Nutzung und Kosten / Tokenbudget |

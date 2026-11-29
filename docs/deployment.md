@@ -52,11 +52,6 @@ bleiben kompatibel. Ab v0.1.1 sind die Komponenten getrennt:
 | `*.sha256` | Prüfsumme des jeweiligen Archivs |
 | `SHA256SUMS` | Gemeinsame Prüfsummenliste aller zehn Pakete |
 
-`ARCH` ist `x86_64` oder `aarch64`. GitHub-Releases enthalten GUI, Runner
-und Server. Die Android-Debug-APK ist separat als CI-Artefakt verfügbar.
-TUI und GHCR-Images werden nicht gebaut.
-Siehe [CI und Releases](ci.md) und [Runner-Installation](runner-installation.md).
-
 Ansible lädt das passende **Server-Paket** aus dem neuesten vollständigen Release,
 prüft dessen `.sha256`, entpackt es versioniert und führt im Paketverzeichnis
 `docker compose -p yoloforge up -d --build` aus. `YOLOFORGE_VERSION` ist der geladene
@@ -275,18 +270,8 @@ ein neues Volume; erst danach die gestoppte Dienstkonfiguration umschalten.
 
 ## Releases und Prüfungen
 
-`.github/workflows/release.yml` baut bei einem zum Cargo-Versionsfeld passenden
-`v*`-Tag getrennte Server-/TUI-/Runner-Archive für Linux-x86_64/ARM64, ein
-Windows-x86_64-TUI-ZIP und SHA-256-Prüfsummen sowie ein GHCR-Serverimage. Die Serverimage-Pipeline baut zunächst
-x86_64. Binaries setzen Ubuntu 24.04 oder neuer voraus. CI testet Rust und die
-modellfreien Prozess-/PTY-Smokes. Zielrepository ist `farion/yoloforge`;
-`v0.1.1` ist veröffentlicht. Linux- und Windows-TUI wurden nativ in CI gebaut und
-getestet. Die heruntergeladenen Linux-x86_64-TUI- und Server-Pakete wurden zusätzlich
-lokal inklusive Prüfsummen, Compose-Start und Online-Backup geprüft. ARM64 wurde
-gebaut und getestet, aber nicht auf einem separaten Betreibergerät abgenommen.
+Release-Workflows und geprüfte Installationswege sind unter [CI](ci.md) beschrieben.
 
-Der Publish-Job wartet auf beide Linux-Architekturen, die Windows-TUI und das Image. Erst nach
-Prüfsummenprüfung wird ein vollständiges Release aus dem Draft veröffentlicht.
 `server-image.json` enthält den unveränderlichen GHCR-Digest. Ansible löst
 `https://api.github.com/repos/farion/yoloforge/releases/latest` einmal pro Lauf
 auf, lädt die Server-Assets dieses Tags und prüft die passende Prüfsumme.

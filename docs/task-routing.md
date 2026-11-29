@@ -84,14 +84,6 @@ Ausführungs-Worktree; `commit` übernimmt dann nur bereits gestagte Änderungen
 
 ## Abnahme und verbleibender Umfang
 
-Store-Tests prüfen feste und modellgewählte Fortsetzung, Warten auf Abschlussarchiv,
-fehlgeschlagene/ungültige Entscheidungen, Neustart, unveränderte Request-Wiederholung,
-Bildweitergabe und persistente Limits. TUI-Tests prüfen eingefrorene Sessionauswahl
-bei unklarer Zustellung. Echte Modell-End-to-End-Abnahme mit Bildaufgabe,
-Orchestrator-Zuordnung, fester Sessionfortsetzung, automatischer Rueckfrage und
-Ergebnisveroeffentlichung bestanden (`smoke-prompt-image.py --local-registration
-... --followup`); Nachweise unter `/tmp/opencode/factory-image-4nc2soic`.
-
 Dies ist die Aufgabenrouting-Komponente. Rueckfragenbeantwortung wurde mit Schema 26
 ergaenzt (`question-orchestration.md`). Lokaler Anmeldeeinstieg und SSH-Sessions
 sind in `project-readiness.md` und `ssh-sessions.md` dokumentiert.

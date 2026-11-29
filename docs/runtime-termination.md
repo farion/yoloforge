@@ -30,14 +30,6 @@ niemals erneut aus. Nach Neustart oder verlorener Antwort prüft er ausschließl
 ob die vollständige ID auf demselben Daemon fehlt. Auch eine bereits extern
 entfernte Runtime ist so abschließbar. Volumes und Worktree bleiben erhalten.
 
-Erst nach bestätigter Entfernung werden Auftragsergebnis (`failed`), Freigabe
-der Scheduling-Reservierung, offene Fragen und Ereignisse atomar gespeichert.
-Der Stream bleibt `blocked`; ein neuer Auftrag braucht eine neu konfigurierte
-Runtime. Offene Compactions erhalten `aborted`, ohne einen nativen Erfolg oder
-Fehlschlag zu behaupten. Archivexport und TUI-Archivbrowser kennzeichnen die
-Beendigung und mögliche Unvollständigkeit. Es gibt noch keinen TUI-Dialog zum
-Anfordern dieser Beendigung.
-
 ## Grenzen und Versionierung
 
 - Server zuerst aktualisieren: DB-Schema 24, Runner-Journal 9,

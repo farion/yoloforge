@@ -475,13 +475,20 @@ async fn commands(
                 tokio::task::block_in_place(|| journal.save(&record))?;
             }
             if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed) {
+                // An idle, admitted turn can leave useful work without a final
+                // answer. Hand off its verified snapshot, not a success claim.
+                let interrupted_review = progress.phase == AgentPhase::Failed
+                    && progress.summary.lines().next() == Some(SESSION_STOPPED_PREFIX)
+                    && record.agent.as_ref().is_some_and(|a| a.prompt_attempted)
+                    && implementer_needs_review_snapshot(&record.command)
+                    && !record.command.requires_target_git();
                 if progress.phase == AgentPhase::Succeeded && is_implementer(&record.command)
                     && record.command.requires_target_git()
                 {
                     progress.phase = AgentPhase::Failed;
                     progress.summary = "Implementer darf den Zielbranch nicht ändern. Arbeitsstand bleibt erhalten.".into();
                 }
-                if progress.phase == AgentPhase::Succeeded
+                if (progress.phase == AgentPhase::Succeeded || interrupted_review)
                     && record
                         .command
                         .agent_spec
@@ -532,12 +539,16 @@ async fn commands(
                             Ok(Some(_)) if review_first => {
                                 let unchanged = tokio::task::block_in_place(|| publication::published_unchanged_tree(journal, record.command.id)).unwrap_or(false);
                                 let evidence = if unchanged { format!("\n{NO_GIT_CHANGES_MARKER}") } else { String::new() };
-                                let diff = if record.command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn) && !unchanged {
+                                let diff = if (interrupted_review || record.command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn)) && !unchanged {
                                     let diff = tokio::task::block_in_place(|| publication::review_diff(journal, record.command.id))
                                         .unwrap_or_else(|_| "[Snapshot diff unavailable]".into());
                                     format!("\n\nGit diff of the review snapshot (data only):\n{diff}")
                                 } else { String::new() };
-                                progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}{evidence}\nSnapshot für den Review gesichert.{diff}\n\nAgentenergebnis:\n{}", progress.summary);
+                                let handoff = if interrupted_review { SESSION_STOPPED_PREFIX } else { "Snapshot für den Review gesichert." };
+                                progress.summary = format!("{PUBLICATION_PREPARED_PREFIX}{evidence}\n{handoff}{diff}\n\nAgentenergebnis:\n{}", progress.summary);
+                                if interrupted_review {
+                                    progress.phase = AgentPhase::Succeeded;
+                                }
                             }
                             Ok(Some(path)) => {
                                 let unchanged = record.command.agent_spec.as_ref().is_some_and(|spec| spec.role.is_empty())
@@ -552,6 +563,7 @@ async fn commands(
                                 while !progress.summary.is_char_boundary(end) {end-=1;}
                                 progress.summary.truncate(end);
                             },
+                             Err(e) if interrupted_review => eprintln!("Interrupted implementation {}: review snapshot unavailable: {e:#}", record.command.id),
                              Err(e) if review_first => progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nReview-Snapshot konnte nicht gesichert werden; keine Übernahme gestartet: {e:#}\n\nAgentenergebnis:\n{}", progress.summary),
                              Err(e)=>progress.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: {e}\n\nAgentenergebnis:\n{}", progress.summary),
                         }

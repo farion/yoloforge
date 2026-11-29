@@ -3,8 +3,8 @@ use crate::{
     app::{App, BLUE, GREEN, MUTED},
     design,
     model::{
-        command_project, needs_answer, session_status, session_title, task_bucket,
-        task_command, task_display_status, task_intent_text, task_session_command, task_status,
+        command_project, needs_answer, session_status, task_bucket,
+        current_intent_run, intent_run_role, task_command, task_display_status, task_intent_source, task_intent_text, task_status,
         TaskBucket,
     },
 };
@@ -45,32 +45,34 @@ pub(crate) enum FactoryAttention {
     Questions,
     Waiting,
     Blocked,
+    Completed,
 }
 
-pub(crate) fn factory_attention(s: &Snapshot) -> Option<FactoryAttention> {
+pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<FactoryAttention> {
     let mut questions = s.questions.iter().any(crate::model::inbox_question);
     let mut waiting = false;
-    for ticket in s.tickets.iter().filter(|ticket| {
-        ticket.status != TicketState::Cancelled
-            && !ticket.draft
-            && task_bucket(s, ticket) != TaskBucket::Archive
-    }) {
-        let card = card(s, ticket);
-        if card.failed {
+    let mut completed = false;
+    for card in flow_cards(s, state, None) {
+        if card.success {
+            completed = true;
+        } else if card.failed {
             return Some(FactoryAttention::Blocked);
+        } else {
+            questions |= card.waiting;
+            waiting |= !card.waiting;
         }
-        questions |= card.waiting;
-        waiting |= !card.waiting;
     }
     if waiting {
         Some(FactoryAttention::Waiting)
+    } else if (questions || completed)
+        // Neither a question nor a completed card should mask a separate Inbox blocker.
+        && s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some())
+    {
+        Some(FactoryAttention::Blocked)
     } else if questions {
-        // A question doesn't hide a separate blocker already recorded in the Inbox.
-        if s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some()) {
-            Some(FactoryAttention::Blocked)
-        } else {
-            Some(FactoryAttention::Questions)
-        }
+        Some(FactoryAttention::Questions)
+    } else if completed {
+        Some(FactoryAttention::Completed)
     } else {
         None
     }
@@ -187,6 +189,14 @@ impl FlowState {
             .is_none_or(|deadline| self.last_wall.unwrap_or_default() < *deadline)
     }
 
+    pub(crate) fn next_expiry_in(&self) -> Option<Duration> {
+        let now = self.last_wall?;
+        self.deadlines.values().copied()
+            .filter(|&deadline| deadline > now)
+            .min()
+            .map(|deadline| Duration::from_millis(deadline - now))
+    }
+
     fn position(&mut self, id: TicketId, target: Vec2) -> Vec2 {
         let entry = self.positions.entry(id).or_insert(Motion {
             from: target,
@@ -220,7 +230,7 @@ pub(crate) fn receive_activity(
     preview.revisions = revisions;
     let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
         window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, None);
-    let text = crate::conversation::preview_text(app, root, entries, ACTIVITY_ROWS);
+    let text = crate::conversation::preview_text(app, root, entries, TOOLTIP_ROWS);
     app.factory_flow.activity.get_mut(&root).unwrap().text = text;
 }
 
@@ -395,7 +405,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                 // Routing runs on a separate stream. Queued intents in the same
                 // project must not inherit this activity.
                 stage == Stage::Routing
-                    && task_display_status(s, ticket) == crate::tr!("Orchestrator prüft")
+                    && task_display_status(s, ticket) == crate::tr!("Dispatching")
                     && s.commands.iter().any(|c| {
                         c.agent_spec.as_ref().is_some_and(|spec| spec.role == "orchestrator")
                             && command_project(s, c) == Some(ticket.project_id)
@@ -453,13 +463,13 @@ impl Card<'_> {
         if [
             crate::tr!("Wartend"),
             crate::tr!("Wartet auf Runner"),
-            crate::tr!("Wartet auf Session"),
+            crate::tr!("Warten auf Session"),
             crate::tr!("Wartet auf Start"),
             crate::tr!("Merger wartet auf Runner"),
         ]
         .contains(&status)
             || (self.agent_running
-                && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung")].contains(&status))
+                && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Implementieren")].contains(&status))
         {
             BLUE
         } else {
@@ -472,6 +482,14 @@ impl Card<'_> {
 
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
         let status = self.status(s);
+        if let Some(run) = current_intent_run(s, self.ticket).filter(|run|
+            matches!(run.state, CommandState::Pending | CommandState::Accepted)
+                && matches!(intent_run_role(run), "Reviewer" | "Orchestrator")) {
+            let state = if crate::model::runner_offline_for_command(s, run) {
+                crate::tr!("Runner offline")
+            } else { session_status(s, run) };
+            return format!("{} · {state}", intent_run_role(run)).into();
+        }
         if self.stage == Stage::Validation && !delivery_retry_pending(self.ticket) {
             if let Some(command) = self.command {
                 // Pending Merger and publication outcomes already name the step.
@@ -583,6 +601,25 @@ fn orchestration_active(s: &Snapshot, project: Option<ProjectId>) -> bool {
     })
 }
 
+fn flow_cards<'a, 'state>(
+    s: &'a Snapshot,
+    state: &'state FlowState,
+    project: Option<ProjectId>,
+) -> impl Iterator<Item = Card<'a>> + use<'a, 'state> {
+    s.tickets.iter().filter_map(move |ticket| {
+        if ticket.draft
+            || ticket.status == TicketState::Cancelled
+            || project.is_some_and(|p| p != ticket.project_id)
+            || s.projects.iter().any(|p| p.id == ticket.project_id && p.deleted)
+            || !state.visible(ticket)
+        {
+            return None;
+        }
+        let card = card(s, ticket);
+        (card.stage != Stage::Result || card.success).then_some(card)
+    })
+}
+
 fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> [Lane<'a>; 4] {
     let mut result = [
         Lane {
@@ -614,26 +651,8 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
             cards: vec![],
         },
     ];
-    for ticket in s
-        .tickets
-        .iter()
-        .filter(|t| {
-            !t.draft
-                && t.status != TicketState::Cancelled
-                && project.is_none_or(|p| p == t.project_id)
-        })
-    {
-        if s.projects
-            .iter()
-            .any(|p| p.id == ticket.project_id && p.deleted)
-            || !state.visible(ticket)
-        {
-            continue;
-        }
-        let c = card(s, ticket);
-        if c.stage != Stage::Result || c.success {
-            result[c.stage as usize].cards.push(c);
-        }
+    for card in flow_cards(s, state, project) {
+        result[card.stage as usize].cards.push(card);
     }
     for lane in &mut result {
         lane.cards.sort_by_key(|c| {
@@ -708,18 +727,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
-    let roots: BTreeMap<_, _> = if show_activity {
-        lanes.iter().flat_map(|lane| {
-            let count = if app.factory_flow.expanded.contains(&lane.key) { lane.cards.len() }
-                else { design::FLOW_VISIBLE_CARDS };
-            lane.cards.iter().take(count)
-        }).filter_map(|card| {
-            let ticket = card.ticket;
-            overview_question_session(&s, ticket).or_else(|| task_session_command(&s, ticket).map(RunnerCommand::session_root))
-                .map(|root| (ticket.id, root))
-        }).collect()
-    } else { BTreeMap::new() };
-    poll_activity(ui, app, &s, roots.values().copied().collect());
+    let roots: BTreeMap<_, _> = lanes.iter().flat_map(|lane| {
+        let count = if app.factory_flow.expanded.contains(&lane.key) { lane.cards.len() }
+            else { design::FLOW_VISIBLE_CARDS };
+        lane.cards.iter().take(count)
+    }).filter_map(|card| {
+        let ticket = card.ticket;
+        overview_question_session(&s, ticket).or_else(|| current_intent_run(&s, ticket).map(RunnerCommand::session_root))
+            .map(|root| (ticket.id, root))
+    }).collect();
+    let mut activity_roots = BTreeSet::new();
+    if show_activity {
+        activity_roots.extend(roots.values().copied());
+    }
     let orchestrating = orchestration_active(&s, project);
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
@@ -740,7 +760,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
-                    + if app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some() { preview_height } else { 0.0 }))
+                     + if show_activity && (app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some()
+                         || current_intent_run(&s, card.ticket).is_some_and(|run| run.state == CommandState::Pending))
+                    { preview_height } else { 0.0 }))
                 .collect();
             let layout = (project, width.round() as u32);
             if app.factory_flow.layout != Some(layout) {
@@ -862,8 +884,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::vec2(card_width, card_heights[&c.ticket.id]),
                     );
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-                    let activity = app.factory_flow.activity_text(activity_root(c.ticket.id));
-                    if draw_card(ui, &s, c, accesses, rect, activity, animate, clock).clicked() {
+                    let root = activity_root(c.ticket.id);
+                    let activity = app.factory_flow.activity_text(root);
+                    let inline_activity = if show_activity {
+                        activity.map(|text| last_lines(text, ACTIVITY_ROWS)).or_else(||
+                            current_intent_run(&s, c.ticket).is_some_and(|run| run.state == CommandState::Pending)
+                                .then(|| crate::tr!("Noch keine Ausgabe")))
+                    } else { None };
+                    let response = draw_card(ui, &s, c, accesses, rect, inline_activity, activity, animate, clock);
+                    if response.hovered() {
+                        activity_roots.extend(root);
+                    }
+                    if response.clicked() {
                         task = Some(c.ticket.id);
                     }
                 }
@@ -931,6 +963,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
         });
+    poll_activity(ui, app, &s, activity_roots);
     if let Some(id) = task {
         let question_command = s.tickets.iter().find(|ticket| ticket.id == id).and_then(|ticket| {
             overview_question_session(&s, ticket).map(|root| (ticket.project_id, root))
@@ -940,15 +973,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         } else {
             app.view_intent(id);
         }
-    }
-    if let Some(deadline) = app.factory_flow.deadlines.values()
-        .copied()
-        .filter(|&deadline| deadline > app.factory_flow.last_wall.unwrap_or_default())
-        .min()
-    {
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(
-            deadline - app.factory_flow.last_wall.unwrap_or_default(),
-        ));
     }
     // A heartbeat while moving.
     if app.online {
@@ -1080,6 +1104,7 @@ fn card_border_color(
 }
 
 const ACTIVITY_ROWS: usize = 3;
+const TOOLTIP_ROWS: usize = 5;
 const ACTIVITY_PADDING: f32 = 6.0;
 const ACTIVITY_BOTTOM_MARGIN: f32 = 12.0;
 
@@ -1092,6 +1117,27 @@ fn activity_height(ui: &egui::Ui) -> f32 {
     ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + ACTIVITY_BOTTOM_MARGIN
 }
 
+fn last_lines(text: &str, count: usize) -> &str {
+    text.rmatch_indices('\n').nth(count - 1).map_or(text, |(index, _)| &text[index + 1..])
+}
+
+fn tooltip_log(ui: &mut egui::Ui, activity: &str) {
+    let font = FontId::monospace(crate::conversation::CLI_FONT_SIZE);
+    let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let lines = last_lines(activity, TOOLTIP_ROWS);
+    let (panel, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), lines.lines().count() as f32 * row_height + 2.0 * ACTIVITY_PADDING),
+        Sense::hover(),
+    );
+    ui.painter().rect_filled(panel, 5, Color32::BLACK);
+    let inner = panel.shrink(ACTIVITY_PADDING);
+    let painter = ui.painter().with_clip_rect(inner);
+    for (row, line) in lines.lines().enumerate() {
+        painter.text(inner.min + egui::vec2(0.0, row as f32 * row_height), egui::Align2::LEFT_TOP,
+            line, font.clone(), Color32::LIGHT_GRAY);
+    }
+}
+
 fn draw_card(
     ui: &mut egui::Ui,
     s: &Snapshot,
@@ -1099,6 +1145,7 @@ fn draw_card(
     accesses: &[ModelAccess],
     layout_rect: Rect,
     activity: Option<&str>,
+    tooltip_activity: Option<&str>,
     animate: bool,
     clock: u64,
 ) -> egui::Response {
@@ -1158,7 +1205,7 @@ fn draw_card(
     let title = task_intent_text(c.ticket);
     text_rows(
         ui,
-        at(12.0, 48.0),
+        rect.left_top() + egui::vec2(12.0, 48.0),
         &title,
         12.0,
         ui.visuals().text_color(),
@@ -1198,35 +1245,33 @@ fn draw_card(
             painter.galley(inner.min + egui::vec2(0.0, row as f32 * row_height), galley, Color32::LIGHT_GRAY);
         }
     }
-    let project = s
-        .projects
-        .iter()
-        .find(|p| p.id == c.ticket.project_id)
-        .map_or(crate::tr!("Projekt unbekannt"), |p| p.name.as_str());
     let response = response.on_hover_ui(|ui| {
-        ui.set_max_width(440.0);
-        ui.strong(&reference);
-        ui.label(&title);
-        ui.colored_label(color, status.as_ref());
-        ui.label(project);
-        ui.label(&metadata);
-        if let Some(activity) = activity {
-            ui.monospace(activity);
-        }
+        let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
+        ui.set_width(width);
+        design::ticket_pill(ui, &reference);
+        design::compact_status_pill(ui, &status, color, width);
         if !c.ticket.routing_note.is_empty() {
             let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(&c.ticket.routing_note);
-            ui.colored_label(crate::design::history_color(
+            ui.colored_label(design::history_color(
                 factory_protocol::task_routing_level(&c.ticket.routing_note), MUTED), note);
         }
-        if let Some(command) = c.command {
-            ui.label(session_title(s, command));
-            if let Some(progress) = &command.agent_progress {
-                if progress.phase == AgentPhase::Finalizing {
-                    ui.label(crate::tr!("Ergebnis liegt vor. Der Session-Verlauf wird noch gespeichert."));
-                } else if progress.phase != AgentPhase::Succeeded {
-                    ui.label(&progress.summary);
-                }
-            }
+        let prompt = task_intent_source(c.ticket);
+        let prompt = if prompt.trim().is_empty() { c.ticket.title.as_str() } else { prompt };
+        design::task_prompt_preview(ui, prompt, TOOLTIP_ROWS);
+        ui.horizontal(|ui| {
+            let runner_width = ui.available_width() * 0.5;
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let runner = ui.painter().layout_job(design::elided_text_job(
+                crate::tr!("Runner: {}", actor), font.clone(), MUTED, runner_width, 1,
+            ));
+            ui.add(egui::Label::new(runner));
+            ui.add(egui::Label::new(design::elided_text_job(
+                crate::tr!("Modell: {}", model.as_deref().unwrap_or("—")), font, MUTED,
+                ui.available_width(), 1,
+            )));
+        });
+        if let Some(activity) = tooltip_activity {
+            tooltip_log(ui, activity);
         }
     });
     response.widget_info(|| {
@@ -1296,7 +1341,7 @@ fn draw_card_pills(
 ) {
     const INSET: f32 = 12.0;
     const PADDING: f32 = 6.0;
-    const GAP: f32 = 6.0;
+    const HEIGHT: f32 = 18.0;
     const FONT_SIZE: f32 = 10.5;
     let status = if status == crate::tr!("In Bearbeitung") {
         crate::tr!("Bearbeitung")
@@ -1318,14 +1363,11 @@ fn draw_card_pills(
     };
     let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0);
     let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space);
-    // Give long references and statuses separate rows without growing the tile.
-    let stacked = reference_width + GAP + status_width > available;
-    let (reference_y, status_y, height) = if stacked { (8.0, 28.0, 18.0) } else { (12.0, 12.0, 22.0) };
     let reference_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(INSET, reference_y), egui::vec2(reference_width, height),
+        card.left_top() + egui::vec2(INSET, 8.0), egui::vec2(reference_width, HEIGHT),
     );
     let status_rect = Rect::from_min_size(
-        card.right_top() + egui::vec2(-INSET - status_width, status_y), egui::vec2(status_width, height),
+        card.left_top() + egui::vec2(INSET, 28.0), egui::vec2(status_width, HEIGHT),
     );
     let paint = |rect: Rect, galley: std::sync::Arc<egui::Galley>, fill, color, space| {
         ui.painter().rect_filled(rect, 6, fill);
@@ -1369,7 +1411,7 @@ mod tests {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let rect = Rect::from_min_size(ui.cursor().min, design::FLOW_CARD_SIZE);
-                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, None, false, 0);
+                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, None, None, false, 0);
             });
         });
         let mut text = vec![];
@@ -1385,7 +1427,7 @@ mod tests {
     }
 
     #[test]
-    fn card_pills_fit_without_truncating_the_reference_or_status() {
+    fn card_pills_stack_left_without_truncating_the_reference_or_status() {
         use crate::i18n::{Language, set_language};
 
         let app = crate::tests::fixture();
@@ -1393,12 +1435,12 @@ mod tests {
         let status_fill = GREEN.gamma_multiply(0.45);
         for (language, working) in [(Language::German, "Bearbeitung"), (Language::English, "Working")] {
             set_language(language);
-            for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x] {
-                for (reference, status, expected, gear, stacked) in [
-                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3), false),
-                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3), true),
+            for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x, 360.0] {
+                for (reference, status, expected, gear) in [
+                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3)),
+                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3)),
                     ("88888888-8888-8888-8888-888888888888", crate::tr!("Review-Snapshot wird erneut gesichert"),
-                        crate::tr!("Review-Snapshot wird erneut gesichert"), None, true),
+                        crate::tr!("Review-Snapshot wird erneut gesichert"), None),
                 ] {
                     let mut tile = Rect::NOTHING;
                     let output = ctx.run(egui::RawInput::default(), |ctx| {
@@ -1413,9 +1455,9 @@ mod tests {
                     }).unwrap();
                     let id_pill = pill(design::FLOW_ID_FILL);
                     let status_pill = pill(status_fill);
-                    assert_eq!(status_pill.top() > id_pill.top(), stacked);
-                    assert!(if stacked { id_pill.bottom() < status_pill.top() }
-                        else { id_pill.right() < status_pill.left() });
+                    assert_eq!(status_pill.left(), tile.left() + 12.0);
+                    assert_eq!(status_pill.left(), id_pill.left());
+                    assert!(id_pill.bottom() < status_pill.top());
                     for (pill, label) in [(id_pill, reference), (status_pill, expected)] {
                         assert!(tile.shrink(1.0).contains_rect(pill));
                         assert!(pill.bottom() < tile.top() + 48.0, "Pills must stay above the title");
@@ -1453,7 +1495,7 @@ mod tests {
         snapshot.commands[0].agent_spec.as_mut().unwrap().role = APPROVED_PUBLICATION_ROLE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
-        assert_eq!(tile.status_label(&snapshot), crate::tr!("Übernahme: {}", crate::tr!("Wartet auf Start")));
+        assert_eq!(tile.status_label(&snapshot), crate::tr!("Übernahme: {}", crate::tr!("Warten auf Merger")));
 
         snapshot.commands[0].agent_spec.as_mut().unwrap().role.clear();
         snapshot.commands[0].state = CommandState::Succeeded;
@@ -1468,13 +1510,13 @@ mod tests {
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
         assert!(!tile.failed);
-        assert_eq!(tile.status_label(&snapshot), crate::tr!("Integration wird erneut versucht"));
+        assert_eq!(tile.status_label(&snapshot), crate::tr!("Warten auf Merger"));
 
         snapshot.tickets[0].routing_note = SNAPSHOT_RETRY_NOTE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
         assert!(!tile.failed);
-        assert_eq!(tile.status(&snapshot), crate::tr!("Review-Snapshot wird erneut gesichert"));
+        assert_eq!(tile.status(&snapshot), crate::tr!("Review"));
         snapshot.tickets[0].status = TicketState::Blocked;
         assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Execution);
         snapshot.tickets[0].status = TicketState::Validating;
@@ -1528,12 +1570,11 @@ mod tests {
         let flow = FlowState::default();
         let lane = lanes(&s, &flow, None).into_iter().find(|lane| lane.stage == Stage::Validation).unwrap();
         assert_eq!(lane.cards.len(), 1);
-        assert_eq!(lane.cards[0].status_label(&s), crate::tr!("Runner unterstützt Merger nicht"));
-        assert_eq!(lane.cards[0].color(&s), AMBER);
+        assert_eq!(crate::model::merger_pending_status(&s, &s.commands[0]), Some(crate::tr!("Runner unterstützt Merger nicht")));
         drop(lane);
         s.runners[0].capabilities.push(MERGER_CAPABILITY.into());
         let queued = card(&s, &s.tickets[0]);
-        assert_eq!(queued.status_label(&s), crate::tr!("Merger eingereiht"));
+        assert_eq!(queued.status_label(&s), crate::tr!("Warten auf Merger"));
         assert_eq!(queued.color(&s), BLUE);
         for page in [Page::Tasks, Page::Merger] {
             assert_eq!(crate::views::project_navigation_badges(&s, s.tickets[0].project_id, page).0,
@@ -1597,15 +1638,15 @@ mod tests {
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
-        assert_eq!(tile.status(&s), crate::tr!("Wird abgeschlossen"));
+        assert_eq!(tile.status(&s), crate::tr!("Implementieren"));
         assert_eq!(tile.color(&s), BLUE);
         assert!(!tile.success);
 
         s.questions.clear();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Zustand ungeklärt"));
-        assert_eq!(tile.color(&s), AMBER);
+        assert_eq!(tile.status(&s), crate::tr!("Implementieren"));
+        assert_eq!(tile.color(&s), BLUE);
 
         complete(&mut s);
         let tile = card(&s, &s.tickets[0]);
@@ -1640,7 +1681,7 @@ mod tests {
                 panic!("{note}: expected one Orchestrator card");
             };
             assert_eq!(tile.ticket.id, s.tickets[0].id);
-            assert_eq!(tile.status(&s), crate::tr!("Wartet auf Session"));
+            assert_eq!(tile.status(&s), crate::tr!("Warten auf Session"));
             assert!(!tile.active);
         }
     }
@@ -1657,7 +1698,7 @@ mod tests {
         ticket.routing_note = "Wartet auf erfolgreichen Abschluss der ausgewählten Session".into();
         let id = ticket.id;
 
-        let label = crate::tr!("Wartet auf Session");
+        let label = crate::tr!("Warten auf Session");
         let size = egui::vec2(1800.0, 1000.0);
         for (page, fill) in [(Page::Tasks, GREEN.gamma_multiply(0.15)),
             (Page::Overview, BLUE.gamma_multiply(0.45))] {
@@ -1736,8 +1777,8 @@ mod tests {
         s.tickets[0].execution_command = None;
         s.tickets[0].status = TicketState::Ready;
         for (note, status) in [
-            ("Session wartet auf freien Platz", crate::tr!("Wartet auf Session")),
-            ("Wartet auf verfügbaren Runner", crate::tr!("Wartend")),
+            ("Session wartet auf freien Platz", crate::tr!("Warten auf Session")),
+            ("Wartet auf verfügbaren Runner", crate::tr!("Eingereiht")),
             ("Wartet auf laufenden Orchestrator", crate::tr!("Eingereiht")),
         ] {
             s.tickets[0].routing_note = note.into();
@@ -1748,7 +1789,7 @@ mod tests {
         }
         s.tickets[0].routing_note = "Orchestrator entscheidet ueber die Session".into();
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Orchestrator prüft"));
+        assert_eq!(tile.status(&s), crate::tr!("Dispatching"));
         assert!(tile.status_gear_angle(true, 300).is_some());
         s.commands[0].state = CommandState::Pending;
         assert!(card(&s, &s.tickets[0]).status_gear_angle(true, 300).is_none());
@@ -1876,6 +1917,48 @@ mod tests {
             },
             |ctx| app.draw_shell(ctx),
         )
+    }
+
+    #[test]
+    fn overview_sidebar_replaces_clock_when_only_completed_cards_remain() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        complete(s);
+        s.tickets[0].updated_unix_ms = now_ms();
+        let mut other = s.tickets[0].clone();
+        other.id = TicketId::new();
+        other.execution_command = None;
+        other.status = TicketState::Backlog;
+        s.tickets.push(other);
+
+        fn sidebar_icons(app: &mut App) -> Vec<String> {
+            let output = frame(app, egui::vec2(1360.0, 900.0), vec![]);
+            let row = app.backend.context().data(|d| {
+                d.get_temp::<Rect>(egui::Id::new(("test-factory-navigation", Page::Overview)))
+                    .unwrap()
+            });
+            output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if row.contains(t.pos) => Some(t.galley.job.text.clone()),
+                _ => None,
+            }).collect()
+        }
+
+        let text = sidebar_icons(&mut app);
+        assert!(text.iter().any(|s| s == icons::CLOCK), "{text:?}");
+        assert!(!text.iter().any(|s| s == icons::CHECK));
+
+        // Review without a confirmed result is not a card in any Overview lane.
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Review;
+        let text = sidebar_icons(&mut app);
+        assert!(text.iter().any(|s| s == icons::CHECK), "{text:?}");
+        assert!(!text.iter().any(|s| s == icons::CLOCK));
+
+        // After the last completed card expires, neither badge remains.
+        let s = app.snapshot.as_ref().unwrap();
+        app.factory_flow.observe(&app.server, s, true, now_ms() + design::FLOW_SUCCESS_MS);
+        assert_eq!(factory_attention(s, &app.factory_flow), None);
     }
 
     fn click(app: &mut App, size: Vec2, rect: Rect) {
@@ -2074,8 +2157,8 @@ mod tests {
         let ctx = app.backend.context().clone();
         let header = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-lane", "validation")))).unwrap();
         for (id, status) in [
-            (merge_id, crate::tr!("Merger: {}", crate::tr!("In Bearbeitung"))),
-            (review_id, crate::tr!("In Validierung").into()),
+            (merge_id, crate::tr!("Merger: {}", crate::tr!("Mergen"))),
+            (review_id, crate::tr!("Review").into()),
         ] {
             let card = ctx.data_mut(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id)))).unwrap();
             assert_eq!(card.left(), header.left());
@@ -2190,12 +2273,12 @@ mod tests {
         s.tickets[0].draft = false;
         s.tickets[0].status = TicketState::Validating;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("In Validierung"));
+        assert_eq!(tile.status(&s), crate::tr!("Review"));
         assert_eq!(tile.color(&s), BLUE);
         s.tickets[0].status = TicketState::Ready;
         assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
         s.tickets[0].routing_note = "Orchestrator kann noch nicht starten".into();
-        assert_eq!(card(&s, &s.tickets[0]).color(&s), AMBER);
+        assert_eq!(card(&s, &s.tickets[0]).color(&s), BLUE);
 
         fn luminance(color: Color32) -> f32 {
             let linear = |value: u8| {
@@ -2268,6 +2351,84 @@ mod tests {
         assert!(app.settings.pending.is_empty());
     }
     #[test]
+    fn tile_tooltip_shows_prompt_metadata_and_five_clipped_log_rows() {
+        for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = Page::Overview;
+            app.settings.hide_overview_session_activity = true;
+            app.factory_flow.motion = false;
+            let ctx = app.backend.context().clone();
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            s.questions.clear();
+            let ticket = &mut s.tickets[0];
+            ticket.key = "WOAI-7".into();
+            ticket.routing_note.clear();
+            let prompt = format!("Original prompt {}\nSecond paragraph", "long text ".repeat(60));
+            ticket.prompt = Some(prompt.clone());
+            let id = ticket.id;
+            let root = s.commands[0].id;
+            s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
+            let status = card(s, &s.tickets[0]).status_label(s).into_owned();
+            let long = format!("Log 5 {}", "long line ".repeat(100));
+            frame(&mut app, size, vec![]);
+            app.factory_flow.activity.entry(root).or_default().request = Some(1);
+            receive_activity(&mut app, root, 1, Ok(vec![(root, factory_protocol::ArchiveWindow {
+                status: None,
+                entries: vec![ArchivedMessage {
+                    sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                    message: serde_json::json!({"id":"response", "type":"assistant",
+                        "text": format!("Log 0\n\n**Log 1**\n\nLog 2\n\nLog 3\n\nLog 4\n\n{long}")}),
+                }],
+                latest_sequence: 1, next_after: 1, next_before: None, more_newer: false,
+            })]));
+
+            frame(&mut app, size, vec![]);
+            let tile = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id))).unwrap());
+            frame(&mut app, size, vec![egui::Event::PointerMoved(tile.center())]);
+            let output = (0..7).map(|_| frame(&mut app, size, vec![])).last().unwrap();
+            let panel = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == Color32::BLACK && !tile.contains_rect(r.rect) => Some(r.rect),
+                _ => None,
+            }).unwrap_or_else(|| {
+                let mut text = vec![];
+                for shape in &output.shapes {
+                    crate::tests::shape_text(&shape.shape, &mut text);
+                }
+                panic!("hover should show logs even with inline activity disabled; tile={tile:?}, activity={:?}, text={text:?}", app.factory_flow.activity_text(Some(root)));
+            });
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(panel));
+            let text: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some((t, shape.clip_rect)),
+                _ => None,
+            }).collect();
+            let log: Vec<_> = text.iter().filter(|(t, clip)| panel.contains(t.pos) && *clip == panel.shrink(ACTIVITY_PADDING)).collect();
+            assert_eq!(log.len(), 5);
+            for (row, (line, _)) in log.iter().enumerate() {
+                assert!(line.galley.job.text.starts_with(&format!("Log {}", row + 1)));
+                assert_eq!(line.galley.rows.len(), 1);
+                assert!(!line.galley.elided);
+            }
+            let (last, clip) = log[4];
+            assert!(last.pos.x + last.galley.size().x > clip.right());
+
+            let tooltip_text = |label: &str| text.iter().find(|(t, _)| {
+                t.galley.job.text.starts_with(label) && !tile.contains(t.pos)
+            }).unwrap_or_else(|| panic!("Missing tooltip text: {label}")).0;
+            let reference = tooltip_text("WOAI-7");
+            let status = tooltip_text(&status);
+            let prompt = tooltip_text(&prompt);
+            assert_eq!(prompt.galley.rows.len(), 5);
+            assert!(prompt.galley.elided);
+            let runner = tooltip_text("Runner: Test-Runner");
+            let model = tooltip_text(&crate::tr!("Modell: {}", "test-model"));
+            assert!((runner.pos.y - model.pos.y).abs() < 1.0 && runner.pos.x < model.pos.x);
+            assert!(reference.pos.y < status.pos.y && status.pos.y < prompt.pos.y);
+            assert!(prompt.pos.y + prompt.galley.size().y < runner.pos.y && runner.pos.y < panel.top());
+        }
+    }
+
+    #[test]
     fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
@@ -2313,7 +2474,7 @@ mod tests {
                     Some((t.galley.rows[0].text(), t.galley.rows.len())),
                 _ => None,
             }).collect();
-            assert_eq!(lines.len(), 3, "{lines:?}");
+            assert_eq!(lines.len(), 3, "{lines:?}; preview {:?}", app.factory_flow.activity_text(Some(root)));
             assert_eq!(lines[0], (tool_group.clone(), 1));
             assert!(lines[1].0.starts_with("Letzte Ausgabe") && lines[1].0.ends_with('…') && lines[1].1 == 1, "{lines:?}");
             assert_eq!(lines[2], ("Neue Zeile".into(), 1));

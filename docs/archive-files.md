@@ -31,16 +31,6 @@ bis 4 MiB je Datei extrahiert werden. Beschädigte Digest-/Base64-Daten brechen
 den Export ab. Der Abschlussbericht nennt extrahierte und nicht verfügbare
 Dateien. Unvollständige Exporte bleiben als solche ohne Abschlussbeleg erkennbar.
 
-Abnahme: Escape-Symlinks/HTTP werden nicht gelesen; Byteintegrität geprüft;
-`scripts/smoke-archive-files.py` prüft echte Factory-HTTP-Persistenz, identischen
-Replay, Serverneustart, Löschung der Ursprungsdatei und CLI-Export. Kein Modellaufruf.
-In der TUI exportiert `e` die Anhaenge der geladenen Nachrichtenversion in ein
-neues privates `yoloforge-attachments-...`-Verzeichnis im aktuellen Arbeitsordner,
-einschliesslich Manifest. Vorhandene Verzeichnisse/Dateien werden nicht ersetzt.
-Android bietet inzwischen Archivnavigation und SHA256-geprueften Export ueber
-den System-Dateidialog; die Byte-/UI-Tests bestehen, die Dateidialog-Abnahme auf
-einem echten Geraet fehlt noch.
-
 ## Grosse Dateien und erhaltene externe Quellen (Schema 31)
 
 Zusaetzliche lokale Dateien werden bis 64 MiB je Datei, 16 Dateien und 256 MiB
@@ -60,12 +50,6 @@ Identitaets-/Journalargumenten `--rescan-archive-files COMMAND_UUID` ein erneute
 Scan vorgemerkt werden. Beim naechsten Runnerstart liest er die Referenzen aus dem
 zentralen Archiv, auch wenn die native Session nicht mehr existiert. Ein erhaltenes
 Ausfuehrungsjournal ist erforderlich. Ohne erhaltene Bytes gibt es keine Rekonstruktion.
-
-CLI, TUI (`e`) und Android laden die zusaetzlichen Dateien blockweise und pruefen
-SHA256 vor der finalen Bereitstellung. APIs: `GET /v1/commands/{id}/files`,
-`GET /v1/commands/{id}/files/{sha256}/{offset}` und registrierungs-/ownershipgebundenes
-`PUT /v1/runners/{runner}/commands/{id}/files`. SQLite-Backups enthalten die Bloecke.
-Alte Inline-Unverfuegbarkeitsmeldungen bleiben als historische Beobachtung erhalten.
 
 `scripts/smoke-archive-blobs.py` hat grosse Dateien, Server-/Runner-Neustart,
 Quellloeschung, externe Rekonstruktion und bytegleichen CLI-Export geprueft

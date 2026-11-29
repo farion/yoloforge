@@ -534,7 +534,7 @@ pub(crate) fn repository(
             .context("Project repository path does not exist on this runner");
     }
     let mapping =
-        mapping.context("Configure project setup in the TUI or provide --repositories")?;
+        mapping.context("Configure project setup in YoloForge or provide --repositories")?;
     let repositories: BTreeMap<ProjectId, PathBuf> =
         serde_json::from_slice(&fs::read(mapping).context("Cannot read repository mapping")?)?;
     fs::canonicalize(

@@ -25,8 +25,7 @@ nachfolgender Eintraege. Prioritaet und Branch-/Ticketscope bleiben erhalten.
 
 CLI: `yoloforge project configure PROJECT --expected-revision REV --provider PROVIDER
 --model MODEL --context-tokenizer o200k_base --knowledge-tokens 2048` (Profilersetzung:
-auch vorhandene Toolchain-/Start-/Testwerte mitgeben). TUI: optionales Feld
-**Kontextplanung JSON** im Profil-/Projekteditor. API: bestehendes revisions-
+auch vorhandene Toolchain-/Start-/Testwerte mitgeben). API: bestehendes revisions-
 geschuetztes Projektprofil. `knowledge context` liefert `token_plan` mit Tokenizer,
 gemessenen Tokens und Budget. Null Tokens unterdruecken Wissensnotizen.
 

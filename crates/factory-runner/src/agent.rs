@@ -182,11 +182,21 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
     }
     match advance(&client, journal, record, args, factory).await {
         Ok(value) => Ok(value),
-        Err(_) => Ok(progress(
+        Err(error) if command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
+            && record.agent.as_ref().is_some_and(|execution| !execution.prompt_attempted) =>
+        {
+            eprintln!("OpenCode continuation {} stopped before prompt submission: {error:#}", command.id);
+            Ok(progress(&command, AgentPhase::Failed,
+                &format!("{SESSION_STOPPED_PREFIX}\nOpenCode continuation stopped before sending the prompt; worktree retained. Requeue the intent to start a fresh session.")))
+        }
+        Err(error) => {
+            eprintln!("OpenCode reconciliation for {}: {error:#}", command.id);
+            Ok(progress(
             &command,
             AgentPhase::Unknown,
             "OpenCode outcome uncertain; reconciling without resubmission",
-        )),
+            ))
+        }
     }
 }
 
@@ -450,11 +460,17 @@ async fn advance(
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
-            && session["location"]["directory"] == execution.workspace.path
             && session["model"]["providerID"] == *provider
             && session["model"]["id"] == *model,
         "Session identity changed"
     );
+    if session["location"]["directory"] != execution.workspace.path {
+        if spec.continuation.is_some() && !execution.prompt_attempted {
+            eprintln!("OpenCode continuation {}: session directory no longer matches the pinned worktree", command.id);
+            return Ok(progress(&command, AgentPhase::Failed, WORKSPACE_IDENTITY_FAILURE));
+        }
+        anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
+    }
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
         if !spec.discussion && (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
@@ -579,7 +595,7 @@ async fn advance(
                         .await?
                         .as_array()
                         .context("Invalid session items")?
-                        .is_empty(),
+                        .iter().all(|item| !blocks_session_completion(kind, item)),
                     "Session has pending work before continuation"
                 );
             }
@@ -784,8 +800,11 @@ async fn settle_inactive(
     if record_idle_observation(journal, record, true)? {
         let session = command.session_id();
         for kind in ["inbox", "form", "permission"] {
-            if !client.session_items(&session, kind).await?
-                .as_array().context("Invalid session items")?.is_empty()
+            // A synthetic steer notification is background context, not a
+            // pending user prompt. It cannot keep an idle turn alive forever.
+            if client.session_items(&session, kind).await?
+                .as_array().context("Invalid session items")?.iter().any(|item|
+                    blocks_session_completion(kind, item))
             {
                 record_idle_observation(journal, record, false)?;
                 return Ok(progress(command, AgentPhase::Finalizing,
@@ -800,6 +819,17 @@ async fn settle_inactive(
             format!("{SESSION_STOPPED_PREFIX}\nOpenCode session stopped without a final response; worktree retained.")));
     }
     Ok(progress(command, AgentPhase::Finalizing, "OpenCode session is idle; checking for a final response"))
+}
+fn blocks_session_completion(kind: &str, item: &serde_json::Value) -> bool {
+    kind != "inbox" || item["type"] != "synthetic" || item["delivery"] != "steer"
+}
+
+#[test]
+fn synthetic_steer_does_not_block_completion_or_continuation() {
+    assert!(!blocks_session_completion("inbox", &serde_json::json!({"type":"synthetic","delivery":"steer"})));
+    assert!(blocks_session_completion("inbox", &serde_json::json!({"type":"user","delivery":"steer"})));
+    assert!(blocks_session_completion("inbox", &serde_json::json!({"type":"synthetic","delivery":"queue"})));
+    assert!(blocks_session_completion("form", &serde_json::json!({})));
 }
 fn final_response_follows_form(message: &serde_json::Value, summary: &str, boundary: Option<u64>) -> bool {
     boundary.is_none_or(|boundary| {

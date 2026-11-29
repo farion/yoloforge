@@ -62,11 +62,6 @@ yoloforge close-session LETZTER-AUFTRAG --expected-stream-revision REVISION \
 yoloforge session-closure AUFTRAG
 ```
 
-In der TUI: Stream öffnen, mit Tab „Session nach Erfolg fortsetzen“ wählen,
-Prompt eingeben und Ctrl-S. Die ursprüngliche Session-ID bleibt erhalten, jede
-Fortsetzung erhält eine neue Command-/Message-ID und den direkten Vorgänger als
-Provenienz. Ein eigener abschließender Archivdurchlauf sichert den neuen Stand.
-
 Fortsetzung setzt den letzten erfolgreichen, archivierten Agentenauftrag desselben
 Streams, Runners, Ownership-Epoche und Ausführungsprofils voraus. Der Runner prüft
 sein Vorgängerjournal, Endpoint, Worktree und dass keine aktive Ausführung, Inbox
@@ -119,10 +114,6 @@ Journalneustart und spätere Abschlussbeobachtung ohne zweiten POST. Der erweite
 `scripts/smoke-agent.py` hat mit zwei echten parallelen OpenCode-Agenten eine native
 Compaction einschließlich Factory-/Runner-Neustart, Weiterarbeit und archivierter
 Abschlussnachricht erfolgreich geprüft. Das ist eine lokale Laborabnahme.
-
-Verbindliche Anforderung des Betreibers: Der Operator-Agent darf und soll selbst
-entscheiden, wann er Sessions beendet oder eine explizite native Compaction
-anfordert. Das ist Teil des Supervisors, keine ausschließlich manuelle TUI-Funktion.
 
 ## Geprüfter OpenCode-2.0.27-Vertrag
 
