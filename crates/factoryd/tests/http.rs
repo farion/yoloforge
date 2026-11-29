@@ -192,7 +192,7 @@ async fn client_observations_are_authenticated_distinct_and_ephemeral() {
         .await
         .unwrap()
         .is_empty());
-    for (id, kind) in [(&id, "desktop"), (&RequestId::new().to_string(), "tui")] {
+    for (id, kind) in [(&id, "desktop"), (&RequestId::new().to_string(), "cli")] {
         assert!(read()
             .header("x-factory-client-id", id)
             .header("x-factory-client-kind", kind)
@@ -211,7 +211,7 @@ async fn client_observations_are_authenticated_distinct_and_ephemeral() {
         .unwrap();
     assert_eq!(observed.len(), 2);
     assert!(observed.iter().any(|c| c.name == "Desktop"));
-    assert!(observed.iter().any(|c| c.name == "CLI / TUI"));
+    assert!(observed.iter().any(|c| c.name == "CLI"));
     assert!(observed.iter().all(|c| c.observed_unix_ms > 0));
     // Repeated calls from the same instance update rather than duplicate it.
     let body = read()

@@ -113,7 +113,7 @@ Projekt-/Ticket-Mutationen, Eventseiten und typisierte Fehler. Header
 `/v1/snapshot` enthält Boot-ID, Live-Revision, Runner sowie persistente Projekte,
 Tickets und `event_cursor`. Die drei letzten Felder stammen aus einer SQLite-
 Lesetransaktion. Runner-Revision und dauerhafter Event-Cursor sind unabhängig.
-Die TUI pollt weiterhin; `/v1/events` liefert aktuell paginiertes JSON, kein SSE.
+`/v1/events` liefert paginiertes JSON.
 
 Snapshot enthält außerdem `streams` und `commands` aus derselben dauerhaften
 Lesetransaktion. Implementierte Work-Routen:

@@ -3,7 +3,7 @@
 Im normalen Betrieb nutzt der Runner den vorhandenen OpenCode-Service und dessen
 Provider-Anmeldung. Eine zusätzliche Container-Anmeldung ist nicht erforderlich.
 
-1. Im TUI die Streamsteuerung öffnen und **Pause** senden.
+1. Die Streamsteuerung öffnen und **Pause** senden.
 2. Der Runner journalisiert den Interrupt vor dem HTTP-Aufruf. Auch bei einer
    verlorenen Antwort oder nach Neustart wird derselbe Interrupt nicht erneut
    gesendet; stattdessen liest er den Sessionzustand.

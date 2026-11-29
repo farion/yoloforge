@@ -76,6 +76,7 @@ pub enum Dialog {
     TaskEditing {
         id: TicketId,
         request: u64,
+        enqueue: bool,
     },
     Form(FormDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
@@ -109,6 +110,7 @@ pub struct TaskDialog {
     pub request: Option<u64>,
     compare_before_submit: bool,
     submit_action: TaskSubmitAction,
+    pub(crate) enqueue_on_open: bool,
     history: TaskHistory,
     model: crate::model_settings::Load<Option<factory_protocol::models::TaskModels>>,
 }
@@ -203,6 +205,7 @@ impl Dialog {
             request: None,
             compare_before_submit: false,
             submit_action: TaskSubmitAction::Queue,
+            enqueue_on_open: false,
             history: TaskHistory::default(),
             model: Default::default(),
         }))
@@ -246,7 +249,7 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
-        if let Self::TaskEditing { id, request } = self {
+        if let Self::TaskEditing { id, request, .. } = self {
             if !app.in_flight.contains(request) {
                 return true;
             }
@@ -403,6 +406,47 @@ impl Dialog {
                           ui.data_mut(|data| data.insert_temp(sidebar_id, sidebar_visible));
                       }
                       header_close = close_button.clicked();
+                      let selected = app.tabs[index].selected_execution;
+                      let snapshot = app.snapshot.clone();
+                      if let Some((s, ticket)) = snapshot.as_deref().and_then(|s| {
+                          let id = app.tabs[index].intent?;
+                          Some((s, s.tickets.iter().find(|ticket| ticket.id == id)?))
+                      }) {
+                          let runs = intent_runs(s, ticket);
+                          if runs.len() > 1 {
+                              let mut choice = None;
+                              ui.horizontal_wrapped(|ui| {
+                                  for role in ["Orchestrator", "Implementer", "Reviewer", "Merger"] {
+                                      let group: Vec<_> = runs.iter().copied()
+                                          .filter(|run| intent_run_role(run) == role).collect();
+                                      let Some(latest) = group.last() else { continue; };
+                                      let active = group.iter().any(|run| Some(run.id) == selected
+                                          || (selected.is_none() && run.session_root() == *root));
+                                      if ui.selectable_label(active, role).clicked() {
+                                          choice = Some(latest.id);
+                                      }
+                                      if active && group.len() > 1 {
+                                          let number = group.iter().position(|run| Some(run.id) == selected)
+                                              .map_or(group.len(), |index| index + 1);
+                                          egui::ComboBox::from_id_salt(("intent-run-attempt", ticket.id, role))
+                                              .selected_text(crate::tr!("Versuch {}", number))
+                                              .show_ui(ui, |ui| {
+                                                  for (index, run) in group.iter().enumerate() {
+                                                      if ui.selectable_label(index + 1 == number,
+                                                          crate::tr!("Versuch {}", index + 1)).clicked() {
+                                                          choice = Some(run.id);
+                                                      }
+                                                  }
+                                              });
+                                      }
+                                  }
+                              });
+                              if let Some(id) = choice {
+                                  app.view_intent_run(ticket.id, Some(id));
+                                  return;
+                              }
+                          }
+                      }
                       ui.separator();
                       let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
                       app.intent_preview(ui, index, body_height, sidebar_visible);
@@ -1485,7 +1529,49 @@ impl TaskDialog {
                 self.draft.files.remove(i);
                 self.dirty = true;
             }
-            let (prompt, submit) = design::task_prompt(ui, &mut self.draft.prompt, 3);
+            let snapshot = app.snapshot.clone();
+            let mut history = Vec::new();
+            if let Some(s) = snapshot.as_deref() {
+                if let Some(root) = self.draft.requested_session.filter(|_| self.session_prompt) {
+                    let session_root = s.directs.iter().find(|direct| direct.id == root)
+                        .and_then(|direct| direct.root_command_id).unwrap_or(root);
+                    history = s.commands.iter().filter(|c| c.session_root() == session_root)
+                        .filter_map(|c| {
+                            let spec = c.agent_spec.as_ref()?;
+                            spec.user_prompt.as_deref().or_else(|| {
+                                (spec.manual_turn || spec.discussion || spec.role == factory_protocol::directs::ROLE)
+                                    .then(|| spec.prompt.strip_prefix(DISCUSSION_INSTRUCTIONS)
+                                        .and_then(|rest| rest.strip_prefix('\n'))
+                                        .map(|rest| rest.strip_prefix(DISCUSSION_REPOSITORY_INSTRUCTIONS).unwrap_or(rest).trim_start_matches('\n'))
+                                        .unwrap_or(&spec.prompt))
+                            })
+                                .map(|text| (c.created_unix_ms, text))
+                        }).collect();
+                    if let Some(tab) = app.tabs.iter().find(|tab| tab.root == session_root || tab.root == root) {
+                        let mut seen = std::collections::HashSet::new();
+                        for entry in tab.archives.values().flatten().rev() {
+                            let message = &entry.message;
+                            if message["type"].as_str().or(message["role"].as_str()) != Some("user")
+                                || !seen.insert(message["id"].as_str().unwrap_or_default())
+                            { continue; }
+                            if let Some(text) = message["text"].as_str().or_else(|| match crate::conversation::parts(message).as_slice() {
+                                [crate::conversation::Part::Text(text)] => Some(*text),
+                                _ => None,
+                            }) {
+                                if !history.iter().any(|(_, known)| *known == text) {
+                                    history.push((message["time"]["created"].as_u64().unwrap_or(entry.captured_unix_ms), text));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    history = s.tickets.iter().filter(|t| !t.draft && t.project_id == self.draft.project)
+                        .filter_map(|t| t.prompt.as_deref().map(|text| (t.created_unix_ms, text))).collect();
+                }
+            }
+            history.sort_by_key(|(time, _)| *time);
+            let history: Vec<_> = history.into_iter().map(|(_, text)| text).filter(|text| !text.trim().is_empty()).collect();
+            let (prompt, submit) = design::task_prompt_with_history(ui, &mut self.draft.prompt, 3, &history);
             if !self.focused && prompt.enabled() && ui.is_visible() && !ui.is_sizing_pass()
                 && (!self.session_prompt || app.dialog.is_none())
                 && ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
@@ -1632,6 +1718,10 @@ impl TaskDialog {
     }
 
     fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool) -> bool {
+        if self.enqueue_on_open && (!app.models.managed() || self.draft.model_loaded) {
+            self.enqueue_on_open = false;
+            self.submit(app, TaskSubmitAction::Queue);
+        }
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;

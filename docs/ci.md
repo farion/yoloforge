@@ -2,7 +2,7 @@
 
 Die Workflows folgen dem Aufbau von LAML: native Runner, schreibgeschützte
 Build-Jobs und eine getrennte Veröffentlichung des vollständigen Paketsets.
-TUI- und Container-Image-Builds sind nicht Teil der Workflows. Android-Releases
+Android-Releases
 enthalten ein signiertes App Bundle für Google Play und eine signierte APK
 für die direkte Installation.
 

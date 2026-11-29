@@ -212,10 +212,3 @@ Rückübergabe und Erhalt des ursprünglichen Arbeitsbaums. Store-Tests prüfen
 Stilllegung, Kontextbindung, Blob-Replay, Ownership-Fencing, Revisionskonflikte
 und vollständigen Rollback bei Eventfehlern. Git-Tests prüfen Originalindex,
 dirty Worktree, ignorierte Dateien, Symlinks und Journal-Replay.
-
-Getrennte Zielhosts und Übergabe nach echtem Modelllauf sind noch nicht abgenommen.
-Checkpoint und Handoff sind auch in der TUI-Streamsteuerung verfügbar (siehe
-`review-integration.md`). Erfolgreich abgeschlossene Runtimes können inzwischen
-unter Erhalt ihres Ergebnisses entfernt werden; der Realmodell-Test prüft danach
-die Checkpoint-Erstellung. Native Prozessruhe und sehr große/submodulbasierte
-Projekte bleiben Erweiterungen.

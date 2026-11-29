@@ -60,11 +60,6 @@ beschränkt. Seine Bewertung erhält bis zu 4096 Bytes Wissen für den Zielbranc
 und dessen Tickets, nicht für den eigenen Supervisor-Worktree. Semantische Suche,
 genaues Tokenbudget und umfassende Gesamtkontextplanung sind noch offen.
 
-Der zusammengesetzte Prompt wird innerhalb derselben SQLite-Transaktion wie der
-Auftrag gespeichert. Spätere Ablösungen, Retirements oder neue Notizen verändern keinen
-bereits erteilten Auftrag. Die Ratatui-Auftragsdetails zeigen den erfassten
-Wissensblock als Teil des Prompts. Ein eigener Wissenseditor in Ratatui folgt.
-
 `list` zeigt die neuesten 200 Notizen einschließlich stillgelegter Notizen.
 `show` liest eine bestimmte Notiz per ID auch außerhalb dieses Listenfensters;
 damit lassen sich die Verweise auf Vorgänger und Nachfolger nachverfolgen.

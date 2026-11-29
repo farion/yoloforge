@@ -1,4 +1,6 @@
 {
+  "Versuch {}": ["Versuch {}", "Attempt {}"],
+  "Noch keine Ausgabe": ["Noch keine Ausgabe", "No output yet"],
   "Factory Prompt": ["Factory Prompt", "Factory Prompt"],
   "Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.": ["Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.", "The runner is still saving the last reply. You can continue after that."],
   "Runner offline": ["Runner offline", "Runner offline"],
@@ -2839,10 +2841,10 @@
     "Braucht Antwort",
     "Needs answer"
   ],
-  "Zustand ungeklärt": [
-    "Zustand ungeklärt",
-    "State uncertain"
-  ],
+  "Factory prüft den OpenCode-Lauf": ["Factory prüft den OpenCode-Lauf", "Factory is checking the OpenCode run"],
+  "OpenCode-Modell prüfen": ["OpenCode-Modell prüfen", "Check the OpenCode model"],
+  "Wartet auf OpenCode": ["Wartet auf OpenCode", "Waiting for OpenCode"],
+  "Wartet auf Ausführungsumgebung": ["Wartet auf Ausführungsumgebung", "Waiting for the execution environment"],
   "Unterbrochen": [
     "Unterbrochen",
     "Interrupted"

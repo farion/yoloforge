@@ -1,4 +1,4 @@
-//! Explicit, noninteractive runner helpers. SSH quoting/host-key policy is shared with TUI.
+//! Explicit, noninteractive runner helpers using the shared SSH quoting and host-key policy.
 use crate::backend::Failure;
 use anyhow::{ensure, Context, Result};
 use factory_client_core::ssh;

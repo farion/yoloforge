@@ -2,8 +2,7 @@
 
 Native Desktop-Oberfläche für Linux, macOS und Windows in Rust mit egui und SDL3. Dark Theme und wahlweise
 englische oder deutsche Bedienung, mit derselben Factory, denselben Runnern und denselben Daten wie die
-weiterhin vorhandene CLI/TUI. Die GUI ist kein Webview und startet zum Lesen
-von Sessions keine zusätzliche OpenCode-TUI.
+nichtinteraktive CLI. Sessions werden direkt in der GUI angezeigt.
 
 Release-Pakete enthalten die GUI und einen nativen Runner. Linux liefert zusätzlich
 `factoryd` für die lokale Factory-Einrichtung mit. Unter macOS und Windows mit
@@ -56,7 +55,7 @@ nur **Trennen** verfügbar. Für entfernte Verbindungen ist HTTPS oder
 ein lokaler SSH-Tunnel erforderlich. TLS-Prüfung und Hostschlüsselprüfung werden
 nicht abgeschaltet.
 
-Ein vorhandener Zugang kann wie bei der TUI übergeben werden:
+Ein vorhandener Zugang kann  übergeben werden:
 
 ```sh
 FACTORY_TOKEN_FILE=/absoluter/pfad/device.token \
@@ -597,7 +596,7 @@ Ergebnis und technische Metadaten. Bereits eingeplante Aufgaben werden nicht
 nachträglich zu anderen Agentenprompts umgeschrieben; dafür Folgeaufgaben verwenden.
 
 Eine deaktivierte Verteilung wird durch neue GUI-Aufgaben nicht unbemerkt wieder
-aktiviert. Der alte CLI-/TUI-Aufruf `SaveTask` behält seine bisherige Freigabesemantik.
+aktiviert. Der alte CLI-Aufruf `SaveTask` behält seine bisherige Freigabesemantik.
 Alte Clients können neue Datei-Anhänge nicht bearbeiten oder stillschweigend entfernen.
 
 ### Fragen
@@ -740,8 +739,7 @@ Budgets und Gerätezugang ab. Technische Spezialfelder bleiben als strukturierte
 Felder bzw. JSON zugänglich, nicht als Terminal-Ersatz.
 
 Nichtinteraktive Readiness-, Fetch- und Hosting-Helfer laufen bei Bedarf lokal
-oder über ein ausdrücklich gewähltes SSH-Profil. Die SSH-Argumentkonstruktion
-ist mit der TUI geteilt. Kein stiller Wechsel von SSH zu lokal und keine
+oder über ein ausdrücklich gewähltes SSH-Profil. Kein stiller Wechsel von SSH zu lokal und keine
 Weitergabe von OpenCode-Passwörtern an die GUI. Native Provider-/MCP-Anmeldung
 und externe Browserformulare bleiben auf dem jeweiligen OpenCode-Host nötig;
 die GUI behauptet keine erfolgreiche Anmeldung, bevor der Readiness-Stand dies zeigt.

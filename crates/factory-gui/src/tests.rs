@@ -809,7 +809,7 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
     original.event_cursor += 1;
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(original)));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Zustand ungeklärt"));
+    assert_eq!(status(&app), crate::tr!("Factory prüft den OpenCode-Lauf"));
 }
 
 #[test]
@@ -3544,15 +3544,15 @@ fn every_task_bucket_opens_the_unified_intent_view() {
         }
         let view = ctx
             .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
-            .unwrap();
+            ;
         if draft {
-            let (edit, _) = ctx.data(|d| d.get_temp::<(egui::Rect, &'static str)>(
+            assert!(view.is_none());
+            assert!(ctx.data(|d| d.get_temp::<(egui::Rect, &'static str)>(
                 egui::Id::new(("test-task-row-action", id)),
-            )).unwrap();
-            assert!(view.right() < edit.left());
-            assert!((view.bottom() - edit.bottom()).abs() < 1.0);
+            )).is_some());
+            continue;
         }
-        let pos = view.center();
+        let pos = view.unwrap().center();
         let _ = draw(
             &mut app,
             vec![
@@ -4946,7 +4946,7 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
     assert!(app.snapshot.as_ref().unwrap().tickets[0].files[0]
         .data
         .is_empty());
-    app.dialog = Some(Dialog::TaskEditing { id, request });
+    app.dialog = Some(Dialog::TaskEditing { id, request, enqueue: false });
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0]
         .revision
         .0 += 1;
@@ -7475,7 +7475,7 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
         }).expect("Black transcript background");
         assert!((background.right() - submit.right()).abs() <= 1.0,
             "Transcript {background:?} does not align with the prompt actions {submit:?}");
-        for expected in [&prose, &code, &table, &tool] {
+        for expected in [&prose, &code, &token, &tool] {
             let (text, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if &text.galley.job.text == expected => Some((text, shape.clip_rect)),
                 _ => None,

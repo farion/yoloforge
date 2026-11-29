@@ -1,4 +1,4 @@
-# Projektanlage in der TUI
+# Projektanlage
 
 **Projektkonfiguration** und **Service-Verbindung** sind verschiedene Dinge:
 
@@ -12,16 +12,6 @@
   wird weiterhin nach den nativen OpenCode-Regeln berücksichtigt.
 
 ## Bedienung
-
-Server zuerst aktualisieren, dann Runner/TUI neu starten (DB **22**, Journal **8**).
-Für neue Projekte: `2` → `n`. Für ein vorhandenes Projekt: `2` → Projekt → `p`.
-
-**Ohne technische Eingaben:** `2` → `n` → `Ctrl-S`. Ein registrierter Runner
-wird vorbelegt (vorzugsweise online), ein leeres Git-Repository mit Initialcommit
-und ein Worktree werden automatisch erstellt. Auch der Projektname ist vorbelegt
-und kann später geändert werden. Repository, lokale Pfade und
-Harness-Dateien müssen nicht angegeben werden. Bei mehreren Runnern kann die
-automatische Auswahl im Assistenten geändert werden.
 
 Provider und Modell muessen vor einer Agent-Ausfuehrung explizit konfiguriert sein.
 Technische IDs verwenden, beispielsweise `openai` und `gpt-6.2-sol`, keine
@@ -140,14 +130,7 @@ fehlen noch. OAuth-/Provider- und MCP-Anmeldung sind noch nicht integriert.
 **Service erreichbar bedeutet nicht, dass der Provider angemeldet oder jeder MCP
 verbunden ist.** Fetch im Assistenten und Container-Provisionierung bleiben offen.
 
-Historisch mit der inzwischen entfernten TUI getestet. Runner-Tests prüfen
-weiterhin lokale Imports, verwaltete leere Projekte, Pfadkonflikte und die
-Modellbindung über Neustarts.
-## Repository-Fetch aus der TUI
-
-In der Projektliste holt **f** die Origin-Referenzen für den zuletzt bestätigten
-Projektarbeitsbereich. Ein konfiguriertes SSH-Profil verwendet den zugehörigen
-Runner mit `--fetch-repository PREPARE_COMMAND_ID`; sonst läuft Git lokal.
+Der Runner-Helfer `--fetch-repository PREPARE_COMMAND_ID` holt die Origin-Referenzen für den zuletzt bestätigten Projektarbeitsbereich.
 Die Zuordnung wird aus einer erfolgreichen Workspace-Vorbereitung mit aktueller
 Ownership ermittelt. Es werden keine Provider-Anmeldung und kein Modell benötigt.
 
@@ -158,8 +141,3 @@ es erfolgen weder Prune noch Submodule-Fetch, Checkout oder Merge. Ein geändert
 Workspace-Branch wird abgewiesen. Git-Zugangsdaten bleiben bei der vorhandenen
 Git-/SSH-Konfiguration des ausführenden Rechners; Fehlerausgaben von Git werden
 nicht ungefiltert angezeigt.
-
-Lokal per PTY und über einen echten isolierten Loopback-SSH-Hop abgenommen:
-`/tmp/opencode/yf-tui-fetch-wicz8spc`, `/tmp/opencode/yf-ssh-lab-o7ytmf_o`.
-Runner-/TUI-Tests prüfen auch veränderte Fetch-Refspecs und erhaltene
-gestagte/ungestagte Änderungen.

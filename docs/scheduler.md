@@ -1,13 +1,6 @@
 # Abhängigkeitengesteuerte Ticketplanung
 
-Projekte sind standardmäßig aktiv. In der TUI unter `3` → `n` einen Prompt
-eingeben und mit Enter absenden; Shift-/Alt-Enter fügt eine neue Zeile ein.
-Der Prompt-Editor hat keine Formularschritte: Ctrl-V fügt ein Bild oder Text aus
-der lokalen Zwischenablage ein, alternativ eine Bilddatei ins Terminal ziehen.
-Anhänge erscheinen direkt unter dem Text; Ctrl-D entfernt den letzten Anhang.
-Ctrl-S bleibt als Sende-Kürzel verfügbar. Nach bestätigtem Versand schließt der
-Editor automatisch; bei unklarem Versand bleibt der unveränderliche Entwurf erhalten.
-Titel, Priorität, Statuswahl und Scheduler-Aktivierung entfallen.
+Projekte sind standardmäßig aktiv. Intents lassen sich in der Desktop-Oberfläche erstellen und freigeben.
 Neue Projekte erlauben standardmäßig sechs gleichzeitige Arbeitssessions.
 Ein kompatibler Runner richtet die Standardplanung ein;
 ohne explizite Provider-/Modell-ID wird kein Agent gestartet. Neue Prompts
@@ -19,7 +12,7 @@ Bei automatischer Runner-Zuordnung kann Factory für neue Intents auf einen
 passenden Online-Runner wechseln. Für lokale Projektpfade braucht der Runner
 eine Projektbindung oder muss auf demselben Rechner laufen. Bestehende Sessions
 und manuelle Runner-Zuordnungen werden nicht verschoben.
-Unter `2` → Projekt → Leertaste lässt sich das Projekt pausieren/fortsetzen.
+Ein Projekt kann pausiert oder fortgesetzt werden.
 Die Pause verhindert neue Starts einschließlich noch nicht angenommener Aufträge;
 bereits angenommene Arbeit läuft weiter. Neue Prompts werden währenddessen gespeichert.
 
@@ -28,13 +21,6 @@ Tickets in `backlog` oder `ready`, deren Abhängigkeiten ausdrücklich `done` si
 werden berücksichtigt. `cancelled`
 erfüllt keine Abhängigkeit. Abhängigkeiten müssen im selben Projekt liegen;
 Zyklen und nachträgliche Änderungen bereits zugeordneter Tickets werden abgewiesen.
-
-TUI: `2` → Projekt → `s` für Aktivierung, Runner-Auswahl und Parallelität;
-`3` → Ticket → `d` für Abhängigkeiten. Bei einem Revisionskonflikt übernimmt
-`Ctrl-R` unveränderte Felder aus dem aktuellen Serverstand.
-Ein einzelner Projekt-Runner wird automatisch vorbelegt; ohne Projektbindung
-gilt das auch für einen einzigen registrierten Runner. Bei mehreren Kandidaten
-erfolgt die Auswahl mit Leertaste. Fehler benennen das konkret ungültige Feld.
 
 ```sh
 yoloforge ticket dependencies TICKET --expected-revision REV \

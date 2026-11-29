@@ -193,6 +193,35 @@ pub fn task_session_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a Runne
     })
 }
 
+pub(crate) fn intent_runs<'a>(s: &'a Snapshot, t: &Ticket) -> Vec<&'a RunnerCommand> {
+    let routing = s.intent_routing_commands.get(&t.id).copied();
+    let mut runs: Vec<_> = s.commands.iter().filter(|c| c.kind == CommandKind::RunAgent
+        && (Some(c.id) == routing || Some(c.id) == t.execution_command
+            || c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id))
+            || (matches!(intent_run_role(c), "Implementer" | "Merger") && s.streams.iter()
+                .any(|stream| stream.id == c.stream_id && stream.ticket_ids.contains(&t.id)))))
+        .collect();
+    runs.sort_by_key(|c| (c.created_unix_ms, c.id));
+    runs
+}
+
+pub(crate) fn current_intent_run<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
+    if matches!(t.status, TicketState::Done | TicketState::Cancelled) {
+        return task_session_command(s, t);
+    }
+    if t.status == TicketState::Validating {
+        if let Some(review) = intent_runs(s, t).into_iter().rev().find(|c|
+            intent_run_role(c) == "Reviewer" && matches!(c.state, CommandState::Pending | CommandState::Accepted))
+        {
+            return Some(review);
+        }
+    }
+    intent_routing_command(s, t).or_else(|| task_command(s, t).filter(|c|
+        c.kind == CommandKind::RunAgent && is_merger(c) && c.agent_spec.as_ref()
+            .is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX))))
+        .or_else(|| task_session_command(s, t))
+}
+
 fn intent_routing_command<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a RunnerCommand> {
     let id = s.intent_routing_commands.get(&t.id)?;
     s.commands.iter().find(|c| c.id == *id && command_project(s, c) == Some(t.project_id))
@@ -239,7 +268,12 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
             AgentPhase::Running => crate::tr!("In Bearbeitung"),
             AgentPhase::WaitingInput => crate::tr!("Braucht Antwort"),
             AgentPhase::Finalizing => crate::tr!("Wird abgeschlossen"),
-            AgentPhase::Unknown => crate::tr!("Zustand ungeklärt"),
+            AgentPhase::Unknown if p.summary.contains("model") || p.summary.contains("provider") =>
+                crate::tr!("OpenCode-Modell prüfen"),
+            AgentPhase::Unknown if p.summary.contains("registration") || p.summary.contains("service unavailable") =>
+                crate::tr!("Wartet auf OpenCode"),
+            AgentPhase::Unknown if p.summary.contains("runtime") => crate::tr!("Wartet auf Ausführungsumgebung"),
+            AgentPhase::Unknown => crate::tr!("Factory prüft den OpenCode-Lauf"),
             AgentPhase::Succeeded => crate::tr!("Fertig"),
             AgentPhase::Failed => crate::tr!("Fehlgeschlagen"),
             AgentPhase::Interrupted => crate::tr!("Unterbrochen"),

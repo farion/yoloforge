@@ -1676,6 +1676,7 @@ fn reviewer_requeues_the_same_intent_and_session_ahead_of_new_work() {
     assert!(spec.read_only && spec.images.is_empty() && spec.files.is_empty());
     assert!(spec.prompt.contains("Implement all three steps"));
     assert!(spec.prompt.contains("I implemented step one."));
+    assert!(spec.prompt.contains("return rework even if the same test already failed on the baseline"));
     assert!(spec.prompt.contains("\"runner_reports_unchanged_git_tree\":true"));
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
     agent_reply(&s, &review, r#"{"action":"rework","followup":"Implement steps two and three."}"#);

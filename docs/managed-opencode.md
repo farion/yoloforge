@@ -58,14 +58,6 @@ Implementer-, Orchestrator-, Supervisor- und Memorizer-Sessions laufen auf den
 Runnern. Das zentrale OpenCode im Server verwaltet Zugangsdaten für die
 Modell-Anbieter, führt aber keine Aufgaben aus.
 
-Im verwalteten Modus sind Repo-Optionen erlaubt. Anbieter- oder Modellvorgaben
-in den Repo-Konfigurationen, Agenten und Befehlen werden vor dem Prompt
-abgewiesen. Repo-Plugins sind in der Vorschau gesperrt. Entdeckte
-System-/Eltern-Konfiguration führt zu einer Fehlermeldung, nicht zum Einlesen.
-Dies ist Konfigurationsisolation, keine Sandbox für nicht vertrauenswürdige
-Projekte. Die native interaktive Runner-TUI ist im verwalteten Modus noch nicht
-angebunden.
-
 ## Schnittstelle für die Oberfläche
 
 Beim Verbinden mit einer Factory ohne Standardmodell zeigt der Desktop einen

@@ -37,10 +37,3 @@ Es gibt kein Checkout, Merge, Reset, Pruning, Tag-Update oder Submodule-Fetch.
 Lokale Branches und laufende Worktrees behalten ihren Stand. Insbesondere wird
 der lokale Basisbranch durch Fetch **nicht** automatisch vorgerückt; seine
 Integration bleibt ein expliziter Git-/Review-Schritt.
-
-Git verwendet die vorhandene lokale SSH-/Credential-Helper-Konfiguration.
-YoloForge transportiert keine Hosting-Zugangsdaten zwischen Rechnern. Git-Ausgaben
-bei Fehlern werden nicht ungefiltert übernommen, da Credential-Helper Secrets
-ausgeben könnten. Die Einrichtung läuft als ausdrücklicher lokaler CLI-Auftrag,
-nicht als Remote-Runner-Command. In der Ratatui-Verwaltung ist sie noch nicht
-als Dialog verfügbar.

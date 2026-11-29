@@ -182,11 +182,21 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
     }
     match advance(&client, journal, record, args, factory).await {
         Ok(value) => Ok(value),
-        Err(_) => Ok(progress(
+        Err(error) if command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
+            && record.agent.as_ref().is_some_and(|execution| !execution.prompt_attempted) =>
+        {
+            eprintln!("OpenCode continuation {} stopped before prompt submission: {error:#}", command.id);
+            Ok(progress(&command, AgentPhase::Failed,
+                &format!("{SESSION_STOPPED_PREFIX}\nOpenCode continuation stopped before sending the prompt; worktree retained. Requeue the intent to start a fresh session.")))
+        }
+        Err(error) => {
+            eprintln!("OpenCode reconciliation for {}: {error:#}", command.id);
+            Ok(progress(
             &command,
             AgentPhase::Unknown,
             "OpenCode outcome uncertain; reconciling without resubmission",
-        )),
+            ))
+        }
     }
 }
 

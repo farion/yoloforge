@@ -501,7 +501,11 @@ pub fn restart_blocked(snapshot: &Snapshot, id: RunnerId) -> bool {
 }
 
 pub fn recovery_start_available(snapshot: &Snapshot, id: RunnerId) -> bool {
-    snapshot.runners.iter().any(|runner| runner.id == id && runner.connection == ConnectionState::Unreachable)
+    // After a server restart a stopped local runner may have no live entry at
+    // all. The recovery path still verifies the process and journal locally
+    // before starting anything, and never stops a process.
+    snapshot.runners.iter().find(|runner| runner.id == id)
+        .is_none_or(|runner| runner.connection == ConnectionState::Unreachable)
 }
 
 fn runner_journal_available(root: &Path) -> Result<bool> {

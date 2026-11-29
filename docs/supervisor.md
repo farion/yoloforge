@@ -106,15 +106,6 @@ und Ereignisse bleiben nach Budgeterschöpfung und Neustart erhalten.
 
 ## Noch offen
 
-Ticketplanung mit Abhängigkeiten und Parallelitätslimits, belegte automatische
-Antworten, echte Token-/Kostenbudgets, automatische Neuaufteilung und das Beenden
-obsoleter **laufender** Sessions mit bestätigter Prozessruhe sind weitere Schritte.
-Die automatische Wissensübernahme ist zunächst eine quellenverknüpfte
-Modellbeobachtung. Branch-Gültigkeit und explizite revisionsgeschützte Ablösung sind
-implementiert; automatische semantische Widerspruchsauflösung bleibt offen.
-Der Supervisor wird im Moment per API/CLI eingerichtet, nicht über einen eigenen
-Ratatui-Dialog oder die noch ausstehende Android-App.
-
 ## Lokale Abnahme
 
 - Store-Tests: autonome Compaction und Abschluss, atomare Wissensübernahme,

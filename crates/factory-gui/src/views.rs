@@ -823,13 +823,15 @@ impl App {
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
                                   let editable = t.draft || s.editable_tasks.contains_key(&t.id);
-                                  let mut labels = if editable {
+                                  let mut labels = if t.draft {
+                                    vec![crate::tr!("Bearbeiten"), crate::tr!("Einreihen")]
+                                } else if editable {
                                     vec![crate::tr!("Anzeigen"), crate::tr!("Bearbeiten")]
                                 } else {
                                     vec![crate::tr!("Anzeigen")]
                                  };
                                   let retryable = retryable_task(&s, t);
-                                  let cancellable = !matches!(t.status, TicketState::Done | TicketState::Cancelled)
+                                  let cancellable = !t.draft && !matches!(t.status, TicketState::Done | TicketState::Cancelled)
                                       && server_supports(&s, CANCEL_INTENT_CAPABILITY);
                                   let full_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_TASK_CAPABILITY);
                                   let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
@@ -898,6 +900,11 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                         }
+                                        if t.draft {
+                                            if ui.add_enabled(self.online, egui::Button::new(crate::tr!("Einreihen"))).clicked() {
+                                                self.enqueue_draft(t.id);
+                                            }
+                                        } else {
                                          let view = ui.button(crate::tr!("Anzeigen")).on_hover_cursor(egui::CursorIcon::PointingHand);
                                         #[cfg(test)]
                                         ui.ctx().data_mut(|d| {
@@ -909,6 +916,7 @@ impl App {
                                           if view.clicked() {
                                                self.view_intent(t.id);
                                           }
+                                        }
                                           if cancellable && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
                                               crate::tr!("Intent abbrechen"), self.online
                                                   && !s.draft_resets.iter().any(|r| r.ticket_id == t.id)
@@ -2281,9 +2289,7 @@ impl App {
                 1
             });
             let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
-            if working && !prompt_blocked {
-                conversation::working_indicator(ui);
-            } else if let Some(outcome) = outcome.filter(|_| !prompt_blocked) {
+            if let Some(outcome) = outcome.filter(|_| !working && !prompt_blocked) {
                 outcome.show(ui, self, retry.as_ref());
             }
             for (id, (prompt, status, color)) in submitted {
@@ -2308,6 +2314,11 @@ impl App {
                         conversation::question(ui, question, Some(self));
                     }
                 });
+            }
+            if working && !prompt_blocked {
+                let gap = conversation::line_height(ui);
+                ui.add_space(gap);
+                conversation::working_indicator(ui);
             }
             // Virtual rows already end with a blank line. The content after them
             // needs the same clearance, inside the scroll area so it follows the end.
@@ -2719,7 +2730,8 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
-        crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Zustand ungeklärt"),
+        crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
+        crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
         crate::tr!("Offen"), crate::tr!("Abgelehnt"), crate::tr!("Ungeklärt"),

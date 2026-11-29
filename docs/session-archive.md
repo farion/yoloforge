@@ -1,11 +1,5 @@
 # Persistentes Nachrichtenarchiv
 
-Entwicklungsstand nach v0.1.1, DB-Schema 8. Zusätzlich zu den begrenzten
-TUI-Auszügen archiviert der Runner die vollständigen **projizierten Nachrichten**
-des OpenCode-Message-Endpunkts. Es gibt keine 32-Nachrichten- oder 8-KiB-Textkürzung
-im Archiv. Text, Tooldaten, Compaction-Nachrichten und weitere vom API gelieferte
-JSON-Felder bleiben erhalten.
-
 ## Aufnahme und Abschluss
 
 - Der Runner liest ab der ältesten Nachricht in Seiten zu maximal 16 Nachrichten.
@@ -34,22 +28,6 @@ bis zur Wiederherstellung blockieren. Der Runner journalisiert das vorhandene
 Ausführungsergebnis bereits vorher; es wird nicht erneut ausgeführt.
 
 ## Export
-
-### TUI-Browser
-
-Auftrag unter `5` mit Enter öffnen, dann mit Tab zur sechsten Detailseite
-„Vollständiges Nachrichtenarchiv / JSON“. `n` und `p` wechseln gespeicherte
-Nachrichtenversionen. `[` und `]` wechseln bei großen Nachrichten verlustfrei
-zwischen UTF-8-sicheren JSON-Teilen von maximal 16 KiB; Pfeile/Bild auf/ab sowie
-Home/End scrollen innerhalb eines Teils. Alle projizierten Felder bleiben lesbar.
-
-Der Browser hält nur eine Nachrichtenversion und bis zu 1024 Rücksprungcursor
-im Speicher. Frühere Versionen bleiben mit `r` ab Archivbeginn erreichbar.
-Der Revisionsstand wird beim ersten Lesen festgehalten. Währenddessen neue Daten
-werden erst durch `r` sichtbar; das Archivende ist ausdrücklich gekennzeichnet.
-Netzfehler und ungültige Cursor erhalten die letzte geladene Nachricht.
-Es gibt keinen automatischen Vollarchivdownload oder eine Textkürzung auf
-Auszugslänge. Binäre Anhänge werden dadurch weiterhin nicht separat geladen.
 
 ### CLI-Export
 
@@ -87,8 +65,3 @@ Archivdaten können sensible Toolausgaben und Provider-Metadaten enthalten. Sie
 werden weder in normale Snapshots noch als vollständiger Inhalt ins Eventlog
 kopiert. Admin-/Operator-Credentials können exportieren; Runner dürfen nur die
 Archive ihrer eigenen Aufträge schreiben.
-
-Für vor Einführung des Archivs bereits abgeschlossene Aufträge erfolgt noch kein
-automatischer Backfill. Die Ratatui-Auszugansicht bleibt eine schnelle begrenzte
-Vorschau; das komplette projizierte Archiv ist über API, CLI und die zusätzliche
-TUI-Archivseite zugänglich.

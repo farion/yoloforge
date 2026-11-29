@@ -83,7 +83,7 @@ impl SessionTab {
 pub struct App {
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
-    pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (TicketId, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
+    pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub local_runners_busy: bool,
@@ -609,7 +609,9 @@ impl App {
 
         let path = format!("/v1/commands/{}/prompt", tab.root);
         let manual_path = format!("/v1/commands/{}/manual-prompt", tab.root);
-        for request in self.settings.pending.iter().filter(|r| r.server == self.server && r.method == "POST" && (r.path == path || r.path == manual_path)) {
+        let direct_path = tab.direct_id.map(|id| format!("/v1/directs/{id}/prompt"));
+        for request in self.settings.pending.iter().filter(|r| r.server == self.server && r.method == "POST"
+            && (r.path == path || r.path == manual_path || direct_path.as_deref() == Some(r.path.as_str()))) {
             if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                 let (status, color) = if self.in_flight.contains(&request.id) {
                     (crate::tr!("Wird gesendet …"), BLUE)
@@ -621,7 +623,7 @@ impl App {
         }
         let mut archived = Vec::new();
         for (&key, (ticket_id, execution, prompt)) in self.queued_session_prompts.range((tab.root, 0)..=(tab.root, u64::MAX)) {
-            let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == *ticket_id));
+            let ticket = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| Some(t.id) == *ticket_id));
             let command = ticket.and_then(|t| t.execution_command).or(*execution);
             if command.is_some_and(|id| tab.message_positions.contains_key(&agent_message_id(id))) {
                 archived.push(key);
@@ -907,6 +909,14 @@ impl App {
         None
     }
     pub fn edit_task(&mut self, id: TicketId) {
+        self.open_task_for_edit(id, false);
+    }
+
+    pub(crate) fn enqueue_draft(&mut self, id: TicketId) {
+        self.open_task_for_edit(id, true);
+    }
+
+    fn open_task_for_edit(&mut self, id: TicketId, enqueue: bool) {
         let ticket = self
             .snapshot
             .as_ref()
@@ -988,7 +998,7 @@ impl App {
                     }),
                 )
             };
-            self.dialog = Some(Dialog::TaskEditing { id, request });
+            self.dialog = Some(Dialog::TaskEditing { id, request, enqueue });
         } else {
             self.notice(crate::tr!("Aufgabe nicht mehr vorhanden."));
         }
@@ -1023,7 +1033,7 @@ impl App {
                 Some(id) => snapshot.commands.iter().find(|command| command.id == id
                     && command.kind == CommandKind::RunAgent
                     && command_project(snapshot, command) == Some(ticket.project_id)),
-                None => task_session_command(snapshot, ticket),
+                None => current_intent_run(snapshot, ticket),
             };
             let session = command.map(|command| {
                 // The default view of a completed Intent is the whole session.
@@ -1159,8 +1169,13 @@ impl App {
             self.task_payloads
                 .insert(ticket.id, std::sync::Arc::new(ticket));
         }
-        if matches!(self.dialog,Some(Dialog::TaskEditing {request:pending,..}) if pending==request)
-        {
+        if let Some(enqueue) = match self.dialog {
+            Some(Dialog::TaskEditing { request: pending, enqueue, .. }) if pending == request => Some(enqueue),
+            _ => None,
+        } {
+            if let Dialog::Task(task) = &mut dialog {
+                task.enqueue_on_open = enqueue && newer.is_none();
+            }
             self.dialog = Some(dialog);
         }
     }
@@ -1866,6 +1881,11 @@ impl App {
                                 if let Some(mut cmd) = serde_json::from_value::<RunnerCommand>(value.clone()).ok()
                                     .filter(|cmd| cmd.session_root() == root && cmd.agent_spec.as_ref().is_some_and(|s| s.manual_turn))
                                 {
+                                    if request.server == self.server {
+                                        if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                                            self.queued_session_prompts.insert((root, id), (None, Some(cmd.id), prompt));
+                                        }
+                                    }
                                     self.settings.session_prompts.retain(|saved| saved.draft.server != request.server
                                         || serde_json::json!(saved.id) != request.body["request_id"]);
                                     if let Some(s) = self.snapshot.as_mut().filter(|_| request.server == self.server) {
@@ -1946,7 +1966,15 @@ impl App {
                                              self.sessions_closed = false;
                                          }
                                          self.open_direct(&direct);
-                                    } else if request.path.ends_with("/prompt") {
+                                     } else if request.path.ends_with("/prompt") {
+                                        if request.server == self.server {
+                                            if let (Some(root), Some(command), Some(prompt)) = (
+                                                direct.root_command_id, direct.current_command_id,
+                                                crate::conversation::SubmittedPrompt::from_request(&request.body),
+                                            ) {
+                                                self.queued_session_prompts.insert((root, id), (None, Some(command), prompt));
+                                            }
+                                        }
                                         self.settings.session_prompts.retain(|saved|
                                             saved.draft.server != request.server || serde_json::json!(saved.id) != request.body["request_id"]);
                                     }
@@ -1978,7 +2006,7 @@ impl App {
                                     if request.server == self.server {
                                         let root = ticket.requested_session.unwrap();
                                         if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                                            self.queued_session_prompts.insert((root, id), (ticket.id, ticket.execution_command, prompt));
+                                            self.queued_session_prompts.insert((root, id), (Some(ticket.id), ticket.execution_command, prompt));
                                         }
                                         if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.root) == ticket.requested_session) {
                                             tab.next_poll = Instant::now();

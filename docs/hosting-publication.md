@@ -1,12 +1,6 @@
 # Hosting-Push und Pull Requests
 
-## TUI und automatische Publikation (0.1.3-dev)
-
-In der Auftragsliste oeffnet `h` den Assistenten fuer den ausgewaehlten erfolgreichen
-Review. Review-ID und Commit bleiben gepinnt; Journal-, Hosting-Konfigurations-
-und Factory-Token-Dateipfad werden explizit eingegeben. `Ctrl-S` publiziert bzw.
-gleicht den vorhandenen Beleg ab. SSH-Runner nutzen ihr gespeichertes Profil und
-remote vorhandene Dateien. Zugangsdaten werden nicht als CLI-Argumente transportiert.
+## Automatische Publikation
 
 `--watch-publications PROJECT_UUID --hosting-config /path/hosting.json` startet
 statt des Execution-Runners einen eigenen projektspezifischen Helfer mit Operator-
@@ -67,16 +61,3 @@ Antwortbodies mit möglichen Zugangsdaten aus.
 - Bestätigte URLs werden idempotent über `/v1/commands/{id}/hosting` zentral
   gespeichert (Schema 28) und im Auftragsverlauf angezeigt. Ein Ausfall zwischen
   Hosting-Erfolg und Factory-Bestätigung kann denselben Beleg erneut zustellen.
-
-Tests: lokales Bare-Git für Push/Replay/konkurrierenden Writer; synthetische
-GitHub-/Forgejo-API mit verlorener POST-Antwort; zentrale Erfolgsbindung,
-Retarget-Schutz und Replay nach DB-Neustart. Nach ausdruecklicher Freigabe wurde
-das private Repository `farion/yoloforge-acceptance` angelegt. Die echte GitHub-
-Abnahme mit `python3 scripts/smoke-handoff.py --github-acceptance` besteht:
-gepruefter Kandidat gepusht, PR erstellt, identischer Replay ohne zweiten PR,
-zentraler Beleg und fremder Publikationsbranch nicht ueberschrieben.
-Test-PR `https://github.com/farion/yoloforge-acceptance/pull/1` wurde anschliessend
-geschlossen; synthetische Testbranches bleiben zur Nachvollziehbarkeit erhalten.
-Echte Forgejo-Abnahme steht noch aus.
-Der Helfer ist über CLI nutzbar; ein vollständiger TUI-Hosting-Assistent und
-automatische Einplanung dieses Schritts bleiben offen.

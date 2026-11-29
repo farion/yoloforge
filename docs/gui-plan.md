@@ -15,8 +15,7 @@ ergänzt den bestehenden Softwarestand; er ersetzt nicht den historischen Backlo
   einschließlich sichtbarem Drag-Hover funktioniert, ohne XWayland-Zwang.
 - Nur Dark Theme, deutsche Bedienoberfläche. Originaltexte von Agenten, Tools
   und technischen Ausgaben bleiben unverändert.
-- Funktional vollständiger Ersatz der bisherigen TUI. TUI und CLI bleiben
-  kompatibel vorhanden; keine Entfernung bestehender Einstiege.
+- Native Desktop-Oberfläche und kompatible nichtinteraktive CLI.
 - Lokaler Komplettstart und Verbindung zu einem vorhandenen lokalen oder
   entfernten Factory-Server. Keine Installation auf Betreiberhosts durch die GUI.
 - Der erste Tab ist die Factory-Verwaltung. Weitere Tabs im selben Hauptfenster
@@ -73,7 +72,7 @@ Wiederverwenden:
 | OpenCode-Anbindung, Laufzeit und Archivübertragung | `crates/factory-runner`, `crates/factory-opencode` |
 | Projektassistent, Antwortzustellung, Verwaltungsabläufe | Native Desktop-Oberfläche in `crates/factory-gui/src` |
 | Vollständiges Nachrichtenarchiv und Datei-Download | `docs/session-archive.md`, `docs/archive-files.md` |
-| Session-Live-Ansicht über Factory/Runner | `docs/session-view.md` |
+| Session-Live-Ansicht über Factory/Runner | `docs/session-archive.md` |
 | Routing und Orchestrator-Fragen | `docs/task-routing.md`, `docs/question-orchestration.md` |
 | Bestehende Push-Outbox | `docs/background-push.md` |
 
@@ -95,7 +94,7 @@ dauerhafte Benachrichtigungen und die Aktualisierung vollständiger Live-Inhalte
   wenn der zugehörige View/Verbindungskontext nicht mehr gültig ist.
 - Gemeinsame fachliche Clientlogik bei Bedarf in eine neue
   `factory-client-core`-Crate extrahieren. Keine Abhängigkeit der GUI von
-  Ratatui/Crossterm; bestehende CLI/TUI-Abläufe nicht blind duplizieren.
+  Terminal-UI-Bibliotheken; bestehende CLI-Abläufe nicht blind duplizieren.
 - Eine zentrale Zustandsquelle für Navigation, Badge-Zahlen und Datenansichten.
   Stabile Projekt-, Aufgaben-, Session- und Instanz-IDs statt Listenindizes.
 - Snapshot plus Eventcursor konsistent zusammenführen; Cursorlücken führen zu
@@ -122,9 +121,9 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 - [x] Schreibgeschützte Sessiontabs mit aktuellem Archivfenster und Historienabruf.
 - [x] Virtuelle Listen, begrenzte Textabschnitte, Hintergrund-Bilddekodierung.
 - [x] Server/Runner-Präsenz, dauerhafte Meldungen und Geräte-Lesestatus.
-- [x] Verwaltungsdialoge und mit der TUI geteilte SSH-Helfer.
+- [x] Verwaltungsdialoge und gemeinsame SSH-Helfer.
 - [x] Kompakter Desktop-Snapshot/SSE ohne wiederholte binäre Anhangübertragung.
-- [x] Workspace-Tests einschließlich TUI sowie nativer API-/Fenster-Smoke bestanden.
+- [x] Workspace-Tests sowie nativer API-/Fenster-Smoke bestanden.
 - [x] Linux-Paketdefinition, Desktop-Eintrag und CI-Smoke ergänzt.
 - [ ] Einzelabnahme aller ursprünglichen Paketkriterien, insbesondere breiter
   Interaktionstests der Verwaltungsdialoge und Paketinstallation auf beiden
@@ -134,11 +133,11 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 ### Etappe A — Inventar und gemeinsamer Client-Unterbau
 
 #### GUI-001 — Funktionsparität inventarisieren
-- [ ] Alle aktuellen TUI-Funktionen und unterstützenden CLI-Einstiege erfassen.
+- [ ] Alle aktuellen Verwaltungsabläufe und unterstützenden CLI-Einstiege erfassen.
 - [ ] Je Funktion zukünftige GUI-Ansicht, Dialog, API, Berechtigung und Test zuordnen.
 - [ ] Auch seltene Funktionen aus GUI-025 bis GUI-028 berücksichtigen.
 - Abhängigkeit: keine.
-- Fertig: versionierte Paritätsmatrix; keine bestehende TUI-Funktion ohne
+- Fertig: versionierte Paritätsmatrix; kein Verwaltungsablauf ohne
   GUI-Ziel oder ausdrücklich dokumentierte Nichtanwendbarkeit.
 
 #### GUI-002 — API- und Zustandsverträge festlegen
@@ -156,7 +155,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
   wiederverwendbar machen, ohne terminalabhängige Darstellung zu übernehmen.
 - [ ] Sichtbares Fehlerformat und revisionsgeschützte Schreibabläufe vereinheitlichen.
 - Abhängigkeit: GUI-002.
-- Fertig: GUI kann die Fachlogik ohne TUI-Import nutzen; bestehende Tests bleiben grün.
+- Fertig: GUI kann die Fachlogik ohne UI-Abhängigkeit nutzen; bestehende Tests bleiben grün.
 
 ### Etappe B — Native Anwendung und Datenaktualität
 
@@ -280,7 +279,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
   Runner, Modell und Bereitschaft umsetzen.
 - [ ] Vorhandene Metadaten bearbeiten; gesperrte Repositoryänderungen erklären.
 - Abhängigkeit: GUI-006, GUI-009.
-- Fertig: erstes Projekt ohne CLI/TUI anlegbar; kein Runner oder fehlender
+- Fertig: erstes Projekt ohne CLI anlegbar; kein Runner oder fehlender
   Modellzugang führt zu konkreter, behebbarer Diagnose statt leerer Ansicht.
 
 #### GUI-016 — Aufgabenliste und vollständige Details
@@ -313,7 +312,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
   Konflikt und Fehler je Teilfrage erhalten; nur offene Antworten erneut senden.
 - [ ] Orchestrator-Antworten, Eskalationsgründe und konkurrierende Änderungen zeigen.
 - Abhängigkeit: GUI-009, GUI-008, GUI-003.
-- Fertig: komplette Fragegruppe ohne TUI beantwortbar; veränderte oder bereits
+- Fertig: komplette Fragegruppe in der GUI beantwortbar; veränderte oder bereits
   beantwortete Fragen überschreiben keine fremde Antwort.
 
 #### GUI-019 — Sessionübersicht und Instanzzuordnung
@@ -394,7 +393,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 - [ ] Externe Provider-Anmeldung bei Bedarf sicher im Browser starten und
   Status zurückmelden; keine Zugangsdaten zwischen Services kopieren.
 - Abhängigkeit: GUI-001, GUI-009, GUI-015.
-- Fertig: Einrichtung/Änderung eines bestehenden Projekts ohne TUI möglich;
+- Fertig: Einrichtung/Änderung eines bestehenden Projekts in der GUI möglich;
   Plattform-/Providergrenzen und notwendige externe Schritte ausdrücklich sichtbar.
 
 #### GUI-026 — Tickets, Workstreams und Laufzeitverwaltung
@@ -417,7 +416,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 - [ ] Branch-/Commitbezug, Konflikte, Nacharbeit und unveröffentlichte Ergebnisse
   unverfälscht anzeigen; auf zugehörige Session/Diagnose verweisen.
 - Abhängigkeit: GUI-001, GUI-009, GUI-016, GUI-026.
-- Fertig: bestehender Ergebnisworkflow vollständig ohne TUI möglich;
+- Fertig: bestehender Ergebnisworkflow vollständig in der GUI möglich;
   Konflikte und fehlgeschlagene Publikation werden nicht als Abschluss kaschiert.
 
 #### GUI-028 — Wissen, Nutzung, Geräte und übrige Parität
@@ -427,7 +426,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 - [ ] Geräte auflisten, Einladungen erstellen, Rollen/Scopes anzeigen und widerrufen.
 - [ ] Archiv-/Dateiexport sowie alle verbleibenden Punkte aus GUI-001 schließen.
 - Abhängigkeit: GUI-001, GUI-009, GUI-025, GUI-026.
-- Fertig: Paritätsmatrix vollständig erfüllt; keine TUI-Pflicht für zugesagte Funktionen.
+- Fertig: Paritätsmatrix vollständig erfüllt; keine externe Oberfläche erforderlich für zugesagte Funktionen.
 
 ### Etappe F — Lokaler Betrieb, Qualität und Auslieferung
 
@@ -452,7 +451,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
   Widerruf und veraltete/verschwundene Sprungziele abdecken.
 - [ ] Tests für lange Listen/Prompts/Toolausgaben, große Archive, Bildfehler,
   Skalierung, Tastaturbedienung und Scrollposition; Testdatenbudgets festhalten.
-- [ ] Vorhandene Workspace-/TUI-Tests weiter ausführen; Tests pro Paket bereits
+- [ ] Vorhandene Workspace-Tests weiter ausführen; Tests pro Paket bereits
   während dessen Implementierung ergänzen, nicht erst am Ende.
 - Abhängigkeit: beginnt mit GUI-002; Abschluss nach GUI-028 und GUI-029.
 - Fertig: reproduzierbare Tests belegen Kernabläufe und Fehlerfälle ohne
@@ -463,7 +462,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 - [ ] Headless UI-Prüfungen soweit möglich, Artefakte, Icon und Desktop-Eintrag.
 - [ ] Benötigte lokale Server-/Runner-Binaries und Assetpfade verlässlich paketieren;
   Start aus Desktop-Menü darf nicht vom aktuellen Arbeitsverzeichnis abhängen.
-- [ ] Bestehende Release-/Prüfsummenprozesse ergänzen, CLI/TUI-Artefakte erhalten.
+- [ ] Bestehende Release-/Prüfsummenprozesse ergänzen, CLI-Artefakte erhalten.
 - [ ] Skalierung und unterstützte X11-/Wayland-Umgebungen dokumentieren.
 - Abhängigkeit: GUI-004; Abschluss nach GUI-029 und GUI-030.
 - Fertig: installierbares Linux-Artefakt startet remote und lokal ohne Cargo/Terminal.
@@ -487,7 +486,7 @@ keinen zusätzlichen Betreiber-, Realmodell- oder Zielhost-Abnahmeprozess.
 3. **Factory-Transparenz:** GUI-014 sowie GUI-021 bis GUI-024.
    Ergebnis: Orchestrator, Runner, Diagnose und projektübergreifende Meldungen.
 4. **Vollständiger Ersatz und lokaler Komfort:** GUI-025 bis GUI-029.
-   Die vorherigen Etappen sind Zwischenstände, noch kein vollständiger TUI-Ersatz.
+   Die vorherigen Etappen sind Zwischenstände, noch keine vollständige Desktop-Oberfläche.
 5. **Auslieferung:** GUI-030 bis GUI-032 abschließen. Tests, Dokumentation und
    Paketierungsgrundlagen laufen bereits in den jeweiligen vorherigen Etappen mit.
 
@@ -504,9 +503,9 @@ vom Layout umgesetzt werden. Die Abhängigkeiten je Paket bleiben maßgeblich.
 - [ ] Instanzzahlen beruhen auf bestätigter Präsenz, Ansichten bleiben aktuell.
 - [ ] Globale Benachrichtigungen samt Direktlinks und Desktop-Meldungen funktionieren.
 - [ ] Verbindungsabbrüche, Entwürfe und unklare Schreibantworten sind sicher behandelt.
-- [ ] Bestehende TUI-Funktionen sind laut Paritätsmatrix in der GUI zugänglich.
+- [ ] Bestehende Verwaltungsabläufe sind laut Paritätsmatrix in der GUI zugänglich.
 - [ ] Lokaler und entfernter Betrieb sind paketiert, getestet und dokumentiert.
-- [ ] GUI-/Tab-Schließen beendet keine Arbeit; CLI/TUI bleiben kompatibel nutzbar.
+- [ ] GUI-/Tab-Schließen beendet keine Arbeit; CLI bleiben kompatibel nutzbar.
 
 Nicht enthalten: Light Theme, Windows/macOS-Auslieferung, interaktive
 OpenCode-Chatsteuerung, neue Supervisor-Stallerkennung, zusätzlicher

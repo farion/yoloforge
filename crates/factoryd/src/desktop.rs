@@ -108,7 +108,7 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
     let name = match kind {
         "desktop" => "Desktop",
         "android" => "Android",
-        "tui" => "CLI / TUI",
+        "cli" | "tui" => "CLI",
         _ => "API-Client",
     };
     // Scope claimed client IDs to the authenticated identity, never to a credential.

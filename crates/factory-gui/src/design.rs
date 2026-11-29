@@ -645,7 +645,88 @@ fn peon_prompt_hint(ui: &egui::Ui) -> &'static str {
 /// OpenCode-like composer. The editor grows with its content; the surrounding
 /// dialog owns scrolling, so this never creates a second scroll area.
 pub fn task_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize) -> (egui::Response, bool) {
-    let response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT);
+    task_prompt_with_history(ui, text, rows, &[])
+}
+
+#[derive(Clone)]
+struct PromptHistoryCursor {
+    index: usize,
+    draft: String,
+    recalled: String,
+}
+
+pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usize, history: &[&str]) -> (egui::Response, bool) {
+    use egui::{text::{CCursor, CCursorRange}, Event, Key};
+    let id = ui.make_persistent_id("task-prompt-editor");
+    let history_id = id.with("prompt-history");
+    let mut changed = false;
+    if ui.is_enabled() && ui.memory(|m| m.has_focus(id) && m.allows_interaction(ui.layer_id()))
+        && !ui.data(|d| d.get_temp::<bool>(id.with("prompt-ime-composing")).unwrap_or(false))
+        && !ui.input(|i| i.events.iter().any(|event| matches!(event, Event::Ime(_))))
+    {
+        let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let has_selection = state.cursor.char_range().is_some_and(|range| !range.is_empty());
+        let mut cursor = state.cursor.char_range().map_or(text.chars().count(), |r| r.primary.index);
+        let mut recall = ui.data(|d| d.get_temp::<PromptHistoryCursor>(history_id))
+            .filter(|r| r.recalled == *text && r.index < history.len());
+        let mut moved = false;
+        let mut cleared = false;
+        ui.input_mut(|input| input.events.retain(|event| {
+            if cleared && matches!(event, Event::Copy) { return false; }
+            let Event::Key { key, pressed: true, modifiers, .. } = event else { return true; };
+            let byte = text.char_indices().nth(cursor).map_or(text.len(), |(i, _)| i);
+            if modifiers.ctrl && !modifiers.shift && !modifiers.alt && !modifiers.mac_cmd {
+                let target = match key {
+                    Key::A => text[..byte].rfind('\n').map_or(0, |i| i + 1),
+                    Key::E => text[byte..].find('\n').map_or(text.len(), |i| byte + i),
+                    Key::C if !has_selection => {
+                        changed |= !text.is_empty();
+                        text.clear();
+                        recall = None;
+                        cleared = true;
+                        0
+                    }
+                    _ => return true,
+                };
+                cursor = text[..target].chars().count();
+            } else if *modifiers == egui::Modifiers::NONE && !history.is_empty() {
+                match key {
+                    Key::ArrowUp => {
+                        let index = recall.as_ref().map_or(history.len(), |r| r.index).saturating_sub(1);
+                        let draft = recall.take().map_or_else(|| text.clone(), |r| r.draft);
+                        *text = history[index].to_owned();
+                        recall = Some(PromptHistoryCursor { index, draft, recalled: text.clone() });
+                    }
+                    Key::ArrowDown if recall.is_some() => {
+                        let mut r = recall.take().unwrap();
+                        r.index += 1;
+                        if let Some(next) = history.get(r.index) {
+                            *text = (*next).to_owned();
+                            r.recalled = text.clone();
+                            recall = Some(r);
+                        } else {
+                            *text = r.draft;
+                        }
+                    }
+                    _ => return true,
+                }
+                cursor = text.chars().count();
+                changed = true;
+            } else { return true; }
+            moved = true;
+            false
+        }));
+        if moved {
+            state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(cursor))));
+            state.store(ui.ctx(), id);
+            ui.data_mut(|d| {
+                if let Some(recall) = recall { d.insert_temp(history_id, recall); }
+                else { d.remove::<PromptHistoryCursor>(history_id); }
+            });
+        }
+    }
+    let mut response = task_prompt_buffer(ui, text, rows, peon_prompt_hint(ui), egui::Modifiers::SHIFT);
+    if changed { response.mark_changed(); }
     prompt_submit(ui, response)
 }
 
@@ -1939,6 +2020,33 @@ mod tests {
             assert!(output.shapes.iter().any(|shape| find(&shape.shape, hint)));
             assert!(prompt.is_empty());
         }
+    }
+
+    #[test]
+    fn prompt_arrows_recall_multiline_history_and_restore_the_draft() {
+        let ctx = egui::Context::default();
+        let mut text = "draft\nsecond line".to_owned();
+        let mut draw = |key: Option<egui::Key>| {
+            let events = key.into_iter().map(|key| egui::Event::Key {
+                key, physical_key: None, pressed: true, repeat: false,
+                modifiers: if key == egui::Key::C { egui::Modifiers::CTRL } else { egui::Modifiers::NONE },
+            }).collect();
+            let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let (response, submit) = task_prompt_with_history(ui, &mut text, 3,
+                        &["old prompt", "new\nprompt"]);
+                    response.request_focus();
+                    assert!(!submit);
+                });
+            });
+            text.clone()
+        };
+        draw(None::<egui::Key>);
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), "new\nprompt");
+        assert_eq!(draw(Some(egui::Key::ArrowUp)), "old prompt");
+        assert_eq!(draw(Some(egui::Key::ArrowDown)), "new\nprompt");
+        assert_eq!(draw(Some(egui::Key::ArrowDown)), "draft\nsecond line");
+        assert_eq!(draw(Some(egui::Key::C)), "");
     }
 
     #[test]

@@ -80,52 +80,7 @@ in SQLite (Schema v5), separat vom Eventlog und Hauptsnapshot. Lesen erfordert
 keine aktive OpenCode-Verbindung. Vorhandene alte Aufträge werden nicht rückwirkend
 importiert. Server und Runner gemeinsam aktualisieren.
 
-## Projekte, Tickets und Streams direkt in Ratatui
-
-| Ansicht | Neue Einträge | Ausgewählten Eintrag öffnen |
-| --- | --- | --- |
-| `2` Projekte | `n`: Projekt-Assistent; `N`: nur Metadaten | `p`: Einrichtung; `s`: Ticketplanung; `e`: Metadaten; `Enter`: Profil |
-| `3` Tickets | `n`: Titel, Beschreibung, Abnahmekriterien und Priorität | `Enter`: Felder und Status; `d`: Abhängigkeiten |
-| `4` Streams | `n`: Ziel, Runner und optionale Tickets | `Enter`: Stream-Steuerung; `r`: Container-Recovery |
-
-Links/rechts wählt weiterhin das aktive Projekt für Tickets und Streams;
-hoch/runter markiert den obersten sichtbaren Listeneintrag. Im Verwaltungsdialog
-wechselt `Tab`/`Shift-Tab` das Feld. Textfelder unterstützen Unicode, Paste,
-Cursorpfeile, Home/End und Backspace/Delete; in mehrzeiligen Feldern fügt Enter
-einen Zeilenumbruch ein. Hoch/runter und Leertaste bedienen Auswahlfelder;
-bei Tickets für einen Stream schaltet Leertaste die jeweilige Zuordnung um.
-Der Runner muss ausdrücklich ausgewählt werden. Seine ID, Ausführungsort und
-Verbindung werden angezeigt. `Ctrl-R` aktualisiert auch die verfügbaren Runner.
-
-`Ctrl-S` speichert asynchron, `Esc` schließt den Dialog und erhält den Entwurf
-im laufenden TUI-Prozess. Nach Erfolg öffnet `n` einen neuen leeren Entwurf.
-Bei unklarem HTTP-Ergebnis bleiben Request-ID und Payload eingefroren;
-`Ctrl-S` wiederholt genau diesen Request. Bei Revisionskonflikten bleibt der
-Entwurf erhalten: `Ctrl-R` lädt den aktuellen Stand, übernimmt fremde Änderungen
-an lokal unveränderten Feldern und behält eigene Änderungen. Der geladene
-Serverwert geänderter Felder wird zur Prüfung angezeigt. Erst erneutes `Ctrl-S`
-sendet mit der neuen Revision. Ticketupdates enthalten nur geänderte Felder.
-
-Die reine Projektanlage über `N` registriert nur Metadaten; der Assistent `n`/`p`
-übernimmt zusätzlich die Runner-Zuordnung, legt standardmäßig ein leeres Repository
-an und kann optional eine Quelle klonen. Bestehende Metadaten lassen sich
-mit `e` bearbeiten. Sobald das Projekt Streams besitzt, sind Repository und
-Basisbranch festgeschrieben; eine Änderung wird als Arbeitskonflikt abgewiesen.
-Der Name bleibt bearbeitbar. Das vermeidet das unbeabsichtigte Umleiten bestehender
-Streams auf ein anderes Repository oder eine andere Git-Basis.
-
-CLI-Beispiel: `factory project update <ID> --expected-revision <REV> --name "Neuer Name"`.
-Optional: `--repository`, `--base-branch`, `--request-id`. Profil und Metadaten
-teilen dieselbe Projektrevision; parallele Änderungen werden als Konflikt sichtbar.
-
 ## Stream-Steuerung und Pausewunsch
-
-In Ratatui: `4` → Stream auswählen → `Enter`. `Tab`/`Shift-Tab` wählt
-Worktree vorbereiten, Agent starten, Pause anfordern oder Scheduling fortsetzen.
-Für Agent starten den Prompt eintippen/einfügen; `Ctrl-S` sendet asynchron.
-`Esc` kehrt zur Liste zurück. Entwürfe bleiben im laufenden Client erhalten.
-Nach unklarem HTTP-Ergebnis wiederholt `Ctrl-S` exakt denselben Request;
-nach bestätigter Speicherung oder Konflikt den Dialog neu öffnen.
 
 CLI: `factory stream pause <ID> --expected-revision <REV>` bzw.
 `factory stream resume <ID> --expected-revision <REV>`; beide unterstützen
@@ -152,7 +107,7 @@ Session-Fortsetzung und ein expliziter Recovery-Workflow. Neue Factory-Versionen
 auf Server und Runner gemeinsam ausrollen; alte Runner beachten Holds nicht.
 
 F-101 liefert einen ersten ausführbaren Verbindungsdurchstich: `factoryd`, zwei
-Runner und mehrere Ratatui-Clients. Der OpenCode-Adapter prüft Version 2.0.27 und
+Runner und mehrere Clients. Der OpenCode-Adapter prüft Version 2.0.27 und
 unterstützt inzwischen auch Session-Anlage, Prompt-Zustellung und Wiederabgleich.
 F-102 ergänzt persistente Projekte, Tickets, Streams und Aufträge mit SQLite,
 Revisionsschutz, Request-Deduplizierung und dauerhaftem Eventlog. Der erste
@@ -225,7 +180,7 @@ Repository setzen (berücksichtigt auch einen globalen Cargo-Buildordner):
 export CARGO_BIN_DIR="$(python3 scripts/cargo_paths.py)"
 ```
 
-Für diese Entwicklungsstufe verwenden Server, Runner und TUI denselben zufälligen
+Für diese Entwicklungsstufe verwenden Server, Runner und Client denselben zufälligen
 Token. Folgendes erzeugt einmalig eine nur für den Benutzer lesbare lokale Datei;
 eine vorhandene Datei wird nicht überschrieben:
 
@@ -279,10 +234,6 @@ Prozesse. Ohne interaktive Oberfläche:
 ```sh
 "$CARGO_BIN_DIR/factory" --snapshot
 ```
-
-In der TUI wechselt `1` zu Runnern, `2` zu Projekten, `3` zu Tickets. Links/rechts
-wählt das Projekt für die Ticketansicht, hoch/runter scrollt die Liste. Mehrere
-TUIs sehen Änderungen beim nächsten Snapshot-Abruf (ungefähr eine Sekunde).
 
 ## Projekte und Tickets verwalten
 
@@ -347,10 +298,6 @@ und können derzeit nur einem Stream zugeordnet sein. Zuordnung und Runner sind
 in dieser Version unveränderlich. Offline-Runner dürfen als Ziel eingetragen
 werden; ihre Aufträge warten persistent auf die Wiederverbindung.
 
-Die TUI zeigt mit `4` Streams und mit `5` Aufträge des ausgewählten Projekts.
-`stream prepare` legt den Branch `factory/<STREAM-ID>` und einen Worktree auf
-dem zugeordneten Runner an (siehe unten). Eine Agentensession startet es noch nicht.
-
 `stream check` reiht `check_open_code` ein. Pro Stream ist höchstens ein Auftrag
 offen. Zustände: `pending` → `accepted` → `succeeded` oder `failed`. Ohne
 konfigurierten OpenCode-Dienst schlägt die Prüfung mit `not_configured` fehl.
@@ -404,14 +351,6 @@ Zuordnungen führen zum Fehler statt zur stillen Verschiebung.
 "$CARGO_BIN_DIR/factory" commands --stream <STREAM-ID>
 ```
 
-Der erfolgreiche Auftrag enthält `result.workspace` mit absolutem Runner-Pfad,
-Branch und `base_commit`. Das ist der Ausgangs-Commit, kein laufend aktualisierter
-HEAD. Auch die Auftragsansicht der TUI zeigt den Pfad. Der lokale Basisbranch
-aus den Projektmetadaten muss bereits existieren. Clone/Fetch und Git-Anmeldung
-werden derzeit extern erledigt; das Repository-Feld des Projekts wird nicht als
-lokaler Pfad interpretiert. Änderungen im ursprünglichen Checkout werden nicht
-in den neuen Worktree übernommen oder überschrieben.
-
 Vor Git-Schreiboperationen speichert der Runner einen Plan in Journal-Schema v2.
 Die Migration erhält alte Diagnose-Aufträge und unbestätigte Ergebnisse.
 Nach Unterbrechung gleicht er Pfad, Git-Repository, Branch und Checkout mit dem
@@ -461,12 +400,6 @@ führt deren Shellbefehle nicht separat aus. Ticketinhalte und Projektwissen wer
 noch nicht automatisch als Kontext zusammengestellt. OpenCode übernimmt seine
 bestehenden Permissions; Factory setzt keine pauschale Freigabe.
 
-Die TUI-Auftragsansicht (`5`) zeigt `starting`, `running`, `waiting_input`,
-`unknown` oder das Endergebnis. CLI-JSON enthält Session-ID, Nachrichten-ID und
-die Abschlusszusammenfassung. Erfolg setzt den Stream auf `review`; Tickets
-werden nicht automatisch auf `done` gesetzt. Ein nächster `stream run` erstellt
-eine neue Session im vorhandenen Worktree mit dessen bisherigen Änderungen.
-
 ### Wiederanlauf und unklarer Ausgang
 
 - Session- und Nachrichten-ID werden deterministisch aus der Command-ID gebildet.
@@ -493,43 +426,6 @@ einen möglicherweise noch laufenden alten Auftrag zu ersetzen. `unknown` ist
 derzeit bewusst kein automatisch auflösbarer Fehlerstatus.
 
 ## Agentenfragen und Permissions beantworten
-
-`6` öffnet die projektbezogene Fragenliste in Ratatui. Hoch/runter wählt die oben
-hervorgehobene Frage; `Enter` öffnet den Antwortdialog. Im oberen Bereich stehen
-Herkunft und vollständiges Schema, bei Permissions auch `action`, `resources`
-und ggf. `source`. `Bild auf/ab` scrollt diese Details.
-
-| Taste | Antwortdialog |
-| --- | --- |
-| `Tab` / `Shift-Tab` | Nächstes / vorheriges sichtbares Formularfeld |
-| Text / Terminal-Paste | Text, Zahlen oder JSON-Mehrfachauswahl bearbeiten |
-| Links/rechts, Home/End, Backspace/Delete | Cursor bewegen und Text bearbeiten |
-| Enter | Zeilenumbruch in Freitextfeldern; kein Absenden |
-| Hoch/runter | Angebotenen Wert eines Text-Auswahlfelds wählen |
-| Leertaste | Boolean-Feld umschalten |
-| `1` / `2` / `3` im Permission-Dialog | `once` / `always` / `reject` auswählen |
-| `Ctrl-S` | Antwort absenden; nach unklarer Zustellung exakt denselben Request wiederholen |
-| `Ctrl-R` | Aktuelle Revision ausdrücklich laden; vorhandenen Entwurf übernehmen |
-| `Esc` | Zur Fragenliste; Entwurf bleibt während dieses TUI-Prozesses erhalten |
-| `Ctrl-C` | TUI beenden |
-
-Text, Boolean, Integer, Number und Multiselect werden unterstützt. Mehrfachauswahl
-wird als JSON-Liste eingegeben, etwa `["option1","option2"]`; gültige Werte stehen
-im Schema. Defaults, versteckte Felder und `when`-Bedingungen werden berücksichtigt.
-Typen, Optionen sowie einfache Größen-/Zahlengrenzen werden lokal geprüft;
-Format-/Pattern-Prüfungen und die endgültige Validierung übernimmt OpenCode.
-Externe Link-Felder werden angezeigt und nicht automatisch geöffnet oder beantwortet.
-
-Während des HTTP-Aufrufs bleibt die Oberfläche bedienbar. Bei unklarer Antwort
-bleiben Payload und Request-ID unverändert; Bearbeitung ist bis zum
-Abgleich gesperrt. Ein Snapshot mit derselben `answer_request` bestätigt die
-Speicherung auch bei verlorener HTTP-Antwort. Konflikte überschreiben keine
-fremden Antworten: Der Entwurf bleibt erhalten, `Ctrl-R` ist ein bewusster
-Neuabgleich. Entwürfe sind derzeit nur im Speicher des TUI-Prozesses, nicht über
-einen Client-Neustart hinweg gespeichert. Die eingeblendete Request-ID kann
-auch für eine Wiederholung derselben Antwort per CLI verwendet werden.
-
-Alternativ liefert und bearbeitet die CLI dieselben Fragen:
 
 ```sh
 "$CARGO_BIN_DIR/factory" question list
@@ -569,7 +465,7 @@ Ein erfolgreicher leerer Fragenabgleich markiert verschwundene offene Fragen als
 im Snapshot/Eventlog erhalten und werden nicht neu angelegt oder automatisch
 wieder freigegeben. Die API synchronisiert höchstens 64 Fragen / 128 KiB pro
 Auftrag und akzeptiert Antwortobjekte bis 32 KiB. Android-Antwortdialoge folgen;
-TUI und CLI verwenden denselben revisionsgeschützten Antwortvertrag.
+Desktop und CLI verwenden denselben revisionsgeschützten Antwortvertrag.
 
 ## Persistenzvertrag
 
@@ -593,23 +489,6 @@ werden. Das setzt nur die Ortsmetadaten, es startet keinen Remote-Prozess.
 
 ## Verhalten und API
 
-- Standard: `127.0.0.1:7432`; der Foundation-Dienst akzeptiert nur Loopback-Bindung.
-- `FACTORY_TOKEN` ist obligatorisch; Header: `Authorization: Bearer …`.
-- Alle Routen verlangen `x-factory-protocol: 1`; andere Versionen erhalten HTTP 426.
-- `GET /v1/snapshot` liefert Boot-ID, Live-Revision, Runner, Projekte, Tickets und Event-Cursor.
-- `POST /v1/projects`, `POST /v1/tickets`, `PATCH /v1/tickets/{id}` speichern Metadaten.
-- `GET /v1/events?after=…&limit=…` liefert paginierte dauerhafte Ereignisse als JSON.
-- `POST /v1/runners/register` registriert stabile Runner-ID plus Prozess-Instance-ID.
-- `POST /v1/runners/{id}/heartbeat` verlangt die aktuelle Registrierungs-ID.
-- Zwei lebende Prozesse können nicht gleichzeitig dieselbe Runner-ID beanspruchen.
-- Heartbeat alle zehn Sekunden; nach 30 Sekunden `suspect`, nach 60 `unreachable`.
-- Server-Neustart leert die Live-Registry. Ein Runner erhält beim nächsten Heartbeat
-  HTTP 404 und registriert sich neu. Seine konfigurierte Runner-ID bleibt gleich.
-- Eine fremde/veraltete Registrierungs-ID ergibt HTTP 409; der Runner beendet sich,
-  statt die Identität eines anderen laufenden Prozesses zu übernehmen.
-- Die TUI lädt jede Sekunde einen Snapshot. Bei Verbindungsausfall kennzeichnet sie
-  die letzte Ansicht als veraltet; Netzwerkzugriffe blockieren nicht die Eingabe.
-
 Für einen tatsächlichen Remote-Host wird der SSH-Tunnel vorerst extern aufgebaut;
 `--server http://127.0.0.1:<lokaler-tunnelport>` wählt ihn im Client/Runner aus.
 Es gibt noch kein produktives Container-Deployment für `factoryd`.
@@ -619,13 +498,6 @@ Es gibt noch kein produktives Container-Deployment für `factoryd`.
 Die Registry enthält nur Live-Verbindungsdaten im Arbeitsspeicher. Ihre Revision
 ist kein dauerhafter Event-Cursor. Registrierung überträgt keinerlei Workspace-
 Schreibrecht, auch nicht wenn eine alte Runner-Verbindung abgelaufen ist.
-
-SSE-Abonnement, Android-Client, bestätigte Pause, Ownership-Transfer
-und pro Gerät eingeschränkte Credentials folgen. Projektanlage, Profilkonfiguration,
-Ticketänderungen und Streamanlage sind auch direkt in Ratatui möglich.
-Der gemeinsame Entwicklungs-Token ist kein implementiertes Geräte-Enrollment.
-Schreibende Factory-Agenten sind im Integrationslabor geprüft; ein produktiver
-Remote-SSH-/Container-Ausführungspfad bleibt offen.
 
 Für einen sofortigen Runner-Prozessneustart denselben Prozess nicht doppelt starten:
 die alte Live-Registrierung bleibt bis zum Timeout aktiv. Ein kontrolliertes

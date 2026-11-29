@@ -1,7 +1,5 @@
 # Beobachteter Token- und Kostenverbrauch
 
-TUI: in der Projektliste **u** drücken. CLI/API:
-
 ```sh
 yoloforge usage PROJECT_ID
 # GET /v1/projects/PROJECT_ID/usage
@@ -25,10 +23,6 @@ Unfertige Nachrichten werden gekennzeichnet; nicht archivierte Nachrichten sind
 nicht erfasst. Historische Archive funktionieren ohne Backfill oder neue Tabelle.
 
 ## Optionale Tokenlimits
-
-TUI: Projektliste **b**, drei Grenzen bearbeiten, **Ctrl-S** speichern;
-**u** zeigt Verbrauch und konfigurierte Grenzen. Standard ist jeweils
-`unlimited`. `0` sperrt neue Starts dieser Kategorie.
 
 ```sh
 yoloforge token-budget show PROJECT_ID

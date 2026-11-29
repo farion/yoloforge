@@ -539,13 +539,15 @@ impl Store {
             let mut ticket:Ticket=serde_json::from_str(&raw.ok_or(StoreError::NotFound)?)?;
             if ticket.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(ticket.revision));}
             if !editable(tx,&ticket)? {return Err(StoreError::Invalid("Die Factory hat diese Aufgabe bereits übernommen. Bearbeiten ist nicht mehr möglich"));}
+            let now = super::super::unix_ms();
+            tx.execute("DELETE FROM task_edits WHERE ticket_id=?1 AND expires_ms<=?2", params![id.to_string(), now])?;
             let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=?1",[id.to_string()],|r|r.get(0)).optional()?;
             let token=if let Some(held)=held {
                 if body.edit_token.map(|id|id.to_string()).as_deref()!=Some(&held) {return Err(StoreError::Invalid("Diese Aufgabe wird bereits in einem anderen Entwurf bearbeitet"));}
                 body.edit_token.ok_or(StoreError::Internal)?
             } else {
                 let token=body.edit_token.unwrap_or(body.request_id);
-                tx.execute("INSERT INTO task_edits(ticket_id,token) VALUES(?1,?2)",params![id.to_string(),token.to_string()])?;
+                tx.execute("INSERT INTO task_edits(ticket_id,token,expires_ms) VALUES(?1,?2,?3)",params![id.to_string(),token.to_string(),now.saturating_add(60_000)])?;
                 ticket.draft=true;
                 ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
                 ticket.updated_unix_ms=super::super::unix_ms();
@@ -723,7 +725,7 @@ impl Store {
                 if legacy && !t.files.is_empty() { return Err(StoreError::Invalid("Dieser Client kann Datei-Anhänge nicht bearbeiten; Desktop-Aufgabendialog verwenden")); }
                 if t.revision!=b.expected_revision{return Err(StoreError::RevisionConflict(t.revision));}
                 if !editable(tx,&t)? {return Err(StoreError::Invalid("Aufgabe bereits verarbeitet; neuen Prompt als Folgeaufgabe speichern"));}
-                let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=?1",[id.to_string()],|r|r.get(0)).optional()?;
+                let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=?1 AND expires_ms>?2",params![id.to_string(),now],|r|r.get(0)).optional()?;
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
             }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};

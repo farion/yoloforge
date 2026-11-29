@@ -4,7 +4,7 @@ use crate::{
     design,
     model::{
         command_project, needs_answer, session_status, session_title, task_bucket,
-        task_command, task_display_status, task_intent_text, task_session_command, task_status,
+        current_intent_run, intent_run_role, task_command, task_display_status, task_intent_text, task_status,
         TaskBucket,
     },
 };
@@ -472,6 +472,14 @@ impl Card<'_> {
 
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
         let status = self.status(s);
+        if let Some(run) = current_intent_run(s, self.ticket).filter(|run|
+            matches!(run.state, CommandState::Pending | CommandState::Accepted)
+                && matches!(intent_run_role(run), "Reviewer" | "Orchestrator")) {
+            let state = if crate::model::runner_offline_for_command(s, run) {
+                crate::tr!("Runner offline")
+            } else { session_status(s, run) };
+            return format!("{} · {state}", intent_run_role(run)).into();
+        }
         if self.stage == Stage::Validation && !delivery_retry_pending(self.ticket) {
             if let Some(command) = self.command {
                 // Pending Merger and publication outcomes already name the step.
@@ -715,7 +723,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             lane.cards.iter().take(count)
         }).filter_map(|card| {
             let ticket = card.ticket;
-            overview_question_session(&s, ticket).or_else(|| task_session_command(&s, ticket).map(RunnerCommand::session_root))
+            overview_question_session(&s, ticket).or_else(|| current_intent_run(&s, ticket).map(RunnerCommand::session_root))
                 .map(|root| (ticket.id, root))
         }).collect()
     } else { BTreeMap::new() };
@@ -740,7 +748,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
-                    + if app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some() { preview_height } else { 0.0 }))
+                    + if app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some()
+                        || (show_activity && current_intent_run(&s, card.ticket).is_some_and(|run| run.state == CommandState::Pending))
+                    { preview_height } else { 0.0 }))
                 .collect();
             let layout = (project, width.round() as u32);
             if app.factory_flow.layout != Some(layout) {
@@ -862,7 +872,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::vec2(card_width, card_heights[&c.ticket.id]),
                     );
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-                    let activity = app.factory_flow.activity_text(activity_root(c.ticket.id));
+                    let activity = app.factory_flow.activity_text(activity_root(c.ticket.id)).or_else(||
+                        (show_activity && current_intent_run(&s, c.ticket).is_some_and(|run| run.state == CommandState::Pending))
+                            .then(|| crate::tr!("Noch keine Ausgabe")));
                     if draw_card(ui, &s, c, accesses, rect, activity, animate, clock).clicked() {
                         task = Some(c.ticket.id);
                     }
@@ -1604,7 +1616,7 @@ mod tests {
         s.questions.clear();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Zustand ungeklärt"));
+        assert_eq!(tile.status(&s), crate::tr!("Factory prüft den OpenCode-Lauf"));
         assert_eq!(tile.color(&s), AMBER);
 
         complete(&mut s);
