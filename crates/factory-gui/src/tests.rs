@@ -1021,6 +1021,73 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
 }
 
 #[test]
+fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible() {
+    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+        let mut app = fixture();
+        app.online = true;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
+        s.questions.clear();
+        let first = &mut s.commands[0];
+        first.state = CommandState::Accepted;
+        first.agent_spec.as_mut().unwrap().defer_publication = true;
+        let first = first.clone();
+        let root = first.id;
+        s.tickets[0].execution_command = Some(root);
+        s.tickets[0].status = TicketState::InProgress;
+        let ticket = s.tickets[0].id;
+        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events, ..Default::default() }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
+        };
+        let submit = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let enabled = || ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))).unwrap();
+        let handoff = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-manual-session-action", root)))).unwrap();
+        for _ in 0..3 { draw(&mut app, vec![]); }
+        assert!(enabled());
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = "Bitte berücksichtige auch Umlaute.".into();
+        draw(&mut app, vec![]);
+        assert!(app.settings.pending.is_empty(), "Typing alone must not take over");
+        draw(&mut app, click_events(submit().center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected one chat request"); };
+        assert_eq!(request.path, format!("/v1/commands/{root}/manual-prompt"));
+        assert_eq!(request.body["prompt"], "Bitte berücksichtige auch Umlaute.");
+        let mut turn = manual_command_receipt(&first, "Bitte berücksichtige auch Umlaute.");
+        app.backend.emit_for_test(crate::backend::Event::Request(request.id, Ok(json!(ManualPromptReceipt {
+            command: turn.clone(), waiting_for_previous: true,
+        }))));
+        app.receive();
+        for _ in 0..3 { draw(&mut app, vec![]); }
+        assert!(!enabled(), "Only one chat prompt can wait behind a running turn");
+        assert!(!handoff().1);
+        assert!(handoff().0.top() >= submit().bottom());
+        assert!(handoff().0.bottom() <= size.y);
+        assert!(app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
+        assert_eq!(app.submitted_session_prompts(0).len(), 1, "Show the queued prompt exactly once");
+
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.deferred_manual_turns.clear();
+        s.commands[0].state = CommandState::Succeeded;
+        turn.state = CommandState::Succeeded;
+        let mut agent = first.agent_progress.clone().unwrap();
+        agent.phase = AgentPhase::Succeeded;
+        agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nWorktree snapshot ready.");
+        turn.result = Some(CommandOutput::Agent { agent });
+        s.tickets[0].execution_command = Some(turn.id);
+        s.commands.push(turn);
+        draw(&mut app, vec![]);
+        assert!(enabled() && handoff().1);
+        draw(&mut app, click_events(handoff().0.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected direct handoff"); };
+        assert_eq!(request.path, format!("/v1/commands/{root}/manual"));
+        assert_eq!(request.body["manual"], false);
+    }
+}
+
+#[test]
 fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_exit() {
     for (dialog, main, action) in [(false, true, "implement"), (true, false, "close")] {
         let mut app = fixture();

@@ -79,6 +79,7 @@ impl Store {
         };
         tx.execute("INSERT INTO archive_status(command_id,fingerprint,data) VALUES(?1,?2,?3) ON CONFLICT(command_id) DO UPDATE SET fingerprint=excluded.fingerprint,data=excluded.data",params![id.to_string(),fingerprint,serde_json::to_string(&status)?])?;
         tx.commit()?;
+        if status.final_scan_complete { self.wake_scheduler(); }
         Ok(status)
     }
     pub fn archive(&self, id: CommandId, after: u64, through: Option<u64>) -> Result<ArchivePage> {

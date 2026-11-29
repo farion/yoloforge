@@ -1397,6 +1397,7 @@ impl Store {
         let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
+        super::manual_sessions::advance_deferred(&tx)?;
         let mut stmt = tx.prepare("SELECT data FROM scheduler_policies ORDER BY rowid")?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))?

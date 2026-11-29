@@ -36,6 +36,10 @@ fn intent_action_blocker(snapshot: &Snapshot, ticket: &Ticket, action: IntentAct
     if ticket.draft { return Some(crate::tr!("Gib den Entwurf zuerst frei.")); }
     let lookup = |id| snapshot.commands.iter().find(|command| command.id == id);
     let execution = ticket.execution_command.and_then(lookup);
+    if execution.is_some_and(|execution| snapshot.deferred_manual_turns.iter().any(|c|
+        c.session_root() == execution.session_root() && c.state == CommandState::Pending)) {
+        return Some(crate::tr!("Ein Chat-Prompt wartet bereits auf den laufenden Turn."));
+    }
     let streams = [execution, ticket.requested_session.and_then(lookup)].map(|command| command.map(|c| c.stream_id));
     if snapshot.commands.iter().any(|c| matches!(c.state, CommandState::Pending | CommandState::Accepted)
         && (streams.contains(&Some(c.stream_id)) || Some(&c.id) == snapshot.intent_routing_commands.get(&ticket.id)
@@ -2460,17 +2464,12 @@ impl App {
         }
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
         let resume_discussion = !manual && self.discussion_ticket(root, false).is_some();
-        let handoff = manual && self.discussion_ticket(root, true).is_none();
-        let takeover = !manual && self.snapshot.as_ref().is_some_and(|s|
-            can_prompt_session(s, project, root) && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
-                s.commands.iter().rev().find(|c| c.stream_id == first.stream_id).is_some_and(|latest|
-                    latest.session_root() == root && implementer_needs_review_snapshot(latest)
-                    && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
-                        && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)
-                        && t.routing_note != INTEGRATION_RETRY_NOTE))));
+        let legacy = !self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY));
+        let handoff = legacy && manual && self.discussion_ticket(root, true).is_none();
+        let takeover = legacy && !manual && self.snapshot.as_ref().is_some_and(|s| can_take_over_session(s, project, root));
         if takeover || handoff || resume_discussion {
             if intent.is_some() { ui.separator(); }
-            self.manual_session_action(ui, root, manual);
+            self.manual_session_action(ui, root, manual, true);
         } else if intent.is_none() {
             ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
         }
@@ -2487,10 +2486,20 @@ impl App {
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
-        let finishing_factory_turn = manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+        let chat = self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY)
+            && (manual || can_take_over_session(s, project, root)));
+        let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
+        let finishing_factory_turn = !chat && manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
-        let can_prompt = manual && !prompt_blocked && !finishing_factory_turn && !self.tabs[index].awaiting_session;
+        let can_prompt = chat || manual && !prompt_blocked && !finishing_factory_turn;
+        let send_blocked = if prompt_blocked {
+            Some(crate::tr!("Beantworte zuerst die offene Frage in dieser Session."))
+        } else if chat && discussion.is_none() {
+            self.session_chat_blocker(root)
+        } else {
+            (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))
+        };
         if finishing_factory_turn {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
@@ -2515,11 +2524,20 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut new_prompt = None;
-        if let Some(ticket) = manual.then(|| self.discussion_ticket(root, true)).flatten() {
+        if let Some(ticket) = discussion {
             egui::TopBottomPanel::bottom(egui::Id::new(("discussion-footer", root)))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
                 .show_inside(ui, |ui| self.discussion_footer(ui, root, ticket));
+        } else if chat && manual {
+            egui::TopBottomPanel::bottom(egui::Id::new(("session-handoff", root)))
+                .show_separator_line(false)
+                .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
+                .show_inside(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        self.manual_session_action(ui, root, true, false);
+                    });
+                });
         }
         if can_prompt {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
@@ -2528,7 +2546,7 @@ impl App {
                 .show_inside(ui, |ui| {
                     let mut composer = self.session_prompts.remove(&root)
                         .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
-                     new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self)).inner;
+                    new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked)).inner;
                     self.session_prompts.insert(root, composer);
                 });
             #[cfg(test)]
@@ -2766,7 +2784,7 @@ impl App {
         });
     }
 
-    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
+    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool, in_menu: bool) {
         if let Some(ticket) = (!manual).then(|| self.discussion_ticket(root, false)).flatten() {
             let path = format!("/v1/tasks/{}/discussion", ticket);
             let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
@@ -2788,9 +2806,11 @@ impl App {
                     if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX)));
         let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
         let blocked = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
+            .or_else(|| self.session_chat_blocker(root))
             .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
             .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")));
-        let button = session_menu_item(ui, label, blocked);
+        let button = if in_menu { session_menu_item(ui, label, blocked) }
+            else { design::button(ui, egui::Button::new(label), blocked) };
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),
             (button.rect, button.enabled())));

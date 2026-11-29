@@ -147,9 +147,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Akzentlinie, kompakte benannte Toolzeilen. Keine schmalen Archivkarten und
   keine Rohdaten-/Exportknöpfe pro Nachricht im normalen Lesefluss. Technische
    Details und Archivoptionen bleiben in Verwaltungsmenüs erreichbar. Native Lesedarstellung,
-   kein Terminal. Factory-Arbeitssessions zeigen „Session übernehmen“ statt
-   eines freien Prompts. Nach der Übernahme gehen Prompts mit Anhängen in
-   dieselbe OpenCode-Session, ohne einen neuen Intent zu erzeugen. Runner,
+   kein Terminal. In aktiven Factory-Arbeitssessions bleibt die Promptleiste
+   sichtbar. Erst das Absenden übernimmt die Session; ein bereits laufender
+   Turn wird nicht abgebrochen. Prompts mit Anhängen gehen danach in dieselbe
+   OpenCode-Session, ohne einen neuen Intent zu erzeugen. Runner,
    MCPs und Modell werden geerbt. „An Factory übergeben“ startet den Review
    beim nächsten Scheduler-Lauf ohne Bestätigungsdialog.
   Gesendete Prompts sofort als Nutzernachricht im Verlauf anzeigen; ihren

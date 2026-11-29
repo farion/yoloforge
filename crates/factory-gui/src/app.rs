@@ -1,5 +1,6 @@
 use crate::{
     backend::{ArchiveRead, Backend, Event, Failure, InputAttachment},
+    design,
     dialogs::Dialog,
     model::*,
     persistence::{PendingWrite, Settings},
@@ -581,11 +582,23 @@ impl App {
 
     pub(crate) fn manual_session_idle(&self, root: CommandId) -> bool {
         self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root)
+            && !s.deferred_manual_turns.iter().any(|c| c.session_root() == root && c.state == CommandState::Pending)
             && !s.commands.iter().any(|c| c.session_root() == root
                 && matches!(c.state, CommandState::Pending | CommandState::Accepted))
             && !s.questions.iter().any(|q| q.session_id == agent_session_id(root) && question_blocks_prompt(q))
             && !self.settings.pending.iter().any(|r| r.server == self.server
                 && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt"))))
+    }
+
+    pub(crate) fn session_chat_blocker(&self, root: CommandId) -> Option<&'static str> {
+        design::pending(self.settings.pending.iter().any(|r| r.server == self.server
+            && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt"))))
+            .or_else(|| self.snapshot.as_ref().and_then(|s| s.deferred_manual_turns.iter().find(|c|
+                c.session_root() == root)).map(|turn| if turn.state == CommandState::Failed {
+                    crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")
+                } else {
+                    crate::tr!("Ein Chat-Prompt wartet bereits auf den laufenden Turn.")
+                }))
     }
 
     pub(crate) fn open_question_session(&mut self, project: ProjectId, root: CommandId) {
@@ -640,14 +653,27 @@ impl App {
             let (status, color) = if ticket.is_some_and(|t| t.status == TicketState::Cancelled) {
                 (crate::tr!("Abgebrochen"), AMBER)
             } else if command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
-                s.commands.iter().any(|c| c.id == id && c.state == CommandState::Failed))) {
+                s.commands.iter().chain(&s.deferred_manual_turns).any(|c| c.id == id && c.state == CommandState::Failed))) {
                 (crate::tr!("Fehlgeschlagen"), RED)
+            } else if command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
+                s.deferred_manual_turns.iter().any(|c| c.id == id))) {
+                (crate::tr!("Eingereiht – wartet auf den laufenden Turn"), AMBER)
             } else {
                 (crate::tr!("Eingereiht"), GREEN)
             };
             prompts.insert(key.1, (prompt.clone(), status, color));
         }
         for key in archived { self.queued_session_prompts.remove(&key); }
+        if let Some(deferred) = self.snapshot.as_ref().and_then(|s| s.deferred_manual_turns.iter()
+            .find(|c| c.session_root() == tab.root)).filter(|c| !self.queued_session_prompts
+                .range((tab.root, 0)..=(tab.root, u64::MAX)).any(|(_, (_, execution, _))| *execution == Some(c.id)))
+        {
+            if let Some(spec) = &deferred.agent_spec {
+                let (status, color) = if deferred.state == CommandState::Failed { (crate::tr!("Fehlgeschlagen"), RED) }
+                    else { (crate::tr!("Eingereiht – wartet auf den laufenden Turn"), AMBER) };
+                prompts.insert(u64::MAX, (crate::conversation::SubmittedPrompt::from_agent(spec), status, color));
+            }
+        }
         prompts
     }
 
@@ -2025,8 +2051,10 @@ impl App {
                         let root = request.path.split('/').nth(3).and_then(|part| part.parse::<CommandId>().ok());
                         if let (Ok(value), Some(root)) = (&result, root) {
                             if is_prompt {
-                                if let Some(mut cmd) = serde_json::from_value::<RunnerCommand>(value.clone()).ok()
-                                    .filter(|cmd| cmd.session_root() == root && cmd.agent_spec.as_ref().is_some_and(|s| s.manual_turn))
+                                if let Some(ManualPromptReceipt { command: mut cmd, waiting_for_previous }) =
+                                    serde_json::from_value::<ManualPromptReceipt>(value.clone()).ok()
+                                    .filter(|receipt| receipt.command.session_root() == root
+                                        && receipt.command.agent_spec.as_ref().is_some_and(|s| s.manual_turn))
                                 {
                                     if request.server == self.server {
                                         if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
@@ -2041,8 +2069,18 @@ impl App {
                                             for image in &mut spec.images { image.data.clear(); }
                                             for file in &mut spec.files { file.data.clear(); }
                                         }
-                                        if !s.commands.iter().any(|current| current.id == cmd.id) {
-                                            s.commands.push(cmd);
+                                        if let Some(previous) = cmd.agent_spec.as_ref().and_then(|spec| spec.continuation.as_ref()) {
+                                            // Don't override a snapshot that already includes a later handoff.
+                                            if s.tickets.iter().any(|t| t.execution_command == Some(previous.previous_command_id)
+                                                && !matches!(t.status, TicketState::Done | TicketState::Cancelled))
+                                                && !s.manual_sessions.contains(&root) && !s.commands.iter().any(|c| c.id == cmd.id)
+                                            {
+                                                s.manual_sessions.push(root);
+                                            }
+                                        }
+                                        if !s.commands.iter().chain(&s.deferred_manual_turns).any(|current| current.id == cmd.id) {
+                                            if waiting_for_previous { s.deferred_manual_turns.push(cmd); }
+                                            else { s.commands.push(cmd); }
                                         }
                                     }
                                     task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
@@ -2646,7 +2684,9 @@ impl App {
         }?;
         self.snapshot.as_ref().filter(|s|
             !s.questions.iter().any(|q| question_blocks_prompt(q) && tab.has_question(s, q))
-                && (s.manual_sessions.contains(&tab.root) || tab.direct_id.is_some_and(|id|
+                && (s.manual_sessions.contains(&tab.root)
+                    || (server_supports(s, SESSION_CHAT_CAPABILITY) && can_take_over_session(s, tab.project, tab.root))
+                    || tab.direct_id.is_some_and(|id|
                     s.directs.iter().any(|d| d.id == id && d.state == directs::DirectState::Open))))?;
         self.session_prompts.get(&tab.direct_id.unwrap_or(tab.root))
             .filter(|composer| composer.request.is_none()).map(|composer| composer.id)
