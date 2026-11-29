@@ -2908,6 +2908,9 @@
     "Wartet auf Start",
     "Waiting to start"
   ],
+  "Git prüft die Übernahme": ["Git prüft die Übernahme", "Git is checking the integration"],
+  "Merger bearbeitet einen Konflikt": ["Merger bearbeitet einen Konflikt", "Merger is resolving a conflict"],
+  "Git prüft die Lösung erneut": ["Git prüft die Lösung erneut", "Git is rechecking the resolution"],
   "Dispatching": ["Dispatching", "Dispatching"],
   "Implementieren": ["Implementieren", "Implementing"],
   "Review": ["Review", "Review"],

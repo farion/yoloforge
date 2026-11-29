@@ -51,6 +51,8 @@ struct Plan {
     recovery_failed_at: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     recovery_reported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkout_preview: Option<LocalLayers>,
     stream: StreamId,
     epoch: u64,
     target: PathBuf,
@@ -251,7 +253,159 @@ fn protect_local_edits(target: &Path, parent: &str, commit: &str) -> Result<()> 
 /// Calculate both checkout layers without changing HEAD, the index contents, or
 /// the working files. The reviewed commit must never contain either layer.
 /// The caller still needs a recoverable checkout update before publishing them.
-fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<(String, String)> {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct LocalLayers {
+    original_index: String,
+    original_work: String,
+    staged: String,
+    unstaged: String,
+}
+
+/// Describe the recoverable boundaries of a checkout update. Anything else
+/// includes concurrent user edits or a partial file write and is not safe to
+/// overwrite automatically.
+#[derive(Debug, PartialEq, Eq)]
+enum CheckoutBoundary {
+    Original,
+    WorkApplied,
+    IndexApplied,
+    Published,
+    Diverged,
+}
+
+fn tracked_checkout_layers(target: &Path, parent: &str) -> Result<(String, String, String)> {
+    let work = git(target, &["stash", "create", "Factory checkout preview"])?;
+    if work.is_empty() {
+        let tree = git(target, &["rev-parse", &format!("{parent}^{{tree}}")])?;
+        return Ok((tree.clone(), tree, work));
+    }
+    ensure!(git(target, &["rev-parse", &format!("{work}^1")])? == parent,
+        "Der Zielcommit hat sich während der Vorschau geändert.");
+    let index = git(target, &["rev-parse", &format!("{work}^2^{{tree}}")])?;
+    let work_tree = git(target, &["rev-parse", &format!("{work}^{{tree}}")])?;
+    Ok((index, work_tree, work))
+}
+
+impl LocalLayers {
+    fn boundary(&self, parent: &str, reviewed: &str, head: &str, index: &str, work: &str) -> CheckoutBoundary {
+        if head == reviewed && index == self.staged && work == self.unstaged {
+            CheckoutBoundary::Published
+        } else if head != parent {
+            CheckoutBoundary::Diverged
+        } else if index == self.original_index && work == self.original_work {
+            CheckoutBoundary::Original
+        } else if index == self.staged && work == self.unstaged {
+            CheckoutBoundary::IndexApplied
+        } else if index == self.original_index && work == self.unstaged {
+            CheckoutBoundary::WorkApplied
+        } else {
+            CheckoutBoundary::Diverged
+        }
+    }
+
+    fn recheck(&self, target: &Path, parent: &str, reviewed: &str) -> Result<()> {
+        let head = git(target, &["rev-parse", "HEAD"])?;
+        let (index, work, _) = tracked_checkout_layers(target, parent)?;
+        ensure!(self.boundary(parent, reviewed, &head, &index, &work) == CheckoutBoundary::Original,
+            "Index oder Arbeitsdateien haben sich seit der Git-Vorschau geändert. Factory muss neu prüfen.");
+        Ok(())
+    }
+
+    /// Build both candidate indexes using Git, without opening the real index
+    /// for writing. Verify that each candidate index reproduces its tree
+    /// before the publication touches local files.
+    fn prepare_indexes(&self, target: &Path) -> Result<tempfile::TempDir> {
+        let directory = tempfile::tempdir()?;
+        for (name, tree) in [("staged", &self.staged), ("working", &self.unstaged)] {
+            let index = directory.path().join(name);
+            let index_path = git_path(&index)?;
+            let env = [("GIT_INDEX_FILE", index_path.as_ref())];
+            git_env(target, &["-c", "core.splitIndex=false", "read-tree", tree], &env)?;
+            ensure!(git_env(target, &["write-tree"], &env)? == *tree,
+                "Der vorbereitete Git-Index stimmt nicht mit der Vorschau überein.");
+        }
+        Ok(directory)
+    }
+
+    /// Update a worktree using a separate index seeded from the expected
+    /// working files, not from the user's staged tree. Unlike a forced
+    /// checkout, the two-tree update checks affected files before writing.
+    fn update_worktree(&self, target: &Path, work: &Path, index: &Path) -> Result<()> {
+        let index_path = git_path(&index)?;
+        let git_dir = git(target, &["rev-parse", "--absolute-git-dir"])?;
+        let work_path = git_path(&work)?;
+        let env = [
+            ("GIT_DIR", git_dir.as_str()),
+            ("GIT_WORK_TREE", work_path.as_ref()),
+            ("GIT_INDEX_FILE", index_path.as_ref()),
+        ];
+        let read = |args: &[&str]| git_env(&work, args, &env);
+        read(&["-c", "submodule.recurse=false", "read-tree", "-m", "-u",
+            &self.original_work, &self.unstaged])?;
+        ensure!(read(&["write-tree"])? == self.unstaged,
+            "Git hat beim Probelauf nicht den vorgesehenen Arbeitsstand hergestellt.");
+        ensure!(read(&["diff-files", "--name-only", "--"])?.is_empty(),
+            "Arbeitsdateien weichen nach dem Git-Probelauf vom vorgesehenen Stand ab.");
+        Ok(())
+    }
+
+    fn apply(&self, target: &Path, plan: &Plan, indexes: &Path) -> Result<()> {
+        use std::io::Write;
+        let branch = format!("refs/heads/{}", plan.branch);
+        git(target, &["merge-base", "--is-ancestor", &plan.parent, &plan.commit])?;
+        ensure!(git(target, &["ls-files", "-v"])?.lines().all(|line| line.starts_with("H ")),
+            "Der lokale Index verwendet spezielle Einträge; keine automatische Aktualisierung.");
+        let index = PathBuf::from(git(target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
+        let lock = index.with_file_name("index.lock");
+        let (mut unlock, mut file) = lock_checkout_index(&lock)?;
+        target_at(target, &plan.branch, &plan.parent)?;
+        // Snapshot through a copy: stash create may refresh its index.
+        let check = indexes.join("check");
+        fs::copy(&index, &check)?;
+        let check_path = git_path(&check)?;
+        let env = [("GIT_INDEX_FILE", check_path.as_ref())];
+        let original = git_env(target, &["stash", "create", "Factory checkout verification"], &env)?;
+        ensure!(!original.is_empty()
+            && git(target, &["rev-parse", &format!("{original}^2^{{tree}}")])? == self.original_index
+            && git(target, &["rev-parse", &format!("{original}^{{tree}}")])? == self.original_work,
+            "Lokale Änderungen haben sich seit der Vorschau geändert; Factory prüft erneut.");
+        let working = indexes.join("original-working");
+        let working_path = git_path(&working)?;
+        let env = [("GIT_INDEX_FILE", working_path.as_ref())];
+        git_env(target, &["-c", "core.splitIndex=false", "read-tree", &self.original_work], &env)?;
+        git_env(target, &["update-index", "--refresh"], &env)?;
+        file.write_all(&fs::read(indexes.join("staged"))?)?;
+        file.sync_all()?;
+        drop(file);
+        self.update_worktree(target, target, &working)?;
+        target_at(target, &plan.branch, &plan.parent)?;
+        fs::rename(&lock, &index)?;
+        // Do not unlink another Git process's lock after the rename.
+        unlock.path = None;
+        git(target, &["update-ref", &branch, &plan.commit, &plan.parent])?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn rehearse_worktree_update(&self, target: &Path, directory: &Path,
+        before_update: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<()> {
+        let work = directory.join("checkout");
+        fs::create_dir(&work)?;
+        let index = directory.join("checkout-index");
+        let git_dir = git(target, &["rev-parse", "--absolute-git-dir"])?;
+        let work_path = git_path(&work)?;
+        let index_path = git_path(&index)?;
+        let env = [("GIT_DIR", git_dir.as_str()), ("GIT_WORK_TREE", work_path.as_ref()),
+            ("GIT_INDEX_FILE", index_path.as_ref())];
+        git_env(&work, &["-c", "core.splitIndex=false", "read-tree", &self.original_work], &env)?;
+        git_env(&work, &["checkout-index", "--all", "--index"], &env)?;
+        before_update(&work)?;
+        self.update_worktree(target, &work, &index)
+    }
+}
+
+fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<LocalLayers> {
     safe_checkout_filters(target)?;
     ensure!(git(target, &["ls-files", "--unmerged"])?.is_empty(),
         "Der lokale Index enthält bereits ungelöste Konflikte.");
@@ -276,14 +430,12 @@ fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<(
     }
     // `stash create` creates objects only; unlike `stash push` it does not
     // clean the working tree or move the shared stash ref.
-    let work = git(target, &["stash", "create", "Factory checkout preview"])?;
+    let (original_index, original_work, work) = tracked_checkout_layers(target, parent)?;
     let reviewed_tree = || git(target, &["rev-parse", &format!("{reviewed}^{{tree}}")]);
     if work.is_empty() {
         let tree = reviewed_tree()?;
-        return Ok((tree.clone(), tree));
+        return Ok(LocalLayers { original_index, original_work, staged: tree.clone(), unstaged: tree });
     }
-    let stash_base = git(target, &["rev-parse", &format!("{work}^1")])?;
-    ensure!(stash_base == parent, "Der Zielcommit hat sich während der Vorschau geändert.");
     let index = git(target, &["rev-parse", &format!("{work}^2")])?;
     let merge_layer = |base: &str, new_base: &str, local: &str, layer: &str| -> Result<String> {
         let (clean, output) = workspace::merge_tree(target, base, new_base, local)?;
@@ -299,7 +451,7 @@ fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<(
     let staged_base = managed_commit(target, &["commit-tree", &staged, "-p", reviewed,
         "-m", "Factory staged checkout preview"])?;
     let unstaged = merge_layer(&index, &staged_base, &work, "ungestagten Änderungen")?;
-    Ok((staged, unstaged))
+    Ok(LocalLayers { original_index, original_work, staged, unstaged })
 }
 fn safe_checkout_filters(target: &Path) -> Result<()> {
     ensure!(!git(target, &["config", "--list", "--name-only"])?.lines()
@@ -454,7 +606,7 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_
         ])?;
         let plan = Plan {
             snapshot: Some(snapshot.clone()), merger_target: None, recovery_failed_at: None,
-            recovery_reported: false, stream: r.command.stream_id,
+            recovery_reported: false, checkout_preview: None, stream: r.command.stream_id,
             epoch: r.command.ownership_epoch, target: work.clone(),
             repository: repository.clone(), branch: spec.base_branch.clone(),
             parent, commit: snapshot, published: false,
@@ -737,6 +889,7 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
             merger_target: None,
             recovery_failed_at: None,
             recovery_reported: false,
+            checkout_preview: None,
             stream: r.command.stream_id,
             epoch: r.command.ownership_epoch,
             target: target.clone(),
@@ -833,13 +986,167 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
     } else {
         ensure!(existing == plan.commit, "Publication ref changed");
     }
-    promote_local(&target, &repository, &plan, &reference, spec.target_git.is_some(), reviewed)?;
+    promote_reviewed_checkout(j, r.command.id, &mut plan, &reference, spec.target_git.is_some(), reviewed)?;
     plan.published = true;
     save(j, r.command.id, &plan)?;
     Ok(Some(target))
 }
 
-fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str, explicit_git: bool, reviewed: bool) -> Result<()> {
+fn promote_reviewed_checkout(j: &Journal, id: CommandId, plan: &mut Plan, reference: &str, explicit_git: bool, reviewed: bool) -> Result<()> {
+    #[cfg(unix)]
+    if reviewed && !explicit_git && plan.checkout_preview.is_some() {
+        let index = PathBuf::from(git(&plan.target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
+        recover_checkout_lock(&index.with_file_name("index.lock"))?;
+    }
+    if reviewed && !explicit_git {
+        if let Some(layers) = &plan.checkout_preview {
+            if finish_applied_checkout(plan, layers)? {
+                return Ok(());
+            }
+        }
+    }
+    let pinned = plan.clone();
+    promote_local(&pinned.target, &pinned.repository, &pinned, reference, explicit_git, reviewed, |layers| {
+        if plan.checkout_preview.as_ref() != Some(layers) {
+            plan.checkout_preview = Some(layers.clone());
+            save(j, id, plan)?;
+        }
+        Ok(())
+    })
+}
+
+/// Complete a publication whose working files are already installed. Never
+/// reconstruct the files in this case, even if the index still needs updating.
+fn finish_applied_checkout(plan: &Plan, layers: &LocalLayers) -> Result<bool> {
+    use std::io::Write;
+    let target = &plan.target;
+    if target_at(target, &plan.branch, &plan.parent).is_err() {
+        return Ok(false);
+    }
+    let (index, work, _) = tracked_checkout_layers(target, &plan.parent)?;
+    let boundary = layers.boundary(&plan.parent, &plan.commit, &plan.parent, &index, &work);
+    if !matches!(boundary, CheckoutBoundary::WorkApplied | CheckoutBoundary::IndexApplied) {
+        return Ok(false);
+    }
+    let install_index = boundary == CheckoutBoundary::WorkApplied;
+    let prepared = install_index.then(|| layers.prepare_indexes(target)).transpose()?;
+    let index_path = PathBuf::from(git(target, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?);
+    let lock = index_path.with_file_name("index.lock");
+    let (mut guard, mut file) = lock_checkout_index(&lock)?;
+    let copied = tempfile::NamedTempFile::new()?;
+    fs::copy(&index_path, copied.path())?;
+    let copied_path = git_path(copied.path())?;
+    let env = [("GIT_INDEX_FILE", copied_path.as_ref())];
+    let saved = git_env(target, &["stash", "create", "Factory checkout recovery verification"], &env)?;
+    ensure!(!saved.is_empty()
+        && git(target, &["rev-parse", &format!("{saved}^1")])? == plan.parent
+        && git(target, &["rev-parse", &format!("{saved}^2^{{tree}}")])? == index
+        && git(target, &["rev-parse", &format!("{saved}^{{tree}}")])? == layers.unstaged,
+        "Lokale Änderungen haben sich seit der Wiederaufnahmeprüfung geändert.");
+    target_at(target, &plan.branch, &plan.parent)?;
+    git(target, &["merge-base", "--is-ancestor", &plan.parent, &plan.commit])?;
+    if let Some(prepared) = prepared {
+        file.write_all(&fs::read(prepared.path().join("staged"))?)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&lock, &index_path)?;
+        guard.path = None;
+    }
+    git(target, &["update-ref", &format!("refs/heads/{}", plan.branch), &plan.commit, &plan.parent])?;
+    Ok(true)
+}
+
+struct CheckoutIndexLock {
+    path: Option<PathBuf>,
+    #[cfg(unix)]
+    proof: Option<PathBuf>,
+    #[cfg(unix)]
+    _lease: fs::File,
+}
+impl Drop for CheckoutIndexLock {
+    fn drop(&mut self) {
+        if let Some(lock) = self.path.take() { let _ = fs::remove_file(lock); }
+        #[cfg(unix)]
+        if let Some(proof) = self.proof.take() { let _ = fs::remove_file(proof); }
+    }
+}
+
+#[cfg(unix)]
+fn checkout_lock_proof(path: &Path) -> PathBuf {
+    path.with_file_name("yoloforge-checkout-index.lock")
+}
+
+#[cfg(unix)]
+fn matches_checkout_lock(path: &Path, file: &fs::File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(path).ok().zip(file.metadata().ok()).is_some_and(|(path, file)|
+        path.is_file() && path.ino() == file.ino() && path.dev() == file.dev())
+}
+
+#[cfg(unix)]
+fn recover_checkout_lock(path: &Path) -> Result<()> {
+    let proof = checkout_lock_proof(path);
+    let file = match fs::OpenOptions::new().read(true).write(true).open(&proof) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    fs2::FileExt::try_lock_exclusive(&file).context("Ein Factory-Checkout-Update läuft bereits.")?;
+    if matches_checkout_lock(&proof, &file) {
+        if matches_checkout_lock(path, &file) {
+            fs::remove_file(path)?;
+        }
+        fs::remove_file(&proof)?;
+    }
+    Ok(())
+}
+
+fn lock_checkout_index(path: &Path) -> Result<(CheckoutIndexLock, fs::File)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let proof = checkout_lock_proof(path);
+        let lease = fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&proof)?;
+        fs2::FileExt::try_lock_exclusive(&lease)?;
+        ensure!(matches_checkout_lock(&proof, &lease), "Factory-Indexsperre wurde zwischenzeitlich ersetzt.");
+        let mut guard = CheckoutIndexLock { path: None, proof: Some(proof.clone()), _lease: lease };
+        fs::hard_link(&proof, path).context("Der lokale Git-Index ist gesperrt; Factory versucht es erneut.")?;
+        guard.path = Some(path.to_path_buf());
+        let file = guard._lease.try_clone()?;
+        Ok((guard, file))
+    }
+    #[cfg(not(unix))]
+    {
+    let file = fs::OpenOptions::new().write(true).create_new(true).open(path)
+        .context("Der lokale Git-Index ist gesperrt; Factory versucht es erneut.")?;
+    Ok((CheckoutIndexLock { path: Some(path.to_path_buf()) }, file))
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn checkout_lock_recovery_never_removes_live_or_foreign_locks() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("index.lock");
+    let (mut guard, file) = lock_checkout_index(&path).unwrap();
+    assert!(recover_checkout_lock(&path).is_err());
+    assert!(path.exists());
+    // Model the lock files left by a killed process, with the OS lease gone.
+    guard.path = None;
+    guard.proof = None;
+    drop(file);
+    drop(guard);
+    recover_checkout_lock(&path).unwrap();
+    assert!(!path.exists());
+    fs::write(&path, "foreign Git lock").unwrap();
+    assert!(lock_checkout_index(&path).is_err());
+    recover_checkout_lock(&path).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), "foreign Git lock");
+}
+
+fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str, explicit_git: bool, reviewed: bool,
+    mut record_preview: impl FnMut(&LocalLayers) -> Result<()>,
+) -> Result<()> {
     let base = format!("refs/heads/{}", plan.branch);
     let target_head = git(target, &["rev-parse", if reviewed { &base } else { "HEAD" }])?;
     let target_checked_out = git(target, &["symbolic-ref", "-q", "HEAD"]).ok().as_deref() == Some(&base);
@@ -876,14 +1183,21 @@ fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str,
                 if let Err(overlap) = protect_local_edits(target, &plan.parent, &plan.commit) {
                     if reviewed && overlap.to_string().contains(LOCAL_PUBLICATION_OVERLAP) {
                         match preview_local_layers(target, &plan.parent, &plan.commit) {
-                            Ok((staged, _)) => {
+                            Ok(layers) => {
+                                let indexes = layers.prepare_indexes(target)?;
+                                layers.recheck(target, &plan.parent, &plan.commit)?;
+                                record_preview(&layers)?;
                                 let reviewed_tree = git(target, &["rev-parse", &format!("{}^{{tree}}", plan.commit)])?;
                                 let staged_diff = git(target, &["diff", "--cached", "--name-only", "-z", "--"])?;
                                 // Git's autostash reapplies unstaged edits, but
                                 // does not reliably preserve staging. Do not
                                 // use it when the real index contains edits.
-                                ensure!(staged == reviewed_tree && staged_diff.is_empty(),
-                                    "{overlap} Gestagte Änderungen bleiben unverändert; Git-Autostash würde ihren Staging-Zustand verlieren.");
+                                if layers.staged != reviewed_tree || !staged_diff.is_empty() {
+                                    layers.apply(target, plan, indexes.path())
+                                        .with_context(|| format!("{LOCAL_PUBLICATION_CLEAN_PREVIEW} Git-Vorschau war konfliktfrei; lokaler Checkout konnte nicht sicher aktualisiert werden."))?;
+                                    return Ok(());
+                                }
+                                layers.recheck(target, &plan.parent, &plan.commit)?;
                                 autostash = true;
                             }
                             Err(error) => anyhow::bail!("{overlap} {error}"),
@@ -1097,7 +1411,7 @@ pub(crate) fn recover_prepared(
         }
         let fingerprint = format!("{head}:{:x}", digest.finalize());
         if plan.recovery_failed_at.as_deref() == Some(&fingerprint) { return Ok(None); }
-        if let Err(error) = promote_local(&plan.target, &plan.repository, &plan, &reference, false,
+        if let Err(error) = promote_reviewed_checkout(journal, id, &mut plan, &reference, false,
             is_approved_publication(&record.command) || reviewed_merger(&record.command)) {
             plan.recovery_failed_at = Some(fingerprint);
             save(journal, id, &plan)?;
@@ -1292,7 +1606,38 @@ mod tests {
         fs::write(&path, &staged).unwrap();
         git(&f.target, &["add", "layers.txt"]).unwrap();
         fs::write(&path, &working).unwrap();
-        let (new_index, new_work) = preview_local_layers(&f.target, &base, &reviewed).unwrap();
+        let layers = preview_local_layers(&f.target, &base, &reviewed).unwrap();
+        let (new_index, new_work) = (&layers.staged, &layers.unstaged);
+        let restored: LocalLayers = serde_json::from_str(&serde_json::to_string(&layers).unwrap()).unwrap();
+        let indexes = restored.prepare_indexes(&f.target).unwrap();
+        restored.rehearse_worktree_update(&f.target, indexes.path(), |_| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(indexes.path().join("checkout/layers.txt")).unwrap(),
+            working.replace("line 02", "intent result"));
+        let raced = tempfile::tempdir().unwrap();
+        let later_edit = working.replace("line 02", "edit after preview");
+        let error = restored.rehearse_worktree_update(&f.target, raced.path(), |work| {
+            fs::write(work.join("layers.txt"), &later_edit)?;
+            Ok(())
+        }).unwrap_err();
+        assert!(error.to_string().contains("not uptodate"), "{error:#}");
+        assert_eq!(fs::read_to_string(raced.path().join("checkout/layers.txt")).unwrap(), later_edit);
+        for (name, expected) in [
+            ("staged", staged.replace("line 02", "intent result")),
+            ("working", working.replace("line 02", "intent result")),
+        ] {
+            let index = indexes.path().join(name);
+            assert_eq!(git_env(&f.target, &["show", ":layers.txt"],
+                &[("GIT_INDEX_FILE", git_path(&index).unwrap().as_ref())]).unwrap(), expected.trim_end());
+        }
+        for (head, index, work, expected) in [
+            (&base, &layers.original_index, &layers.original_work, CheckoutBoundary::Original),
+            (&base, &layers.original_index, new_work, CheckoutBoundary::WorkApplied),
+            (&base, new_index, new_work, CheckoutBoundary::IndexApplied),
+            (&reviewed, new_index, new_work, CheckoutBoundary::Published),
+            (&reviewed, new_index, &layers.original_work, CheckoutBoundary::Diverged),
+        ] {
+            assert_eq!(restored.boundary(&base, &reviewed, head, index, work), expected);
+        }
         assert_eq!(git(&f.target, &["show", &format!("{new_index}:layers.txt")]).unwrap(),
             staged.replace("line 02", "intent result").trim_end());
         assert_eq!(git(&f.target, &["show", &format!("{new_work}:layers.txt")]).unwrap(),
@@ -1301,32 +1646,63 @@ mod tests {
         assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), base);
         assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(), staged.trim_end());
         assert_eq!(fs::read_to_string(&path).unwrap(), working);
+        let reference = "refs/yoloforge/test-reviewed";
+        git(&f.target, &["update-ref", reference, &reviewed]).unwrap();
+        let mut plan = Plan {
+            snapshot: Some(reviewed.clone()), merger_target: None, recovery_failed_at: None,
+            recovery_reported: false, checkout_preview: None, stream: f.record.command.stream_id,
+            epoch: f.record.command.ownership_epoch, target: f.target.clone(),
+            repository: f.target.clone(), branch: "main".into(), parent: base.clone(),
+            commit: reviewed.clone(), published: false,
+        };
+        let id = f.record.command.id;
+        let foreign_lock = f.target.join(".git/index.lock");
+        fs::write(&foreign_lock, "other git process").unwrap();
+        let error = promote_reviewed_checkout(&f.journal, id, &mut plan, reference, false, true).unwrap_err();
+        assert!(!error.to_string().is_empty());
+        assert_eq!(fs::read_to_string(&foreign_lock).unwrap(), "other git process");
+        fs::remove_file(&foreign_lock).unwrap();
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), base);
+        assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(), staged.trim_end());
+        assert_eq!(fs::read_to_string(&path).unwrap(), working);
         fs::write(&path, working.replace("line 02", "overlapping private edit")).unwrap();
+        assert!(layers.recheck(&f.target, &base, &reviewed).is_err());
         let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
         assert!(error.contains("Konflikt in ungestagten Änderungen") && error.contains("layers.txt"), "{error}");
         git(&f.target, &["add", "layers.txt"]).unwrap();
         let error = preview_local_layers(&f.target, &base, &reviewed).unwrap_err().to_string();
         assert!(error.contains("Konflikt in gestagten Änderungen") && error.contains("layers.txt"), "{error}");
 
-        // For a clean index the actual publication can now use Git's
-        // autostash, without including the user's edit in the published tree.
-        git(&f.target, &["restore", "--staged", "--", "layers.txt"]).unwrap();
-        let working = content.replace("line 25", "private unstaged edit");
+        fs::write(&path, &staged).unwrap();
+        git(&f.target, &["add", "layers.txt"]).unwrap();
         fs::write(&path, &working).unwrap();
-        let reference = "refs/yoloforge/test-reviewed";
-        git(&f.target, &["update-ref", reference, &reviewed]).unwrap();
-        let plan = Plan {
-            snapshot: Some(reviewed.clone()), merger_target: None, recovery_failed_at: None,
-            recovery_reported: false, stream: f.record.command.stream_id,
-            epoch: f.record.command.ownership_epoch, target: f.target.clone(),
-            repository: f.target.clone(), branch: "main".into(), parent: base,
-            commit: reviewed.clone(), published: false,
-        };
-        promote_local(&f.target, &f.target, &plan, reference, false, true).unwrap();
+        promote_reviewed_checkout(&f.journal, id, &mut plan, reference, false, true).unwrap();
+        let saved = load(&f.journal, id).unwrap().unwrap();
+        assert_eq!(saved.checkout_preview.as_ref(), Some(&layers));
         assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), reviewed);
         assert_eq!(git(&f.target, &["show", "HEAD:layers.txt"]).unwrap(), intent.trim_end());
+        assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(),
+            staged.replace("line 02", "intent result").trim_end());
         assert_eq!(fs::read_to_string(&path).unwrap(), working.replace("line 02", "intent result"));
-        assert!(git(&f.target, &["diff", "--cached", "--name-only"]).unwrap().is_empty());
+        git(&f.target, &["update-ref", "refs/heads/main", &base, &reviewed]).unwrap();
+        git(&f.target, &["read-tree", &layers.original_index]).unwrap();
+        let mut reopened = load(&f.journal, id).unwrap().unwrap();
+        promote_reviewed_checkout(&f.journal, id, &mut reopened, reference, false, true).unwrap();
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), reviewed);
+        assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(),
+            staged.replace("line 02", "intent result").trim_end());
+        assert_eq!(fs::read_to_string(&path).unwrap(), working.replace("line 02", "intent result"));
+        assert_eq!(git(&f.target, &["diff", "--cached", "--name-only"]).unwrap(), "layers.txt");
+        assert_eq!(git(&f.target, &["diff", "--name-only"]).unwrap(), "layers.txt");
+        // Simulate a stop after the index and files were installed, just
+        // before the final compare-and-swap of the branch.
+        git(&f.target, &["update-ref", "refs/heads/main", &base, &reviewed]).unwrap();
+        let mut reopened = load(&f.journal, id).unwrap().unwrap();
+        promote_reviewed_checkout(&f.journal, id, &mut reopened, reference, false, true).unwrap();
+        assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), reviewed);
+        assert_eq!(git(&f.target, &["show", ":layers.txt"]).unwrap(),
+            staged.replace("line 02", "intent result").trim_end());
+        assert_eq!(fs::read_to_string(&path).unwrap(), working.replace("line 02", "intent result"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

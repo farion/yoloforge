@@ -427,6 +427,24 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
 }
 
 impl Card<'_> {
+    fn merge_activity(&self) -> Option<&'static str> {
+        let command = self.command?;
+        if command.state != CommandState::Accepted {
+            return None;
+        }
+        if direct_merge_source(command).is_some() || is_approved_publication(command) {
+            Some(crate::tr!("Git prüft die Übernahme"))
+        } else if reviewed_merger(command) {
+            let progress = command.agent_progress.as_ref()?;
+            match progress.phase {
+                AgentPhase::Running => Some(crate::tr!("Merger bearbeitet einen Konflikt")),
+                AgentPhase::Finalizing if progress.summary == MERGER_GIT_RECHECK => Some(crate::tr!("Git prüft die Lösung erneut")),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
     fn motion(&self) -> CardMotion {
         if self.ticket.draft {
             CardMotion::Sleep
@@ -481,6 +499,20 @@ impl Card<'_> {
     }
 
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
+        let label = self.base_status_label(s);
+        let Some(run) = current_intent_run(s, self.ticket) else { return label; };
+        let attempt = crate::model::intent_runs(s, self.ticket).into_iter()
+            .filter(|candidate| intent_run_role(candidate) == intent_run_role(run))
+            .position(|candidate| candidate.id == run.id)
+            .map_or(1, |index| index + 1);
+        if attempt > 1 {
+            format!("{label} · {}", crate::tr!("Versuch {}", attempt)).into()
+        } else {
+            label
+        }
+    }
+
+    fn base_status_label(&self, s: &Snapshot) -> Cow<'static, str> {
         let status = self.status(s);
         if let Some(run) = current_intent_run(s, self.ticket).filter(|run|
             matches!(run.state, CommandState::Pending | CommandState::Accepted)
@@ -1212,7 +1244,7 @@ fn draw_card(
         rect.width() - 24.0,
         3,
     );
-    let actor = card_actor(s, c);
+    let actor = c.merge_activity().map_or_else(|| card_actor(s, c), str::to_owned);
     let profile = c.command
         .or_else(|| c.ticket.requested_session.and_then(|id|
             s.commands.iter().find(|command| command.id == id)))
@@ -1250,6 +1282,9 @@ fn draw_card(
         ui.set_width(width);
         design::ticket_pill(ui, &reference);
         design::compact_status_pill(ui, &status, color, width);
+        if let Some(activity) = c.merge_activity() {
+            ui.label(activity);
+        }
         if !c.ticket.routing_note.is_empty() {
             let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(&c.ticket.routing_note);
             ui.colored_label(design::history_color(

@@ -481,6 +481,8 @@ pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspac
 pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
 pub const DISCUSSION_ARCHIVE_PENDING: &str = "Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.";
 pub const LOCAL_PUBLICATION_OVERLAP: &str = "Lokale Änderungen überschneiden sich mit dem Ergebnis";
+pub const LOCAL_PUBLICATION_CLEAN_PREVIEW: &str = "[yoloforge:local-layers-clean]";
+pub const MERGER_GIT_RECHECK: &str = "Git rechecking merger resolution";
 pub const INTEGRATION_CHECKOUT_BLOCKED_NOTE: &str = "Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
 pub const INTEGRATION_CHECKOUT_RESUME_NOTE: &str = "Merge erneut angefordert.";
 

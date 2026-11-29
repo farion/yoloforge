@@ -495,6 +495,17 @@ async fn commands(
                         .as_ref()
                         .is_some_and(|s| !s.read_only && !factory_protocol::directs::is_manual_role(&s.role))
                 {
+                    if reviewed_merger(&record.command) {
+                        let mut checking = progress.clone();
+                        checking.phase = AgentPhase::Finalizing;
+                        checking.summary = MERGER_GIT_RECHECK.into();
+                        if let Err(error) = client.observe_agent(args.id, registration, record.command.id, &ObserveAgent {
+                            ownership_epoch: record.command.ownership_epoch,
+                            progress: checking,
+                        }).await {
+                            eprintln!("Merger {} progress update unavailable: {error:#}", record.command.id);
+                        }
+                    }
                     let planned_git = record.command.requires_target_git();
                     let review_first = implementer_needs_review_snapshot(&record.command)
                         || !planned_git && record.command.agent_spec.as_ref().is_some_and(|s| s.defer_publication);

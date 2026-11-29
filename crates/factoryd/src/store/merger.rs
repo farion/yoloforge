@@ -90,9 +90,10 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         }
         if !super::delivery::ready(tx, ticket.id, "integration")? { continue; }
         super::delivery::defer(tx, ticket.id, "integration")?;
-        let merge = summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
-            || reviewed_merger(&latest)
-            || (checkout_overlap && !summary.contains("Git output exceeds inspection limit"));
+        let merge = !summary.lines().take(2).any(|line| line.contains(LOCAL_PUBLICATION_CLEAN_PREVIEW))
+            && (summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
+                || reviewed_merger(&latest)
+                || (checkout_overlap && !summary.contains("Git output exceeds inspection limit")));
         let (model, prompt) = if merge {
             let model = match super::models::role_selection(tx, owner.project_id, MERGER_ROLE) {
                 Ok(model) => model,
