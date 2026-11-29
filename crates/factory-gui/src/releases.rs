@@ -445,7 +445,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             .map_or_else(|| run.runner.to_string(), |r| r.name.clone());
         ui.horizontal_wrapped(|ui| {
             let (status, color) = pill(run.status, run.cancel_requested);
-            design::compact_status_pill(ui, status, color, 150.0);
+            ui.vertical(|ui| crate::app::badge(ui, status, color));
             ui.label(runner);
             if running
                 && !run.cancel_requested
@@ -716,6 +716,84 @@ fn compact_dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_release_shows_a_standard_pill_before_the_runner() {
+        let mut app = crate::tests::fixture();
+        let project = app.settings.project.unwrap();
+        let runner = &app.snapshot.as_ref().unwrap().runners[0];
+        let runner_name = runner.name.clone();
+        let id = RequestId::new();
+        let release = Release {
+            id,
+            project,
+            runner: runner.id,
+            status: Status::Running,
+            cancel_requested: false,
+            started_unix_ms: 0,
+            script: "test-script".into(),
+            checkout_commit: None,
+            checkout_dirty: None,
+            attributes: Values::new(),
+        };
+        app.releases.overviews.insert(
+            project,
+            Overview {
+                runners: vec![],
+                history: vec![release.clone()],
+                busy: true,
+            },
+        );
+        app.releases.selected.insert(project, id);
+        app.releases.details.insert(
+            (project, id),
+            Detail {
+                release,
+                log: String::new(),
+            },
+        );
+
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app));
+        });
+        let text_rects = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.job.text == label => Some((
+                        text.galley.rect.translate(text.pos.to_vec2()),
+                        text.galley.mesh_bounds.translate(text.pos.to_vec2()),
+                    )),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let (_, runner) = text_rects(&runner_name)[0];
+        let pill = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == BLUE.gamma_multiply(0.15) => Some(rect.rect),
+                _ => None,
+            })
+            .expect("The running status must have a standard pill background");
+        let (status, _) = text_rects(crate::tr!("In Ausführung"))
+            .into_iter()
+            .find(|(_, ink)| pill.contains(ink.center()))
+            .expect("The pill must contain the running status");
+        assert!(
+            pill.y_range().contains(runner.center().y) && pill.right() <= runner.left(),
+            "pill {pill:?}, runner {runner:?}"
+        );
+        assert!(
+            (pill.width() - status.width() - 18.0).abs() <= 1.0
+                && (pill.height() - status.height() - 8.0).abs() <= 1.0,
+            "pill {pill:?}, label {status:?}"
+        );
+    }
 
     #[test]
     fn new_release_stays_visible_when_runner_is_temporarily_unavailable() {
