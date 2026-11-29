@@ -460,11 +460,17 @@ async fn advance(
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == command.session_root().to_string()
-            && session["location"]["directory"] == execution.workspace.path
             && session["model"]["providerID"] == *provider
             && session["model"]["id"] == *model,
         "Session identity changed"
     );
+    if session["location"]["directory"] != execution.workspace.path {
+        if spec.continuation.is_some() && !execution.prompt_attempted {
+            eprintln!("OpenCode continuation {}: session directory no longer matches the pinned worktree", command.id);
+            return Ok(progress(&command, AgentPhase::Failed, WORKSPACE_IDENTITY_FAILURE));
+        }
+        anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
+    }
     if !execution.prompt_attempted {
         let observed = session.get("permissions").filter(|value| !value.is_null());
         if !spec.discussion && (args.managed_opencode.is_some() || spec.repo_skills.is_some() || !skill_names.is_empty() || !mcp_names.is_empty())
@@ -794,8 +800,11 @@ async fn settle_inactive(
     if record_idle_observation(journal, record, true)? {
         let session = command.session_id();
         for kind in ["inbox", "form", "permission"] {
-            if !client.session_items(&session, kind).await?
-                .as_array().context("Invalid session items")?.is_empty()
+            // A synthetic steer notification is background context, not a
+            // pending user prompt. It cannot keep an idle turn alive forever.
+            if client.session_items(&session, kind).await?
+                .as_array().context("Invalid session items")?.iter().any(|item|
+                    kind != "inbox" || item["type"] != "synthetic" || item["delivery"] != "steer")
             {
                 record_idle_observation(journal, record, false)?;
                 return Ok(progress(command, AgentPhase::Finalizing,

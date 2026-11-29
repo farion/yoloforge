@@ -2209,9 +2209,10 @@ impl App {
                 .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
             preparing || working_session_command(s, root, tab.selected_execution)
                 .is_some_and(|id| !s.commands.iter().any(|c| c.id == id && runner_offline_for_command(s, c))
-                    && !tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
-                    && tab.archives.get(&id)
-                    .is_none_or(|entries| !conversation::current_turn_ended(entries)))
+                    && (s.commands.iter().any(|c| c.id == id
+                        && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing))
+                        || (!tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
+                            && tab.archives.get(&id).is_none_or(|entries| !conversation::current_turn_ended(entries)))))
         });
         #[cfg(test)]
         ui.ctx().data_mut(|data| data.remove::<egui::Rect>(egui::Id::new("test-opencode-working")));

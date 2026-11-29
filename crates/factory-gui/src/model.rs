@@ -745,8 +745,8 @@ pub fn working_session_command(s: &Snapshot, root: CommandId, selected: Option<C
         && c.session_root() == root && selected.is_none_or(|id| id == c.id));
     latest.filter(|c| {
         c.state == CommandState::Accepted
-            && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running))
-            && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung")].contains(&session_status(s, c))
+            && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
+            && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Wird abgeschlossen")].contains(&session_status(s, c))
     }).map(|c| c.id)
 }
 

@@ -140,11 +140,31 @@ fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerComm
     let mut result = Vec::new();
     for row in rows {
         let command: RunnerCommand = serde_json::from_str(&row?)?;
-        if !super::work::published_worktree(tx, command.stream_id)? {
+        if !super::work::published_worktree(tx, command.stream_id)?
+            && !session_location_changed(tx, &command)?
+        {
             result.push(command);
         }
     }
     Ok(result)
+}
+
+// An OpenCode location switch does not update Factory's pinned workspace.
+// Until the runner can attest a new binding, keep that session out of routing.
+fn session_location_changed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
+    let root = command.session_root().to_string();
+    Ok(tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM commands c JOIN archive_messages a ON a.command_id=c.id
+            WHERE c.stream_id=?1
+              AND COALESCE(json_extract(c.data,'$.agent_spec.continuation.root_command_id'),c.id)=?2
+              AND json_extract(a.data,'$.type')='location-switched'
+              AND json_extract(a.data,'$.previous.location.directory') IS NOT NULL
+              AND json_extract(a.data,'$.location.directory') IS NOT
+                  json_extract(a.data,'$.previous.location.directory')
+        )",
+        params![command.stream_id.to_string(), root], |row| row.get(0),
+    )?)
 }
 
 fn cannot_continue(command: &RunnerCommand) -> bool {

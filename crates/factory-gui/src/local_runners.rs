@@ -486,14 +486,19 @@ pub fn busy(snapshot: &Snapshot, id: RunnerId) -> bool {
 }
 
 pub fn restart_blocked(snapshot: &Snapshot, id: RunnerId) -> bool {
+    let finalizing = |c: &RunnerCommand| c.state == CommandState::Accepted
+        && c.kind == CommandKind::RunAgent
+        && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing);
     snapshot.commands.iter().any(|c| c.runner_id == id
-        && (c.state == CommandState::Accepted
+        && ((c.state == CommandState::Accepted && !finalizing(c))
             || match &c.result {
                 Some(CommandOutput::Agent { agent }) => agent.phase == AgentPhase::Unknown,
                 _ => c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Unknown),
             }))
         || snapshot.streams.iter().any(|s| s.runner_id == id
-            && matches!(s.status, StreamState::Running | StreamState::WaitingInput | StreamState::Pausing | StreamState::Paused))
+            && (matches!(s.status, StreamState::WaitingInput | StreamState::Pausing | StreamState::Paused)
+                || (s.status == StreamState::Running && !snapshot.commands.iter()
+                    .any(|c| c.stream_id == s.id && c.runner_id == id && finalizing(c)))))
         || snapshot.controls.iter().any(|c| c.state != PauseState::Released
             && snapshot.streams.iter().any(|s| s.id == c.stream_id && s.runner_id == id))
         || snapshot.runtime_terminations.iter().any(|r| r.state != TerminationState::Stopped
@@ -866,6 +871,7 @@ mod tests {
         let app = crate::tests::fixture();
         let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
         let id = snapshot.runners[0].id;
+        let mut progress = snapshot.commands[0].agent_progress.clone().unwrap();
         snapshot.commands[0].state = CommandState::Pending;
         snapshot.streams[0].status = StreamState::Queued;
         snapshot.commands[0].agent_progress = None;
@@ -873,6 +879,11 @@ mod tests {
         assert!(busy(&snapshot, id), "Removal must still reject queued work");
         snapshot.commands[0].state = CommandState::Accepted;
         assert!(restart_blocked(&snapshot, id));
+        snapshot.streams[0].status = StreamState::Running;
+        progress.phase = AgentPhase::Finalizing;
+        snapshot.commands[0].agent_progress = Some(progress);
+        assert!(!restart_blocked(&snapshot, id));
+        snapshot.commands[0].agent_progress = None;
         snapshot.commands[0].state = CommandState::Failed;
         snapshot.streams[0].status = StreamState::Blocked;
         assert!(!restart_blocked(&snapshot, id));

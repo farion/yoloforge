@@ -16,14 +16,20 @@ impl Store {
         if held.is_some_and(|owner| owner != request.to_string()) {
             return Err(StoreError::WorkConflict);
         }
-        // Queued work is retained and may resume after restart. Accepted or
-        // ambiguous work must never be interrupted, even if the GUI was stale.
+        // An accepted agent in finalization has already left active execution.
+        // Keep the same command and let the replacement resume its journal.
         let blocked: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE runner_id=?1 AND
-                (state='accepted' OR COALESCE(json_extract(data,'$.result.agent.phase'),
+                ((state='accepted' AND NOT (json_extract(data,'$.kind')='run_agent'
+                    AND COALESCE(json_extract(data,'$.agent_progress.phase'),'')='finalizing'))
+                 OR COALESCE(json_extract(data,'$.result.agent.phase'),
                     json_extract(data,'$.agent_progress.phase'))='unknown'))
-             OR EXISTS(SELECT 1 FROM streams WHERE json_extract(data,'$.runner_id')=?1 AND
-                json_extract(data,'$.status') IN ('running','waiting_input','pausing','paused'))
+             OR EXISTS(SELECT 1 FROM streams s WHERE json_extract(s.data,'$.runner_id')=?1 AND
+                (json_extract(s.data,'$.status') IN ('waiting_input','pausing','paused')
+                 OR (json_extract(s.data,'$.status')='running' AND NOT EXISTS(
+                    SELECT 1 FROM commands c WHERE c.stream_id=s.id AND c.runner_id=?1
+                      AND c.state='accepted' AND json_extract(c.data,'$.kind')='run_agent'
+                      AND json_extract(c.data,'$.agent_progress.phase')='finalizing'))))
              OR EXISTS(SELECT 1 FROM controls c JOIN streams s ON s.id=c.stream_id
                 WHERE json_extract(s.data,'$.runner_id')=?1 AND json_extract(c.data,'$.state')<>'released')
              OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN commands c ON c.id=r.command_id
