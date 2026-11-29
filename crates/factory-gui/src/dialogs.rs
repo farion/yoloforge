@@ -1126,7 +1126,15 @@ impl TaskDialog {
         ui.push_id(c.id, |ui| {
             ui.horizontal_top(|ui| {
                 ui.colored_label(MUTED, timestamp(entry.map_or(c.created_unix_ms, |entry| entry.created_unix_ms)));
-                ui.strong(intent_run_role(c));
+                let title = if intent_run_stage(c) == "Discussion" {
+                    crate::tr!("Diskussion").into()
+                } else {
+                    app.snapshot.as_deref().and_then(|s| {
+                        let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;
+                        intent_implementation_attempt(s, ticket, c)
+                    }).map_or_else(|| intent_run_role(c).into(), |n| crate::tr!("Implementierung – Versuch {}", n))
+                };
+                ui.strong(title);
                 let pending_merger = app.snapshot.as_deref().and_then(|s| merger_pending_status(s, c));
                 let (summary, color) = if let Some(status) = pending_merger {
                     (status.to_owned(), crate::views::status_color(status))

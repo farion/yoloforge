@@ -4037,6 +4037,89 @@ fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar()
 }
 
 #[test]
+fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let intent = snapshot.tickets[0].id;
+    let mut run = snapshot.commands[0].clone();
+    let first = run.id;
+    run.created_unix_ms = 2;
+    snapshot.commands[0] = run.clone();
+
+    let mut discussion = run.clone();
+    discussion.id = CommandId::new();
+    discussion.created_unix_ms = 0;
+    discussion.agent_spec.as_mut().unwrap().discussion = true;
+    discussion.agent_spec.as_mut().unwrap().read_only = true;
+    let mut reply = discussion.clone();
+    reply.id = CommandId::new();
+    reply.created_unix_ms = 1;
+    reply.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: discussion.id, previous_command_id: discussion.id,
+    });
+    let reply_id = reply.id;
+    snapshot.commands.extend([discussion, reply]);
+
+    let mut continued = run.clone();
+    continued.id = CommandId::new();
+    continued.created_unix_ms = 3;
+    continued.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: first, previous_command_id: first,
+    });
+    snapshot.tickets[0].execution_command = Some(continued.id);
+    let continued_id = continued.id;
+    snapshot.commands.push(continued);
+    assert_eq!(intent_implementation_attempt(snapshot, &snapshot.tickets[0], &snapshot.commands[0]), Some(1));
+    assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
+
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_dialog(ctx));
+    let texts = |output: egui::FullOutput| {
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
+    let discussion = egui::Id::new(("test-session-role", "Discussion"));
+    let implementation = egui::Id::new(("test-session-role", "Implementer"));
+    app.view_intent(intent);
+    let _ = draw(&mut app, vec![]);
+    let text = texts(draw(&mut app, vec![]));
+    assert!(text.iter().any(|text| text == "Diskussion"));
+    assert!(text.iter().any(|text| text == "Implementierung – Versuch 1"));
+    assert!(rect(discussion).right() < rect(implementation).left());
+    assert!(!text.iter().any(|text| text.contains("Versuch 2")));
+
+    let _ = draw(&mut app, click_events(rect(discussion).center()));
+    assert_eq!(app.tabs[0].selected_execution, Some(reply_id));
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(rect(implementation).center()));
+    assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
+
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    run.id = CommandId::new();
+    run.created_unix_ms = 4;
+    snapshot.tickets[0].execution_command = Some(run.id);
+    snapshot.commands.push(run);
+    assert!(crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).ends_with("Versuch 2"));
+    app.view_intent(intent);
+    let _ = draw(&mut app, vec![]);
+    let text = texts(draw(&mut app, vec![]));
+    assert!(text.iter().any(|text| text == "Implementierung – Versuch 2"));
+    let menu = rect(egui::Id::new("test-session-attempt-menu"));
+    let _ = draw(&mut app, click_events(menu.center()));
+    let _ = draw(&mut app, vec![]);
+    let first_choice = rect(egui::Id::new(("test-session-attempt", continued_id)));
+    let _ = draw(&mut app, click_events(first_choice.center()));
+    assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
+}
+
+#[test]
 fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();

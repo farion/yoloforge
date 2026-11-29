@@ -153,6 +153,37 @@ final class IntentFlow {
         runs.sort(Comparator.comparingLong((JSONObject run)->run.optLong("created_unix_ms")).thenComparing(run->field(run,"id")));
         return runs;
     }
+    private static boolean discussion(JSONObject run){
+        JSONObject spec=spec(run);
+        return spec!=null&&spec.optBoolean("discussion");
+    }
+    private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
+    record RunChoice(JSONObject run,String label){
+        boolean matches(JSONObject selected){
+            return sessionStage(run)&&sessionStage(selected)
+                ? discussion(run)==discussion(selected)&&root(run).equals(root(selected))
+                : field(run,"id").equals(field(selected,"id"));
+        }
+        String selectedLabel(){return sessionStage(run)?label:runRole(run);}
+    }
+    List<RunChoice> runChoices(JSONObject ticket){
+        Map<String,JSONObject> sessions=new LinkedHashMap<>();
+        for(JSONObject run:runs(ticket)){
+            String key=discussion(run)?"discussion:"+root(run)
+                : sessionStage(run)?"implementation:"+root(run):field(run,"id");
+            // Keep the first chronological slot, but open its latest conversation turn.
+            sessions.put(key,run);
+        }
+        Map<String,Integer> attempts=new HashMap<>();
+        List<RunChoice> choices=new ArrayList<>();
+        for(JSONObject run:sessions.values()){
+            String stage=runRole(run);
+            String label=discussion(run)?"Diskussion":(sessionStage(run)?"Implementierung – Versuch ":stage+" · Versuch ")
+                +attempts.merge(stage,1,Integer::sum);
+            choices.add(new RunChoice(run,label));
+        }
+        return choices;
+    }
     private JSONObject publicationSource(JSONObject command){
         String stream=field(command,"stream_id");
         Set<String> seen=new HashSet<>();

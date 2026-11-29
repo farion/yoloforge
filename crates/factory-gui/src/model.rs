@@ -882,6 +882,24 @@ pub(crate) fn intent_run_role(c: &RunnerCommand) -> &'static str {
     }
 }
 
+pub(crate) fn intent_run_stage(c: &RunnerCommand) -> &'static str {
+    if c.agent_spec.as_ref().is_some_and(|spec| spec.discussion) {
+        "Discussion"
+    } else {
+        intent_run_role(c)
+    }
+}
+
+pub(crate) fn intent_implementation_attempt(s: &Snapshot, t: &Ticket, run: &RunnerCommand) -> Option<usize> {
+    if intent_run_stage(run) != "Implementer" {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    intent_runs(s, t).into_iter().filter(|c| intent_run_stage(c) == "Implementer")
+        .map(RunnerCommand::session_root).filter(|root| seen.insert(*root))
+        .position(|root| root == run.session_root()).map(|index| index + 1)
+}
+
 pub(crate) fn intent_run_summary(
     command: &RunnerCommand,
     entry: Option<&TaskHistoryEntry>,

@@ -11,10 +11,41 @@ import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.stream.Collectors;
 import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
+    @Test public void discussionDoesNotCountAsAnImplementationAttempt()throws Exception{
+        var ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"project\",\"execution_command\":\"implementation-turn\"}");
+        var snapshot=new JSONObject("""
+            {"streams":[{"id":"discussion-stream","project_id":"project","ticket_ids":["intent"]},
+                        {"id":"work-stream","project_id":"project","ticket_ids":["intent"]}],
+             "commands":[
+                {"id":"discussion","stream_id":"discussion-stream","kind":"run_agent","created_unix_ms":1,"agent_spec":{"discussion":true,"read_only":true}},
+                {"id":"discussion-reply","stream_id":"discussion-stream","kind":"run_agent","created_unix_ms":2,"agent_spec":{"discussion":true,"continuation":{"root_command_id":"discussion"}}},
+                {"id":"implementation","stream_id":"work-stream","kind":"run_agent","created_unix_ms":3},
+                {"id":"implementation-turn","stream_id":"work-stream","kind":"run_agent","created_unix_ms":4,"agent_spec":{"continuation":{"root_command_id":"implementation"}}}
+             ]}
+            """);
+        var flow=new IntentFlow(snapshot);
+        var choices=flow.runChoices(ticket);
+        assertEquals(List.of("Diskussion","Implementierung – Versuch 1"),choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
+        assertEquals("discussion-reply",choices.get(0).run().getString("id"));
+        assertEquals("implementation-turn",choices.get(1).run().getString("id"));
+        assertTrue(choices.get(0).matches(flow.find("commands","discussion")));
+        assertTrue(choices.get(1).matches(flow.find("commands","implementation")));
+        assertFalse(choices.get(1).matches(flow.find("commands","discussion-reply")));
+
+        snapshot.getJSONArray("commands").put(new JSONObject("""
+            {"id":"retry","stream_id":"work-stream","kind":"run_agent","created_unix_ms":5,"agent_spec":{"discussion":false}}
+            """));
+        ticket.put("execution_command","retry");
+        choices=new IntentFlow(snapshot).runChoices(ticket);
+        assertEquals(List.of("Diskussion","Implementierung – Versuch 1","Implementierung – Versuch 2"),
+            choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
+    }
+
     @Test public void internetRouteDoesNotLabelPrivateMixedOrSpecialAddresses()throws Exception{
         var v4=java.net.InetAddress.getByName("8.8.8.8");var v6=java.net.InetAddress.getByName("2606:4700::1");
         assertTrue(FactoryRoute.allPublic(v4,v6));assertFalse(FactoryRoute.allPublic());

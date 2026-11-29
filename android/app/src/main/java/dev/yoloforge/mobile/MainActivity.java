@@ -1894,17 +1894,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         transcript.addView(label(this,status+(attached.isEmpty()?"":" · "+attached),13,AMBER));
     }
     private void sessionRunPicker(IntentFlow flow,JSONObject ticket,JSONObject latest,Runnable back){
-        List<JSONObject> runs=flow.runs(ticket);
-        if(runs.size()<2)return;
-        Button picker=FactoryStyle.button(this,IntentFlow.runRole(latest)+" · Lauf wechseln",false);
+        List<IntentFlow.RunChoice> runs=flow.runChoices(ticket);
+        if(runs.isEmpty())return;
+        String current=runs.stream().filter(run->run.matches(latest)).findFirst()
+            .map(IntentFlow.RunChoice::selectedLabel).orElse(IntentFlow.runRole(latest));
+        if(runs.size()==1){
+            if(!current.equals(IntentFlow.runRole(latest)))sectionLabel(page,current);
+            return;
+        }
+        Button picker=FactoryStyle.button(this,current+" · Lauf wechseln",false);
         addControl(page,picker,true);
         picker.setOnClickListener(v->{
             PopupMenu menu=new PopupMenu(this,picker);
-            Map<String,Integer> attempts=new HashMap<>();
-            for(JSONObject run:runs){
-                String stage=IntentFlow.runRole(run);int attempt=attempts.merge(stage,1,Integer::sum);
-                menu.getMenu().add(stage+" · Versuch "+attempt).setCheckable(true).setChecked(run.optString("id").equals(latest.optString("id")))
-                    .setOnMenuItemClickListener(item->{session(run,ticket,back);return true;});
+            for(IntentFlow.RunChoice run:runs){
+                menu.getMenu().add(run.label()).setCheckable(true).setChecked(run.matches(latest))
+                    .setOnMenuItemClickListener(item->{session(run.run(),ticket,back);return true;});
             }menu.show();
         });
     }
