@@ -287,6 +287,30 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
     }
 }
 
+fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
+    // A resumed discussion can be queued without an assigned run. Don't use
+    // an older command from the stream to decide whose turn it is.
+    if let Some(c) = s.commands.iter().find(|c| Some(c.id) == t.execution_command) {
+        if runner_offline_for_command(s, c) {
+            return crate::tr!("Runner offline");
+        }
+        if c.state == CommandState::Failed {
+            return command_status(c);
+        }
+        if command_waits_for_answer(s, c) {
+            return crate::tr!("Diskussion: Input nötig");
+        }
+        let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
+        if questions().any(|q| q.state == QuestionState::Unknown) {
+            return crate::tr!("Zustellung ungeklärt");
+        }
+        if c.state == CommandState::Succeeded && !questions().any(question_blocks_prompt) {
+            return crate::tr!("Diskussion: Input nötig");
+        }
+    }
+    crate::tr!("Diskussion: Thinking...")
+}
+
 pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if t.status == TicketState::Cancelled {
         return crate::tr!("Abgebrochen");
@@ -298,7 +322,7 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
         return crate::tr!("Entwurf");
     }
     if t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
-        return crate::tr!("Diskussion offen");
+        return discussion_status(s, t);
     }
     match t.status {
         TicketState::Validating => return crate::tr!("In Validierung"),

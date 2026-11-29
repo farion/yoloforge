@@ -16,6 +16,40 @@ import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
+    @Test public void discussionStatusTracksWhoseTurnItIs()throws Exception{
+        var ticket=new JSONObject("""
+            {"status":"in_progress","routing_note":"Diskussion offen","execution_command":"turn"}
+            """);
+        var snapshot=new JSONObject("""
+            {"commands":[{"id":"turn","kind":"run_agent","state":"accepted",
+               "agent_spec":{"discussion":true,"read_only":true},"agent_progress":{"phase":"waiting_input"}}],
+             "questions":[{"command_id":"turn","state":"pending"}]}
+            """);
+        var flow=new IntentFlow(snapshot);
+        var turn=flow.command(ticket);
+        var question=snapshot.getJSONArray("questions").getJSONObject(0);
+        String input="Diskussion: Input nötig", thinking="Diskussion: Thinking...";
+
+        assertEquals(input,flow.status(ticket));
+        assertEquals(IntentFlow.color("Braucht Antwort"),IntentFlow.color(input));
+        question.put("state","answer_queued");
+        assertEquals(thinking,flow.status(ticket));
+        assertEquals(FactoryStyle.BLUE,IntentFlow.color(thinking));
+        question.put("state","unknown");
+        assertEquals("Zustellung ungeklärt",flow.status(ticket));
+        snapshot.remove("questions");
+        assertEquals(input,flow.status(ticket));
+        turn.getJSONObject("agent_progress").put("phase","running");
+        assertEquals(thinking,flow.status(ticket));
+        turn.put("state","succeeded");
+        turn.getJSONObject("agent_progress").put("phase","succeeded");
+        assertEquals(input,flow.status(ticket));
+        assertEquals(IntentFlow.CURRENT,flow.bucket(ticket));
+        turn.put("state","pending");
+        turn.remove("agent_progress");
+        assertEquals(thinking,flow.status(ticket));
+    }
+
     @Test public void discussionDoesNotCountAsAnImplementationAttempt()throws Exception{
         var ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"project\",\"execution_command\":\"implementation-turn\"}");
         var snapshot=new JSONObject("""

@@ -3095,7 +3095,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
-        crate::tr!("Braucht Antwort"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
+        crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Input nötig"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause noch unbestätigt"), crate::tr!("Beendigung ungeklärt"),
@@ -3118,6 +3118,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
         crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Warten auf Merger"),
+        crate::tr!("Diskussion: Thinking..."),
     ].contains(&status) { BLUE }
     else { MUTED }
 }

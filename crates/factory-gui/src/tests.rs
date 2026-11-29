@@ -851,6 +851,51 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
 }
 
 #[test]
+fn discussion_status_tracks_whose_turn_it_is() {
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.truncate(1);
+    s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+    let spec = s.commands[0].agent_spec.as_mut().unwrap();
+    spec.discussion = true;
+    spec.read_only = true;
+
+    let assert_status = |s: &Snapshot, label, color| {
+        assert_eq!(task_display_status(s, &s.tickets[0]), label);
+        assert_eq!(crate::overview::intent_status_label(s, &s.tickets[0]), label);
+        assert_eq!(crate::views::status_color(label), color);
+        assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
+    };
+    let input = crate::tr!("Diskussion: Input nötig");
+    let thinking = crate::tr!("Diskussion: Thinking...");
+    let answer_color = crate::views::status_color(crate::tr!("Braucht Antwort"));
+
+    assert_status(s, input, answer_color);
+    s.questions[0].state = QuestionState::AnswerQueued;
+    assert_status(s, thinking, crate::app::BLUE);
+    s.questions[0].state = QuestionState::Unknown;
+    assert_status(s, crate::tr!("Zustellung ungeklärt"), answer_color);
+    s.questions.clear();
+    assert_status(s, input, answer_color); // WaitingInput can arrive before the question.
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    assert_status(s, thinking, crate::app::BLUE);
+    s.runners[0].connection = ConnectionState::Unreachable;
+    assert_status(s, crate::tr!("Runner offline"), answer_color);
+    s.runners[0].connection = ConnectionState::Online;
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    assert_status(s, input, answer_color); // Free-form reply after a completed turn.
+
+    let mut follow_up = s.commands[0].clone();
+    follow_up.id = CommandId::new();
+    follow_up.state = CommandState::Pending;
+    follow_up.agent_progress = None;
+    s.tickets[0].execution_command = Some(follow_up.id);
+    s.commands.push(follow_up);
+    assert_status(s, thinking, crate::app::BLUE);
+}
+
+#[test]
 fn new_intent_sdl_shift_enter_inserts_newline_and_enter_queues_the_full_prompt() {
     use sdl3::keyboard::{Keycode, Mod};
     let mut app = fixture();

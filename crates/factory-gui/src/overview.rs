@@ -499,6 +499,9 @@ impl Card<'_> {
     }
 
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
+        if self.ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
+            return self.status(s).into();
+        }
         let label = self.base_status_label(s);
         let Some(run) = current_intent_run(s, self.ticket) else { return label; };
         let stage = crate::model::intent_run_stage(run);
