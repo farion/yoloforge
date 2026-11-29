@@ -3,8 +3,8 @@ use crate::{
     app::{App, BLUE, GREEN, MUTED},
     design,
     model::{
-        command_project, needs_answer, session_status, session_title, task_bucket,
-        current_intent_run, intent_run_role, task_command, task_display_status, task_intent_text, task_status,
+        command_project, needs_answer, session_status, task_bucket,
+        current_intent_run, intent_run_role, task_command, task_display_status, task_intent_source, task_intent_text, task_status,
         TaskBucket,
     },
 };
@@ -230,7 +230,7 @@ pub(crate) fn receive_activity(
     preview.revisions = revisions;
     let entries = crate::conversation::ordered_messages(windows.into_iter().flat_map(|(id, window)|
         window.entries.into_iter().map(move |entry| (id, std::sync::Arc::new(entry)))), false, None);
-    let text = crate::conversation::preview_text(app, root, entries, ACTIVITY_ROWS);
+    let text = crate::conversation::preview_text(app, root, entries, TOOLTIP_ROWS);
     app.factory_flow.activity.get_mut(&root).unwrap().text = text;
 }
 
@@ -727,18 +727,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
-    let roots: BTreeMap<_, _> = if show_activity {
-        lanes.iter().flat_map(|lane| {
-            let count = if app.factory_flow.expanded.contains(&lane.key) { lane.cards.len() }
-                else { design::FLOW_VISIBLE_CARDS };
-            lane.cards.iter().take(count)
-        }).filter_map(|card| {
-            let ticket = card.ticket;
-            overview_question_session(&s, ticket).or_else(|| current_intent_run(&s, ticket).map(RunnerCommand::session_root))
-                .map(|root| (ticket.id, root))
-        }).collect()
-    } else { BTreeMap::new() };
-    poll_activity(ui, app, &s, roots.values().copied().collect());
+    let roots: BTreeMap<_, _> = lanes.iter().flat_map(|lane| {
+        let count = if app.factory_flow.expanded.contains(&lane.key) { lane.cards.len() }
+            else { design::FLOW_VISIBLE_CARDS };
+        lane.cards.iter().take(count)
+    }).filter_map(|card| {
+        let ticket = card.ticket;
+        overview_question_session(&s, ticket).or_else(|| current_intent_run(&s, ticket).map(RunnerCommand::session_root))
+            .map(|root| (ticket.id, root))
+    }).collect();
+    let mut activity_roots = BTreeSet::new();
+    if show_activity {
+        activity_roots.extend(roots.values().copied());
+    }
     let orchestrating = orchestration_active(&s, project);
     let gaps = (lanes.len() - 1) as f32;
     let columns = lanes.len() as f32;
@@ -759,8 +760,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
-                    + if app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some()
-                        || (show_activity && current_intent_run(&s, card.ticket).is_some_and(|run| run.state == CommandState::Pending))
+                     + if show_activity && (app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some()
+                         || current_intent_run(&s, card.ticket).is_some_and(|run| run.state == CommandState::Pending))
                     { preview_height } else { 0.0 }))
                 .collect();
             let layout = (project, width.round() as u32);
@@ -883,10 +884,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         egui::vec2(card_width, card_heights[&c.ticket.id]),
                     );
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
-                    let activity = app.factory_flow.activity_text(activity_root(c.ticket.id)).or_else(||
-                        (show_activity && current_intent_run(&s, c.ticket).is_some_and(|run| run.state == CommandState::Pending))
-                            .then(|| crate::tr!("Noch keine Ausgabe")));
-                    if draw_card(ui, &s, c, accesses, rect, activity, animate, clock).clicked() {
+                    let root = activity_root(c.ticket.id);
+                    let activity = app.factory_flow.activity_text(root);
+                    let inline_activity = if show_activity {
+                        activity.map(|text| last_lines(text, ACTIVITY_ROWS)).or_else(||
+                            current_intent_run(&s, c.ticket).is_some_and(|run| run.state == CommandState::Pending)
+                                .then(|| crate::tr!("Noch keine Ausgabe")))
+                    } else { None };
+                    let response = draw_card(ui, &s, c, accesses, rect, inline_activity, activity, animate, clock);
+                    if response.hovered() {
+                        activity_roots.extend(root);
+                    }
+                    if response.clicked() {
                         task = Some(c.ticket.id);
                     }
                 }
@@ -954,6 +963,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
         });
+    poll_activity(ui, app, &s, activity_roots);
     if let Some(id) = task {
         let question_command = s.tickets.iter().find(|ticket| ticket.id == id).and_then(|ticket| {
             overview_question_session(&s, ticket).map(|root| (ticket.project_id, root))
@@ -1094,6 +1104,7 @@ fn card_border_color(
 }
 
 const ACTIVITY_ROWS: usize = 3;
+const TOOLTIP_ROWS: usize = 5;
 const ACTIVITY_PADDING: f32 = 6.0;
 const ACTIVITY_BOTTOM_MARGIN: f32 = 12.0;
 
@@ -1106,6 +1117,27 @@ fn activity_height(ui: &egui::Ui) -> f32 {
     ACTIVITY_ROWS as f32 * row_height + 2.0 * ACTIVITY_PADDING + ACTIVITY_BOTTOM_MARGIN
 }
 
+fn last_lines(text: &str, count: usize) -> &str {
+    text.rmatch_indices('\n').nth(count - 1).map_or(text, |(index, _)| &text[index + 1..])
+}
+
+fn tooltip_log(ui: &mut egui::Ui, activity: &str) {
+    let font = FontId::monospace(crate::conversation::CLI_FONT_SIZE);
+    let row_height = ui.fonts_mut(|fonts| fonts.row_height(&font));
+    let lines = last_lines(activity, TOOLTIP_ROWS);
+    let (panel, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), lines.lines().count() as f32 * row_height + 2.0 * ACTIVITY_PADDING),
+        Sense::hover(),
+    );
+    ui.painter().rect_filled(panel, 5, Color32::BLACK);
+    let inner = panel.shrink(ACTIVITY_PADDING);
+    let painter = ui.painter().with_clip_rect(inner);
+    for (row, line) in lines.lines().enumerate() {
+        painter.text(inner.min + egui::vec2(0.0, row as f32 * row_height), egui::Align2::LEFT_TOP,
+            line, font.clone(), Color32::LIGHT_GRAY);
+    }
+}
+
 fn draw_card(
     ui: &mut egui::Ui,
     s: &Snapshot,
@@ -1113,6 +1145,7 @@ fn draw_card(
     accesses: &[ModelAccess],
     layout_rect: Rect,
     activity: Option<&str>,
+    tooltip_activity: Option<&str>,
     animate: bool,
     clock: u64,
 ) -> egui::Response {
@@ -1212,35 +1245,33 @@ fn draw_card(
             painter.galley(inner.min + egui::vec2(0.0, row as f32 * row_height), galley, Color32::LIGHT_GRAY);
         }
     }
-    let project = s
-        .projects
-        .iter()
-        .find(|p| p.id == c.ticket.project_id)
-        .map_or(crate::tr!("Projekt unbekannt"), |p| p.name.as_str());
     let response = response.on_hover_ui(|ui| {
-        ui.set_max_width(440.0);
-        ui.strong(&reference);
-        ui.label(&title);
-        ui.colored_label(color, status.as_ref());
-        ui.label(project);
-        ui.label(&metadata);
-        if let Some(activity) = activity {
-            ui.monospace(activity);
-        }
+        let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
+        ui.set_width(width);
+        design::ticket_pill(ui, &reference);
+        design::compact_status_pill(ui, &status, color, width);
         if !c.ticket.routing_note.is_empty() {
             let note = crate::model::task_runner_blocker(s, c.ticket).unwrap_or(&c.ticket.routing_note);
-            ui.colored_label(crate::design::history_color(
+            ui.colored_label(design::history_color(
                 factory_protocol::task_routing_level(&c.ticket.routing_note), MUTED), note);
         }
-        if let Some(command) = c.command {
-            ui.label(session_title(s, command));
-            if let Some(progress) = &command.agent_progress {
-                if progress.phase == AgentPhase::Finalizing {
-                    ui.label(crate::tr!("Ergebnis liegt vor. Der Session-Verlauf wird noch gespeichert."));
-                } else if progress.phase != AgentPhase::Succeeded {
-                    ui.label(&progress.summary);
-                }
-            }
+        let prompt = task_intent_source(c.ticket);
+        let prompt = if prompt.trim().is_empty() { c.ticket.title.as_str() } else { prompt };
+        design::task_prompt_preview(ui, prompt, TOOLTIP_ROWS);
+        ui.horizontal(|ui| {
+            let runner_width = ui.available_width() * 0.5;
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let runner = ui.painter().layout_job(design::elided_text_job(
+                crate::tr!("Runner: {}", actor), font.clone(), MUTED, runner_width, 1,
+            ));
+            ui.add(egui::Label::new(runner));
+            ui.add(egui::Label::new(design::elided_text_job(
+                crate::tr!("Modell: {}", model.as_deref().unwrap_or("—")), font, MUTED,
+                ui.available_width(), 1,
+            )));
+        });
+        if let Some(activity) = tooltip_activity {
+            tooltip_log(ui, activity);
         }
     });
     response.widget_info(|| {
@@ -1380,7 +1411,7 @@ mod tests {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let rect = Rect::from_min_size(ui.cursor().min, design::FLOW_CARD_SIZE);
-                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, None, false, 0);
+                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, None, None, false, 0);
             });
         });
         let mut text = vec![];
@@ -2321,6 +2352,84 @@ mod tests {
         assert!(app.settings.pending.is_empty());
     }
     #[test]
+    fn tile_tooltip_shows_prompt_metadata_and_five_clipped_log_rows() {
+        for size in [egui::vec2(1100.0, 720.0), egui::vec2(1800.0, 1000.0)] {
+            let mut app = crate::tests::fixture();
+            app.settings.page = Page::Overview;
+            app.settings.hide_overview_session_activity = true;
+            app.factory_flow.motion = false;
+            let ctx = app.backend.context().clone();
+            ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            s.questions.clear();
+            let ticket = &mut s.tickets[0];
+            ticket.key = "WOAI-7".into();
+            ticket.routing_note.clear();
+            let prompt = format!("Original prompt {}\nSecond paragraph", "long text ".repeat(60));
+            ticket.prompt = Some(prompt.clone());
+            let id = ticket.id;
+            let root = s.commands[0].id;
+            s.commands[0].agent_spec.as_mut().unwrap().profile.model_id = "test-model".into();
+            let status = card(s, &s.tickets[0]).status_label(s).into_owned();
+            let long = format!("Log 5 {}", "long line ".repeat(100));
+            frame(&mut app, size, vec![]);
+            app.factory_flow.activity.entry(root).or_default().request = Some(1);
+            receive_activity(&mut app, root, 1, Ok(vec![(root, factory_protocol::ArchiveWindow {
+                status: None,
+                entries: vec![ArchivedMessage {
+                    sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                    message: serde_json::json!({"id":"response", "type":"assistant",
+                        "text": format!("Log 0\n\n**Log 1**\n\nLog 2\n\nLog 3\n\nLog 4\n\n{long}")}),
+                }],
+                latest_sequence: 1, next_after: 1, next_before: None, more_newer: false,
+            })]));
+
+            frame(&mut app, size, vec![]);
+            let tile = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", id))).unwrap());
+            frame(&mut app, size, vec![egui::Event::PointerMoved(tile.center())]);
+            let output = (0..7).map(|_| frame(&mut app, size, vec![])).last().unwrap();
+            let panel = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(r) if r.fill == Color32::BLACK && !tile.contains_rect(r.rect) => Some(r.rect),
+                _ => None,
+            }).unwrap_or_else(|| {
+                let mut text = vec![];
+                for shape in &output.shapes {
+                    crate::tests::shape_text(&shape.shape, &mut text);
+                }
+                panic!("hover should show logs even with inline activity disabled; tile={tile:?}, activity={:?}, text={text:?}", app.factory_flow.activity_text(Some(root)));
+            });
+            assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(panel));
+            let text: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some((t, shape.clip_rect)),
+                _ => None,
+            }).collect();
+            let log: Vec<_> = text.iter().filter(|(t, clip)| panel.contains(t.pos) && *clip == panel.shrink(ACTIVITY_PADDING)).collect();
+            assert_eq!(log.len(), 5);
+            for (row, (line, _)) in log.iter().enumerate() {
+                assert!(line.galley.job.text.starts_with(&format!("Log {}", row + 1)));
+                assert_eq!(line.galley.rows.len(), 1);
+                assert!(!line.galley.elided);
+            }
+            let (last, clip) = log[4];
+            assert!(last.pos.x + last.galley.size().x > clip.right());
+
+            let tooltip_text = |label: &str| text.iter().find(|(t, _)| {
+                t.galley.job.text.starts_with(label) && !tile.contains(t.pos)
+            }).unwrap_or_else(|| panic!("Missing tooltip text: {label}")).0;
+            let reference = tooltip_text("WOAI-7");
+            let status = tooltip_text(&status);
+            let prompt = tooltip_text(&prompt);
+            assert_eq!(prompt.galley.rows.len(), 5);
+            assert!(prompt.galley.elided);
+            let runner = tooltip_text("Runner: Test-Runner");
+            let model = tooltip_text(&crate::tr!("Modell: {}", "test-model"));
+            assert!((runner.pos.y - model.pos.y).abs() < 1.0 && runner.pos.x < model.pos.x);
+            assert!(reference.pos.y < status.pos.y && status.pos.y < prompt.pos.y);
+            assert!(prompt.pos.y + prompt.galley.size().y < runner.pos.y && runner.pos.y < panel.top());
+        }
+    }
+
+    #[test]
     fn session_activity_uses_three_text_rows_and_the_checkbox_restores_compact_cards() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;
@@ -2366,7 +2475,7 @@ mod tests {
                     Some((t.galley.rows[0].text(), t.galley.rows.len())),
                 _ => None,
             }).collect();
-            assert_eq!(lines.len(), 3, "{lines:?}");
+            assert_eq!(lines.len(), 3, "{lines:?}; preview {:?}", app.factory_flow.activity_text(Some(root)));
             assert_eq!(lines[0], (tool_group.clone(), 1));
             assert!(lines[1].0.starts_with("Letzte Ausgabe") && lines[1].0.ends_with('…') && lines[1].1 == 1, "{lines:?}");
             assert_eq!(lines[2], ("Neue Zeile".into(), 1));

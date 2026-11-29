@@ -778,6 +778,38 @@ pub fn task_prompt_read_only(ui: &mut egui::Ui, text: &str, rows: usize) -> egui
     task_prompt_buffer(ui, &mut buffer, rows, peon_prompt_hint(ui), egui::Modifiers::NONE)
 }
 
+fn prompt_background(rect: egui::Rect) -> egui::Shape {
+    egui::Shape::Vec(vec![
+        egui::Shape::rect_filled(rect, 0, Color32::from_rgb(30, 35, 43)),
+        egui::Shape::rect_filled(
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(6.0, rect.height())),
+            0,
+            crate::app::BLUE,
+        ),
+    ])
+}
+
+pub fn task_prompt_preview(ui: &mut egui::Ui, text: &str, rows: usize) {
+    let background = ui.painter().add(egui::Shape::Noop);
+    let width = ui.available_width();
+    let panel = egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 8))
+        .show(ui, |ui| {
+            let width = (width - 32.0).max(1.0);
+            ui.set_min_width(width);
+            let job = elided_text_job(
+                text.to_owned(),
+                egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE),
+                ui.visuals().text_color(),
+                width,
+                rows,
+            );
+            let galley = ui.painter().layout_job(job);
+            ui.add(egui::Label::new(galley).selectable(false));
+        });
+    ui.painter().set(background, prompt_background(panel.response.rect));
+}
+
 fn task_prompt_buffer(
     ui: &mut egui::Ui,
     text: &mut dyn egui::TextBuffer,
@@ -810,20 +842,7 @@ fn task_prompt_buffer(
             );
             ui.add_space(height);
         });
-    ui.painter().set(
-        background,
-        egui::epaint::Shape::Vec(vec![
-            egui::epaint::Shape::rect_filled(panel.response.rect, 0, Color32::from_rgb(30, 35, 43)),
-            egui::epaint::Shape::rect_filled(
-                egui::Rect::from_min_size(
-                    panel.response.rect.left_top(),
-                    egui::vec2(6.0, panel.response.rect.height()),
-                ),
-                0,
-                crate::app::BLUE,
-            ),
-        ]),
-    );
+    ui.painter().set(background, prompt_background(panel.response.rect));
     let response = editor.expect("Prompt editor rendered");
     #[cfg(test)]
     ui.ctx()

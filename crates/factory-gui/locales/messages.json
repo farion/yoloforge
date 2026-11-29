@@ -3003,6 +3003,7 @@
     "OpenCode: Version nicht unterstützt",
     "OpenCode: unsupported version"
   ],
+  "Runner: {}": ["Runner: {}", "Runner: {}"],
   "Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.": [
     "Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.",
     "Runner: {}\nLocation: {:?}\nVersion: {}\nLast contact: {}\nOpenCode capability: {:?}\n{}{}\nA configured OpenCode version is not proof of a running instance."
