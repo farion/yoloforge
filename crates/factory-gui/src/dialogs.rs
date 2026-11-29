@@ -3231,7 +3231,8 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
         return false;
     }
     let multiple = schema["type"] == "multiselect";
-    if let Some(options) = schema["options"].as_array().filter(|v| !v.is_empty()) {
+    let options = schema["options"].as_array().filter(|v| !v.is_empty());
+    if let Some(options) = options {
         let custom = schema["custom"] == true && schema["type"] == "string";
         let custom_id = ui.make_persistent_id("custom-answer-mode");
         let mut own = custom && ui.data(|d| d.get_temp(custom_id)).unwrap_or_else(||
@@ -3291,6 +3292,10 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
             });
         }
         Some("string") => {
+            if options.is_none() {
+                let gap = crate::conversation::line_height(ui);
+                ui.add_space(gap);
+            }
             let mut text = value.as_str().unwrap_or("").to_string();
             let (input, submit) = design::question_answer_editor(ui, &mut text);
             #[cfg(test)]

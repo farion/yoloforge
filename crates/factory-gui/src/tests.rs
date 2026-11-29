@@ -7534,6 +7534,47 @@ fn opencode_session_view_shows_automatic_answers_without_native_messages() {
 }
 
 #[test]
+fn opencode_prompt_only_question_leaves_a_blank_line_before_the_editor() {
+    const QUESTION_TEXT: &str = "What should happen next?";
+    fn measure(shape: &egui::Shape, question_bottom: &mut Option<f32>, prompt_top: &mut Option<f32>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text == QUESTION_TEXT => {
+                *question_bottom = Some(text.pos.y + text.galley.size().y);
+            }
+            egui::Shape::Rect(rect) if rect.fill == crate::app::BLUE && (rect.rect.width() - 6.0).abs() < 0.1 => {
+                *prompt_top = Some(rect.rect.top());
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    measure(shape, question_bottom, prompt_top);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut app = fixture();
+    let mut question = app.snapshot.as_ref().unwrap().questions[0].clone();
+    question.external.payload = json!({"fields":[{
+        "key":"response", "type":"string", "required":true, "description":QUESTION_TEXT
+    }]});
+    let ctx = app.backend.context().clone();
+    let mut line_height = 0.0;
+    let output = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            line_height = crate::conversation::line_height(ui);
+            crate::conversation::question(ui, &question, Some(&mut app));
+        });
+    });
+    let (mut question_bottom, mut prompt_top) = (None, None);
+    for shape in &output.shapes {
+        measure(&shape.shape, &mut question_bottom, &mut prompt_top);
+    }
+    let gap = prompt_top.unwrap() - question_bottom.unwrap();
+    assert!((gap - line_height).abs() < 1.0, "Expected one blank line ({line_height} pt), got {gap} pt");
+}
+
+#[test]
 fn opencode_custom_answer_enter_submits_and_shift_enter_inserts_a_line() {
     fn answer_enter(modifiers: egui::Modifiers) -> Vec<egui::Event> {
         [true, false].into_iter().map(|pressed| egui::Event::Key {
