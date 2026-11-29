@@ -60,8 +60,8 @@ pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Colo
     }
 }
 
-pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool) {
-    let Some(s) = app.snapshot.clone() else { return; };
+pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direct: &Direct, prompt_blocked: bool) -> Option<u64> {
+    let s = app.snapshot.clone()?;
     let supported = server_supports(&s, CAPABILITY);
     let current = direct.current_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id));
     let busy = direct.current_command_id.is_some()
@@ -85,12 +85,12 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         }
     }); }
     if prompt_blocked || direct.state != DirectState::Open {
-        return;
+        return None;
     }
     let prompt_pending = pending(app, &format!("/v1/directs/{}/prompt", direct.id));
     let mut selection = None;
     if direct.selection.is_none() {
-        let Some(project) = s.projects.iter().find(|p| p.id == direct.project_id) else { return; };
+        let project = s.projects.iter().find(|p| p.id == direct.project_id)?;
         let runners = s.runners.iter().filter(|r| project.runner_bindings.contains_key(&r.id)
             && r.connection == ConnectionState::Online && matches!(r.opencode, OpenCodeStatus::Ready { .. })
             && (!direct.release_agent || app.releases.overviews.get(&project.id)
@@ -134,9 +134,10 @@ pub(crate) fn tab_controls(ui: &mut egui::Ui, app: &mut App, index: usize, direc
         .show_inside(ui, |ui| {
             let mut composer = app.session_prompts.remove(&direct.id)
                 .unwrap_or_else(|| TaskDialog::session(app, direct.project_id, direct.id));
-            ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((blocked, selection)), None));
-            app.session_prompts.insert(direct.id, composer);
-        });
+             let submitted = ui.push_id(direct.id, |ui| composer.show_prompt_in_session(ui, app, Some((blocked, selection)), None)).inner;
+             app.session_prompts.insert(direct.id, composer);
+             submitted
+         }).inner
 }
 
 pub(crate) fn intent_approval(ui: &mut egui::Ui, app: &mut App, question: &Question, intent: &DirectIntent) {

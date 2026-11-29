@@ -230,10 +230,12 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     } else {
         turn.mcps.ok_or(StoreError::Internal)?
     };
-    let prompt = if turn.prompt.trim().is_empty() { embedded_prompt!("shared/direct-attachments.md").into() } else { turn.prompt };
-    let prompt = if direct.release_agent && previous.is_none() && !prompt.starts_with(release_protocol::AGENT_INSTRUCTIONS) {
+    let user_prompt = if turn.prompt.trim().is_empty() { String::new() } else { turn.prompt };
+    let prompt = if user_prompt.is_empty() { embedded_prompt!("shared/direct-attachments.md") } else { &user_prompt };
+    let prompt = if direct.release_agent && previous.is_none() {
         format!("{}\n\n{prompt}", release_protocol::AGENT_INSTRUCTIONS)
-    } else { prompt };
+    } else { prompt.into() };
+    let original = (prompt != user_prompt).then_some(user_prompt);
     let mut command = Store::enqueue_with_pins(tx, stream_id, &EnqueueCommand {
         request_id: RequestId::new(),
         expected_revision: owner.revision,
@@ -241,6 +243,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
         prompt: Some(prompt),
     }, previous, role(direct), selection.model.as_ref(), Some((&skills, &mcps)), None, false)?;
     let agent = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+    agent.user_prompt = original;
     agent.files = turn.files;
     agent.images = turn.images;
     super::work::save_command(tx, &command, "pending")?;
@@ -282,8 +285,16 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     if direct.release_agent && matches!(&command.result, Some(CommandOutput::Agent { agent })
         if agent.summary == release_protocol::AGENT_SESSION_MISSING) {
         let spec = command.agent_spec.as_ref().ok_or(StoreError::Internal)?;
-        let turn = Turn { prompt: spec.prompt.clone(), images: spec.images.clone(), files: spec.files.clone(),
+        // Older first turns stored the composed prompt without its original input.
+        let prompt = spec.user_prompt.as_deref().unwrap_or_else(|| {
+            if spec.continuation.is_none() {
+                spec.prompt.strip_prefix(release_protocol::AGENT_INSTRUCTIONS)
+                    .and_then(|text| text.strip_prefix("\n\n")).unwrap_or(&spec.prompt)
+            } else { &spec.prompt }
+        });
+        let turn = Turn { prompt: prompt.into(), images: spec.images.clone(), files: spec.files.clone(),
             mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) };
+        let pending = serde_json::to_string(&turn)?;
         direct.root_command_id = None;
         tx.execute_batch("SAVEPOINT release_agent_reopen")?;
         match enqueue_turn(tx, &mut direct, turn) {
@@ -292,8 +303,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
                 tx.execute_batch("ROLLBACK TO release_agent_reopen; RELEASE release_agent_reopen")?;
                 direct.preparation_failed = true;
                 tx.execute("UPDATE directs SET pending_turn=?1 WHERE id=?2",
-                    params![serde_json::to_string(&Turn { prompt: spec.prompt.clone(), images: spec.images.clone(), files: spec.files.clone(),
-                        mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) })?, direct.id.to_string()])?;
+                    params![pending, direct.id.to_string()])?;
             }
             Err(e) => return Err(e),
         }

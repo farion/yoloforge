@@ -119,27 +119,37 @@ final class OpenCodeTranscript {
     void finish(){flushTools();}
 
     private void userPrompt(String text){
-        String original=string(spec,"user_prompt");
-        if(!text.equals(string(spec,"prompt"))){user(text);return;}
-        if(!original.isEmpty()){
-            int offset=text.indexOf(original);
+        if(spec==null||!text.equals(string(spec,"prompt"))){user(text);return;}
+        String role=string(spec,"role"), original=spec.optString("user_prompt",null);
+        String intro="", body=text;
+        // First turns archived before user_prompt was stored used a one-paragraph preamble.
+        if("release-agent".equals(role)&&spec.isNull("continuation")
+                &&text.startsWith("You are the project Release Agent,")){
+            int end=text.indexOf("\n\n");
+            if(end>=0){intro=text.substring(0,end);body=text.substring(end+2);}
+        }
+        if(original!=null){
+            if(original.isEmpty()){factoryInstructions((intro+"\n\n"+body).trim());return;}
+            int offset=body.startsWith(original)?0:body.endsWith(original)?body.length()-original.length():body.indexOf(original);
             if(offset>=0){
-                String instructions=(text.substring(0,offset).trim()+"\n"+text.substring(offset+original.length()).trim()).trim();
+                String instructions=(intro+"\n\n"+body.substring(0,offset).trim()+"\n\n"+body.substring(offset+original.length()).trim()).trim();
                 factoryInstructions(instructions);user(original);return;
             }
+            factoryInstructions(text);user(original);return;
         }
-        if(java.util.Arrays.asList("orchestrator","orchestrator-question","orchestrator-memory","reviewer","merger","supervisor","memorizer","approved-publication").contains(string(spec,"role"))){
+        if(!intro.isEmpty()){factoryInstructions(intro);user(body);return;}
+        if(java.util.Arrays.asList("orchestrator","orchestrator-question","orchestrator-memory","reviewer","merger","supervisor","memorizer","approved-publication").contains(role)){
             factoryInstructions(text);return;
         }
         int profile=text.indexOf("\n\nProject execution profile:\nToolchain: ");
-        if(profile>0&&!spec.optBoolean("manual_turn")){
+        if(role.isEmpty()&&profile>0&&(!spec.optBoolean("manual_turn")||spec.optBoolean("discussion"))){
             factoryInstructions(text.substring(profile).trim());user(text.substring(0,profile));return;
         }
         user(text);
     }
     private void factoryInstructions(String text){
         if(text.isEmpty())return;
-        activities.add(new Activity("instruction",new JSONObject(),"",text));flushTools();
+        collapsible("Factory Prompt",true,details->code(details,text,MUTED,false));
     }
 
     private void user(String text){
@@ -275,7 +285,6 @@ final class OpenCodeTranscript {
     private void flushTools(){
         if(activities.isEmpty())return;
         List<Activity> group=new ArrayList<>(activities);activities.clear();
-        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         long commands=group.stream().filter(item->item.kind().equals("command")).count();
         long instructions=group.stream().filter(item->item.kind().equals("instruction")).count();
         long tools=group.size()-commands-instructions;
@@ -283,26 +292,31 @@ final class OpenCodeTranscript {
         if(commands>0)counts.add(commands+(commands==1?" Befehl":" Befehle"));
         if(tools>0)counts.add(tools+(tools==1?" Tool":" Tools"));
         if(instructions>0)counts.add(instructions+(instructions==1?" Anweisung":" Anweisungen"));
-        String caption=String.join(" · ",counts);
+        collapsible(String.join(" · ",counts),false,details->{
+            for(Activity activity:group){
+                if(activity.output()==null)tool(details,activity.value());else nativeActivity(details,activity);
+            }
+        });
+    }
+    private void collapsible(String caption,boolean factory,java.util.function.Consumer<LinearLayout> fill){
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
         Button toggle=button(context,"",false);
-        activityButton(toggle,caption,false);
+        activityButton(toggle,caption,false,factory);
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout details=new LinearLayout(context);details.setOrientation(LinearLayout.VERTICAL);
         details.setVisibility(View.GONE);block.addView(details);
         toggle.setOnClickListener(v->{
             boolean open=details.getVisibility()==View.VISIBLE;
-            if(!open&&details.getChildCount()==0)for(Activity activity:group){
-                if(activity.output()==null)tool(details,activity.value());else nativeActivity(details,activity);
-            }
+            if(!open&&details.getChildCount()==0)fill.accept(details);
             details.setVisibility(open?View.GONE:View.VISIBLE);
-            activityButton(toggle,caption,!open);
+            activityButton(toggle,caption,!open,factory);
         });
         addBlock(block);
     }
-    private void activityButton(Button toggle,String caption,boolean open){
+    private void activityButton(Button toggle,String caption,boolean open,boolean factory){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
-        var caret=context.getDrawable(dev.yoloforge.mobile.R.drawable.ic_caret_down);
+        var caret=context.getDrawable(factory?(open?R.drawable.ic_minus:R.drawable.ic_plus):R.drawable.ic_caret_down);
         if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
         toggle.setCompoundDrawablesRelative(caret,null,null,null);toggle.setCompoundDrawablePadding(dp(8));
     }

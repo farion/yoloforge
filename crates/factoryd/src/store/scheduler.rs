@@ -1584,10 +1584,17 @@ impl Store {
                     discussion,
                 ) {
                     Ok(mut c) => {
+                        // Routing, discussion handoffs and recovery may have already
+                        // augmented or rewritten the user's input before enqueueing.
+                        let spec = c.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+                        let has_routed_context = t.prompt.as_ref().is_some_and(|original|
+                            spec.user_prompt.as_ref().unwrap_or(&spec.prompt) != original);
+                        if has_routed_context { spec.user_prompt = t.prompt.clone(); }
                         if discussion {
                             super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
                         } else {
                             super::validation::defer_publication(&tx, &mut c)?;
+                            if has_routed_context { super::work::save_command(&tx, &c, "pending")?; }
                         }
                         let mut ticket = t.clone();
                         if discussion { ticket.routing_note = DISCUSSION_OPEN_NOTE.into(); }

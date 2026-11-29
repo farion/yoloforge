@@ -617,7 +617,8 @@ mod tests {
         let spec = first.agent_spec.as_ref().unwrap();
         assert_eq!(spec.role, AGENT_ROLE);
         assert!(!spec.read_only);
-        assert!(spec.prompt.starts_with(AGENT_INSTRUCTIONS));
+        assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nConfigure releases"));
+        assert_eq!(spec.user_prompt.as_deref(), Some("Configure releases"));
         ack(&first);
         store
             .report_archive(
@@ -639,6 +640,8 @@ mod tests {
         prompt(None, "Refine the script");
         let continuation = next();
         assert_eq!(continuation.session_id(), first.session_id());
+        assert_eq!(continuation.agent_spec.as_ref().unwrap().prompt, "Refine the script");
+        assert!(continuation.agent_spec.as_ref().unwrap().user_prompt.is_none());
         ack(&continuation);
         complete(
             &continuation,
@@ -646,13 +649,9 @@ mod tests {
         );
         let replacement = next();
         assert_ne!(replacement.session_id(), first.session_id());
-        assert!(
-            replacement
-                .agent_spec
-                .unwrap()
-                .prompt
-                .contains("Refine the script")
-        );
+        let spec = replacement.agent_spec.unwrap();
+        assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nRefine the script"));
+        assert_eq!(spec.user_prompt.as_deref(), Some("Refine the script"));
         assert_eq!(
             store.release_agent(project.id, vec![]).unwrap().id,
             direct.id

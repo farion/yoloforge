@@ -1399,6 +1399,75 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
 }
 
 #[test]
+fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
+    use crate::backend::{ArchiveRead, Event};
+    use factory_protocol::{directs::{Direct, DirectSelection, DirectState, CAPABILITY}, releases};
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.server_capabilities.push(CAPABILITY.into());
+    let command = snapshot.commands[0].clone();
+    let mut direct = Direct {
+        id: CommandId::new(), project_id: snapshot.projects[0].id, release_agent: true,
+        state: DirectState::Open, created_unix_ms: 1, stream_id: Some(command.stream_id),
+        selection: Some(DirectSelection { runner_id: command.runner_id, model: None, optional_mcps: None }),
+        root_command_id: None, current_command_id: None, preparation_failed: false,
+    };
+    snapshot.directs.push(direct.clone());
+    app.open_direct(&direct);
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+            events, ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let _ = render(&mut app, vec![]);
+    let prompt = "Release-Script konfigurieren.";
+    app.session_prompts.get_mut(&direct.id).unwrap().draft.prompt = prompt.into();
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
+    let text = render(&mut app, click_events(button.center()));
+    assert!(text.iter().any(|line| line == crate::tr!("Wird gesendet …")), "{text:?}");
+    assert!(text.iter().any(|line| line == prompt), "{text:?}");
+
+    direct.current_command_id = Some(CommandId::new()); // PrepareWorkspace, not an OpenCode turn.
+    let request = app.settings.pending[0].id;
+    app.backend.emit_for_test(Event::Request(request, Ok(json!(direct))));
+    app.receive();
+    let text = render(&mut app, vec![]);
+    assert!(text.iter().any(|line| line == crate::tr!("Eingereiht")), "{text:?}");
+    assert_eq!(text.iter().filter(|line| line.as_str() == prompt).count(), 1, "{text:?}");
+
+    direct.root_command_id = Some(command.id);
+    direct.current_command_id = Some(command.id);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.directs[0] = direct;
+    let spec = snapshot.commands[0].agent_spec.as_mut().unwrap();
+    spec.role = releases::AGENT_ROLE.into();
+    spec.prompt = format!("{}\n\n{prompt}", releases::AGENT_INSTRUCTIONS);
+    let full_prompt = spec.prompt.clone(); // A legacy archive without user_prompt.
+    app.tabs[0].root = command.id;
+    assert_eq!(app.submitted_session_prompts(0).len(), 1);
+    app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Recent));
+    app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
+        entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":agent_message_id(command.id),"type":"user","text":full_prompt}),
+        }],
+    }))));
+    app.receive();
+    let text = render(&mut app, vec![]);
+    assert_eq!(text.iter().filter(|line| line.as_str() == prompt).count(), 1, "{text:?}");
+    assert!(text.iter().any(|line| line == crate::tr!("Factory Prompt")), "{text:?}");
+    assert!(!text.iter().any(|line| line.contains("You are the project Release Agent")), "{text:?}");
+    assert!(app.queued_session_prompts.is_empty());
+}
+
+#[test]
 fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
     for read_only in [true, false] {
         let mut app = fixture();

@@ -797,7 +797,8 @@ impl Store {
             validate_images(&images).map_err(StoreError::Invalid)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
             Some(AgentSpec {
-                user_prompt: (role.is_empty() && &prompt != original_prompt).then(|| original_prompt.clone()),
+                user_prompt: if intent_recovery && !manual_turn { Some(String::new()) }
+                    else { (role.is_empty() && &prompt != original_prompt).then(|| original_prompt.clone()) },
                 discussion: false,
                 manual_turn,
                 defer_publication: manual_turn,

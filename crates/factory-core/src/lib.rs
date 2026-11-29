@@ -666,6 +666,7 @@ pub struct ContextTokenCount {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentSpec {
     /// Original user input when Factory adds instructions to `prompt`.
+    /// An empty string means that no user text was supplied for this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_prompt: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]

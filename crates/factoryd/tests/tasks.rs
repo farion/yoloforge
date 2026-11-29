@@ -2096,9 +2096,10 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
         let command = &pending[0];
         if mixed {
             assert_eq!(command.kind, CommandKind::RunAgent);
-            let prompt = &command.agent_spec.as_ref().unwrap().prompt;
-            assert!(prompt.starts_with("Implement X\n"));
-            assert!(!prompt.contains(original));
+            let spec = command.agent_spec.as_ref().unwrap();
+            assert!(spec.prompt.starts_with("Implement X\n"));
+            assert!(!spec.prompt.contains(original));
+            assert_eq!(spec.user_prompt.as_deref(), Some(original));
         } else {
             assert_eq!(first.id, command.id);
             assert!(command.agent_spec.is_none());

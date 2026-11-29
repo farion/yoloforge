@@ -504,7 +504,9 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         }, (!interrupted).then_some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false);
         match result {
             Ok(mut command) => {
+                command.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
                 defer_publication(tx, &mut command)?;
+                super::work::save_command(tx, &command, "pending")?;
                 tx.execute("UPDATE validations SET rework_id=?1 WHERE source_id=?2 AND retired=0",
                     params![command.id.to_string(), previous.id.to_string()])?;
                 tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2 AND agent_id=?3",
