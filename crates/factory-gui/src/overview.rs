@@ -1172,7 +1172,7 @@ fn draw_card(
     let title = task_intent_text(c.ticket);
     text_rows(
         ui,
-        at(12.0, 48.0),
+        rect.left_top() + egui::vec2(12.0, 48.0),
         &title,
         12.0,
         ui.visuals().text_color(),
@@ -1310,7 +1310,7 @@ fn draw_card_pills(
 ) {
     const INSET: f32 = 12.0;
     const PADDING: f32 = 6.0;
-    const GAP: f32 = 6.0;
+    const HEIGHT: f32 = 18.0;
     const FONT_SIZE: f32 = 10.5;
     let status = if status == crate::tr!("In Bearbeitung") {
         crate::tr!("Bearbeitung")
@@ -1332,14 +1332,11 @@ fn draw_card_pills(
     };
     let (reference, reference_width) = layout(reference, design::FLOW_ID_TEXT, 0.0);
     let (status, status_width) = layout(status, design::FLOW_STATUS_TEXT, icon_space);
-    // Give long references and statuses separate rows without growing the tile.
-    let stacked = reference_width + GAP + status_width > available;
-    let (reference_y, status_y, height) = if stacked { (8.0, 28.0, 18.0) } else { (12.0, 12.0, 22.0) };
     let reference_rect = Rect::from_min_size(
-        card.left_top() + egui::vec2(INSET, reference_y), egui::vec2(reference_width, height),
+        card.left_top() + egui::vec2(INSET, 8.0), egui::vec2(reference_width, HEIGHT),
     );
     let status_rect = Rect::from_min_size(
-        card.right_top() + egui::vec2(-INSET - status_width, status_y), egui::vec2(status_width, height),
+        card.left_top() + egui::vec2(INSET, 28.0), egui::vec2(status_width, HEIGHT),
     );
     let paint = |rect: Rect, galley: std::sync::Arc<egui::Galley>, fill, color, space| {
         ui.painter().rect_filled(rect, 6, fill);
@@ -1399,7 +1396,7 @@ mod tests {
     }
 
     #[test]
-    fn card_pills_fit_without_truncating_the_reference_or_status() {
+    fn card_pills_stack_left_without_truncating_the_reference_or_status() {
         use crate::i18n::{Language, set_language};
 
         let app = crate::tests::fixture();
@@ -1407,12 +1404,12 @@ mod tests {
         let status_fill = GREEN.gamma_multiply(0.45);
         for (language, working) in [(Language::German, "Bearbeitung"), (Language::English, "Working")] {
             set_language(language);
-            for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x] {
-                for (reference, status, expected, gear, stacked) in [
-                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3), false),
-                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3), true),
+            for width in [design::FLOW_MIN_CARD_WIDTH, design::FLOW_CARD_SIZE.x, 360.0] {
+                for (reference, status, expected, gear) in [
+                    ("YOLO-1234", crate::tr!("In Bearbeitung"), working, Some(0.3)),
+                    ("WWWWWWWWWW-9223372036854775807", crate::tr!("In Bearbeitung"), working, Some(0.3)),
                     ("88888888-8888-8888-8888-888888888888", crate::tr!("Review-Snapshot wird erneut gesichert"),
-                        crate::tr!("Review-Snapshot wird erneut gesichert"), None, true),
+                        crate::tr!("Review-Snapshot wird erneut gesichert"), None),
                 ] {
                     let mut tile = Rect::NOTHING;
                     let output = ctx.run(egui::RawInput::default(), |ctx| {
@@ -1427,9 +1424,9 @@ mod tests {
                     }).unwrap();
                     let id_pill = pill(design::FLOW_ID_FILL);
                     let status_pill = pill(status_fill);
-                    assert_eq!(status_pill.top() > id_pill.top(), stacked);
-                    assert!(if stacked { id_pill.bottom() < status_pill.top() }
-                        else { id_pill.right() < status_pill.left() });
+                    assert_eq!(status_pill.left(), tile.left() + 12.0);
+                    assert_eq!(status_pill.left(), id_pill.left());
+                    assert!(id_pill.bottom() < status_pill.top());
                     for (pill, label) in [(id_pill, reference), (status_pill, expected)] {
                         assert!(tile.shrink(1.0).contains_rect(pill));
                         assert!(pill.bottom() < tile.top() + 48.0, "Pills must stay above the title");
