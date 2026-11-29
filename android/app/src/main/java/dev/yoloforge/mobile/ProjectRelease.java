@@ -1,0 +1,54 @@
+package dev.yoloforge.mobile;
+
+import java.util.*;
+import org.json.*;
+
+final class ProjectRelease {
+    private ProjectRelease(){}
+    static JSONObject definition(JSONObject runner){
+        JSONObject config=IntentFlow.child(runner,"configuration");
+        return "ready".equals(IntentFlow.field(config,"state"))?IntentFlow.child(config,"definition"):null;
+    }
+    static List<JSONObject> matchingRunners(List<JSONObject> runners,JSONObject pinned){
+        List<JSONObject> result=new ArrayList<>();
+        for(JSONObject runner:runners){
+            JSONObject candidate=definition(runner);
+            if(candidate!=null&&IntentFlow.field(pinned,"script").equals(IntentFlow.field(candidate,"script"))
+                &&IntentFlow.field(pinned,"manifest_blob").equals(IntentFlow.field(candidate,"manifest_blob")))result.add(runner);
+        }
+        return result;
+    }
+    static Object value(JSONObject field,Object raw){
+        String kind=field.optString("kind");
+        if(raw==null||raw==JSONObject.NULL||raw instanceof String s&&s.trim().isEmpty()&&!"choice".equals(kind)){
+            if(field.optBoolean("required"))throw new IllegalArgumentException("Pflichtfeld");
+            return JSONObject.NULL;
+        }
+        switch(kind){
+            case "checkbox": if(raw instanceof Boolean)return raw;break;
+            case "text": if(raw instanceof String s&&s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=4096&&s.indexOf('\0')<0)return s;break;
+            case "number":
+                try{
+                    String s=raw.toString().trim();
+                    if(s.matches("[+-]?\\d+"))return Long.parseLong(s);
+                    if(!s.matches("[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?"))break;
+                    double n=Double.parseDouble(s);if(Double.isFinite(n))return n;
+                }catch(NumberFormatException ignored){}
+                break;
+            case "choice":
+                JSONArray options=field.optJSONArray("options");
+                if(options!=null)for(int i=0;i<options.length();i++)if(options.optString(i).equals(raw))return raw;
+                break;
+        }
+        throw new IllegalArgumentException("Ungültiger Wert");
+    }
+    static String status(JSONObject release){
+        return switch(IntentFlow.field(release,"status")){
+            case "running" -> "Läuft";
+            case "succeeded" -> "Fertig";
+            case "failed" -> "Fehlgeschlagen";
+            case "cancelled" -> "Abgebrochen";
+            default -> "Unbekannt";
+        };
+    }
+}

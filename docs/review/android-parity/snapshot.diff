@@ -1,0 +1,31 @@
+--- snapshot-before.json
++++ snapshot-after.json
+@@ -3,9 +3,25 @@
+   "draft": {
+     "draft": true,
+     "id": "f8fb2f8a-da8b-42ab-8e96-38a5021da4ba",
+-    "prompt": "Draft lock fixture",
+-    "revision": 2,
++    "prompt": "Android after lock expiry",
++    "revision": 4,
+     "status": "backlog"
+   },
+-  "release_history": []
++  "release_history": [
++    {
++      "attributes": {
++        "COUNT": 0,
++        "NOTE": "Android confirmation fixture",
++        "PUBLISH": false
++      },
++      "checkout_commit": null,
++      "checkout_dirty": null,
++      "id": "ebc45164-0b2c-430b-80d7-f307b668efab",
++      "project": "8de03670-fa65-425b-9cdf-f7a44d171f5f",
++      "runner": "5aaef53e-eb96-4804-99cc-53783e84a307",
++      "script": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
++      "started_unix_ms": 1795956782226,
++      "status": "succeeded"
++    }
++  ]
+ }

@@ -21,16 +21,17 @@ import org.json.JSONObject;
 /** Real Rust-server acceptance supplied by scripts/smoke-android.py; no model calls. */
 @RunWith(AndroidJUnit4.class)
 public final class AppFlowTest {
-    @Test public void overviewShowsIntakeAndExpiresCompletedIntents() throws Exception {
+    @Test public void overviewShowsRoutingAndExpiresCompletedIntents() throws Exception {
+        IntentFlow flow=new IntentFlow(null);
         JSONObject ticket=new JSONObject().put("status","backlog");
-        assertEquals(0,MainActivity.overviewStage(ticket,null,200_000));
+        assertEquals(IntentFlow.ROUTING,flow.stage(ticket,200_000));
         ticket.put("draft",true);
-        assertEquals(-1,MainActivity.overviewStage(ticket,null,200_000));
+        assertEquals(-1,flow.stage(ticket,200_000));
         ticket.put("draft",false).put("status","done").put("updated_unix_ms",200_000);
-        assertEquals(5,MainActivity.overviewStage(ticket,null,319_999));
-        assertEquals(-1,MainActivity.overviewStage(ticket,null,320_000));
+        assertEquals(IntentFlow.RESULT,flow.stage(ticket,319_999));
+        assertEquals(-1,flow.stage(ticket,320_000));
         ticket.put("status","cancelled");
-        assertEquals(-1,MainActivity.overviewStage(ticket,null,200_000));
+        assertEquals(-1,flow.stage(ticket,200_000));
     }
 
     @Test public void intentLabelPrefersItsPublishedAgentResult() throws Exception {
@@ -187,6 +188,79 @@ public final class AppFlowTest {
             waitForProjectPause(endpoint,key,false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
+    @Test public void draftAndReleaseScreensAgainstRustServer()throws Exception{
+        var args=InstrumentationRegistry.getArguments();String endpoint=args.getString("factoryEndpoint"),key=args.getString("factoryKey");assumeNotNull(endpoint,key);
+        var context=instrument.getTargetContext();Vault vault=new Vault(context);vault.put("credentials",null);vault.put("pending",null);
+        activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
+            click("Navigation öffnen");click("Projekt auswählen");click("Android acceptance");
+            click("Navigation öffnen");click("Releases");waitLabel("Noch keine Releases.");
+            click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Android draft parity");click("Als Entwurf speichern");
+            click("Entwurf");click("Android draft parity");click("Entwurf bearbeiten");
+            EditText edited=(EditText)waitView("Was soll bearbeitet werden?",true);
+            instrument.runOnMainSync(()->{
+                assertEquals("Android draft parity",edited.getText().toString());
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"Verlauf"));
+                edited.setText("Unsent Android edit");
+            });
+            click("Entwurf schließen");click("Entwurf bearbeiten");
+            EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
+            instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
+            click("Entwurf schließen");click("Intent löschen");
+            var tree=instrument.getUiAutomation().getRootInActiveWindow();
+            android.graphics.Rect bounds=new android.graphics.Rect();
+            dialogNode("LÖSCHEN");tree=instrument.getUiAutomation().getRootInActiveWindow();tree.getBoundsInScreen(bounds);
+            int height=activity.getResources().getDisplayMetrics().heightPixels;
+            assertTrue("Confirmation must remain compact: "+bounds, bounds.height()<height/2);
+            assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<activity.getResources().getDisplayMetrics().widthPixels);
+            dialogNode("Dialog schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+            waitView("Entwurf bearbeiten",false);
+        }finally{instrument.runOnMainSync(()->activity.finish());}
+    }
+    @Test public void draftLockAndConfirmedReleaseAgainstRustServer()throws Exception{
+        var args=InstrumentationRegistry.getArguments();
+        String endpoint=args.getString("factoryEndpoint"),key=args.getString("factoryKey"),id=args.getString("draftFixtureId"),expires=args.getString("draftExpiresMs");
+        assumeNotNull(endpoint,key,id,expires);
+        var context=instrument.getTargetContext();Vault vault=new Vault(context);vault.put("credentials",null);vault.put("pending",null);
+        activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
+            click("Navigation öffnen");click("Projekt auswählen");click("Android acceptance");
+            Api api=new Api(endpoint,key);
+            String project=api.request("GET","/v1/snapshot",null).getJSONArray("projects").getJSONObject(0).getString("id");
+            String releasePath="/v1/projects/"+project+"/releases",taskPath="/v1/tasks/"+id;
+            long initial=api.request("GET",taskPath,null).getLong("revision");
+            click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");click("Entwurf bearbeiten");
+            long deadline=System.nanoTime()+10_000_000_000L;
+            while(vault.get("pending")!=null&&System.nanoTime()<deadline)Thread.sleep(50);
+            assertNull("Definitive lock rejection must clear outbox",vault.get("pending"));
+            assertTrue(System.currentTimeMillis()<Long.parseLong(expires));
+            assertEquals(initial,api.request("GET",taskPath,null).getLong("revision"));
+            instrument.runOnMainSync(()->assertNull(find(activity.getWindow().getDecorView(),"Was soll bearbeitet werden?",true)));
+
+            click("Navigation öffnen");click("Releases");click("Neues Release");
+            fill("Anzahl","0");fill("Testnotiz","Android confirmation fixture");click("Release starten");
+            var back=dialogNode("Zurück");
+            assertEquals(0,api.request("GET",releasePath,null).getJSONArray("history").length());
+            assertTrue(back.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+            assertEquals(0,api.request("GET",releasePath,null).getJSONArray("history").length());
+            click("Release starten");assertTrue(dialogNode("Starten").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+            waitLabel("Release-Log");
+            for(int i=0;i<6;i++){
+                var history=api.request("GET",releasePath,null).getJSONArray("history");
+                if(history.length()==1&&"succeeded".equals(history.getJSONObject(0).optString("status")))break;
+                Thread.sleep(200);
+            }
+            click("Release aktualisieren");waitLabel("SIMULATED: no script executed\n");
+
+            Thread.sleep(Math.max(0,Long.parseLong(expires)-System.currentTimeMillis()+200));
+            click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");click("Entwurf bearbeiten");
+            EditText reopened=(EditText)waitView("Was soll bearbeitet werden?",true);
+            instrument.runOnMainSync(()->{assertEquals("Draft lock fixture",reopened.getText().toString());reopened.setText("Android after lock expiry");});
+            click("Speichern");waitView("Android after lock expiry",false);
+        }finally{instrument.runOnMainSync(()->activity.finish());}
+    }
     private void waitForProjectPause(String endpoint,String key,boolean paused)throws Exception{
         Api api=new Api(endpoint,key);
         long deadline=System.nanoTime()+5_000_000_000L;
@@ -227,7 +301,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");assertLabel("Factory  ›  Overview");
             click("Projekt auswählen");assertLabel("Factory  ›  Overview");
             click("Android acceptance");assertLabel("Factory  ›  Overview");assertLabel("Projektlogo");
-            click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Zurueck");
+            click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Entwurf schließen");
             click("Navigation öffnen");click("Sessions");waitView("Android UI acceptance",false);
             click("Navigation öffnen");click("Projektaktivität");assertLabel("Android acceptance  ›  Projektaktivität");
             click("Navigation öffnen");click("Infrastructure");waitView("Android fixture",false);
@@ -244,7 +318,7 @@ public final class AppFlowTest {
             waitLabel("Android acceptance  ›  Inbox");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
             instrument.runOnMainSync(()->spinner(activity.getWindow().getDecorView()).setSelection(1));
-            click("Zurueck");click("Navigation öffnen");click("Neuer Intent");
+            click("Entwurf schließen");click("Navigation öffnen");click("Neuer Intent");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Prompt from Android UI",restored.getText().toString());assertEquals(1,spinner(activity.getWindow().getDecorView()).getSelectedItemPosition());});
             android.app.Instrumentation.ActivityMonitor monitor=instrument.addMonitor(MainActivity.class.getName(),null,false);
@@ -260,7 +334,14 @@ public final class AppFlowTest {
             for(int i=0;i<snapshot.getJSONArray("questions").length();i++){JSONObject q=snapshot.getJSONArray("questions").getJSONObject(i);if(q.optJSONObject("answer")!=null && "Android UI proof".equals(q.getJSONObject("answer").optString("name")))answered=true;}
             for(int i=0;i<snapshot.getJSONArray("tickets").length();i++){JSONObject t=snapshot.getJSONArray("tickets").getJSONObject(i);if("Prompt from Android UI".equals(t.optString("prompt"))){created=true;assertFalse("Fixed session must survive saved draft",t.isNull("requested_session"));}}
             assertTrue("Question answer must reach real Factory API",answered);assertTrue("Prompt must reach real Factory API",created);assertNull(vault.get("pending"));
-            click("Navigation öffnen");click("Sessions");click("Android UI acceptance");click("OpenCode-Aktionen");click("Archiv und Anhänge");
+            click("Navigation öffnen");click("Sessions");click("Android UI acceptance");click("OpenCode-Aktionen");
+            var archive=dialogNode("Archiv und Anhänge");
+            var bounds=new android.graphics.Rect();archive.getBoundsInScreen(bounds);
+            long now=android.os.SystemClock.uptimeMillis();
+            for(int action:new int[]{android.view.MotionEvent.ACTION_DOWN,android.view.MotionEvent.ACTION_UP}){
+                var event=android.view.MotionEvent.obtain(now,now,action,bounds.centerX(),bounds.centerY(),0);
+                try{assertTrue(instrument.getUiAutomation().injectInputEvent(event,true));}finally{event.recycle();}
+            }
             waitView("Anhang speichern: proof.bin",false);click("Naechste Seite");waitView("Zum Anfang",false);click("Zum Anfang");waitView("Anhang speichern: proof.bin",false);
         } finally {context.stopService(new Intent(context,EventService.class));instrument.runOnMainSync(()->activity.finish());}
     }

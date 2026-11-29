@@ -1,0 +1,67 @@
+package dev.yoloforge.mobile;
+
+import java.util.*;
+import org.json.*;
+
+final class DirectOptions {
+    record Model(String label,JSONObject value){}
+    record Mcp(String id,String name,boolean required){}
+    final List<Model> models=new ArrayList<>();
+    final List<Mcp> mcps=new ArrayList<>();
+
+    DirectOptions(){models.add(new Model("Default",null));}
+    static DirectOptions load(Api api,String project)throws Exception{
+        DirectOptions options=new DirectOptions();
+        if(object(api,"/v1/model-settings/setup").optBoolean("managed")){
+            JSONObject settings=object(api,"/v1/model-settings");
+            JSONArray accesses=settings.optJSONArray("accesses");
+            if(accesses!=null)for(int i=0;i<accesses.length();i++){
+                JSONObject access=accesses.getJSONObject(i);
+                String id=access.getString("id");
+                JSONObject status=object(api,"/v1/model-settings/accesses/"+android.net.Uri.encode(id)+"/status");
+                if("ready".equals(status.optString("state")))options.addModels(access);
+            }
+        }
+        JSONObject grants=object(api,"/v1/projects/"+project+"/mcp/local");
+        if(grants.has("required")||grants.has("optional")){
+            JSONArray choices=api.array("/v1/mcp/local/choices");
+            options.addMcps(grants,choices);
+        }
+        return options;
+    }
+    private static JSONObject object(Api api,String path)throws Exception{
+        try{return api.request("GET",path,null);}
+        catch(Api.HttpFailure e){if(e.status==404||e.status==405)return new JSONObject();throw e;}
+    }
+    void addModels(JSONObject access)throws JSONException{
+        String id=access.getString("id"), name=access.optString("name",id);
+        JSONArray items=access.getJSONArray("models");
+        for(int i=0;i<items.length();i++){
+            String model=items.getString(i);
+            models.add(new Model(model+" / "+name,new JSONObject().put("access_id",id).put("model_id",model)));
+        }
+    }
+    void addMcps(JSONObject grants,JSONArray choices)throws JSONException{
+        Map<String,String> names=new HashMap<>();
+        for(int i=0;i<choices.length();i++){
+            JSONObject choice=choices.getJSONObject(i);names.put(choice.getString("id"),choice.getString("name"));
+        }
+        Set<String> seen=new HashSet<>();
+        for(String key:Arrays.asList("required","optional")){
+            JSONArray ids=grants.optJSONArray(key);if(ids==null)continue;
+            for(int i=0;i<ids.length();i++){
+                String id=ids.getString(i);
+                if(seen.add(id))mcps.add(new Mcp(id,names.getOrDefault(id,id),"required".equals(key)));
+            }
+        }
+    }
+    JSONObject selection(String runner,int model,Collection<String> checked)throws JSONException{
+        JSONArray selected=new JSONArray();boolean changed=false;
+        for(Mcp m:mcps)if(!m.required()){
+            if(checked.contains(m.id()))selected.put(m.id());else changed=true;
+        }
+        JSONObject chosen=models.get(model).value();
+        return new JSONObject().put("runner_id",runner).put("model",chosen==null?JSONObject.NULL:chosen)
+            .put("optional_mcps",changed?selected:JSONObject.NULL);
+    }
+}

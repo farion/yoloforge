@@ -27,10 +27,15 @@ android {
             }
         }
     }
-    buildTypes { release {
-        minifyEnabled false
-        if (signingPath) { signingConfig signingConfigs.release }
-    } }
+    buildTypes {
+        debug {
+            if (providers.gradleProperty('isolatedAndroidSmoke').isPresent()) { applicationIdSuffix '.smoke' }
+        }
+        release {
+            minifyEnabled false
+            if (signingPath) { signingConfig signingConfigs.release }
+        }
+    }
 }
 dependencies {
     implementation 'androidx.activity:activity:1.10.1'

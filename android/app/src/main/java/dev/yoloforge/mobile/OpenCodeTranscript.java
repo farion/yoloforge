@@ -22,17 +22,55 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 final class OpenCodeTranscript {
     private static final Pattern CODE_TOKEN=Pattern.compile(
         "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|//[^\\n]*|\\b(?:fn|let|mut|pub|struct|impl|class|new|return|const|function|if|else|import|def|true|false|null|self|this)\\b|\\b\\d+(?:\\.\\d+)?\\b");
+    private static final Pattern SCRIPT_TOKEN=Pattern.compile(
+        "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|#[^\\n]*|\\b(?:and|as|assert|case|class|def|do|done|elif|else|except|export|fi|for|from|if|import|in|lambda|local|not|None|False|True|return|then|try|while|with|yield)\\b|\\b\\d+(?:\\.\\d+)?\\b");
+    private static final Pattern FENCE=Pattern.compile("^ {0,3}(`{3,}|~{3,})([^\\r\\n]*)$");
+    private static final Pattern HUNK=Pattern.compile("^@@ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@.*$");
     private final LinearLayout rows;
     private final Context context;
-    private final List<JSONObject> tools=new ArrayList<>();
+    private final JSONObject spec;
+    private TextView answerFooter;
+    private record Activity(String kind,JSONObject value,String command,String output){}
+    private final List<Activity> activities=new ArrayList<>();
+    private static final Pattern SHELL_RESULT=Pattern.compile("(?s)^<background-result\\s+([^>]*?\\bkind=(?:\"shell\"|'shell'))\\s+[^>]*?\\bcommand=([\"'])(.*?)\\2>\\s*(.*?)\\s*</background-result>$");
 
-    OpenCodeTranscript(LinearLayout rows){this.rows=rows;context=rows.getContext();}
+    OpenCodeTranscript(LinearLayout rows){this(rows,null);}
+    OpenCodeTranscript(LinearLayout rows,JSONObject spec){this.rows=rows;context=rows.getContext();this.spec=spec;}
 
     void append(JSONObject message){
         String role=message.optString("type",message.optString("role",message.optString("kind")));
         String text=string(message,"text");
+        if("factory_publication".equals(role)){
+            String outcome=string(message.optJSONObject("publication"),"outcome");
+            String status=switch(outcome){
+                case "local", "managed" -> "Änderungen übernommen";
+                case "blocked" -> "Übernahme blockiert";
+                case "not_published" -> "Änderungen nicht übernommen";
+                default -> "";
+            };
+            if(!status.isEmpty()){
+                flushTools();
+                if(answerFooter!=null&&!"blocked".equals(outcome))answerFooter.append(" · "+status);
+                else addBlock(mono(status,"blocked".equals(outcome)?AMBER:MUTED));
+            }
+            return;
+        }
         JSONArray parts=message.optJSONArray("content");
         if(parts==null)parts=message.optJSONArray("parts");
+        if("shell".equals(role)){
+            Object output=message.opt("output");
+            activities.add(new Activity("command",message,string(message,"command"),output instanceof JSONObject?string((JSONObject)output,"output"):string(message,"output")));
+            return;
+        }
+        if("synthetic".equals(role)){
+            var match=SHELL_RESULT.matcher(text.trim());
+            if(match.matches()){activities.add(new Activity("command",message,match.group(3),match.group(4)));return;}
+        }
+        JSONObject metadata=message.optJSONObject("metadata");
+        if("system".equals(role)||"skill".equals(role)||"synthetic".equals(role)&&
+            (text.startsWith("Instructions from: ")||metadata!=null&&metadata.optJSONObject("instruction")!=null)){
+            activities.add(new Activity("instruction",message,"",text));return;
+        }
         if("user".equals(role)){
             flushTools();
             StringBuilder body=new StringBuilder(text);
@@ -44,33 +82,65 @@ final class OpenCodeTranscript {
             String content=string(message,"content");
             if(!content.equals(text))appendLine(body,content);
             if(message.optBoolean("truncated")&&!body.toString().endsWith("…"))body.append('…');
-            if(body.length()>0)user(body.toString());
+            if(body.length()>0)userPrompt(body.toString());
             return;
         }
         if(message.optBoolean("truncated")&&!text.endsWith("…"))text+="…";
-        boolean answered=!text.isBlank();
+        boolean answered=!text.trim().isEmpty();
         if(answered){flushTools();markdown(text);}
         String content=string(message,"content");
-        if(!content.isBlank()&&!content.equals(text)){flushTools();markdown(content);answered=true;}
+        if(!content.trim().isEmpty()&&!content.equals(text)){flushTools();markdown(content);answered=true;}
         if(parts!=null)for(int i=0;i<parts.length();i++){
             JSONObject part=parts.optJSONObject(i);
             if(part==null)continue;
             switch(part.optString("type")){
-                case "tool","tool-call","tool_call","tool-result","tool_result" -> tools.add(part);
+                case "tool","tool-call","tool_call","tool-result","tool_result" -> activities.add(new Activity(
+                    java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))?"command":"tool",part,"",null));
                 case "text" -> {
                     String body=string(part,"text");
-                    if(!body.isBlank()&&!body.equals(text)){flushTools();markdown(body);answered=true;}
+                    if(!body.trim().isEmpty()&&!body.equals(text)){flushTools();markdown(body);answered=true;}
                 }
                 default -> {}
             }
         }
         if(answered&&"assistant".equals(role)&&message.isNull("error")){
             String footer=footer(message);
-            if(!footer.isEmpty()){flushTools();line(rows,footer,MUTED);}
+            if(!footer.isEmpty()){flushTools();answerFooter=line(rows,footer,MUTED);}
+        }
+        if(!message.isNull("error")){
+            flushTools();JSONObject error=message.optJSONObject("error");
+            String detail=string(error,"message");
+            if(detail.isEmpty())detail=string(IntentFlow.child(error,"data"),"message");
+            if(detail.isEmpty())detail=string(message,"error");
+            line(rows,detail.isEmpty()?"OpenCode-Lauf fehlgeschlagen":detail,RED);
         }
     }
 
     void finish(){flushTools();}
+
+    private void userPrompt(String text){
+        String original=string(spec,"user_prompt");
+        if(!text.equals(string(spec,"prompt"))){user(text);return;}
+        if(!original.isEmpty()){
+            int offset=text.indexOf(original);
+            if(offset>=0){
+                String instructions=(text.substring(0,offset).trim()+"\n"+text.substring(offset+original.length()).trim()).trim();
+                factoryInstructions(instructions);user(original);return;
+            }
+        }
+        if(java.util.Arrays.asList("orchestrator","orchestrator-question","orchestrator-memory","reviewer","merger","supervisor","memorizer","approved-publication").contains(string(spec,"role"))){
+            factoryInstructions(text);return;
+        }
+        int profile=text.indexOf("\n\nProject execution profile:\nToolchain: ");
+        if(profile>0&&!spec.optBoolean("manual_turn")){
+            factoryInstructions(text.substring(profile).trim());user(text.substring(0,profile));return;
+        }
+        user(text);
+    }
+    private void factoryInstructions(String text){
+        if(text.isEmpty())return;
+        activities.add(new Activity("instruction",new JSONObject(),"",text));flushTools();
+    }
 
     private void user(String text){
         LinearLayout block=new LinearLayout(context);block.setBackgroundColor(CELL);
@@ -84,22 +154,66 @@ final class OpenCodeTranscript {
 
     private void markdown(String body){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
-        for(String piece:body.split("(?m)^ {0,3}```[^\\n]*\\n?",-1)){
-            int index=block.getChildCount();
-            // Empty pieces still consume their position in the alternating sequence.
-            if(index%2==0){
-                TextView prose=mono("",TEXT);
-                if(!piece.isEmpty())prose.setText(Html.fromHtml(markdownHtml(piece.stripTrailing()),Html.FROM_HTML_MODE_LEGACY));
-                else prose.setVisibility(View.GONE);
-                block.addView(prose);
-            }else{
-                LinearLayout code=new LinearLayout(context);code.setOrientation(LinearLayout.VERTICAL);
-                code.setBackgroundColor(CELL);
-                code(code,piece.stripTrailing(),TEXT,true);
-                block.addView(code);
+        String fence=null,language="";StringBuilder chunk=new StringBuilder();
+        for(String value:body.split("\\r\\n|\\n|\\r",-1)){
+            var match=FENCE.matcher(value);
+            if(match.matches()&&fence==null){
+                prose(block,payload(chunk));chunk.setLength(0);
+                fence=match.group(1);language=match.group(2).trim().split("\\s+",2)[0];continue;
             }
+            if(fence!=null&&match.matches()&&match.group(1).startsWith(fence)&&match.group(2).trim().isEmpty()){
+                fencedCode(block,payload(chunk),language);chunk.setLength(0);fence=null;continue;
+            }
+            chunk.append(value).append('\n');
         }
+        if(fence==null)prose(block,payload(chunk));else fencedCode(block,payload(chunk),language);
         addBlock(block);
+    }
+    private static String payload(StringBuilder lines){return lines.length()==0?"":lines.substring(0,lines.length()-1);}
+    private void fencedCode(LinearLayout parent,String body,String language){
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
+        code(block,body,TEXT,true,language);parent.addView(block);
+    }
+    private void prose(LinearLayout parent,String body){
+        String[] lines=body.split("\n",-1);StringBuilder paragraph=new StringBuilder();
+        for(int i=0;i<lines.length;i++){
+            List<String> headings=cells(lines[i]);
+            List<String> separator=i+1<lines.length?cells(lines[i+1]):java.util.Collections.emptyList();
+            if(headings.size()>=2&&headings.size()==separator.size()&&separator.stream().allMatch(cell->cell.matches(":?-{3,}:?"))){
+                proseText(parent,payload(paragraph));paragraph.setLength(0);i++;
+                boolean any=false;
+                while(i+1<lines.length){
+                    List<String> values=cells(lines[i+1]);if(values.isEmpty())break;i++;any=true;
+                    LinearLayout row=new LinearLayout(context);row.setOrientation(LinearLayout.VERTICAL);row.setBackgroundColor(CELL);
+                    row.setPadding(dp(8),dp(4),dp(8),dp(4));
+                    for(int col=0;col<Math.max(values.size(),headings.size());col++){
+                        String heading=col<headings.size()?headings.get(col):"", value=col<values.size()?values.get(col):"";
+                        TextView cell=line(row,"",TEXT);cell.setText(Html.fromHtml("<b>"+markdownHtml(heading)+"</b>: "+markdownHtml(value),Html.FROM_HTML_MODE_LEGACY));
+                    }
+                    parent.addView(row);line(parent," ",MUTED);
+                }
+                if(!any)proseText(parent,String.join(" | ",headings));
+            }else paragraph.append(lines[i]).append('\n');
+        }
+        proseText(parent,payload(paragraph));
+    }
+    private void proseText(LinearLayout target,String text){
+        if(!text.trim().isEmpty())line(target,"",TEXT).setText(Html.fromHtml(markdownHtml(text),Html.FROM_HTML_MODE_LEGACY));
+    }
+    private static List<String> cells(String line){
+        List<String> result=new ArrayList<>();String text=line.trim();StringBuilder cell=new StringBuilder();
+        boolean escaped=false,code=false,delimiter=false;
+        for(int i=0;i<text.length();i++){
+            char ch=text.charAt(i);
+            if(ch=='\\'&&!escaped&&i+1<text.length()&&text.charAt(i+1)=='|'){escaped=true;continue;}
+            if(ch=='`'&&!escaped)code=!code;
+            if(ch=='|'&&!code&&!escaped){if(i>0)result.add(cell.toString().trim());cell.setLength(0);delimiter=true;}
+            else cell.append(ch);
+            escaped=false;
+        }
+        if(!delimiter)return java.util.Collections.emptyList();
+        if(cell.length()>0||!text.endsWith("|"))result.add(cell.toString().trim());
+        return result;
     }
 
     static String markdownHtml(String prose){
@@ -111,51 +225,96 @@ final class OpenCodeTranscript {
     }
 
     private void code(LinearLayout target,String body,int base,boolean highlight){
+        code(target,body,base,highlight,"");
+    }
+    private void code(LinearLayout target,String body,int base,boolean highlight,String language){
         String[] lines=body.split("\n",-1);
-        boolean patch=body.startsWith("diff --git")||body.startsWith("@@")||body.startsWith("*** Begin Patch")
+        boolean patch=java.util.Arrays.asList("diff","patch").contains(language)||body.startsWith("diff --git")||body.startsWith("@@")||body.startsWith("*** Begin Patch")
             ||body.startsWith("Index: ")||body.startsWith("--- ");
         if(!patch){
             TextView row=line(target,body,base);
-            if(highlight)row.setText(syntax(body,0));
+            if(highlight)row.setText(syntax(body,0,language));
             return;
         }
+        String fileLanguage="";long removed=0,added=0;
         for(int i=0;i<lines.length;i++){
             String value=lines[i];
-            int color=value.startsWith("+")&&!value.startsWith("+++")?GREEN:
-                value.startsWith("-")&&!value.startsWith("---")?RED:base;
-            String numbered=String.format(Locale.ROOT,"%3d  %s",i+1,value);
+            var hunk=HUNK.matcher(value);
+            if(hunk.matches()){removed=sourceNumber(hunk.group(1));added=sourceNumber(hunk.group(2));}
+            boolean header=value.startsWith("+++ ")||value.startsWith("--- ")||value.startsWith("*** Add File: ")||value.startsWith("*** Update File: ");
+            if(header){fileLanguage=value.split("\t",2)[0].trim().replaceFirst("^.*\\.","");removed=added=0;}
+            int color=!header&&value.startsWith("+")?GREEN:!header&&value.startsWith("-")?RED:base;
+            long number=i+1L;
+            if(color==RED&&removed>0)number=removed++;
+            else if(color==GREEN&&added>0)number=added++;
+            else if(value.startsWith(" ")&&added>0){number=added++;if(removed>0)removed++;}
+            String numbered=String.format(Locale.ROOT,"%3d  %s",number,value);
             TextView row=line(target,numbered,color);
-            row.setText(syntax(numbered,numbered.length()-value.length()));
+            row.setText(syntax(numbered,numbered.length()-value.length(),fileLanguage));
             if(color!=base)row.setBackgroundColor(color==GREEN?0xff173329:0xff3b2429);
         }
     }
-    private static CharSequence syntax(String code,int offset){
+    private static long sourceNumber(String value){
+        try{return Integer.parseInt(value);}catch(NumberFormatException ignored){return 0;}
+    }
+    private static CharSequence syntax(String code,int offset,String language){
         SpannableString styled=new SpannableString(code);
-        var matches=CODE_TOKEN.matcher(code).region(offset,code.length());
+        String lang=language.toLowerCase(Locale.ROOT);
+        boolean script=java.util.Arrays.asList("py","python","sh","bash","shell","zsh").contains(lang)
+            ||lang.isEmpty()&&code.matches("(?s).*\\b(?:def |elif |import |from )[^\\n]+.*");
+        if(java.util.Arrays.asList("text","txt","plain","plaintext").contains(lang))return styled;
+        var matches=(script?SCRIPT_TOKEN:CODE_TOKEN).matcher(code).region(offset,code.length());
         while(matches.find()){
             char first=code.charAt(matches.start());
-            int color=first=='/'?MUTED:first=='"'||first=='\''?GREEN:Character.isDigit(first)?AMBER:BLUE;
+            int color=first=='/'||first=='#'?MUTED:first=='"'||first=='\''?GREEN:Character.isDigit(first)?AMBER:BLUE;
             styled.setSpan(new ForegroundColorSpan(color),matches.start(),matches.end(),0);
         }
         return styled;
     }
 
     private void flushTools(){
-        if(tools.isEmpty())return;
-        List<JSONObject> group=new ArrayList<>(tools);tools.clear();
+        if(activities.isEmpty())return;
+        List<Activity> group=new ArrayList<>(activities);activities.clear();
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
-        Button toggle=button(context,"+  Tool-Aktivität ("+group.size()+")",false);
+        long commands=group.stream().filter(item->item.kind().equals("command")).count();
+        long instructions=group.stream().filter(item->item.kind().equals("instruction")).count();
+        long tools=group.size()-commands-instructions;
+        List<String> counts=new ArrayList<>();
+        if(commands>0)counts.add(commands+(commands==1?" Befehl":" Befehle"));
+        if(tools>0)counts.add(tools+(tools==1?" Tool":" Tools"));
+        if(instructions>0)counts.add(instructions+(instructions==1?" Anweisung":" Anweisungen"));
+        String caption=String.join(" · ",counts);
+        Button toggle=button(context,"",false);
+        activityButton(toggle,caption,false);
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));
         LinearLayout details=new LinearLayout(context);details.setOrientation(LinearLayout.VERTICAL);
         details.setVisibility(View.GONE);block.addView(details);
         toggle.setOnClickListener(v->{
             boolean open=details.getVisibility()==View.VISIBLE;
-            if(!open&&details.getChildCount()==0)for(JSONObject part:group)tool(details,part);
+            if(!open&&details.getChildCount()==0)for(Activity activity:group){
+                if(activity.output()==null)tool(details,activity.value());else nativeActivity(details,activity);
+            }
             details.setVisibility(open?View.GONE:View.VISIBLE);
-            toggle.setText((open?"+":"−")+"  Tool-Aktivität ("+group.size()+")");
+            activityButton(toggle,caption,!open);
         });
         addBlock(block);
+    }
+    private void activityButton(Button toggle,String caption,boolean open){
+        toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
+        var caret=context.getDrawable(dev.yoloforge.mobile.R.drawable.ic_caret_down);
+        if(caret!=null){caret=caret.mutate();caret.setTint(MUTED);caret.setBounds(0,0,dp(16),dp(16));}
+        toggle.setCompoundDrawablesRelative(caret,null,null,null);toggle.setCompoundDrawablePadding(dp(8));
+    }
+    private void nativeActivity(LinearLayout target,Activity activity){
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);block.setBackgroundColor(CELL);
+        block.setPadding(dp(8),dp(6),dp(8),dp(6));
+        String title=activity.kind().equals("command")?"$ "+activity.command():activity.value().optString("name",activity.value().optString("description","Anweisung"));
+        line(block,title,MUTED);
+        JSONObject output=activity.value().optJSONObject("output");
+        if(output!=null&&output.optBoolean("truncated"))line(block,"Die erfasste Toolausgabe ist gekürzt.",AMBER);
+        if(!activity.output().trim().isEmpty())code(block,activity.output(),MUTED,false);
+        target.addView(block);
     }
 
     private void tool(LinearLayout target,JSONObject part){
@@ -174,13 +333,41 @@ final class OpenCodeTranscript {
         if(output==null||output==JSONObject.NULL)output=part.opt("output");
         StringBuilder body=new StringBuilder();
         if(output instanceof String)body.append((String)output);
-        else if(output instanceof JSONArray){
+        else if(output instanceof JSONObject){
+            JSONObject object=(JSONObject)output;
+            appendLine(body,string(object,"text"));appendLine(body,string(object,"output"));
+            if(body.length()==0){JSONArray items=object.optJSONArray("content");if(items!=null)for(int i=0;i<items.length();i++)appendLine(body,string(items.optJSONObject(i),"text"));}
+        }else if(output instanceof JSONArray){
             JSONArray items=(JSONArray)output;
             for(int i=0;i<items.length();i++)appendLine(body,string(items.optJSONObject(i),"text"));
         }
         if(body.length()>0)code(block,body.toString(),MUTED,false);
         line(block," ",MUTED);
         target.addView(block);
+    }
+
+    static String preview(JSONArray entries){
+        List<JSONObject> sorted=IntentFlow.records(entries);
+        sorted.sort(java.util.Comparator.comparingLong(entry->entry.optLong("sequence")));
+        java.util.ArrayDeque<String> lines=new java.util.ArrayDeque<>();
+        for(JSONObject entry:sorted){
+            JSONObject message=entry.optJSONObject("message");if(message==null)continue;
+            String role=message.optString("type",message.optString("role"));
+            if(!"assistant".equals(role)&&!"user".equals(role))continue;
+            String top=string(message,"text"),content=string(message,"content");
+            previewLines(lines,top);
+            if(!content.equals(top))previewLines(lines,content);
+            JSONArray parts=message.optJSONArray("content");if(parts==null)parts=message.optJSONArray("parts");
+            for(JSONObject part:IntentFlow.records(parts))if("text".equals(part.optString("type"))){
+                String text=string(part,"text");if(!text.equals(top))previewLines(lines,text);
+            }
+        }
+        return String.join("\n",lines);
+    }
+    private static void previewLines(java.util.ArrayDeque<String> lines,String text){
+        for(String line:text.split("\\r\\n|\\n|\\r"))if(!line.trim().isEmpty()){
+            if(lines.size()==3)lines.removeFirst();lines.addLast(line.trim());
+        }
     }
 
     private static String footer(JSONObject message){

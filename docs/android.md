@@ -1,18 +1,35 @@
 # Android-Client
 
 Native Java-App unter `android/`, Android 8/API 26 oder neuer. Enthalten:
-Anmeldung mit Factory-Adresse und Zugangsschlüssel wie am Desktop, Projekt-/Aufgabenansicht, Prompt mit
-bis zu vier Bildern (zusammen 4 MiB), feste Sessionwahl, Pause/Fortsetzen,
-Sessionauszug, paginiertes Sessionarchiv mit Dateiexport und Frage-/Berechtigungsantworten.
+Anmeldung mit Factory-Adresse und Zugangsschlüssel wie am Desktop. Intents und
+manuelle OpenCode-Prompts unterstützen bis zu vier Bilder (zusammen 4 MiB) und
+bis zu 16 Dateien (zusammen 4 MiB). Die App bietet feste Sessionwahl,
+paginiertes Sessionarchiv mit Dateiexport und Antworten auf Fragen und Berechtigungsanfragen.
 
 Das Flyout gliedert sich wie am Desktop in **Projekt** und **Factory**.
 Die Projektauswahl öffnet sich über der Navigation, ohne sie zu verschieben.
 Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
-oder fortsetzen. Projekte werden am Desktop angelegt und gelöscht.
+oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
 Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Inbox,
-Sessions und Projektaktivität. Der Factory-Block enthält Overview, den
+Sessions, Projektaktivität und (bei unterstütztem Server) Releases. Der Factory-Block enthält Overview, den
 Benachrichtigungsverlauf, Infrastructure und Diagnose. Lokale Android-Push-
 Einstellungen stehen am Ende des Navigationsmenüs.
+
+- **Overview:** Orchestrator, Implementer, Validierung und Erledigt zeigen
+  Status, Ticketnummer und auf Wunsch bis zu drei Zeilen aus OpenCode.
+  Abschlusskarten verschwinden nach zwei Minuten aus der Overview, bleiben
+  aber im Archiv auffindbar.
+- **Intents und Inbox:** Entwürfe öffnen ohne Verlauf; laufende und archivierte
+  Intents zeigen den Originalprompt und ihre Läufe. Für Probleme zeigt die App
+  serverseitig angebotene Lösungen, Wiederholung oder die Rückkehr zum Entwurf.
+- **OpenCode:** Historische Läufe bleiben lesbar. Unterstützte Arbeitssessions
+  lassen sich übernehmen und nach abgeschlossenem Prompt an Factory übergeben.
+  Diskussionssitzungen lassen sich fortsetzen, abschließen oder zur Umsetzung
+  freigeben. Neue Android-Oberflächen verwenden Ansichten statt Desktop-Fenstertabs.
+- **Releases:** Release-Verlauf, Logs, Release-Agent und Start mit den vom
+  Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)
+  zur Verfügung. Ein Start muss bestätigt werden. Der Code läuft auf dem Runner,
+  nicht auf dem Android-Gerät.
 
 Ein bereits gültiger Zugangsschlüssel funktioniert auch auf Android. Für einen
 separat widerrufbaren Zugang empfiehlt sich ein eigener
@@ -72,6 +89,22 @@ Build; nur einen dedizierten Testemulator verwenden (App-Testdaten werden benutz
 Runner- oder Archiv-Testdaten.
 `--project-management` prüft die überlagernde Projektauswahl sowie Pausieren
 und Fortsetzen.
+`--parity` prüft die Release-Übersicht, das verlaufsfreie Bearbeiten eines
+Entwurfs, die Wiederherstellung lokaler Änderungen und den kompakten Löschdialog.
+Für die Größenprüfung den Test einmal in einem schmalen und einmal in einem
+breiten Emulatorfenster ausführen. Er startet kein Release.
+
+`--remaining-parity` prüft die echte 60-Sekunden-Entwurfssperre und den
+bestätigten Release-Start gegen einen isolierten Factory-Server. Nur eine
+HTTP-Runner-Fixture nimmt den Release-Auftrag entgegen; sie meldet ein
+synthetisches Ergebnis zurück und führt kein Skript aus. Vorher-/Nachher-Snapshots
+und der empfangene Auftrag werden ohne Zugangsdaten im ausgegebenen
+Evidenzverzeichnis abgelegt. Mit `-PisolatedAndroidSmoke` beim Debug-Build
+bekommen App und Testpaket eine separate Kennung, damit keine vorhandene
+App-Installation ersetzt werden muss.
+
+Der vollständige Abgleich der Desktop-Änderungen steht in
+[android-desktop-parity.md](android-desktop-parity.md).
 Der Test startet keinen Runner und fuehrt keine Modellaufrufe aus.
 Instrumentierung und API/UI-Test werden lokal im Emulator ausgeführt.
 

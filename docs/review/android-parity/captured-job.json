@@ -1,0 +1,55 @@
+{
+  "checkout": {
+    "branch": "main",
+    "path": "/synthetic-not-a-checkout",
+    "project": "8de03670-fa65-425b-9cdf-f7a44d171f5f"
+  },
+  "definition": {
+    "manifest": {
+      "attributes": [
+        {
+          "default": null,
+          "key": "PUBLISH",
+          "kind": "checkbox",
+          "label": "Publizieren",
+          "options": [],
+          "required": true
+        },
+        {
+          "default": null,
+          "key": "COUNT",
+          "kind": "number",
+          "label": "Anzahl",
+          "options": [],
+          "required": true
+        },
+        {
+          "default": null,
+          "key": "NOTE",
+          "kind": "text",
+          "label": "Testnotiz",
+          "options": [],
+          "required": true
+        }
+      ],
+      "runner_selection": true
+    },
+    "manifest_blob": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "script": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "run": {
+    "attributes": {
+      "COUNT": 0,
+      "NOTE": "Android confirmation fixture",
+      "PUBLISH": false
+    },
+    "checkout_commit": null,
+    "checkout_dirty": null,
+    "id": "ebc45164-0b2c-430b-80d7-f307b668efab",
+    "project": "8de03670-fa65-425b-9cdf-f7a44d171f5f",
+    "runner": "5aaef53e-eb96-4804-99cc-53783e84a307",
+    "script": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "started_unix_ms": 1795956782226,
+    "status": "running"
+  }
+}
