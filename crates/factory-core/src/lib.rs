@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{fmt, time::Duration};
 use uuid::Uuid;
 pub fn default_session_limit() -> u8 {
-    6
+    2
 }
 mod images;
 pub use images::*;

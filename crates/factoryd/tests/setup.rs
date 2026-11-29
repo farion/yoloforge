@@ -33,6 +33,7 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
     assert!(s.snapshot().unwrap().projects.is_empty());
     db.execute_batch("DROP TRIGGER setup_failure").unwrap();
     let first = s.setup_project(b.clone()).unwrap();
+    assert_eq!(first.project.max_sessions, 2);
     assert_eq!(first.project.key,"WIZ");
     assert_eq!(
         first

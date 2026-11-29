@@ -42,6 +42,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
     let path = dir.path().join("metadata.db");
     let store = Store::open(&path).unwrap();
     let p = store.create_project(project()).unwrap();
+    assert_eq!(p.max_sessions, 2);
     let body = UpdateProject {
         logo: None,
         runner_mapping: None,

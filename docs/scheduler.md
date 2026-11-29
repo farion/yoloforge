@@ -1,7 +1,8 @@
 # Abhängigkeitengesteuerte Ticketplanung
 
 Projekte sind standardmäßig aktiv. Intents lassen sich in der Desktop-Oberfläche erstellen und freigeben.
-Neue Projekte erlauben standardmäßig sechs gleichzeitige Arbeitssessions.
+Neue Projekte erlauben standardmäßig zwei gleichzeitige Arbeitssessions.
+Bereits gespeicherte Projektlimits bleiben unverändert.
 Ein kompatibler Runner richtet die Standardplanung ein;
 ohne explizite Provider-/Modell-ID wird kein Agent gestartet. Neue Prompts
 aktivieren auch eine zuvor konfigurierte Legacy-Planung.

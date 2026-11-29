@@ -6944,7 +6944,7 @@ fn project_limits_only_expose_one_value_and_save_with_the_revision_internally() 
         "Tokenbudget", "Nutzung und Kosten", "Projektwissen", "Wissenskontext", "Wissen hinzufügen"] {
         assert!(!text.iter().any(|t| t.contains(forbidden)), "{text:?}");
     }
-    assert!(text.iter().any(|t| t == "6"), "{text:?}");
+    assert!(text.iter().any(|t| t == "2"), "{text:?}");
     let picker = egui::Id::new("test-project-limit-picker");
     let picker_rect: egui::Rect = ctx.data_mut(|d| d.get_temp(picker)).unwrap();
     assert!(picker_rect.width() > 300.0, "{picker_rect:?}");
@@ -6952,13 +6952,13 @@ fn project_limits_only_expose_one_value_and_save_with_the_revision_internally() 
     for _ in 0..3 {
         let _ = draw(vec![]);
     }
-    let _ = draw(click(egui::Id::new(("test-project-limit-option", 2_u64))));
+    let _ = draw(click(egui::Id::new(("test-project-limit-option", 3_u64))));
     let _ = draw(vec![]);
     let _ = draw(click(egui::Id::new("test-settings-save")));
     assert_eq!(app.settings.pending.len(), 1);
     let request = &app.settings.pending[0];
     assert_eq!(request.path, format!("/v1/projects/{project}/session-limit"));
-    assert_eq!(request.body["max_sessions"], 2);
+    assert_eq!(request.body["max_sessions"], 3);
     assert_eq!(request.body["expected_revision"], 1);
 }
 
