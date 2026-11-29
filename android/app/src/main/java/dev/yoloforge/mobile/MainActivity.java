@@ -1914,6 +1914,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(latest==null||!IntentFlow.field(shown,"id").equals(IntentFlow.field(latest,"id"))||sessionClosed(latest))return;
         if(ticket==null||!root.equals(IntentFlow.root(flow.command(ticket))))ticket=flow.sessionIntent(root);
         final JSONObject intent=ticket;
+        boolean discussionOpen=flow.manual(root)&&flow.supports("intent-discussion-v1")
+                &&"Diskussion offen".equals(IntentFlow.field(intent,"routing_note"));
+        if(discussionOpen){
+            String blocked=!online?"Keine Verbindung zur Factory."
+                    :(!flow.idle(root)||!"succeeded".equals(IntentFlow.field(latest,"state")))
+                    ?"Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.":null;
+            LinearLayout footer=new LinearLayout(this);footer.setOrientation(LinearLayout.VERTICAL);
+            footer.setPadding(dp(10),0,dp(10),dp(8));
+            surface.addView(footer,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
+            Button close=FactoryStyle.button(this,"Ohne Umsetzung abschließen",false);
+            Button implement=FactoryStyle.button(this,"Umsetzung einreihen",true);
+            addControl(footer,close,true);
+            addControl(footer,implement,true);
+            actionAvailability(close,blocked,null);
+            actionAvailability(implement,blocked,null);
+            if(blocked==null){
+                close.setOnClickListener(v->discussion(intent,"close"));
+                implement.setOnClickListener(v->discussion(intent,"implement"));
+            }
+        }
         if(!online)return;
         if(!flow.manual(root)){
             if(flow.supports("intent-discussion-v1")&&"done".equals(IntentFlow.field(intent,"status")))
@@ -1922,12 +1942,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             return;
         }
         if(!flow.idle(root))return;
-        if(flow.supports("intent-discussion-v1")&&"Diskussion offen".equals(IntentFlow.field(intent,"routing_note"))){
-            if("succeeded".equals(IntentFlow.field(latest,"state"))){
-                button("Diskussion abschließen",()->discussion(intent,"close"));
-                button("Umsetzung einreihen",()->discussion(intent,"implement"));
-            }
-        }else if(IntentFlow.hasReviewSnapshot(latest))button("An Factory übergeben",()->setManual(root,false));
+        if(!discussionOpen&&IntentFlow.hasReviewSnapshot(latest))button("An Factory übergeben",()->setManual(root,false));
         sessionComposer("/v1/commands/"+root+MANUAL_PROMPT,transcript,null);
     }
     private void setManual(String root,boolean manual){try{
@@ -1979,17 +1994,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         transcript.addView(label(this,status+(attached.isEmpty()?"":" · "+attached),13,AMBER));
     }
     private void sessionRunPicker(IntentFlow flow,JSONObject ticket,JSONObject latest,Runnable back){
-        List<JSONObject> runs=flow.runs(ticket);
-        if(runs.size()<2)return;
-        Button picker=FactoryStyle.button(this,IntentFlow.runRole(latest)+" · Lauf wechseln",false);
+        List<IntentFlow.RunChoice> runs=flow.runChoices(ticket);
+        if(runs.isEmpty())return;
+        String current=runs.stream().filter(run->run.matches(latest)).findFirst()
+            .map(IntentFlow.RunChoice::selectedLabel).orElse(IntentFlow.runRole(latest));
+        if(runs.size()==1){
+            if(!current.equals(IntentFlow.runRole(latest)))sectionLabel(page,current);
+            return;
+        }
+        Button picker=FactoryStyle.button(this,current+" · Lauf wechseln",false);
         addControl(page,picker,true);
         picker.setOnClickListener(v->{
             PopupMenu menu=new PopupMenu(this,picker);
-            Map<String,Integer> attempts=new HashMap<>();
-            for(JSONObject run:runs){
-                String stage=IntentFlow.runRole(run);int attempt=attempts.merge(stage,1,Integer::sum);
-                menu.getMenu().add(stage+" · Versuch "+attempt).setCheckable(true).setChecked(run.optString("id").equals(latest.optString("id")))
-                    .setOnMenuItemClickListener(item->{session(run,ticket,back);return true;});
+            for(IntentFlow.RunChoice run:runs){
+                menu.getMenu().add(run.label()).setCheckable(true).setChecked(run.matches(latest))
+                    .setOnMenuItemClickListener(item->{session(run.run(),ticket,back);return true;});
             }menu.show();
         });
     }

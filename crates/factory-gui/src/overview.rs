@@ -499,16 +499,23 @@ impl Card<'_> {
     }
 
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
+        if self.ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
+            return self.status(s).into();
+        }
         let label = self.base_status_label(s);
         let Some(run) = current_intent_run(s, self.ticket) else { return label; };
-        let reviewer = intent_run_role(run) == "Reviewer";
+        let stage = crate::model::intent_run_stage(run);
+        if stage == "Discussion" {
+            return label;
+        }
+        let reviewer = stage == "Reviewer";
         let source = run.agent_spec.as_ref().and_then(|spec| spec.review_source);
         if reviewer && source.is_none() {
             return label;
         }
         let mut roots = std::collections::HashSet::new();
         let attempt = crate::model::intent_runs(s, self.ticket).into_iter()
-            .filter(|candidate| intent_run_role(candidate) == intent_run_role(run))
+            .filter(|candidate| crate::model::intent_run_stage(candidate) == stage)
             .filter(|candidate| !reviewer || candidate.agent_spec.as_ref().and_then(|spec| spec.review_source) == source)
             .filter(|candidate| roots.insert(candidate.session_root()))
             .position(|candidate| candidate.session_root() == run.session_root())

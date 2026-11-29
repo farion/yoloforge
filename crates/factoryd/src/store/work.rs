@@ -1128,12 +1128,14 @@ impl Store {
                     super::tasks::set_publication_state(tx, &owner, value.id, TicketState::Blocked,
                         "OpenCode-Session ohne Ergebnis gestoppt; Arbeitsstand bleibt erhalten.")?;
                 }
-                if publication_blocked && !manually_held && !(snapshot_retry || approved_publication || reviewed_merge) {
+                 if publication_blocked && !manually_held && !(snapshot_retry || approved_publication || reviewed_merge) {
                      if let Some(reason) = super::merger::publication_attention_reason(tx, &value)? {
                         super::desktop::require_execution_attention(tx, &owner, value.id, reason)?;
                     }
                 }
-                if !ok { super::desktop::report_mcp_blocker(tx, &owner, &value)?; }
+                if !ok {
+                    super::desktop::report_mcp_blocker(tx, &owner, &value)?;
+                }
                 let exported_result = value.kind == CommandKind::Checkpoint
                     && super::checkpoints::load(tx, id)?.is_some_and(|spec| spec.project_result.is_some());
                 save_stream(

@@ -851,6 +851,51 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
 }
 
 #[test]
+fn discussion_status_tracks_whose_turn_it_is() {
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.truncate(1);
+    s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+    let spec = s.commands[0].agent_spec.as_mut().unwrap();
+    spec.discussion = true;
+    spec.read_only = true;
+
+    let assert_status = |s: &Snapshot, label, color| {
+        assert_eq!(task_display_status(s, &s.tickets[0]), label);
+        assert_eq!(crate::overview::intent_status_label(s, &s.tickets[0]), label);
+        assert_eq!(crate::views::status_color(label), color);
+        assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
+    };
+    let input = crate::tr!("Diskussion: Input nötig");
+    let thinking = crate::tr!("Diskussion: Thinking...");
+    let answer_color = crate::views::status_color(crate::tr!("Braucht Antwort"));
+
+    assert_status(s, input, answer_color);
+    s.questions[0].state = QuestionState::AnswerQueued;
+    assert_status(s, thinking, crate::app::BLUE);
+    s.questions[0].state = QuestionState::Unknown;
+    assert_status(s, crate::tr!("Zustellung ungeklärt"), answer_color);
+    s.questions.clear();
+    assert_status(s, input, answer_color); // WaitingInput can arrive before the question.
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    assert_status(s, thinking, crate::app::BLUE);
+    s.runners[0].connection = ConnectionState::Unreachable;
+    assert_status(s, crate::tr!("Runner offline"), answer_color);
+    s.runners[0].connection = ConnectionState::Online;
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    assert_status(s, input, answer_color); // Free-form reply after a completed turn.
+
+    let mut follow_up = s.commands[0].clone();
+    follow_up.id = CommandId::new();
+    follow_up.state = CommandState::Pending;
+    follow_up.agent_progress = None;
+    s.tickets[0].execution_command = Some(follow_up.id);
+    s.commands.push(follow_up);
+    assert_status(s, thinking, crate::app::BLUE);
+}
+
+#[test]
 fn new_intent_sdl_shift_enter_inserts_newline_and_enter_queues_the_full_prompt() {
     use sdl3::keyboard::{Keycode, Mod};
     let mut app = fixture();
@@ -958,6 +1003,63 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     app.receive();
     draw(&mut app, vec![]);
     assert!(!app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
+}
+
+#[test]
+fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_exit() {
+    for (dialog, main, action) in [(false, true, "implement"), (true, false, "close")] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        snapshot.commands[0].agent_spec.as_mut().unwrap().discussion = true;
+        snapshot.commands[0].state = CommandState::Accepted;
+        snapshot.manual_sessions.push(root);
+        let ticket = &mut snapshot.tickets[0];
+        ticket.execution_command = Some(root);
+        ticket.status = TicketState::InProgress;
+        ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+        let ticket = ticket.id;
+        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+        let ctx = app.backend.context().clone();
+        let size = if dialog { egui::vec2(820.0, 560.0) } else { egui::vec2(1360.0, 900.0) };
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
+        let control = |main| ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+            egui::Id::new(("test-discussion-action", main)))).unwrap();
+        let _ = draw(&mut app, vec![]);
+        assert!(!control(true).1 && !control(false).1);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+        let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(if dialog {
+            "test-intent-preview-bounds"
+        } else { "test-footer-panel" }))).unwrap();
+        for (rect, enabled) in [control(true), control(false)] {
+            assert!(enabled && rect.top() >= panel.bottom());
+            assert!(if dialog { bounds.contains_rect(rect) } else { rect.bottom() <= bounds.top() });
+        }
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
+        let menu = draw(&mut app, vec![]);
+        let mut text = Vec::new();
+        for shape in &menu.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Umsetzung einreihen")).count(), 1);
+        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Ohne Umsetzung abschließen")).count(), 1);
+        assert!(!text.iter().any(|label| matches!(label.as_str(), "Diskussion abschließen" | "Close discussion")
+            || label.starts_with(crate::tr!("Jetzt implementieren"))));
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(control(main).0.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected one discussion request") };
+        assert_eq!(request.path, format!("/v1/tasks/{ticket}/discussion"));
+        assert_eq!(request.body["action"], action);
+        let _ = draw(&mut app, vec![]);
+        assert!(!control(true).1 && !control(false).1);
+    }
 }
 
 #[test]
@@ -4036,6 +4138,89 @@ fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar()
         assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
         assert_eq!(app.tabs[0].intent, Some(ticket));
     }
+}
+
+#[test]
+fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    let intent = snapshot.tickets[0].id;
+    let mut run = snapshot.commands[0].clone();
+    let first = run.id;
+    run.created_unix_ms = 2;
+    snapshot.commands[0] = run.clone();
+
+    let mut discussion = run.clone();
+    discussion.id = CommandId::new();
+    discussion.created_unix_ms = 0;
+    discussion.agent_spec.as_mut().unwrap().discussion = true;
+    discussion.agent_spec.as_mut().unwrap().read_only = true;
+    let mut reply = discussion.clone();
+    reply.id = CommandId::new();
+    reply.created_unix_ms = 1;
+    reply.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: discussion.id, previous_command_id: discussion.id,
+    });
+    let reply_id = reply.id;
+    snapshot.commands.extend([discussion, reply]);
+
+    let mut continued = run.clone();
+    continued.id = CommandId::new();
+    continued.created_unix_ms = 3;
+    continued.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: first, previous_command_id: first,
+    });
+    snapshot.tickets[0].execution_command = Some(continued.id);
+    let continued_id = continued.id;
+    snapshot.commands.push(continued);
+    assert_eq!(intent_implementation_attempt(snapshot, &snapshot.tickets[0], &snapshot.commands[0]), Some(1));
+    assert!(!crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).contains("Versuch 2"));
+
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_dialog(ctx));
+    let texts = |output: egui::FullOutput| {
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
+    let discussion = egui::Id::new(("test-session-role", "Discussion"));
+    let implementation = egui::Id::new(("test-session-role", "Implementer"));
+    app.view_intent(intent);
+    let _ = draw(&mut app, vec![]);
+    let text = texts(draw(&mut app, vec![]));
+    assert!(text.iter().any(|text| text == "Diskussion"));
+    assert!(text.iter().any(|text| text == "Implementierung – Versuch 1"));
+    assert!(rect(discussion).right() < rect(implementation).left());
+    assert!(!text.iter().any(|text| text.contains("Versuch 2")));
+
+    let _ = draw(&mut app, click_events(rect(discussion).center()));
+    assert_eq!(app.tabs[0].selected_execution, Some(reply_id));
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, vec![]);
+    let _ = draw(&mut app, click_events(rect(implementation).center()));
+    assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
+
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    run.id = CommandId::new();
+    run.created_unix_ms = 4;
+    snapshot.tickets[0].execution_command = Some(run.id);
+    snapshot.commands.push(run);
+    assert!(crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).ends_with("Versuch 2"));
+    app.view_intent(intent);
+    let _ = draw(&mut app, vec![]);
+    let text = texts(draw(&mut app, vec![]));
+    assert!(text.iter().any(|text| text == "Implementierung – Versuch 2"));
+    let menu = rect(egui::Id::new("test-session-attempt-menu"));
+    let _ = draw(&mut app, click_events(menu.center()));
+    let _ = draw(&mut app, vec![]);
+    let first_choice = rect(egui::Id::new(("test-session-attempt", continued_id)));
+    let _ = draw(&mut app, click_events(first_choice.center()));
+    assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
 }
 
 #[test]
