@@ -101,7 +101,7 @@ impl Catalog {
                 ui.label(crate::tr!("Factory-Skills werden geladen …"));
             });
         } else if self.failed
-            && ui.add_enabled(online, egui::Button::new(crate::tr!("Factory-Skills erneut laden"))).clicked()
+            && design::button(ui, egui::Button::new(crate::tr!("Factory-Skills erneut laden")), design::offline(online)).clicked()
         {
             self.failed = false;
         }
@@ -157,11 +157,9 @@ impl Catalog {
             }
         }
         design::section_heading(ui, crate::tr!("Skills importieren"));
-        if ui
-            .add_enabled(
-                app.online && self.entries.is_some() && self.save.is_none(),
-                egui::Button::new(crate::tr!("Skill importieren")),
-            )
+        if design::button(ui, egui::Button::new(crate::tr!("Skill importieren")), design::offline(app.online)
+            .or(design::saving(self.save.is_some()))
+            .or(self.entries.is_none().then_some(crate::tr!("Lade zuerst den Skill-Katalog."))))
             .clicked()
         {
             self.draft.get_or_insert_with(ImportDraft::default);
@@ -193,7 +191,8 @@ impl Catalog {
                                             ui,
                                             egui_phosphor::regular::PLUS,
                                             crate::tr!("Neue Skill-Version importieren"),
-                                            app.online && self.draft.is_none(),
+                                            design::offline(app.online).or(self.draft.is_some()
+                                                .then_some(crate::tr!("Ein Skill-Import ist bereits geöffnet."))),
                                         )
                                         .clicked()
                                     {
@@ -236,7 +235,8 @@ impl Catalog {
                 .max()
                 .unwrap_or(0)
         });
-        let enabled = app.online && self.save.is_none() && self.picker.is_none();
+        let blocked = design::offline(app.online).or(design::saving(self.save.is_some()))
+            .or(design::picking(self.picker.is_some()));
         let mut pick = None;
         let (submit, close) = settings_modal(
             ui.ctx(),
@@ -247,12 +247,12 @@ impl Catalog {
                     .id_salt("skill-import-fields")
                     .max_height(max_height)
                     .show(ui, |ui| {
-                        ui.add_enabled_ui(enabled, |ui| {
+                        design::action_scope(ui, blocked, |ui| {
                             ui.horizontal_wrapped(|ui| {
-                                if ui.button(crate::tr!("SKILL.md auswählen …")).clicked() {
+                                if design::button(ui, egui::Button::new(crate::tr!("SKILL.md auswählen …")), blocked).clicked() {
                                     pick = Some(false);
                                 }
-                                if ui.button(crate::tr!("Skill-Ordner auswählen …")).clicked() {
+                                if design::button(ui, egui::Button::new(crate::tr!("Skill-Ordner auswählen …")), blocked).clicked() {
                                     pick = Some(true);
                                 }
                             });
@@ -261,10 +261,10 @@ impl Catalog {
                                 ui.strong(&selection.metadata.name);
                                 ui.label(&selection.metadata.description);
                                 if current > 0 {
-                                    ui.checkbox(
+                                    design::action_widget(ui, egui::Checkbox::new(
                                         &mut draft.new_version,
                                         crate::tr!("Als neue Version v{} importieren", current + 1),
-                                    );
+                                    ), None);
                                 }
                                 ui.add_space(design::SETTINGS_FIELD_GAP);
                                 for name in selection.files.keys() {
@@ -286,7 +286,8 @@ impl Catalog {
                     |ui| {
                         design::settings_save_button(
                             ui,
-                            enabled && (current == 0 || draft.new_version),
+                            blocked.or((current > 0 && !draft.new_version)
+                                .then_some(crate::tr!("Bestätige den Import als neue Version."))),
                         )
                         .clicked()
                     },

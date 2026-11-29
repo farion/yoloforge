@@ -1,6 +1,12 @@
 //! Shared interaction geometry, following the user rules in ../AGENTS.md.
 use egui::{self, Color32, RichText};
 
+mod action_state;
+pub use action_state::{
+    action_scope, action_tooltip, action_widget, button, disabled_tooltip, incompatible, no_project,
+    offline, pending, picking, saving,
+};
+
 pub const INPUT_MARGIN: egui::Margin = egui::Margin::symmetric(13, 11);
 pub const ICON_BUTTON_SIZE: f32 = 36.0;
 pub const FOOTER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 10);
@@ -50,13 +56,13 @@ pub fn install_interact_cursor(ctx:&egui::Context) {
 pub fn accent_button(
     ui: &mut egui::Ui,
     button: egui::Button<'_>,
-    enabled: bool,
+    blocked: Option<&str>,
     idle_fill: Color32,
 ) -> egui::Response {
     ui.scope(|ui| {
         ui.visuals_mut().widgets.inactive.bg_fill = idle_fill;
         ui.visuals_mut().widgets.inactive.weak_bg_fill = idle_fill;
-        ui.add_enabled(enabled,button)
+        self::button(ui, button, blocked)
     }).inner
 }
 
@@ -319,7 +325,7 @@ pub fn section_toolbar_action(
     ui: &mut egui::Ui, id: &str, query: &mut String, hint: &str,
     tabs: &[(&str, usize)], selected: &mut usize, leading: impl FnOnce(&mut egui::Ui),
     filter_width: f32, filter: impl FnOnce(&mut egui::Ui),
-    action: Option<(&str, bool)>,
+    action: Option<(&str, Option<&str>)>,
 ) -> bool {
     ui.push_id(id, |ui| {
         let tab_width = tabs
@@ -353,8 +359,8 @@ pub fn section_toolbar_action(
                     + ui.spacing().item_spacing.x
         });
         let show_action = |ui: &mut egui::Ui| {
-            action.is_some_and(|(label, enabled)| {
-                let button = ui.add_enabled(enabled, egui::Button::new(label));
+            action.is_some_and(|(label, blocked)| {
+                let button = self::button(ui, egui::Button::new(label), blocked);
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| {
                     d.insert_temp(egui::Id::new(format!("test-{id}-action")), button.rect)
@@ -439,6 +445,13 @@ pub fn tab_with_icon(
     width: f32,
     closable: bool,
 ) -> (egui::Response, bool) {
+    tab_with_icon_blocked(ui, icon, text, selected, width, closable, None)
+}
+
+pub fn tab_with_icon_blocked(
+    ui: &mut egui::Ui, icon: Option<&str>, text: &str, selected: bool,
+    width: f32, closable: bool, blocked: Option<&str>,
+) -> (egui::Response, bool) {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, SECTION_TAB_HEIGHT), egui::Sense::click());
     let close_rect = egui::Rect::from_center_size(
@@ -446,7 +459,7 @@ pub fn tab_with_icon(
         egui::vec2(28.0, 28.0),
     );
     let close_response = closable.then(|| {
-        ui.interact(close_rect, response.id.with("close"), egui::Sense::click())
+        action_tooltip(ui, ui.interact(close_rect, response.id.with("close"), egui::Sense::click()), blocked)
             .on_hover_text(crate::tr!("Tab schließen — Session läuft weiter"))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
     });
@@ -538,7 +551,7 @@ pub fn tab_with_icon(
         close_response.clicked()
     });
     (
-        response
+        action_tooltip(ui, response, blocked)
             .on_hover_text(text)
             .on_hover_cursor(egui::CursorIcon::PointingHand),
         close,
@@ -860,9 +873,10 @@ pub fn attachment_tile(
     ui: &mut egui::Ui,
     name: &str,
     detail: &str,
+    blocked: Option<&str>,
     preview: impl FnOnce(&mut egui::Ui) -> egui::Response,
 ) -> bool {
-    attachment_tile_mode(ui, name, detail, true, preview)
+    attachment_tile_mode(ui, name, detail, true, blocked, preview)
 }
 
 pub fn attachment_preview_tile(
@@ -871,7 +885,7 @@ pub fn attachment_preview_tile(
     detail: &str,
     preview: impl FnOnce(&mut egui::Ui) -> egui::Response,
 ) {
-    attachment_tile_mode(ui, name, detail, false, preview);
+    attachment_tile_mode(ui, name, detail, false, None, preview);
 }
 
 fn attachment_tile_mode(
@@ -879,6 +893,7 @@ fn attachment_tile_mode(
     name: &str,
     detail: &str,
     removable: bool,
+    blocked: Option<&str>,
     preview: impl FnOnce(&mut egui::Ui) -> egui::Response,
 ) -> bool {
     let (rect, response) = ui.allocate_exact_size(ATTACHMENT_SIZE, egui::Sense::hover());
@@ -913,6 +928,7 @@ fn attachment_tile_mode(
             .fill(Color32::from_black_alpha(190))
             .corner_radius(4),
     );
+    let close = action_tooltip(ui, close, blocked);
     let label = crate::tr!("Anhang {name} entfernen", name = name);
     close.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
@@ -1210,7 +1226,7 @@ fn navigation_row_layout(
             color,
         );
     }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 pub fn paint_gear(ui: &egui::Ui, center: egui::Pos2, size: f32, color: Color32, angle: f32) {
@@ -1319,18 +1335,19 @@ pub fn session_choice(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool) -> egui::Response {
+pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
-            ui.add_enabled(
-                enabled,
+            button(
+                ui,
                 egui::Button::new(RichText::new(icon).size(20.0))
                     .min_size(egui::Vec2::splat(ICON_BUTTON_SIZE)),
+                blocked,
             )
         })
         .inner;
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), label));
     #[cfg(test)]
     ui.ctx().data_mut(|data| {
         data.insert_temp(egui::Id::new(("test-icon-button", label)), response.rect)
@@ -1339,11 +1356,7 @@ pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, enabled: bool) ->
 }
 
 pub(crate) fn server_compatibility_tooltip(response: egui::Response, incompatible: bool) -> egui::Response {
-    if incompatible {
-        response.on_disabled_hover_text(crate::tr!("Funktion deaktiviert: Serverversion inkompatibel"))
-    } else {
-        response
-    }
+    disabled_tooltip(response, self::incompatible(incompatible))
 }
 
 /// Paint on the dialog's layer without affecting its size or position.
@@ -1352,13 +1365,14 @@ pub fn dialog_loading_overlay(dialog: &egui::Response, corner_radius: egui::Corn
 }
 
 /// Block the window without opening a visible intermediate dialog.
-pub(crate) fn window_loading_overlay(ctx: &egui::Context, id: egui::Id) {
+pub(crate) fn window_loading_overlay(ctx: &egui::Context, id: egui::Id, reason: &str) {
     let response = egui::Modal::new(id)
         .frame(egui::Frame::NONE)
         .backdrop_color(Color32::TRANSPARENT)
         .show(ctx, |_| ());
     // Paint independently of Area's initial invisible sizing pass.
     paint_loading_overlay(ctx, id, response.response.layer_id, ctx.content_rect(), egui::CornerRadius::ZERO);
+    response.backdrop_response.on_hover_text(reason);
 }
 
 fn paint_loading_overlay(
@@ -1452,9 +1466,9 @@ pub fn dialog_footer<R>(ui: &mut egui::Ui, draw: impl FnOnce(&mut egui::Ui) -> R
     ).inner
 }
 
-pub fn settings_save_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+pub fn settings_save_button(ui: &mut egui::Ui, blocked: Option<&str>) -> egui::Response {
     let response = accent_button(
-        ui, egui::Button::new(crate::tr!("Speichern")), enabled, crate::app::BLUE.gamma_multiply(0.7),
+        ui, egui::Button::new(crate::tr!("Speichern")), blocked, crate::app::BLUE.gamma_multiply(0.7),
     );
     #[cfg(test)]
     ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-settings-save"), response.rect));
@@ -1545,7 +1559,7 @@ pub fn content_header<const N: usize>(
         ui.painter().galley(icon_pos, icon, color);
         #[cfg(test)]
         ui.data_mut(|d| d.insert_temp(egui::Id::new("test-dialog-close-rect"), response.rect));
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
     let extra = std::array::from_fn(|index| {
         let (glyph, label) = actions[index];
@@ -1562,13 +1576,97 @@ pub fn content_header<const N: usize>(
         }
         let icon = ui.painter().layout_no_wrap(glyph.into(), egui::FontId::proportional(20.0), Color32::PLACEHOLDER);
         ui.painter().galley(rect.center() - icon.mesh_bounds.center().to_vec2(), icon, ui.style().interact(&response).text_color());
-        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+        action_tooltip(ui, response, None).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
     });
     (close, extra)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn content_header_keeps_optional_close_and_explains_inherited_blockers() {
+        for (with_close, probe_close) in [(true, true), (true, false), (false, false)] {
+            let ctx = egui::Context::default();
+            let reason = super::saving(true).unwrap();
+            let target = std::cell::Cell::new(egui::Rect::NOTHING);
+            let draw = |events| ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0))),
+                events,
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    super::action_scope(ui, Some(reason), |ui| {
+                        let (close, [switch]) = super::content_header(ui, "OpenCode",
+                            [(egui_phosphor::regular::BROWSERS, "Switch view")], None, true, with_close);
+                        assert_eq!(close.is_some(), with_close);
+                        assert!(!switch.enabled());
+                        assert!(close.as_ref().is_none_or(|button| !button.enabled()));
+                        target.set(if probe_close { close.unwrap().rect } else { switch.rect });
+                    });
+                });
+            });
+            let _ = draw(vec![]);
+            crate::tests::assert_hover_tooltip(&ctx, target.get().center(), reason, draw);
+        }
+    }
+
+    #[test]
+    fn disabled_buttons_explain_local_and_inherited_blockers_without_activating() {
+        use egui::{Event, PointerButton};
+        use crate::i18n::{set_language, Language};
+
+        fn contains_text(shape: &egui::epaint::Shape, expected: &str) -> bool {
+            match shape {
+                egui::epaint::Shape::Text(text) => text.galley.job.text == expected,
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().any(|s| contains_text(s, expected)),
+                _ => false,
+            }
+        }
+
+        for (language, offline, saving) in [
+            (Language::German, "Keine Verbindung zum Server.", "Änderungen werden gerade gespeichert."),
+            (Language::English, "No connection to the server.", "Changes are being saved."),
+        ] {
+            set_language(language);
+            for (local, inherited, expected) in [
+                (true, false, offline),
+                (true, true, saving),
+                (false, false, "Test action"),
+            ] {
+                let ctx = egui::Context::default();
+                ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+                let mut activated = false;
+                let mut draw = |ctx: &egui::Context| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        super::action_scope(ui, super::saving(inherited), |ui| {
+                            let button = super::icon_button(ui, egui_phosphor::regular::CHECK,
+                                "Test action", super::offline(!local));
+                            assert_eq!(button.enabled(), !local && !inherited);
+                            activated |= button.clicked();
+                        });
+                    });
+                };
+                // Lay out the control, then hover and finally click it.
+                let _ = ctx.run(egui::RawInput { time: Some(0.0), ..Default::default() }, &mut draw);
+                let pointer = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-icon-button", "Test action"))).unwrap()).center();
+                let mut shapes = vec![];
+                for frame in 1..8 {
+                    shapes = ctx.run(egui::RawInput { time: Some(f64::from(frame)),
+                        events: vec![Event::PointerMoved(pointer)], ..Default::default() }, &mut draw).shapes;
+                }
+                let has_text = |text| shapes.iter().any(|s| contains_text(&s.shape, text));
+                assert!(has_text(expected), "missing tooltip: {expected}");
+                assert_eq!(has_text("Test action"), !local && !inherited);
+                for (time, pressed) in [(8.0, true), (8.05, false)] {
+                    let _ = ctx.run(egui::RawInput { time: Some(time), events: vec![Event::PointerButton {
+                        pos: pointer, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                    }], ..Default::default() }, &mut draw);
+                }
+                assert_eq!(activated, !local && !inherited);
+            }
+        }
+    }
+
     #[test]
     fn list_entry_type_icon_precedes_the_reference_or_title() {
         use egui_phosphor::regular::{BRAIN, EYE, QUESTION, TARGET, TERMINAL_WINDOW, WARNING};
@@ -1608,7 +1706,7 @@ mod tests {
                 ui.allocate_space(egui::vec2(ui.available_width(), super::settings_body_height(ui, bottom)));
                 let divider = ui.cursor().top();
                 super::settings_footer(ui, bottom, |ui| {
-                    let button = super::settings_save_button(ui, true);
+                    let button = super::settings_save_button(ui, None);
                     geometry = Some((divider, button.rect, bottom));
                 });
             });
@@ -1630,7 +1728,7 @@ mod tests {
             },|ctx| {
                 egui::CentralPanel::default().show(ctx,|ui| {
                     rects.push(ui.button("Anzeigen").rect);
-                    rects.push(super::accent_button(ui,egui::Button::new("Einreihen"),true,crate::app::BLUE).rect);
+                    rects.push(super::accent_button(ui,egui::Button::new("Einreihen"),None,crate::app::BLUE).rect);
                     rects.push(ui.add_enabled(false,egui::Button::new("Deaktiviert")).rect);
                     rects.push(egui::ComboBox::from_id_salt("cursor-dropdown")
                         .selected_text("Auswahl").show_ui(ui,|ui|{ui.label("Option");}).response
@@ -1896,7 +1994,7 @@ mod tests {
                         },
                         |ctx| {
                             egui::CentralPanel::default().show(ctx, |ui| {
-                                attachment_tile(ui, "notizen.txt", "text/plain · 28 KiB", |ui| {
+                                attachment_tile(ui, "notizen.txt", "text/plain · 28 KiB", None, |ui| {
                                     ui.label("Preview")
                                 });
                             });
@@ -1934,7 +2032,7 @@ mod tests {
                         ui.set_width(260.0);
                         ui.horizontal_wrapped(|ui| {
                             for name in ["a", "b", "c"] {
-                                attachment_tile(ui, name, "text/plain", |ui| ui.label("Preview"));
+                                attachment_tile(ui, name, "text/plain", None, |ui| ui.label("Preview"));
                             }
                         });
                     });
@@ -1979,7 +2077,7 @@ mod tests {
         for _ in 0..3 {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    remove = attachment_tile(ui, "notizen.txt", "text/plain", |ui| ui.label("txt"));
+                    remove = attachment_tile(ui, "notizen.txt", "text/plain", None, |ui| ui.label("txt"));
                 });
             });
         }
@@ -2010,7 +2108,7 @@ mod tests {
             },
             |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    remove = attachment_tile(ui, "notizen.txt", "text/plain", |ui| ui.label("txt"));
+                    remove = attachment_tile(ui, "notizen.txt", "text/plain", None, |ui| ui.label("txt"));
                 });
             },
         );

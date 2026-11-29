@@ -282,12 +282,13 @@ pub fn choice(
     catalog: &[ModelAccess],
     value: &mut Option<ModelSelection>,
     inherited: &str,
+    blocked: Option<&str>,
 ) -> bool {
     let mut changed = false;
     let selected = value
         .as_ref()
         .map_or_else(|| inherited.into(), |model| label(catalog, model));
-    egui::ComboBox::from_id_salt(id)
+    let response = ui.add_enabled_ui(blocked.is_none(), |ui| egui::ComboBox::from_id_salt(id)
         .selected_text(&selected)
         .width(ui.available_width().clamp(132.0, 420.0))
         .wrap_mode(egui::TextWrapMode::Truncate)
@@ -314,14 +315,21 @@ pub fn choice(
                     }
                 }
             }
-        })
+        })).inner
         .response
         .on_hover_text(selected)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
+    design::action_tooltip(ui, response, blocked);
     changed
 }
 
-fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels) {
+fn name_blocked(name: &str, duplicate: bool) -> Option<&'static str> {
+    name.is_empty().then_some(crate::tr!("Gib einen Namen ein."))
+        .or((name.len() > 120 || name.chars().any(char::is_control)).then_some(crate::tr!("Der Name darf höchstens 120 Bytes und keine Steuerzeichen enthalten.")))
+        .or(duplicate.then_some(crate::tr!("Dieser Name ist bereits vergeben.")))
+}
+
+fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut RoleModels, blocked: Option<&str>) {
     for (name, selection) in [
         ("Orchestrator", &mut models.orchestrator),
         ("Implementer", &mut models.implementer),
@@ -331,7 +339,7 @@ fn roles(ui: &mut egui::Ui, scope: &str, catalog: &[ModelAccess], models: &mut R
         ("Merger", &mut models.merger),
     ] {
         design::settings_field(ui, name, |ui| {
-            choice(ui, (scope, name), catalog, selection, "Default");
+            choice(ui, (scope, name), catalog, selection, "Default", blocked);
         });
     }
 }
@@ -514,23 +522,19 @@ pub fn show_add_dialog(ctx: &egui::Context, app: &mut App) {
                 if duplicate {
                     ui.colored_label(RED, crate::tr!("Dieser Name ist bereits vergeben."));
                 }
-                let valid = app.online
-                    && !name.is_empty()
-                    && name.len() <= 120
-                    && !name.chars().any(char::is_control)
-                    && !duplicate;
+                let blocked = design::offline(app.online).or(name_blocked(name, duplicate));
                 ui.separator();
                 let bottom = ui.cursor().top();
                 let (submit, cancel) = design::settings_footer(ui, bottom, |ui| {
                     let submit = design::accent_button(
-                        ui, egui::Button::new(crate::tr!("Weiter zur Anmeldung")), valid,
+                        ui, egui::Button::new(crate::tr!("Weiter zur Anmeldung")), blocked,
                         crate::app::BLUE.gamma_multiply(0.7),
                     ).clicked();
                     let cancel = ui.button(crate::tr!("Abbrechen")).clicked();
                     (submit, cancel)
                 });
                 close |= cancel;
-                if !close && valid
+                if !close && blocked.is_none()
                     && (submit
                         || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
                 {
@@ -568,7 +572,7 @@ impl FactoryPane {
                 let bottom = ui.cursor().top();
                 design::settings_footer(ui, bottom, |ui| {
                     let remove = design::accent_button(ui, egui::Button::new(crate::tr!("Löschen")),
-                        app.online && self.remove_request.is_none(), RED.gamma_multiply(0.7));
+                        design::offline(app.online).or(design::pending(self.remove_request.is_some())), RED.gamma_multiply(0.7));
                     #[cfg(test)]
                     ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-model-remove-confirm"), remove.rect));
                     (remove.clicked(), close || ui.button(crate::tr!("Abbrechen")).clicked())
@@ -634,7 +638,7 @@ impl FactoryPane {
                 let max_height = design::settings_body_height(ui, max_bottom).max(24.0);
                 let body = egui::ScrollArea::vertical().id_salt("provider-fields")
                     .max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
-                    ui.add_enabled_ui(!pending, |ui| {
+                    design::action_scope(ui, design::saving(pending), |ui| {
                     design::settings_field(ui, "Name", |ui| {
                         let input = ui.add(design::singleline(&mut self.name)
                             .hint_text(design::input_hint(crate::tr!("z. B. Arbeit")))
@@ -668,9 +672,11 @@ impl FactoryPane {
                                  .hint_text(design::input_hint(crate::tr!("API-Schlüssel einfügen")))
                                  .desired_width(f32::INFINITY));
                              if provider == KeyModelProvider::Gemini {
-                                 ui.hyperlink_to(crate::tr!("Schlüssel in Google AI Studio erstellen"), "https://aistudio.google.com/apikey");
+                                 let link = ui.hyperlink_to(crate::tr!("Schlüssel in Google AI Studio erstellen"), "https://aistudio.google.com/apikey");
+                                 design::action_tooltip(ui, link, None);
                              } else if provider == KeyModelProvider::OpenCodeConsole {
-                                 ui.hyperlink_to(crate::tr!("API-Schlüssel in der OpenCode Console erstellen"), "https://opencode.ai/console");
+                                 let link = ui.hyperlink_to(crate::tr!("API-Schlüssel in der OpenCode Console erstellen"), "https://opencode.ai/console");
+                                 design::action_tooltip(ui, link, None);
                                  ui.colored_label(MUTED, crate::tr!("Die Nutzung wird über das Guthaben in der OpenCode Console abgerechnet."));
                              }
                          });
@@ -696,16 +702,16 @@ impl FactoryPane {
                 let name = self.name.trim();
                 let key = self.api_key.trim();
                 let endpoint = self.endpoint.trim();
-                let valid = app.online && !pending && !body.inner && !name.is_empty()
-                    && name.len() <= 120 && !name.chars().any(char::is_control)
-                    && provider.is_none_or(|provider| provider.key_optional() || !key.is_empty())
-                    && (endpoint.is_empty() || endpoint.starts_with("https://") || endpoint.starts_with("http://"))
-                    && key.len() <= 4096 && key.bytes().all(|b| b.is_ascii_graphic());
+                let blocked = design::offline(app.online).or(design::saving(pending)).or(name_blocked(name, body.inner))
+                    .or((provider.is_some_and(|p| !p.key_optional()) && key.is_empty()).then_some(crate::tr!("Gib den API-Schlüssel ein.")))
+                    .or((!endpoint.is_empty() && !endpoint.starts_with("https://") && !endpoint.starts_with("http://"))
+                        .then_some(crate::tr!("Der Endpunkt muss mit http:// oder https:// beginnen.")))
+                    .or((key.len() > 4096 || !key.bytes().all(|b| b.is_ascii_graphic())).then_some(crate::tr!("Prüfe das Format des API-Schlüssels.")));
                 ui.separator();
                 let bottom = ui.cursor().top();
                 let (save, cancel) = design::settings_footer(ui, bottom, |ui| {
-                    let save = design::settings_save_button(ui, valid);
-                    let cancel = ui.add_enabled(!pending, egui::Button::new(crate::tr!("Abbrechen")));
+                    let save = design::settings_save_button(ui, blocked);
+                    let cancel = design::button(ui, egui::Button::new(crate::tr!("Abbrechen")), design::saving(pending));
                     #[cfg(test)]
                     ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-provider-form-cancel"), cancel.rect));
                     if pending {
@@ -751,12 +757,13 @@ impl FactoryPane {
             return;
         };
         let admin = app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin);
-        let editable = admin && app.online && self.save.is_none();
+        let blocked = design::offline(app.online).or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+            .or(design::saving(self.save.is_some()));
         if let Some(bottom) = defaults_bottom {
-            self.show_defaults(ui, saved, editable, bottom);
+            self.show_defaults(ui, saved, blocked, bottom);
             return;
         }
-        self.show_providers(ui, app, &saved, admin, editable);
+        self.show_providers(ui, app, &saved, admin, blocked);
     }
 
     fn settle_defaults(&mut self, app: &mut App, factory: &mut Load<FactoryModelSettings>, next_refresh: &mut Option<Instant>) {
@@ -785,7 +792,7 @@ impl FactoryPane {
         }
     }
 
-    fn show_providers(&mut self, ui: &mut egui::Ui, app: &mut App, saved: &FactoryModelSettings, admin: bool, editable: bool) {
+    fn show_providers(&mut self, ui: &mut egui::Ui, app: &mut App, saved: &FactoryModelSettings, admin: bool, blocked: Option<&str>) {
         if !admin {
             ui.colored_label(
                 MUTED,
@@ -795,11 +802,13 @@ impl FactoryPane {
         ui.add_space(8.0);
         design::section_heading(ui, crate::tr!("Anbieter hinzufügen"));
         ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(editable && self.login.is_none() && self.key_request.is_none(), |ui| {
-                self.provider_picker(ui);
+            let blocked = blocked.or(design::pending(self.login.is_some() || self.key_request.is_some()));
+            ui.add_enabled_ui(blocked.is_none(), |ui| {
+                design::disabled_tooltip(self.provider_picker(ui), blocked);
                 let already_added = self.provider == Provider::OpenCodeFree
                     && saved.accesses.iter().any(|access| access.id == OPENCODE_FREE_ACCESS);
-                if ui.add_enabled(!already_added, egui::Button::new(crate::tr!("Hinzufügen"))).clicked() {
+                if design::button(ui, egui::Button::new(crate::tr!("Hinzufügen")), blocked
+                    .or(already_added.then_some(crate::tr!("Dieser Anbieter ist bereits hinzugefügt.")))).clicked() {
                     self.naming = true;
                     self.focus_name = true;
                 }
@@ -820,9 +829,9 @@ impl FactoryPane {
                 ui.allocate_ui_with_layout(
                     egui::vec2(ui.available_width(), design::LIST_ROW_HEIGHT),
                     egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let blocked = blocked.or(design::pending(self.login.is_some() || self.remove_request.is_some()));
                     let remove = design::icon_button(ui, egui_phosphor::regular::TRASH,
-                        crate::tr!("Modellzugang löschen"), editable && self.login.is_none()
-                            && self.key_request.is_none() && self.remove_request.is_none());
+                        crate::tr!("Modellzugang löschen"), blocked.or(design::pending(self.key_request.is_some())));
                     if remove.clicked() {
                         self.remove_access = Some((access.id.clone(), access.name.clone()));
                     }
@@ -841,8 +850,7 @@ impl FactoryPane {
                             } else {
                                 crate::tr!("Erneut anmelden")
                             };
-                            if ui.add_enabled(editable && self.login.is_none() && self.remove_request.is_none(),
-                                egui::Button::new(action)).clicked()
+                            if design::button(ui, egui::Button::new(action), blocked).clicked()
                             {
                                 let begin = ephemeral(app, "POST", oauth_path(&access.id), Value::Null);
                                 self.login = Some(Login {
@@ -876,7 +884,7 @@ impl FactoryPane {
         &mut self,
         ui: &mut egui::Ui,
         saved: FactoryModelSettings,
-        editable: bool,
+        blocked: Option<&str>,
         bottom: f32,
     ) {
         let mut draft = self.draft.clone().unwrap_or_else(|| saved.clone());
@@ -905,21 +913,22 @@ impl FactoryPane {
                     ui.label(egui::RichText::new(crate::tr!("Verbinde zuerst einen Anbieter.")).color(MUTED));
                     ui.add_space(6.0);
                 }
-                ui.add_enabled_ui(editable, |ui| {
+                ui.add_enabled_ui(blocked.is_none(), |ui| {
                     choice(
                         ui,
                         "factory-default",
                         &ready,
                         &mut draft.default_model,
                         crate::tr!("Nicht eingerichtet"),
+                        blocked,
                     );
                 });
                 ui.add_space(16.0);
                 design::section_heading(ui, crate::tr!("Agenten Overrides"));
                 ui.label(egui::RichText::new(crate::tr!("Überschreibe die Modelle pro Agent")).color(MUTED));
                 ui.add_space(6.0);
-                ui.add_enabled_ui(editable, |ui| {
-                    roles(ui, "factory-models", &ready, &mut draft.roles);
+                ui.add_enabled_ui(blocked.is_none(), |ui| {
+                    roles(ui, "factory-models", &ready, &mut draft.roles, blocked);
                 });
             });
         self.draft = (draft != saved).then_some(draft);
@@ -1046,7 +1055,7 @@ impl FactoryPane {
                                 ui,
                                 egui_phosphor::regular::COPY_SIMPLE,
                                 crate::tr!("Code kopieren"),
-                                true,
+                                None,
                             )
                             .clicked()
                             {
@@ -1098,7 +1107,8 @@ impl FactoryPane {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_enabled(!login.cancelling, egui::Button::new(crate::tr!("Abbrechen")))
+                        design::button(ui, egui::Button::new(crate::tr!("Abbrechen")),
+                            login.cancelling.then_some(crate::tr!("Die Anmeldung wird bereits abgebrochen.")))
                             .clicked()
                     })
                 })
@@ -1190,7 +1200,7 @@ impl ProjectPane {
             .and_then(|load| load.value.as_ref())
         else {
             if load_error {
-                if ui.add_enabled(app.online, egui::Button::new(crate::tr!("Erneut laden"))).clicked() {
+                if design::button(ui, egui::Button::new(crate::tr!("Erneut laden")), design::offline(app.online)).clicked() {
                     app.models.projects.get_mut(&project).unwrap().error = None;
                 }
             } else if app.online {
@@ -1213,7 +1223,7 @@ impl ProjectPane {
                 ui.label(crate::tr!("Ohne eigene Auswahl gilt das jeweilige Rollenmodell der Factory."));
                 ui.add_space(6.0);
                 ui.add_enabled_ui(editable, |ui| {
-                    roles(ui, "project-models", &ready, &mut draft.roles)
+                    roles(ui, "project-models", &ready, &mut draft.roles, design::offline(editable))
                 });
             });
         self.draft = (draft != *saved).then(|| draft.clone());

@@ -603,9 +603,10 @@ impl ExecutionOutcome {
                         let pending = app.settings.pending.iter().any(|r| r.server == app.server && r.path == path);
                         let height = line_height(ui);
                         ui.add_space(height);
-                        if ui.add_enabled(app.online && !pending,
+                        if design::button(ui,
                             egui::Button::new(RichText::new(crate::tr!("Erneut einreihen")).monospace())
-                                .min_size(egui::vec2(0.0, height + 14.0)))
+                                .min_size(egui::vec2(0.0, height + 14.0)),
+                            design::offline(app.online).or(design::pending(pending)))
                             .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                         {
                             app.requeue_task(ticket);

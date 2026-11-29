@@ -16,6 +16,23 @@ const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
 
+fn overview_filter_tooltip(ui: &egui::Ui, toolbar: egui::Rect, reason: &str) {
+    if !ui.rect_contains_pointer(toolbar) {
+        return;
+    }
+    // The project filter is the toolbar's only disabled click control.
+    // Use its actual response so this adds no widget and intercepts no input.
+    let ctx = ui.ctx();
+    let hits = ctx.interaction_snapshot(|snapshot| snapshot.contains_pointer.clone());
+    if let Some(response) = hits.into_iter().filter_map(|id| ctx.read_response(id)).find(|r| {
+        r.layer_id == ui.layer_id() && !r.enabled() && r.sense.senses_click()
+            && toolbar.contains_rect(r.rect)
+            && ctx.pointer_hover_pos().is_some_and(|pos| r.interact_rect.contains(pos))
+    }) {
+        design::disabled_tooltip(response, Some(reason));
+    }
+}
+
 fn queued_prompt_row<'a>(
     command: CommandId, id: String, created: u64, text: &str,
     names: impl Iterator<Item = &'a str>,
@@ -68,7 +85,7 @@ impl App {
                         ui,
                         egui_phosphor::regular::PLUGS_CONNECTED,
                         crate::tr!("Verbindungsübersicht"),
-                        true,
+                        None,
                     );
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
@@ -153,7 +170,7 @@ impl App {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let about = design::icon_button(
-                            ui, egui_phosphor::regular::INFO, crate::tr!("About"), true,
+                            ui, egui_phosphor::regular::INFO, crate::tr!("About"), None,
                         );
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(
@@ -163,7 +180,7 @@ impl App {
                             self.dialog = Some(Dialog::About);
                         }
                         let settings = design::icon_button(
-                            ui, egui_phosphor::regular::GEAR, crate::tr!("Factory-Einstellungen"), self.online,
+                            ui, egui_phosphor::regular::GEAR, crate::tr!("Factory-Einstellungen"), design::offline(self.online),
                         );
                         #[cfg(test)]
                         ui.ctx().data_mut(|d| d.insert_temp(
@@ -269,7 +286,8 @@ impl App {
                                         (_selector.response.rect, menu.rect),
                                     )
                                 });
-                                menu.on_hover_text(crate::tr!("Projektmenü"));
+                                design::disabled_tooltip(menu, design::offline(self.online))
+                                    .on_hover_text(crate::tr!("Projektmenü"));
                             });
                             ui.add_space(8.0);
                             let project_logo = snapshot.as_ref().and_then(|s|
@@ -304,6 +322,7 @@ impl App {
                                     self.page() == page,
                                      &badges,
                                   )).inner;
+                                 let row = design::disabled_tooltip(row, design::offline(self.online));
                                  let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
                                  #[cfg(test)]
                                  ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect));
@@ -370,6 +389,7 @@ impl App {
                                          design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, unread)
                                      }
                                  }).inner;
+                                let row = design::disabled_tooltip(row, design::offline(self.online));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(
@@ -449,7 +469,14 @@ impl App {
                     return;
                 }
                 if self.page() == Page::Overview {
+                    let toolbar = egui::Rect::from_min_size(
+                        ui.available_rect_before_wrap().min,
+                        egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
+                    );
                     crate::overview::show(ui, self);
+                    if let Some(reason) = design::no_project(self.settings.project.is_none()) {
+                        overview_filter_tooltip(ui, toolbar, reason);
+                    }
                     return;
                 }
                 if self.page() == Page::Infrastructure {
@@ -571,7 +598,8 @@ impl App {
             // tabs at the edges make the strip's continuation visible.
             let step = (viewport_width * 0.65).max(40.0);
             let mut delta = ui.ctx().data_mut(|d| d.remove_temp::<f32>(delta_id)).unwrap_or(0.0);
-            if overflow && design::icon_button(ui, CARET_LEFT, crate::tr!("Tabs nach links"), previous_offset > 0.5).clicked() {
+            if overflow && design::icon_button(ui, CARET_LEFT, crate::tr!("Tabs nach links"), design::offline(self.online)
+                .or((previous_offset <= 0.5).then_some(crate::tr!("Keine weiteren Tabs links.")))).clicked() {
                 delta += step;
             }
             let mut close = None;
@@ -591,8 +619,8 @@ impl App {
                         ui.horizontal(|ui| {
                             for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
                                 ui.push_id(tab.root, |ui| {
-                                    let (response, closed) = design::tab_with_icon(
-                                        ui, Some(TERMINAL_WINDOW), &tab.title, self.active_tab == index + 1, TAB_WIDTH, true,
+                                    let (response, closed) = design::tab_with_icon_blocked(
+                                        ui, Some(TERMINAL_WINDOW), &tab.title, self.active_tab == index + 1, TAB_WIDTH, true, design::offline(self.online),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -610,7 +638,8 @@ impl App {
                 },
             ).inner;
             let max_offset = (scroll.content_size.x - scroll.inner_rect.width()).max(0.0);
-            if overflow && design::icon_button(ui, CARET_RIGHT, crate::tr!("Tabs nach rechts"), scroll.state.offset.x < max_offset - 0.5).clicked() {
+            if overflow && design::icon_button(ui, CARET_RIGHT, crate::tr!("Tabs nach rechts"), design::offline(self.online)
+                .or((scroll.state.offset.x >= max_offset - 0.5).then_some(crate::tr!("Keine weiteren Tabs rechts.")))).clicked() {
                 // The right control is painted after the strip; apply its request
                 // inside the scroll area on the next frame.
                 ui.ctx().data_mut(|d| d.insert_temp(delta_id, -step));
@@ -667,12 +696,16 @@ impl App {
         }
         let project = self.project().cloned();
         ui.add_enabled_ui(project.is_some(),|ui| {
-        let settings=design::navigation_row(ui,crate::tr!("Projekteinstellungen …"),false,None);
-        let pause=ui.add_enabled_ui(self.online && project.as_ref().is_some_and(|p|!self.project_pause_pending(p.id)), |ui|
+        let blocked = design::no_project(project.is_none());
+        let settings=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekteinstellungen …"),false,None), blocked);
+        let pause_blocked = blocked.or(design::offline(self.online))
+            .or(design::pending(project.as_ref().is_some_and(|p| self.project_pause_pending(p.id))));
+        let pause=ui.add_enabled_ui(pause_blocked.is_none(), |ui|
             design::navigation_row(ui,if project.as_ref().is_some_and(|p|p.paused) {crate::tr!("Projekt fortsetzen")} else {crate::tr!("Projekt pausieren")},false,None)
         ).inner.on_hover_text(crate::tr!("Gilt für neue automatische Arbeit. Laufende Prozesse werden nicht gestoppt."));
-        let usage=design::navigation_row(ui,crate::tr!("Verbrauch …"),false,None);
-        let delete=design::navigation_row(ui,crate::tr!("Projekt löschen …"),false,None);
+        let pause = design::disabled_tooltip(pause, pause_blocked);
+        let usage=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Verbrauch …"),false,None), blocked);
+        let delete=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt löschen …"),false,None), blocked);
         #[cfg(test)]
         ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new("test-project-menu-rows"),[create.rect,settings.rect,pause.rect,usage.rect,delete.rect]));
         let Some(p)=project else {return;};
@@ -892,14 +925,16 @@ impl App {
                                               let delete_path = format!("/v1/tasks/{}", t.id);
                                               let pending = self.settings.pending.iter().any(|r| r.server == self.server
                                                   && (r.path == path || (r.method == "DELETE" && r.path == delete_path)));
-                                             if ui.add_enabled(self.online && !pending, egui::Button::new(crate::tr!("Erneut einreihen"))).clicked() {
+                                             if design::button(ui, egui::Button::new(crate::tr!("Erneut einreihen")),
+                                                 design::offline(self.online).or(design::pending(pending))).clicked() {
                                                  self.requeue_task(t);
                                              }
                                          }
                                           if editable {
-                                            let action = ui.add_enabled(
-                                                self.online,
+                                            let action = design::button(
+                                                ui,
                                                 egui::Button::new(crate::tr!("Bearbeiten")),
+                                                design::offline(self.online),
                                             );
                                             #[cfg(test)]
                                             ui.ctx().data_mut(|d| {
@@ -930,10 +965,10 @@ impl App {
                                           }
                                         }
                                           if cancellable && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
-                                              crate::tr!("Intent abbrechen"), self.online
-                                                  && !s.draft_resets.iter().any(|r| r.ticket_id == t.id)
-                                                  && !self.settings.pending.iter().any(|r| r.server == self.server
-                                                      && r.path == format!("/v1/tickets/{}", t.id))).clicked()
+                                              crate::tr!("Intent abbrechen"), design::offline(self.online)
+                                                  .or(design::pending(s.draft_resets.iter().any(|r| r.ticket_id == t.id)
+                                                      || self.settings.pending.iter().any(|r| r.server == self.server
+                                                      && r.path == format!("/v1/tickets/{}", t.id))))).clicked()
                                           {
                                               self.confirm_intent_state(t, TicketState::Cancelled);
                                           }
@@ -943,11 +978,9 @@ impl App {
                                              let delete_path = if full_delete { format!("{path}/intent") }
                                                  else if inactive_delete { format!("{path}/inactive") } else { path.clone() };
                                              let busy = self.settings.pending.iter().any(|r| r.server == self.server && (r.path == retry_path || (r.method == "DELETE" && r.path == delete_path)));
-                                              let delete = design::server_compatibility_tooltip(
-                                                  design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"), self.online && !busy && deletable)
-                                                      .on_hover_cursor(egui::CursorIcon::PointingHand),
-                                                  !deletable,
-                                              );
+                                              let delete = design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"),
+                                                  design::offline(self.online).or(design::incompatible(!deletable)).or(design::pending(busy)))
+                                                      .on_hover_cursor(egui::CursorIcon::PointingHand);
                                              #[cfg(test)]
                                              ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-delete", t.id)), delete.rect));
                                              if delete.clicked() {
@@ -1011,10 +1044,10 @@ impl App {
             ui.heading(task_text(&s, t)).on_hover_text(task_preview_source(&s, t));
         });
         if !complete && self.online {
-            if ui
-                .add_enabled(
-                    !self.task_loading.contains_key(&t.id),
+            if design::button(
+                    ui,
                     egui::Button::new(crate::tr!("Anhänge erneut laden")),
+                    self.task_loading.contains_key(&t.id).then_some(crate::tr!("Anhänge werden bereits geladen.")),
                 )
                 .clicked()
             {
@@ -1028,7 +1061,8 @@ impl App {
             if task_command(&s, t).is_none() && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
             if ui.button(crate::tr!("Abhängigkeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Abhängigkeiten"), crate::tr!("Alle vorausgesetzten Aufgaben müssen abgeschlossen sein. IDs gelten innerhalb desselben Projekts."), "POST", format!("/v1/tickets/{}/dependencies", t.id), json!(SetDependencies { request_id: RequestId::new(), expected_revision: t.revision, depends_on: t.depends_on.clone() }))); }
-            if ui.add_enabled(complete, egui::Button::new(crate::tr!("Exportieren …"))).clicked() { self.backend.save_json("aufgabe.json", json!(t)); }
+            if design::button(ui, egui::Button::new(crate::tr!("Exportieren …")),
+                (!complete).then_some(crate::tr!("Die vollständigen Intent-Daten müssen zuerst geladen werden."))).clicked() { self.backend.save_json("aufgabe.json", json!(t)); }
         });
         egui::ScrollArea::vertical()
             .id_salt(("task-detail", id))
@@ -1064,8 +1098,8 @@ impl App {
                 for file in &t.files {
                     ui.horizontal_wrapped(|ui| {
                         ui.label(format!("{} · {}", file.name, file.mime));
-                        if ui
-                            .add_enabled(complete, egui::Button::new(crate::tr!("Datei speichern …")))
+                        if design::button(ui, egui::Button::new(crate::tr!("Datei speichern …")),
+                            (!complete).then_some(crate::tr!("Die vollständigen Intent-Daten müssen zuerst geladen werden.")))
                             .clicked()
                         {
                             self.backend
@@ -1302,8 +1336,9 @@ impl App {
                             {
                                 let stream_busy = s.commands.iter().any(|c| c.stream_id == command.stream_id
                                     && matches!(c.state, CommandState::Pending | CommandState::Accepted));
-                                let confirm = ui.add_enabled(self.online && !busy && !stream_busy,
-                                    egui::Button::new(crate::tr!("Als umgesetzt bestätigen")));
+                                let confirm = design::button(ui, egui::Button::new(crate::tr!("Als umgesetzt bestätigen")),
+                                    design::offline(self.online).or(design::pending(busy))
+                                        .or(stream_busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-complete", ticket.id)), confirm.rect));
                                 if confirm.clicked() {
@@ -1312,12 +1347,12 @@ impl App {
                             }
                             if server_supports(s, CANCEL_INTENT_CAPABILITY)
                                 && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
-                                    crate::tr!("Intent abbrechen"), self.online && !busy).clicked()
+                                    crate::tr!("Intent abbrechen"), design::offline(self.online).or(design::pending(busy))).clicked()
                             {
                                 self.confirm_intent_state(ticket, TicketState::Cancelled);
                             }
                             if let Some(suggestion) = suggestion {
-                                let accept = ui.add_enabled(self.online && !busy, egui::Button::new(crate::tr!("Lösung annehmen")));
+                                let accept = design::button(ui, egui::Button::new(crate::tr!("Lösung annehmen")), design::offline(self.online).or(design::pending(busy)));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-accept", ticket.id)), accept.rect));
                                 if accept.clicked() {
@@ -1325,12 +1360,12 @@ impl App {
                                         accept_path, json!(AcceptIntentSolution { request_id: RequestId::new(),
                                             expected_revision: ticket.revision, previous_command: problem.command_id })));
                                 }
-                            } else if retryable_task(s, ticket) && ui.add_enabled(self.online && !busy,
-                                egui::Button::new(crate::tr!("Erneut einreihen"))).clicked()
+                            } else if retryable_task(s, ticket) && design::button(ui,
+                                egui::Button::new(crate::tr!("Erneut einreihen")), design::offline(self.online).or(design::pending(busy))).clicked()
                             {
                                 self.requeue_task(ticket);
                             }
-                            if can_reset && ui.add_enabled(self.online && !busy, egui::Button::new(crate::tr!("Zurück zum Entwurf"))).clicked() {
+                            if can_reset && design::button(ui, egui::Button::new(crate::tr!("Zurück zum Entwurf")), design::offline(self.online).or(design::pending(busy))).clicked() {
                                 self.dialog = Some(Dialog::form(crate::tr!("Zurück zum Entwurf"),
                                     if after_merger {
                                         crate::tr!("Der Runner sichert die Worktrees und verwirft die alten Sessions. Prompt, Anhänge und bereits integrierte Ergebnisse bleiben erhalten. Noch nicht gestartete Folge-Intents werden neu zugeordnet.")
@@ -1341,7 +1376,7 @@ impl App {
                                         expected_revision: ticket.revision, previous_command: problem.command_id })));
                             }
                             if inactive_delete && design::icon_button(ui, egui_phosphor::regular::TRASH,
-                                crate::tr!("Intent löschen"), self.online && !busy).clicked()
+                                crate::tr!("Intent löschen"), design::offline(self.online).or(design::pending(busy))).clicked()
                             {
                                 self.dialog = Some(Dialog::form(
                                     crate::tr!("Intent löschen"),
@@ -1384,7 +1419,7 @@ impl App {
              .filter(|d| page == Page::Sessions && d.project_id == project && !d.release_agent)
             .collect();
         let manual_archived = |d: &factory_protocol::directs::Direct| d.state == factory_protocol::directs::DirectState::Archived;
-        let can_create = crate::directs::can_create(self, &s);
+            let create_blocked = crate::directs::create_blocked(self, &s);
         let mut create = false;
         let mut awaiting_review = Vec::new();
         {
@@ -1445,10 +1480,7 @@ impl App {
                             egui::vec2(design::ICON_BUTTON_SIZE, height.max(design::ICON_BUTTON_SIZE)),
                             egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
                             |ui| {
-                                let add = design::server_compatibility_tooltip(
-                                    design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), can_create),
-                                    !server_supports(&s, factory_protocol::directs::CAPABILITY),
-                                );
+                                let add = design::icon_button(ui, egui_phosphor::regular::PLUS, crate::tr!("Neue manuelle Session"), create_blocked);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-session-add-manual"), (add.rect, add.enabled())));
                                  create = add.clicked();
@@ -1466,7 +1498,8 @@ impl App {
                      }
                  },
                 (page == Page::Orchestrator).then(|| {
-                    (crate::tr!("Alle Fehlgeschlagenen ins Archiv verschieben"), !failures.is_empty())
+                    (crate::tr!("Alle Fehlgeschlagenen ins Archiv verschieben"), failures.is_empty()
+                        .then_some(crate::tr!("Keine fehlgeschlagenen Läufe zum Archivieren vorhanden.")))
                 }),
             );
             if archive_all {
@@ -1633,7 +1666,7 @@ impl App {
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-open",c.session_root())),open.rect));
                                     if open.clicked() {self.open_session(project,c.session_root());}
                                     if s.questions.iter().any(|q| q.session_id == c.session_id() && needs_answer(q)) {
-                                        let questions = ui.add_enabled(self.online, egui::Button::new(crate::tr!("Zu den Fragen")));
+                                        let questions = design::button(ui, egui::Button::new(crate::tr!("Zu den Fragen")), design::offline(self.online));
                                         #[cfg(test)]
                                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-row-questions", c.session_root())), questions.rect));
                                         if questions.clicked() {
@@ -1648,7 +1681,7 @@ impl App {
                                             && matches!(other.state, CommandState::Pending | CommandState::Accepted))
                                     {
                                         if let Some(stream) = s.streams.iter().find(|w| w.id == c.stream_id) {
-                                            let close = ui.add_enabled(self.online, egui::Button::new(crate::tr!("Session schließen")));
+                                            let close = design::button(ui, egui::Button::new(crate::tr!("Session schließen")), design::offline(self.online));
                                             #[cfg(test)]
                                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-row-close", c.session_root())), close.rect));
                                             if close.clicked() {
@@ -1731,7 +1764,8 @@ impl App {
                 self.dialog = Some(Dialog::Pending);
             }
             if self.log_source != Some(LogSource::Gui) && self.event_before.is_some()
-                && ui.add_enabled(self.online && !self.events_loading, egui::Button::new(crate::tr!("Ältere Einträge laden"))).clicked()
+                && design::button(ui, egui::Button::new(crate::tr!("Ältere Einträge laden")), design::offline(self.online)
+                    .or(self.events_loading.then_some(crate::tr!("Ältere Einträge werden gerade geladen.")))).clicked()
             {
                 self.events_loading = true;
                 self.backend.history(self.event_before);
@@ -1788,16 +1822,20 @@ impl App {
             );
         }
         let pending = self.notification_reads_pending();
-        let enabled = self.online && self.notifications.iter().any(|n| !n.read && !pending.contains(&n.id));
+        let has_unread = self.notifications.iter().any(|n| !n.read);
+        let has_actionable = self.notifications.iter().any(|n| !n.read && !pending.contains(&n.id));
+        let blocked = design::offline(self.online)
+            .or((!has_unread).then_some(crate::tr!("Keine ungelesenen Benachrichtigungen vorhanden.")))
+            .or(design::pending(!has_actionable));
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), ui.spacing().interact_size.y),
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| {
                 let label = crate::tr!("Alles als gelesen markieren");
-                let button = ui.add_enabled(enabled, egui::Button::new(format!(
+                let button = design::button(ui, egui::Button::new(format!(
                     "{}  {label}", egui_phosphor::regular::CHECK,
-                )));
-                button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+                )), blocked);
+                button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, button.enabled(), label));
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-notifications-mark-all"), button.rect));
                 if button.on_hover_text(crate::tr!("Alle geladenen Benachrichtigungen als gelesen markieren")).clicked() {
@@ -1872,7 +1910,7 @@ impl App {
                                 self.open_notification(n.id, target);
                             }
                             if !read {
-                                let _check = design::icon_button(ui, egui_phosphor::regular::CHECK, crate::tr!("Als gelesen markieren"), self.online);
+                                let _check = design::icon_button(ui, egui_phosphor::regular::CHECK, crate::tr!("Als gelesen markieren"), design::offline(self.online));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-notification-check", n.id)), _check.rect));
                                 if _check.clicked() {
@@ -1899,7 +1937,7 @@ impl App {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-notification-row", n.id)), _row.response.rect));
                 });
             }
-            if let Some(before) = self.notification_before { if ui.add_enabled(self.online, egui::Button::new(crate::tr!("Ältere Meldungen laden"))).clicked() { self.backend.notifications(before); } }
+            if let Some(before) = self.notification_before { if design::button(ui, egui::Button::new(crate::tr!("Ältere Meldungen laden")), design::offline(self.online)).clicked() { self.backend.notifications(before); } }
         });
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
@@ -2501,7 +2539,8 @@ impl App {
                 vec![(crate::tr!("Diskussion fortsetzen"), DiscussionAction::Resume)]
             };
             for (label, action) in actions {
-                if ui.add_enabled(self.online && ready && !pending, egui::Button::new(label))
+                if design::button(ui, egui::Button::new(label), design::offline(self.online).or(design::pending(pending))
+                    .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist."))))
                     .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                 {
                     if matches!(action, DiscussionAction::Resume) {
@@ -2522,13 +2561,10 @@ impl App {
                 && matches!(&c.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX)));
         let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
-        let button = design::server_compatibility_tooltip(ui.add_enabled(
-            self.online && supported && !pending && (!manual || (has_snapshot && self.manual_session_idle(root))),
-            egui::Button::new(label),
-        ).on_hover_cursor(egui::CursorIcon::PointingHand), !supported);
-        let button = if manual && supported && !has_snapshot {
-            button.on_disabled_hover_text(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein."))
-        } else { button };
+        let blocked = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
+            .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
+            .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")));
+        let button = design::button(ui, egui::Button::new(label), blocked).on_hover_cursor(egui::CursorIcon::PointingHand);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),
             (button.rect, button.enabled())));
