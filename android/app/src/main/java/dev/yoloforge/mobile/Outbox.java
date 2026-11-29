@@ -10,10 +10,13 @@ final class Outbox {
         prepare(api,"POST",path,body);
     }
     void prepare(Api api,String method,String path,JSONObject body)throws Exception{
+        prepare(api,method,path,body,null);
+    }
+    void prepare(Api api,String method,String path,JSONObject body,String draftPath)throws Exception{
         synchronized(Vault.class){
             if(vault.get("pending")!=null)throw new Exception("Ein gespeicherter Auftrag muss zuerst zugestellt werden");
             body.getString("request_id");
-            vault.put("pending",new JSONObject().put("base",api.base).put("method",method).put("path",path).put("body",body));
+            vault.put("pending",new JSONObject().put("base",api.base).put("method",method).put("path",path).put("body",body).put("draft_path",draftPath));
         }
     }
     JSONObject send(Api api)throws Exception{
@@ -46,6 +49,10 @@ final class Outbox {
                 }
             }
             Object result=api.requestJson(method,path,body);
+            if("POST".equals(method)&&path.startsWith("/v1/commands/")&&path.endsWith("/queued-prompt")
+                &&(!(result instanceof JSONObject receipt)||!body.getString("request_id").equals(receipt.optString("request_id"))
+                ||!path.equals("/v1/commands/"+receipt.optString("root")+"/queued-prompt")||receipt.optString("command_id").isEmpty()))
+                throw new IllegalStateException("Unexpected prompt queue receipt");
             if("POST".equals(method)&&path.startsWith("/v1/projects/")&&path.endsWith("/releases")
                 &&(!(result instanceof JSONObject run)||!body.getString("request_id").equals(run.optString("id"))))
                 throw new IllegalStateException("Unexpected release receipt");

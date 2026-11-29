@@ -27,6 +27,19 @@ pub(super) async fn manual_prompt(
     };
     db_call(body.request_id, move || app.store.prompt_manual_session(root, body)).await
 }
+
+pub(super) async fn queue_session_prompt(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<PromptSession>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid session prompt");
+    };
+    let runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_QUEUE_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.queue_session_prompt(root, body, &runners)).await
+}
 pub(super) async fn prompt_session(
     State(app): State<App>, Path(root): Path<CommandId>,
     body: Result<Json<PromptSession>, JsonRejection>,

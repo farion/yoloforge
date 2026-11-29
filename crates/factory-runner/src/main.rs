@@ -438,6 +438,12 @@ async fn commands(
             {
                 return Ok(true);
             }
+            if matches!(progress.phase, AgentPhase::Succeeded | AgentPhase::Failed)
+                && !agent::seal_followups(client, registration, &record).await?
+            {
+                progress.phase = AgentPhase::Running;
+                progress.summary = "Waiting to deliver a queued OpenCode prompt".into();
+            }
             let allow_compaction = matches!(
                 progress.phase,
                 AgentPhase::Running | AgentPhase::WaitingInput
@@ -941,6 +947,7 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(REVIEWED_MERGER_CAPABILITY.into());
             input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
             input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
+            input.capabilities.push(factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY.into());
             if args.containment.is_none() {
                 input.capabilities.push(factory_protocol::releases::CAPABILITY.into());
             }
@@ -949,6 +956,10 @@ async fn run(mut args: Args) -> Result<()> {
                 input.capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
             }
             let mut result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
+                input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY);
+                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|cap| cap != factory_protocol::releases::CAPABILITY);
                 result = client.register_with_native_boot(&input, native_boot.as_ref()).await;

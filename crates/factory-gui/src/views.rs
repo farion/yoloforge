@@ -2487,7 +2487,7 @@ impl App {
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
-        let finishing_factory_turn = manual && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+        let finishing_factory_turn = manual && !self.native_prompt_queue(root) && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
         let can_prompt = manual && !prompt_blocked && !finishing_factory_turn && !self.tabs[index].awaiting_session;

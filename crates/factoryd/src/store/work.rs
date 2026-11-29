@@ -1014,6 +1014,7 @@ impl Store {
                 if super::compaction::latest(tx, id)?.is_some_and(|v| !v.state.terminal()) {
                     return Err(StoreError::WorkConflict);
                 }
+                super::session_prompt_queue::require_drained(tx, id)?;
                 let ok = match (&value.kind, &body.result) {
                     (CommandKind::TargetGit, CommandOutput::TargetGit { git_summary, git_succeeded }) => {
                         line(git_summary, 1024)?;

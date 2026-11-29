@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
-use factory_protocol::ObserveAgent;
+use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -30,6 +30,59 @@ pub struct Execution {
     remote_mcp_registration: Option<RegistrationId>,
     #[serde(default)]
     idle_without_result_since_ms: Option<u64>,
+    #[serde(default)]
+    queued_prompt: Option<(u64, RequestId)>,
+}
+
+fn queues_followups(command: &RunnerCommand) -> bool {
+    implementer_needs_review_snapshot(command) || command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn || spec.discussion
+        || factory_protocol::directs::is_manual_role(&spec.role))
+}
+
+async fn poll_followup(
+    factory: &FactoryClient, registration: RegistrationId, record: &Record, seal: bool,
+) -> Result<Option<QueuedSessionPrompt>> {
+    let command = &record.command;
+    if !queues_followups(command) {
+        return Ok(None);
+    }
+    Ok(factory.poll_session_prompt_queue(command.runner_id, registration, command.id, &SessionPromptQueuePoll {
+        ownership_epoch: command.ownership_epoch,
+        after: record.agent.as_ref().and_then(|e| e.queued_prompt).map_or(0, |(sequence, _)| sequence),
+        seal,
+    }).await?)
+}
+
+pub(crate) async fn seal_followups(factory: &FactoryClient, registration: RegistrationId, record: &Record) -> Result<bool> {
+    Ok(poll_followup(factory, registration, record, true).await?.is_none())
+}
+
+async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedSessionPrompt) -> Result<()> {
+    let input = &next.input;
+    let id = queued_prompt_message_id(input.request_id);
+    // A receipt may have been lost after OpenCode took custody of the prompt.
+    // Reconcile both native projections before retrying the same message ID.
+    let inbox = client.session_items(session, "inbox").await?;
+    let pending = inbox.as_array().unwrap().iter().find(|item| item["id"] == id);
+    let message = if pending.is_none() { client.message(session, &id).await? } else { None };
+    let payload = if let Some(item) = pending {
+        ensure!(item["type"] == "user" && item["delivery"] == "queue", "OpenCode inbox delivery differs");
+        Some(&item["payload"])
+    } else if let Some(message) = &message {
+        ensure!(message["type"] == "user", "OpenCode message type differs");
+        Some(message)
+    } else {
+        None
+    };
+    if let Some(payload) = payload {
+        ensure!(payload["text"] == input.prompt
+            && (input.images.is_empty() || payload["metadata"]["factory_images"] == image_digest(&input.images))
+            && (input.files.is_empty() || payload["metadata"]["factory_files"] == files_digest(&input.files)),
+            "Queued OpenCode prompt differs");
+    } else {
+        client.queue_prompt_with_files(session, &id, &input.prompt, &input.images, &input.files).await?;
+    }
+    Ok(())
 }
 
 const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
@@ -134,6 +187,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             mcp_retry_after_ms: 0,
             remote_mcp_registration: None,
             idle_without_result_since_ms: None,
+            queued_prompt: None,
         });
         tokio::task::block_in_place(|| journal.save(record))?;
     }
@@ -726,6 +780,19 @@ async fn advance(
         }
     }
     record.question_snapshot = Some(questions);
+    if admitted {
+        if let Some((factory, registration)) = factory {
+            if let Some(next) = poll_followup(factory, registration, record, false).await? {
+                let current = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, false))?;
+                ensure!(current == execution.workspace, "Workspace identity changed before queued prompt");
+                deliver_followup(client, &session_id, &next).await?;
+                record.agent.as_mut().unwrap().queued_prompt = Some((next.sequence, next.input.request_id));
+                record_idle_observation(journal, record, false)?;
+                tokio::task::block_in_place(|| journal.save(record))?;
+                return Ok(progress(&command, AgentPhase::Running, "Follow-up admitted to the OpenCode queue"));
+            }
+        }
+    }
     let waiting = forms.as_array().unwrap().len() + permissions.as_array().unwrap().len();
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
@@ -747,11 +814,34 @@ async fn advance(
         admitted,
         "Prompt not projected; admission or execution uncertain"
     );
+    let prompt_created = if let Some((_, request)) = execution.queued_prompt {
+        let id = queued_prompt_message_id(request);
+        // Inbox first: OpenCode can deliver an item between these reads.
+        let inbox = client.session_items(&session_id, "inbox").await?;
+        if inbox.as_array().unwrap().iter().any(|item| item["id"] == id) {
+            return Ok(progress(&command, AgentPhase::Running, "Follow-up queued in OpenCode"));
+        }
+        let latest = client.message(&session_id, &id).await?.context("Queued prompt no longer in OpenCode inbox or history")?;
+        Some(latest.pointer("/time/created").and_then(|v| v.as_f64()).context("Queued prompt time missing")?)
+    } else {
+        prompt_created
+    };
     let messages = client
         .session_items(&session_id, "message?type=assistant&order=desc&limit=1")
         .await?;
+    let session = if execution.queued_prompt.is_some() {
+        // The first session/active reads may predate delivery of the last inbox
+        // item. Re-read both after observing its projected message and reply.
+        if client.active(&session_id).await? {
+            record_idle_observation(journal, record, false)?;
+            return Ok(progress(&command, AgentPhase::Running, "OpenCode execution active"));
+        }
+        client.session(&session_id).await?.context("OpenCode session missing after queued prompt")?
+    } else {
+        session
+    };
     let last = messages.as_array().unwrap().first();
-    let current_reply = spec.continuation.is_none()
+    let current_reply = (spec.continuation.is_none() && execution.queued_prompt.is_none())
         || last.is_some_and(
                 |m| m["id"].as_str() != execution.previous_assistant.as_deref()
                     && m.pointer("/time/created")
@@ -890,6 +980,44 @@ mod tests {
             Arc,
         },
     };
+
+    #[tokio::test]
+    async fn queued_prompt_uses_native_delivery_and_reconciles_a_lost_receipt() {
+        use axum::{http::StatusCode, routing::{get, post}};
+        let dir = tempfile::tempdir().unwrap();
+        let input = factory_protocol::PromptSession {
+            request_id: RequestId::new(), prompt: "Follow up".into(), images: vec![],
+            files: vec![PromptFile::from_bytes("notes.txt".into(), b"Details").unwrap()],
+        };
+        let id = queued_prompt_message_id(input.request_id);
+        let projected = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
+        let inbox = projected.clone();
+        let expected = id.clone();
+        let app = Router::new()
+            .route("/api/session/ses_test/inbox", get(move || {
+                let data = inbox.lock().unwrap().iter().cloned().collect::<Vec<_>>();
+                async move { Json(json!({"data":data})) }
+            }))
+            .route("/api/session/ses_test/message/{id}", get(|| async { StatusCode::NOT_FOUND }))
+            .route("/api/session/ses_test/prompt", post(move |Json(body): Json<serde_json::Value>| async move {
+                assert_eq!(body["id"], expected);
+                assert_eq!(body["delivery"], "queue");
+                assert_eq!(body["files"][0]["name"], "notes.txt");
+                let mut inbox = projected.lock().unwrap();
+                assert!(inbox.is_none(), "An admitted prompt must not be submitted again");
+                *inbox = Some(json!({"type":"user","id":expected,"delivery":"queue","payload":body}));
+                StatusCode::SERVICE_UNAVAILABLE
+            }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let registration = dir.path().join("registration.json");
+        std::fs::write(&registration, json!({"url":format!("http://{}", listener.local_addr().unwrap()),"password":"test"}).to_string()).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = OpenCodeClient::from_registration(&registration).unwrap();
+        let next = QueuedSessionPrompt { sequence: 1, input };
+        assert!(deliver_followup(&client, "ses_test", &next).await.is_err());
+        deliver_followup(&client, "ses_test", &next).await.unwrap();
+        server.abort();
+    }
 
     #[test]
     fn a_form_reply_cannot_complete_an_intent_with_an_old_or_empty_response() {
@@ -1070,6 +1198,7 @@ mod tests {
             session_attempted: true,
             prompt_attempted: true,
             interrupt_attempted: false,
+            queued_prompt: None,
         });
         journal.save(&record).unwrap();
         drop(journal);

@@ -447,6 +447,32 @@ pub struct PromptSession {
     pub files: Vec<PromptFile>,
 }
 
+pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QueuedPromptReceipt {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+    pub root: CommandId,
+}
+
+pub fn queued_prompt_message_id(id: RequestId) -> String {
+    format!("msg_factory_queue_{}", id.0.simple())
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QueuedSessionPrompt {
+    pub sequence: u64,
+    pub input: PromptSession,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionPromptQueuePoll {
+    pub ownership_epoch: u64,
+    pub after: u64,
+    pub seal: bool,
+}
+
 pub const MANUAL_SESSION_CAPABILITY: &str = "manual-session-v1";
 pub const DISCUSSION_CAPABILITY: &str = "intent-discussion-v1";
 pub const DISCUSSION_OPEN_NOTE: &str = "Diskussion offen";

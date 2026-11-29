@@ -623,11 +623,37 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
+        self.submit_prompt(session, id, text, images, files, false).await
+    }
+
+    pub async fn queue_prompt_with_files(
+        &self,
+        session: &str,
+        id: &str,
+        text: &str,
+        images: &[factory_core::PromptImage],
+        files: &[factory_core::PromptFile],
+    ) -> Result<()> {
+        self.submit_prompt(session, id, text, images, files, true).await
+    }
+
+    async fn submit_prompt(
+        &self,
+        session: &str,
+        id: &str,
+        text: &str,
+        images: &[factory_core::PromptImage],
+        files: &[factory_core::PromptFile],
+        queue: bool,
+    ) -> Result<()> {
         safe_id(session)?;
         safe_id(id)?;
         factory_core::validate_images(images).map_err(anyhow::Error::msg)?;
         factory_core::validate_files(files).map_err(anyhow::Error::msg)?;
         let mut body = serde_json::json!({"id":id,"text":text});
+        if queue {
+            body["delivery"] = serde_json::json!("queue");
+        }
         if !images.is_empty() || !files.is_empty() {
             body["files"] = serde_json::json!(images
                 .iter()

@@ -61,7 +61,7 @@ pub(super) fn held(tx: &Connection, stream: StreamId) -> Result<bool> {
     )?)
 }
 
-fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream, Ticket)> {
+pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream, Ticket)> {
     let first: RunnerCommand = serde_json::from_str(
         &tx.query_row(
             "SELECT data FROM commands WHERE id=?1",
@@ -343,7 +343,11 @@ fn discussion_implementation_requested(spec: &AgentSpec) -> bool {
     if !spec.discussion || !spec.manual_turn || !spec.images.is_empty() || !spec.files.is_empty() {
         return false;
     }
-    let text = spec.user_prompt.as_deref().unwrap_or(&spec.prompt).trim();
+    requests_implementation(spec.user_prompt.as_deref().unwrap_or(&spec.prompt))
+}
+
+pub(super) fn requests_implementation(text: &str) -> bool {
+    let text = text.trim();
     let normalized = text.trim_end_matches(['.', '!']).split_whitespace()
         .collect::<Vec<_>>().join(" ").to_lowercase();
     fn strip_one<'a>(text: &'a str, prefixes: &[&str]) -> &'a str {
@@ -404,9 +408,10 @@ fn discussion_history(
             'answer',json_extract(data,'$.answer')) FROM questions
             WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid")?;
         let answers = q
-            .query_map([command], |r| r.get::<_, String>(0))?
+            .query_map([&command], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         turns.push(serde_json::json!({"user":row.get::<_, Option<String>>(0)?,
+            "followup_prompts": super::session_prompt_queue::directions(tx, &command)?,
             "assistant":row.get::<_, Option<String>>(1)?, "answers":answers}));
     }
     Ok(
@@ -457,8 +462,10 @@ pub(super) fn review_context(
     }
     let mut statement = tx.prepare(
         "SELECT substr(json_extract(c.data,'$.agent_spec.prompt'),1,3000),
-        json_extract(c.data,'$.result.agent.summary'), c.id FROM manual_session_turns m
-        JOIN commands c ON c.id=m.command_id WHERE m.root_id=?1 ORDER BY c.rowid DESC LIMIT 6",
+        json_extract(c.data,'$.result.agent.summary'), c.id FROM commands c
+        WHERE c.id IN (SELECT command_id FROM manual_session_turns WHERE root_id=?1)
+        OR (c.id=?1 AND EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=c.id))
+        ORDER BY c.rowid DESC LIMIT 6",
     )?;
     let mut rows = statement.query([root])?;
     let mut turns = Vec::new();
@@ -469,7 +476,7 @@ pub(super) fn review_context(
             'answer',json_extract(data,'$.answer')),1,1500) FROM questions
             WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid DESC LIMIT 4")?;
         let answers = questions
-            .query_map([command], |r| r.get::<_, String>(0))?
+            .query_map([&command], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let report: Option<String> = row.get(1)?;
         let assistant = report.as_deref().map(|text| {
@@ -479,6 +486,7 @@ pub(super) fn review_context(
             text.chars().take(1800).collect::<String>()
         });
         turns.push(serde_json::json!({"user": row.get::<_, Option<String>>(0)?,
+            "followup_prompts": super::session_prompt_queue::directions(tx, &command)?,
             "assistant_report":assistant, "answered_questions":answers}));
     }
     turns.reverse();
