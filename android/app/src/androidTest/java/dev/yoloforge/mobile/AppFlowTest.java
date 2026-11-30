@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -384,6 +385,7 @@ public final class AppFlowTest {
     @Test public void projectListsShareInboxTabsAndIntentsShowProjectCounts() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("tickets").getJSONObject(0).put("key","DEMO-1");
             sample.getJSONArray("tickets")
                 .put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Testentwurf\"}"))
                 .put(new JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\"}"))
@@ -396,10 +398,10 @@ public final class AppFlowTest {
             assertFilterTabs(0,"Offen (0)","Archiv (0)");
             click("Navigation öffnen");click("Intents");
             assertFilterTabs(0,"Queue (1)","Entwurf (1)","Archiv (1)");
-            assertLabel("Testintent");
+            assertIntentPills("Testintent","DEMO-1","Eingereiht");
             click("Entwurf (1)");
             assertFilterTabs(1,"Queue (1)","Entwurf (1)","Archiv (1)");
-            assertLabel("Testentwurf");
+            assertIntentPills("Testentwurf",null,"Entwurf");
             click("Archiv (1)");assertLabel("Testarchiv");
             fill("Intents durchsuchen …","ohne Treffer");
             assertLabel("Keine passenden Intents.");
@@ -411,6 +413,28 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Projektaktivität");
             assertFilterTabs(0,"Offen (0)","Geschlossen (0)");
         });
+    }
+
+    private void assertIntentPills(String title,String reference,String status) throws Exception {
+        ViewGroup card=(ViewGroup)windowControl(title,false);
+        instrument.runOnMainSync(()->{
+            Rect badgeBounds=intentLabelBounds(card,status);
+            assertEquals("Status pill must align with the card's right content edge",card.getWidth()-card.getPaddingRight(),badgeBounds.right);
+            assertTrue("Status pill must appear above the intent text",badgeBounds.bottom<=intentLabelBounds(card,title).top);
+            if(reference!=null){
+                Rect numberBounds=intentLabelBounds(card,reference);
+                assertEquals("Both pills must be on the same row",numberBounds.centerY(),badgeBounds.centerY());
+                assertTrue("Intent number must appear to the left of the status pill",numberBounds.right<badgeBounds.left);
+            }
+        });
+    }
+
+    private Rect intentLabelBounds(ViewGroup card,String label){
+        View view=findLabel(card,label,true);
+        assertNotNull("Missing intent label: "+label,view);
+        Rect bounds=new Rect(0,0,view.getWidth(),view.getHeight());
+        card.offsetDescendantRectToMyCoords(view,bounds);
+        return bounds;
     }
 
     private void assertFilterTabs(int active,String... labels) throws Exception {
@@ -1007,11 +1031,14 @@ public final class AppFlowTest {
         throw new AssertionError("Missing UI control: "+text);
     }
     private void click(String label)throws Exception {View view=waitView(label,false);instrument.runOnMainSync(()->view.performClick());}
+    private View findLabel(View view,String label,boolean textOnly){
+        if(!view.isShown())return null;
+        if(!textOnly&&label.equals(view.getContentDescription())||view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return view;
+        if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){View found=findLabel(group.getChildAt(i),label,textOnly);if(found!=null)return found;}}
+        return null;
+    }
     private boolean hasLabel(View view,String label){
-        if(!view.isShown())return false;
-        if(label.equals(view.getContentDescription())||view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return true;
-        if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)if(hasLabel(group.getChildAt(i),label))return true;}
-        return false;
+        return findLabel(view,label,false)!=null;
     }
     private void assertLabel(String label){
         instrument.runOnMainSync(()->assertTrue("Missing visible label: "+label,hasLabel(activity.getWindow().getDecorView(),label)));
