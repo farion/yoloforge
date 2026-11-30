@@ -35,7 +35,13 @@ impl ToastKind {
 }
 
 #[derive(Debug)]
-pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<ProjectLogo>);
+pub(crate) struct Toast(pub String, pub Instant, pub ToastKind, pub Option<ProjectLogo>, RequestId);
+
+impl Toast {
+    fn new(message: String, kind: ToastKind, logo: Option<ProjectLogo>) -> Self {
+        Self(message, Instant::now(), kind, logo, RequestId::new())
+    }
+}
 
 pub struct SessionTab {
     pub intent: Option<TicketId>,
@@ -863,7 +869,7 @@ impl App {
     }
 
     pub(crate) fn project_notice(&mut self, kind: ToastKind, project: Option<ProjectId>, message: impl Into<String>) {
-        self.notices.push(Toast(message.into(), Instant::now(), kind, self.toast_logo(project)));
+        self.notices.push(Toast::new(message.into(), kind, self.toast_logo(project)));
     }
 
     fn toast_logo(&self, project: Option<ProjectId>) -> Option<ProjectLogo> {
@@ -895,32 +901,57 @@ impl App {
         snapshot.streams.iter().find(|s| s.id == stream).map(|s| s.project_id)
     }
 
-    pub(crate) fn draw_toasts(&self, ctx: &egui::Context) {
+    pub(crate) fn draw_toasts(&mut self, ctx: &egui::Context) {
         if self.notices.is_empty() { return; }
-        egui::Area::new("notifications-toast".into())
+        const CLOSE_SIZE: f32 = 24.0;
+        const GAP: f32 = 10.0;
+        let mut dismissed = Vec::new();
+        let toast_area = egui::Area::new("notifications-toast".into())
             .anchor(egui::Align2::RIGHT_BOTTOM, [-20.0, -20.0])
             .order(egui::Order::Foreground)
+            .sense(egui::Sense::hover())
             .show(ctx, |ui| {
-                for Toast(message, _, kind, logo) in self.notices.iter().rev().take(3) {
+                for Toast(message, _, kind, logo, id) in self.notices.iter().rev().take(3) {
                     let color = kind.color();
-                    egui::Frame::popup(ui.style())
-                        .fill(ui.visuals().window_fill().lerp_to_gamma(color, 0.18))
-                        .stroke(egui::Stroke::new(1.0_f32, color))
-                        .inner_margin(egui::Margin::symmetric(14, 8))
-                        .show(ui, |ui| {
-                            ui.set_max_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
-                            // Passive toast rows size to their contents rather than buttons.
-                            ui.spacing_mut().interact_size.y = 0.0;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                if let Some(logo) = logo {
-                                    crate::project_logo::show_image(ui, logo, 24.0);
-                                }
-                                ui.add(egui::Label::new(message).wrap());
+                    ui.push_id(id, |ui| {
+                        egui::Frame::popup(ui.style())
+                            .fill(ui.visuals().window_fill().lerp_to_gamma(color, 0.18))
+                            .stroke(egui::Stroke::new(1.0_f32, color))
+                            .inner_margin(egui::Margin::symmetric(14, 8))
+                            .show(ui, |ui| {
+                                ui.set_max_width((ctx.content_rect().width() - 68.0).clamp(80.0, 400.0));
+                                ui.spacing_mut().interact_size.y = CLOSE_SIZE;
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = GAP;
+                                    if let Some(logo) = logo {
+                                        crate::project_logo::show_image(ui, logo, 24.0);
+                                    }
+                                    ui.scope(|ui| {
+                                        ui.set_max_width((ui.available_width() - CLOSE_SIZE - GAP).max(1.0));
+                                        ui.add(egui::Label::new(message).wrap());
+                                    });
+                                    ui.spacing_mut().button_padding = egui::vec2(3.0, 3.0);
+                                    let close = design::button(ui, egui::Button::new(
+                                        RichText::new(egui_phosphor::regular::X).size(16.0),
+                                    ).min_size(egui::Vec2::splat(CLOSE_SIZE)).frame_when_inactive(false), None);
+                                    let label = crate::tr!("Meldung schließen");
+                                    close.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, close.enabled(), label));
+                                    #[cfg(test)]
+                                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(("test-toast-close", id)), close.rect));
+                                    if close.on_hover_text(label).clicked() {
+                                        dismissed.push(*id);
+                                    }
+                                });
                             });
-                        });
+                    });
                 }
             });
+        // Keep the close buttons reachable when a toast overlaps an open modal.
+        ctx.move_to_top(toast_area.response.layer_id);
+        if !dismissed.is_empty() {
+            self.notices.retain(|toast| !dismissed.contains(&toast.4));
+            ctx.request_repaint();
+        }
     }
     fn connection_lost(&mut self, error: String) {
         if self.online || self.error.as_deref() != Some(&error) {
@@ -2400,7 +2431,7 @@ impl App {
                         self.settings_dirty = true;
                     }
                     if let Some(message) = task_notice {
-                         self.notices.push(Toast(message, Instant::now(), ToastKind::Success, toast_logo));
+                          self.notices.push(Toast::new(message, ToastKind::Success, toast_logo));
                     }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         self.settings.pending.retain(|r| r.id != id);
@@ -2923,6 +2954,10 @@ pub fn card() -> egui::Frame {
 mod toast_tests {
     use super::*;
 
+    fn close_rect(ctx: &egui::Context, id: RequestId) -> egui::Rect {
+        ctx.data(|d| d.get_temp(egui::Id::new(("test-toast-close", id)))).unwrap()
+    }
+
     #[test]
     fn fresh_gui_has_no_active_factory_or_default_endpoint() {
         let app = App::new(&egui::Context::default(), String::new(), None, None);
@@ -2942,7 +2977,7 @@ mod toast_tests {
         let mut app = crate::tests::fixture();
         let message = "Global notice";
         app.notice(message);
-        let ctx = app.backend.context();
+        let ctx = app.backend.context().clone();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_toasts(ctx));
         let output = ctx.run(egui::RawInput { time: Some(1.0), ..Default::default() }, |ctx| app.draw_toasts(ctx));
         let outer = output.shapes.iter().find_map(|shape| frame(&shape.shape)).unwrap();
@@ -2951,10 +2986,50 @@ mod toast_tests {
                 Some(text.galley.rect.translate(text.pos.to_vec2())),
             _ => None,
         }).unwrap();
-        let (left, right) = (text.left() - outer.left(), outer.right() - text.right());
-        let (top, bottom) = (text.top() - outer.top(), outer.bottom() - text.bottom());
+        let close = close_rect(&ctx, app.notices[0].4);
+        assert!(close.left() > text.right());
+        let row = text.union(close);
+        let (left, right) = (row.left() - outer.left(), outer.right() - row.right());
+        let (top, bottom) = (row.top() - outer.top(), outer.bottom() - row.bottom());
         assert!((left - right).abs() <= 1.0 && (top - bottom).abs() <= 1.0);
         assert!(top.min(bottom) > 0.0 && top.max(bottom) < left.min(right));
+    }
+
+    #[test]
+    fn desktop_toast_close_dismisses_only_the_clicked_notice_even_over_a_modal() {
+        for width in [280.0, 1200.0] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            for _ in 0..3 {
+                app.notice("This notification has a longer message that wraps on narrow windows.");
+            }
+            let ids: Vec<_> = app.notices.iter().map(|toast| toast.4).collect();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
+            let mut modal_closed = false;
+            let mut run = |time, events| {
+                ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(time), events, ..Default::default() }, |ctx| {
+                    if time > 0.0 {
+                        let modal = egui::Modal::new(egui::Id::new("test-toast-modal"))
+                            .show(ctx, |ui| ui.label("An open dialog"));
+                        modal_closed |= modal.should_close();
+                    }
+                    app.draw_toasts(ctx);
+                })
+            };
+            let _ = run(0.0, vec![]);
+            let _ = run(1.0, vec![]);
+            let _ = run(2.0, vec![]);
+            let close = close_rect(&ctx, ids[1]);
+            assert!(screen.contains_rect(close));
+            let pos = close.center();
+            let click = |pressed| egui::Event::PointerButton {
+                pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+            };
+            let _ = run(3.0, vec![egui::Event::PointerMoved(pos), click(true)]);
+            let _ = run(3.1, vec![click(false)]);
+            assert_eq!(app.notices.iter().map(|toast| toast.4).collect::<Vec<_>>(), [ids[0], ids[2]]);
+            assert!(!modal_closed, "Dismissing a toast must not close the dialog behind it");
+        }
     }
 }
 

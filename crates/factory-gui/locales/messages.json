@@ -1152,6 +1152,10 @@
     "Intent {id}",
     "Intent {id}"
   ],
+  "Meldung schließen": [
+    "Meldung schließen",
+    "Dismiss notification"
+  ],
   "Schließen": [
     "Schließen",
     "Close"
