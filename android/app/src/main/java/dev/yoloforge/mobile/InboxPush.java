@@ -115,13 +115,13 @@ final class InboxPush {
         synchronized (LOCK) {
             Vault vault = new Vault(context);
             previous = vault.get("credentials");
-            if (previous != null && credentials.getString("base").equals(previous.optString("base"))
+            if (previous != null && credentials != null && credentials.getString("base").equals(previous.optString("base"))
                 && credentials.getString("token").equals(previous.optString("token"))) {
                 withLogin(vault, previous);
                 return;
             }
             oldBinding = current(vault, previous);
-            credentials.put("push_login", UUID.randomUUID().toString());
+            if (credentials != null) credentials.put("push_login", UUID.randomUUID().toString());
             vault.put("credentials", credentials);
             vault.put(ENABLED, null);
             vault.put(BINDING, null);
@@ -130,6 +130,10 @@ final class InboxPush {
         }
         context.stopService(new Intent(context, EventService.class));
         if (oldBinding != null) WORKER.execute(() -> unregister(previous, oldBinding));
+    }
+
+    static void logout(Context context) throws Exception {
+        login(context, null);
     }
 
     static void refresh(Context source, boolean turnOn, Result result) {
