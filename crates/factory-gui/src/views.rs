@@ -936,6 +936,7 @@ impl App {
                         design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y = 4.0;
+                            let prompt = task_intent_source(t);
                             ui.horizontal_top(|ui| {
                                 let status = task_display_status(&s, t);
                                 let tokens = task_tokens(&s, t);
@@ -945,7 +946,7 @@ impl App {
                                 let summary = task_intent_text(t);
                                 let _title = design::ticket_title(ui, design::ListEntryKind::Intent, &t.key,
                                     &summary, egui::FontId::proportional(18.0), width)
-                                    .on_hover_text(task_intent_source(t));
+                                    .on_hover_text(prompt);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                 let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
@@ -955,14 +956,20 @@ impl App {
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-pills", t.id)), _pills.response.rect));
                             });
-                                  let editable = t.draft || s.editable_tasks.contains_key(&t.id);
-                                  let mut labels = if t.draft {
-                                    vec![crate::tr!("Bearbeiten"), crate::tr!("Einreihen")]
-                                } else if editable {
-                                    vec![crate::tr!("Anzeigen"), crate::tr!("Bearbeiten")]
-                                } else {
-                                    vec![crate::tr!("Anzeigen")]
-                                 };
+                            if !prompt.trim().is_empty() {
+                                let mut job = design::elided_text_job(
+                                    prompt.to_owned(), egui::FontId::proportional(14.0),
+                                    ui.visuals().text_color(), ui.available_width(), 3,
+                                );
+                                job.wrap.break_anywhere = false;
+                                let galley = ui.painter().layout_job(job);
+                                let elided = galley.elided;
+                                let preview = ui.add(egui::Label::new(galley));
+                                if elided {
+                                    preview.on_hover_text(prompt);
+                                }
+                            }
+                                   let editable = t.draft || s.editable_tasks.contains_key(&t.id);
                                   let retryable = retryable_task(&s, t);
                                   let cancellable = !t.draft && !matches!(t.status, TicketState::Done | TicketState::Cancelled)
                                       && server_supports(&s, CANCEL_INTENT_CAPABILITY);
@@ -979,35 +986,7 @@ impl App {
                                           && s.server_capabilities.iter().any(|cap| cap == DELETE_FAILED_TASK_CAPABILITY)
                                   };
                                   let show_delete = deletable || retryable && task_command(&s, t).is_some_and(|c| c.state == CommandState::Failed);
-                                 if retryable { labels.push(crate::tr!("Erneut einreihen")); }
-                                let reserved = labels
-                                    .iter()
-                                    .map(|label| {
-                                        ui.painter()
-                                            .layout_no_wrap(
-                                                (*label).into(),
-                                                egui::TextStyle::Button.resolve(ui.style()),
-                                                ui.visuals().text_color(),
-                                            )
-                                            .size()
-                                            .x
-                                            + 2.0 * ui.spacing().button_padding.x
-                                            + 2.0
-                                    })
-                                    .sum::<f32>()
-                                    + labels.len() as f32 * ui.spacing().item_spacing.x
-                                     + (usize::from(show_delete) + usize::from(cancellable)) as f32
-                                         * (design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.x);
-                                 let metadata = |ui: &mut egui::Ui| {
-                                     ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
-                                     let attachments = t.images.len() + t.files.len();
-                                     let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
-                                     let _attachments = ui.colored_label(MUTED, format!("{attachments} {unit}"));
-                                     let _created = ui.colored_label(MUTED, timestamp(t.created_unix_ms));
-                                     #[cfg(test)]
-                                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-metadata-lines", t.id)), (_attachments.rect, _created.rect)));
-                                };
-                                let actions = |ui: &mut egui::Ui| {
+                                let mut actions = |ui: &mut egui::Ui| {
                                          if retryable {
                                               let path = format!("/v1/tasks/{}/retry", t.id);
                                               let delete_path = format!("/v1/tasks/{}", t.id);
@@ -1104,19 +1083,26 @@ impl App {
                                              }
                                          }
                                 };
-                                let available = ui.available_width();
-                                let width = available - reserved - ui.spacing().item_spacing.x;
-                                 if width >= 140.0 {
-                                     ui.horizontal_top(|ui| {
-                                         let metadata = ui.allocate_ui_with_layout(egui::vec2(width, 0.0),
-                                             egui::Layout::top_down(egui::Align::LEFT), metadata);
-                                         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), metadata.response.rect.height()),
-                                             egui::Layout::right_to_left(egui::Align::Max), actions);
-                                     });
-                                 } else {
-                                     metadata(ui);
-                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), actions);
-                                }
+                                let footer_size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                                ui.allocate_ui_with_layout(footer_size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    // Place the real buttons first so the metadata uses exactly the space left over.
+                                    actions(ui);
+                                    let size = egui::vec2(ui.available_width(), footer_size.y);
+                                    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                        let attachments = t.images.len() + t.files.len();
+                                        let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
+                                        let metadata = format!("{attachments} {unit} · {}", timestamp(t.created_unix_ms));
+                                        let galley = ui.painter().layout_job(design::elided_text_job(
+                                            metadata.clone(), egui::TextStyle::Body.resolve(ui.style()),
+                                            MUTED, size.x.max(1.0), 1,
+                                        ));
+                                        let elided = galley.elided;
+                                        let response = ui.add(egui::Label::new(galley));
+                                        if elided {
+                                            response.on_hover_text(metadata);
+                                        }
+                                    });
+                                });
                         });
                     });
                     1

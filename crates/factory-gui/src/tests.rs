@@ -3920,7 +3920,7 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
 }
 
 #[test]
-fn task_list_restores_three_lines_and_top_right_pills_without_an_opencode_button() {
+fn task_list_shows_full_width_prompt_and_a_shared_metadata_and_actions_row() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         check_task_list_layout(size);
     }
@@ -3929,6 +3929,10 @@ fn task_list_restores_three_lines_and_top_right_pills_without_an_opencode_button
 fn check_task_list_layout(size: egui::Vec2) {
     let mut app = fixture();
     app.online = true;
+    let prompt = format!("{}\nLetzte Zeile", "Ein langer Prompt mit normalem Text. ".repeat(30));
+    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    ticket.key = "TEST-1".into();
+    ticket.prompt = Some(prompt.clone());
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         ctx.run(
@@ -3951,7 +3955,9 @@ fn check_task_list_layout(size: egui::Vec2) {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
-    assert!(text.iter().any(|s| s == "0 Anhänge"));
+    let date = timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms);
+    let footer = format!("0 Anhänge · {date}");
+    assert!(text.contains(&footer));
     assert!(text.iter().any(|s| s == "— Tks"));
     assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
@@ -3969,7 +3975,6 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    assert!(text.contains(&timestamp(s.tickets[0].created_unix_ms)));
     assert!(text.iter().any(|s| s == "Braucht Antwort"));
     let action = ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
@@ -3978,15 +3983,26 @@ fn check_task_list_layout(size: egui::Vec2) {
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
     let pills: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-pills", id)))).unwrap();
-    let metadata = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
-        egui::Id::new(("test-task-row-metadata-lines", id)),
-    )).unwrap();
-    let (attachments, created) = metadata();
-    assert!(title.bottom() < attachments.top() && attachments.bottom() < created.top());
-    assert!((created.top() - attachments.bottom() - crate::design::TASK_METADATA_LINE_GAP).abs() < 1.0);
+    let painted_text = |text: &str| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(shape) if shape.galley.text() == text => Some(shape),
+            _ => None,
+        }).unwrap_or_else(|| panic!("Missing text: {text}"))
+    };
+    let reference = painted_text("TEST-1").visual_bounding_rect();
+    assert!(reference.right() < title.left() && reference.y_range().intersects(title.y_range()));
+    let preview = painted_text(&prompt);
+    let metadata = painted_text(&footer).visual_bounding_rect();
+    assert_eq!(preview.galley.rows.len(), 3);
+    assert_eq!(preview.galley.rows[2].glyphs.last().unwrap().chr, '…');
+    assert!(preview.galley.job.sections[0].format.font_id.size
+        < painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size);
+    assert!(title.bottom() < preview.pos.y && preview.visual_bounding_rect().bottom() < metadata.top());
+    assert!(preview.pos.x < reference.left());
+    assert!((preview.pos.x + preview.galley.job.wrap.max_width - action.right()).abs() < 1.0);
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     assert!((pills.right() - action.right()).abs() < 1.0);
-    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
+    assert!(action.left() > metadata.right() && action.y_range().contains(metadata.center().y));
     assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
     let frame = crate::design::task_row_frame();
     assert_eq!(frame.stroke, egui::Stroke::NONE);
@@ -3999,6 +4015,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     ticket.execution_command = None;
     ticket.status = TicketState::Backlog;
     ticket.draft = true;
+    ticket.prompt = Some("Kurzer Prompt".into());
     s.editable_tasks.clear();
     app.task_filter = TaskBucket::Draft.index();
     for _ in 0..3 {
@@ -4016,8 +4033,21 @@ fn check_task_list_layout(size: egui::Vec2) {
             d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
         })
         .unwrap();
-    let (_, created) = metadata();
-    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
+    let mut short_preview_visible = false;
+    let mut metadata_on_action_row = false;
+    for shape in &output.shapes {
+        if let egui::epaint::Shape::Text(shape) = &shape.shape {
+            if shape.galley.text() == "Kurzer Prompt" {
+                assert_eq!(shape.galley.rows.len(), 1);
+                assert!(!shape.galley.elided);
+                short_preview_visible = true;
+            } else if shape.galley.text() == footer {
+                let metadata = shape.visual_bounding_rect();
+                metadata_on_action_row = action.left() > metadata.right() && action.y_range().contains(metadata.center().y);
+            }
+        }
+    }
+    assert!(short_preview_visible && metadata_on_action_row);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),
