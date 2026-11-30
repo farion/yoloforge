@@ -1371,7 +1371,7 @@ impl App {
                             design::ticket_title(ui, design::ListEntryKind::Question, key, &title,
                                 egui::FontId::proportional(18.0), ui.available_width()).on_hover_text(&title);
                             if entry.open {
-                                badge(ui, crate::tr!("Diskussion: Input nötig"), AMBER);
+                                badge(ui, crate::tr!("Diskussion: Antwort benötigt"), AMBER);
                             } else {
                                 ui.colored_label(MUTED, crate::tr!("Diskussion"));
                             }
@@ -3188,7 +3188,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Git Merge fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
-        crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Input nötig"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
+        crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Blockiert"), crate::tr!("Factory prüft den OpenCode-Lauf"),
         crate::tr!("Wartet auf OpenCode"), crate::tr!("OpenCode-Modell prüfen"), crate::tr!("Wartet auf Ausführungsumgebung"),
         crate::tr!("Runner offline"), crate::tr!("Orchestrator · Runner offline"),
         crate::tr!("Unterbrochen"), crate::tr!("Pause angefordert – wartet auf Runner"),

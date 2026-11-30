@@ -295,12 +295,15 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
         if runner_offline_for_command(s, c) {
             return crate::tr!("Runner offline");
         }
+        if session_closed(s, c) {
+            return session_status(s, c);
+        }
         if c.state == CommandState::Failed {
             return command_status(c);
         }
         let questions = || s.questions.iter().filter(|q| q.command_id == c.id);
         if waits_for_answer(s, c, false) {
-            return crate::tr!("Diskussion: Input nötig");
+            return crate::tr!("Diskussion: Antwort benötigt");
         }
         if questions().any(|q| q.state == QuestionState::Unknown) {
             return crate::tr!("Zustellung ungeklärt");
@@ -309,7 +312,8 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
             return question_status(QuestionState::AnswerQueued);
         }
         match c.state {
-            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Fertig"),
+            // The turn is finished, not the discussion. The next reply goes in the composer.
+            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Diskussion: Antwort benötigt"),
             CommandState::Pending | CommandState::Accepted | CommandState::Succeeded
                 if c.kind == CommandKind::PrepareWorkspace => return crate::tr!("Wird vorbereitet"),
             _ => {
@@ -684,8 +688,7 @@ pub fn inbox_discussions(s: &Snapshot, project: ProjectId) -> Vec<DiscussionInbo
     let mut seen = std::collections::BTreeSet::new();
     s.commands.iter().rev().filter_map(|command| {
         let root = command.session_root();
-        if !command.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
-            || !discussed_roots.contains(&root) || !seen.insert(root)
+        if !command.agent_spec.as_ref().is_some_and(|spec| spec.discussion) || !seen.insert(root)
         {
             return None;
         }
@@ -695,11 +698,11 @@ pub fn inbox_discussions(s: &Snapshot, project: ProjectId) -> Vec<DiscussionInbo
                 let [id] = stream.ticket_ids.as_slice() else { return None };
                 s.tickets.iter().find(|t| t.id == *id && t.project_id == project)
             });
-        let open = command.state == CommandState::Accepted && !session_closed(s, command)
+        let open = matches!(command.state, CommandState::Accepted | CommandState::Succeeded)
             && ticket.is_some_and(|t| !t.draft && t.status == TicketState::InProgress
-                && t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE && t.execution_command == Some(command.id))
-            && waits_for_answer(s, command, false);
-        Some(DiscussionInboxEntry { command, ticket, open })
+                && t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE && t.execution_command == Some(command.id)
+                && discussion_status(s, t) == crate::tr!("Diskussion: Antwort benötigt"));
+        (open || discussed_roots.contains(&root)).then_some(DiscussionInboxEntry { command, ticket, open })
     }).collect()
 }
 

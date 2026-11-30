@@ -263,7 +263,7 @@
   "Beantworte zuerst die offene Frage in dieser Session.": ["Beantworte zuerst die offene Frage in dieser Session.", "Answer the open question in this session first."],
   "Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.": ["Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.", "This session cannot continue. Restart the intent with ‘Implement now’."],
   "An Factory übergeben": ["An Factory übergeben", "Hand over to Factory"],
-  "Diskussion: Input nötig": ["Diskussion: Input nötig", "Discussion: Input needed"],
+  "Diskussion: Antwort benötigt": ["Diskussion: Antwort benötigt", "Discussion: Reply needed"],
   "Aktuelle Diskussion öffnen": ["Aktuelle Diskussion öffnen", "Open current discussion"],
   "Diskussionsaktion nicht bestätigt. Details stehen im Log.": ["Diskussionsaktion nicht bestätigt. Details stehen im Log.", "Discussion action was not confirmed. See the log for details."],
   "Ohne Umsetzung abschließen": ["Ohne Umsetzung abschließen", "Close without implementation"],
