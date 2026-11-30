@@ -14,7 +14,11 @@ final class Api {
     static final String CLIENT_ID=java.util.UUID.randomUUID().toString();
     final String base;
     private final String token;
-    Api(String base, String token) throws Exception { this.base = normalize(base); this.token = token; }
+    private final java.util.function.Consumer<String> diagnostic;
+    Api(String base, String token) throws Exception { this(base,token,null); }
+    Api(String base,String token,java.util.function.Consumer<String> diagnostic) throws Exception {
+        this.base=normalize(base);this.token=token;this.diagnostic=diagnostic;
+    }
     static String normalize(String value) throws Exception {
         URI uri = new URI(value.trim()); String host = uri.getHost();
         boolean local = "127.0.0.1".equals(host) || "localhost".equals(host) || "10.0.2.2".equals(host);
@@ -59,6 +63,19 @@ final class Api {
         return (JSONArray) requestJson("GET",path,null);
     }
     Object requestJson(String method,String path,JSONObject body) throws Exception {
+        try{return exchange(method,path,body);}
+        catch(Exception failure){
+            if(diagnostic!=null){
+                // Never include credentials, query strings, resource IDs, bodies or raw exception messages.
+                String[] route=path.split("[/?]",5);
+                String resource=route.length>2&&route[2].matches("[a-z-]+")?" /v1/"+route[2]:"";
+                String reason=failure instanceof HttpFailure e?"HTTP "+e.status:failure.getClass().getSimpleName();
+                diagnostic.accept(method+resource+" · "+reason);
+            }
+            throw failure;
+        }
+    }
+    private Object exchange(String method,String path,JSONObject body) throws Exception {
         HttpURLConnection connection = open(path);
         try {
             connection.setRequestMethod(method);
