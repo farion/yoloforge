@@ -1059,7 +1059,7 @@ public final class AppFlowTest {
             click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Entwurf schließen");
             click("Navigation öffnen");click("Sessions");waitView("Android UI acceptance",false);
             click("Navigation öffnen");click("Projektaktivität");assertLabel("Android acceptance  ›  Projektaktivität");
-            click("Navigation öffnen");click("Infrastructure");waitView("Android fixture",false);
+            click("Navigation öffnen");click("Infrastructure");waitLabel("Android fixture");
             click("Navigation öffnen");click("Diagnose");waitView("question.created",false);
             click("Navigation öffnen");click("Benachrichtigungen");waitView("Antwort erforderlich",false);
             click("Navigation öffnen");click("App-Einstellungen");click("Android-Benachrichtigungen");click("Benachrichtigungen einschalten");
@@ -1099,5 +1099,22 @@ public final class AppFlowTest {
             }
             waitView("Anhang speichern: proof.bin",false);click("Naechste Seite");waitView("Zum Anfang",false);click("Zum Anfang");waitView("Anhang speichern: proof.bin",false);
         } finally {context.stopService(new Intent(context,EventService.class));instrument.runOnMainSync(()->activity.finish());}
+    }
+    @Test public void infrastructureUpdatesObservationsWithoutLeavingTheList()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            JSONObject before=new JSONObject(snapshot(false)).put("server_version","1.2.3").put("protocol_version",1);
+            factory.reply(SNAPSHOT,200,before.toString());
+            String clients="GET /v1/desktop/clients";
+            factory.reply(clients,200,"[]");
+            click("Anmelden");click("Navigation öffnen");click("Infrastructure");
+            waitLabel("Factory-Server");waitLabel("v1.2.3 · Protokoll 1");waitLabel("Dieses Gerät");
+            JSONObject desktop=new JSONObject().put("id","test:desktop").put("name","Desktop-Testclient")
+                .put("ip","192.0.2.5").put("observed_unix_ms",System.currentTimeMillis()).put("protocol_version",1);
+            factory.reply(clients,200,new org.json.JSONArray().put(desktop).toString());
+            factory.reply(SNAPSHOT,200,before.put("server_version","1.2.4").toString());
+            waitLabel("v1.2.4 · Protokoll 1");
+            waitLabel("Desktop-Testclient");assertLabel("192.0.2.5");
+            assertLabel("Factory  ›  Infrastructure");
+        });
     }
 }

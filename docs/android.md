@@ -30,6 +30,10 @@ Einstellungen stehen am Ende des Navigationsmenüs.
   Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)
   zur Verfügung. Ein Start muss bestätigt werden. Der Code läuft auf dem Runner,
   nicht auf dem Android-Gerät.
+- **Infrastructure:** Factory-Server, Clients und Runner stehen in einer
+  vertikalen Liste mit Adressen, Versionen, Status und verfügbaren Betriebsdaten.
+  Das rechte Drittel zeigt die Verbindungen zum Server; Rundbögen markieren
+  Kreuzungen ohne Verbindung. Bekannte Daten bleiben auch offline sichtbar.
 
 Ein bereits gültiger Zugangsschlüssel funktioniert auch auf Android. Für einen
 separat widerrufbaren Zugang empfiehlt sich ein eigener
