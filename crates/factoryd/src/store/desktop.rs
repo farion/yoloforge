@@ -235,6 +235,7 @@ impl Store {
         let mut bytes = 0;
         let mut more = false;
         let mut oldest = None;
+        let mut positions = std::collections::BTreeMap::new();
         for row in rows {
             let (sequence, sample_revision, captured_unix_ms, data, position) = row?;
             if entries.len() >= 32 || (!entries.is_empty() && bytes + data.len() > 8 * 1024 * 1024)
@@ -244,6 +245,7 @@ impl Store {
             }
             bytes += data.len();
             oldest = Some(position);
+            positions.insert(sequence, position);
             entries.push(ArchivedMessage {
                 sequence,
                 sample_revision,
@@ -255,6 +257,7 @@ impl Store {
         Ok(ArchiveWindow {
             status: status.map(|s| serde_json::from_str(&s)).transpose()?,
             entries,
+            positions,
             next_after: latest_sequence,
             next_before: if more { oldest } else { None },
             latest_sequence,
@@ -406,9 +409,9 @@ impl Store {
             |r| r.get(0),
         )?;
         let (sql, cursor) = if let Some(after) = after {
-            ("SELECT sequence,sample_revision,captured_unix_ms,data FROM archive_messages WHERE command_id=?1 AND sequence>?2 ORDER BY sequence ASC LIMIT 33", after)
+            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id) FROM archive_messages a WHERE a.command_id=?1 AND a.sequence>?2 ORDER BY a.sequence ASC LIMIT 33", after)
         } else {
-            ("SELECT sequence,sample_revision,captured_unix_ms,data FROM archive_messages WHERE command_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 33", before.unwrap_or(i64::MAX as u64))
+            ("SELECT sequence,sample_revision,captured_unix_ms,data,NULL FROM archive_messages WHERE command_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 33", before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
         let rows = stmt.query_map(params![id.to_string(), cursor], |r| {
@@ -417,19 +420,24 @@ impl Store {
                 r.get::<_, u64>(1)?,
                 r.get::<_, u64>(2)?,
                 r.get::<_, String>(3)?,
+                r.get::<_, Option<u64>>(4)?,
             ))
         })?;
         let mut entries = Vec::new();
         let mut bytes = 0;
         let mut more = false;
+        let mut positions = std::collections::BTreeMap::new();
         for row in rows {
-            let (sequence, sample_revision, captured_unix_ms, data) = row?;
+            let (sequence, sample_revision, captured_unix_ms, data, position) = row?;
             if entries.len() >= 32 || (!entries.is_empty() && bytes + data.len() > 8 * 1024 * 1024)
             {
                 more = true;
                 break;
             }
             bytes += data.len();
+            if let Some(position) = position {
+                positions.insert(sequence, position);
+            }
             entries.push(ArchivedMessage {
                 sequence,
                 sample_revision,
@@ -451,6 +459,7 @@ impl Store {
         Ok(ArchiveWindow {
             status,
             entries,
+            positions,
             next_after,
             next_before,
             latest_sequence,

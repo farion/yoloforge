@@ -603,6 +603,7 @@ public final class AppFlowTest {
             String window="GET /v1/commands/run/archive/window?conversation=true";
             factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray()
                 .put(conversationEntry("tool",1,1,"Ich brauche eine Auswahl."))).toString());
+            factory.reply(window+"&after=1",200,"{\"next_after\":1,\"entries\":[]}");
             click("Anmelden");click("Navigation öffnen");click("Inbox");click("Questions");
             Button option=(Button)windowControl("Zeitnah umsetzen",false,true);
             View custom=windowControl("Selbst Antworten",false,true);
@@ -627,8 +628,8 @@ public final class AppFlowTest {
                 waitLabel("\nZeitnah umsetzen\n");
                 question.put("state","answered").put("revision",2).put("answer",new JSONObject().put("q0","yes"));
                 factory.reply(SNAPSHOT,200,sample.toString());
-                factory.reply(window,200,new JSONObject().put("latest_sequence",2).put("entries",new org.json.JSONArray()
-                    .put(conversationEntry("tool",1,1,"Ich brauche eine Auswahl."))
+                factory.reply(window+"&after=2",200,"{\"next_after\":2,\"entries\":[]}");
+                factory.reply(window+"&after=1",200,new JSONObject().put("next_after",2).put("entries",new org.json.JSONArray()
                     .put(conversationEntry("result",2,2,"Ich setze es um."))).toString());
             }
             waitLabel("Ich setze es um.");
@@ -637,6 +638,7 @@ public final class AppFlowTest {
                 assertTrue(labelPosition(decor,"Wie soll es weitergehen?")<labelPosition(decor,"\nZeitnah umsetzen\n"));
                 assertTrue(labelPosition(decor,"\nZeitnah umsetzen\n")<labelPosition(decor,"Ich setze es um."));
             });
+            assertEquals(1,factory.count(window));
             assertEquals(0,factory.count("POST /v1/commands/run/manual-prompt"));
         });
     }
@@ -1193,37 +1195,59 @@ public final class AppFlowTest {
             .put("text",text).put("time",new JSONObject().put("created",created)));
     }
 
-    @Test public void openCodeLoadsAllPagesAndKeepsTheLatestRevisionInConversationOrder() throws Exception {
+    @Test public void openCodePagesHistoryWithoutMovingTheVisibleEntry() throws Exception {
         withDelayedFactory((factory,vault)->{
             openDemoSessions(factory,vault);
             String window="GET /v1/commands/run/archive/window?conversation=true";
-            factory.reply(window,200,new JSONObject().put("latest_sequence",8).put("next_before",3).put("entries",new org.json.JSONArray()
-                .put(conversationEntry("first",8,2,"Überarbeitete Antwort"))
-                .put(conversationEntry("last",7,3,"Neueste Antwort"))).toString());
-            try(var gate=factory.hold(window+"&before=3",200,new JSONObject().put("entries",new org.json.JSONArray()
-                .put(conversationEntry("early",1,1,"Älteste Antwort"))).toString())){
-                click("Testsession");gate.await();
-                assertFalse(controlExists("Verlauf laden"));assertFalse(controlExists("Ältere Nachrichten laden"));
-            }
-            waitLabel("Älteste Antwort");waitLabel("Überarbeitete Antwort");waitLabel("Neueste Antwort");
+            var recent=new org.json.JSONArray().put(conversationEntry("first",40,9,"Erste sichtbare Antwort"));
+            for(int i=10;i<40;i++)recent.put(conversationEntry("entry-"+i,i,i,"Antwort "+i));
+            recent.put(conversationEntry("last",41,41,"Neueste Antwort"));
+            factory.reply(window,200,new JSONObject().put("latest_sequence",41).put("next_before",9).put("entries",recent).toString());
+            factory.reply(window+"&after=41",200,"{\"next_after\":41,\"entries\":[]}");
+            click("Testsession");
+            var newest=waitLabel("Neueste Antwort");
+            var scroll=ancestor(newest,android.widget.ScrollView.class);
+            instrument.waitForIdleSync();
             instrument.runOnMainSync(()->{
-                View decor=activity.getWindow().getDecorView();
-                assertTrue(labelPosition(decor,"Älteste Antwort")<labelPosition(decor,"Überarbeitete Antwort"));
-                assertTrue(labelPosition(decor,"Überarbeitete Antwort")<labelPosition(decor,"Neueste Antwort"));
+                assertTrue(scroll.getScrollY()>0);
+                assertFalse(scroll.canScrollVertically(1));
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"Älteste Antwort"));
+                scroll.scrollTo(0,0);
+            });
+            assertEquals(0,factory.count(window+"&before=9"));
+            var link=waitLabel("Ältere Einträge laden...");
+            int[] anchor={0};
+            instrument.runOnMainSync(()->anchor[0]=labelPosition(scroll,"Erste sichtbare Antwort"));
+            try(var gate=factory.hold(window+"&before=9",503,"{}")){
+                tap(center(link));gate.await();
+                instrument.runOnMainSync(()->{
+                    assertFalse(link.isEnabled());
+                    assertTrue(java.util.List.of("|","/","-","\\").contains(((TextView)link).getText().toString()));
+                    assertEquals(anchor[0],labelPosition(scroll,"Erste sichtbare Antwort"));
+                });
+                gate.assertSingleRequest();
+            }
+            waitLabel("Ältere Einträge laden...");
+            try(var gate=factory.hold(window+"&before=9",200,new JSONObject().put("latest_sequence",42)
+                .put("entries",new org.json.JSONArray().put(conversationEntry("early",42,1,"Älteste Antwort"))
+                    .put(conversationEntry("other",2,2,"Ein weiterer älterer Eintrag"))
+                    .put(conversationEntry("other-2",3,3,"Noch ein älterer Eintrag"))).toString())){
+                tap(center(link));gate.await();gate.assertSingleRequest();
+            }
+            waitLabel("Älteste Antwort");instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                assertEquals(anchor[0],labelPosition(scroll,"Erste sichtbare Antwort"));
+                assertTrue(labelPosition(scroll,"Älteste Antwort")<anchor[0]);
+                assertEquals(View.GONE,link.getVisibility());
             });
             assertEquals(1,factory.count(window));
-            assertEquals(1,factory.count(window+"&before=3"));
+            assertEquals(2,factory.count(window+"&before=9"));
             assertEquals(0,factory.count(ARCHIVE+"0"));
-            factory.reply(window+"&after=8",200,new JSONObject().put("next_after",9).put("entries",new org.json.JSONArray()
-                .put(conversationEntry("early",9,1,"Frühe Antwort korrigiert"))).toString());
-            factory.reply(window,200,"{\"latest_sequence\":9,\"next_before\":3,\"entries\":[]}");
-            waitLabel("Frühe Antwort korrigiert");
-            instrument.runOnMainSync(()->{
-                View decor=activity.getWindow().getDecorView();
-                assertFalse(hasLabel(decor,"Älteste Antwort"));
-                assertTrue(labelPosition(decor,"Frühe Antwort korrigiert")<labelPosition(decor,"Überarbeitete Antwort"));
-            });
-            assertEquals(1,factory.count(window+"&before=3"));
+            factory.reply(window+"&after=41",200,new JSONObject().put("next_after",43).put("entries",new org.json.JSONArray()
+                .put(conversationEntry("early",43,1,"Frühe Antwort korrigiert"))).toString());
+            factory.reply(window+"&after=43",200,"{\"next_after\":43,\"entries\":[]}");
+            waitLabel("Frühe Antwort korrigiert"); // Older page must not move the live cursor to 42.
+            assertEquals(0,factory.count(window+"&after=42"));
         });
     }
 
@@ -1304,8 +1328,11 @@ public final class AppFlowTest {
             int rows=100;
             for(int i=0;i<rows;i++)entries.put(conversationEntry("row-"+i,3+i,2+i,"Zeile "+i));
             entries.put(conversationEntry("tail",rows+3,rows+2,"Aktuellster Eintrag"));
-            String history=new JSONObject().put("latest_sequence",rows+3).put("entries",entries).toString();
-            factory.reply(window,200,history);
+            String history=new JSONObject().put("latest_sequence",rows+3).put("next_after",rows+3).put("entries",entries).toString();
+            factory.reply(window+"&after=1",200,history);
+            String latestDelta=window+"&after="+(rows+3);
+            String noChanges=new JSONObject().put("next_after",rows+3).put("entries",new org.json.JSONArray()).toString();
+            factory.reply(latestDelta,200,noChanges);
             run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
             View badge=waitLabel("Diskussion: Antwort benötigt");
@@ -1321,7 +1348,7 @@ public final class AppFlowTest {
             click("OpenCode-Aktionen");assertTrue(windowControl("Umsetzung einreihen",false).isEnabled());
             View refresh=windowControl("Aktualisieren",false);
             instrument.runOnMainSync(()->{scroll.scrollTo(0,0);assertTrue(scroll.canScrollVertically(1));});
-            try(var gate=factory.hold(window,200,history)){
+            try(var gate=factory.hold(latestDelta,200,noChanges)){
                 instrument.runOnMainSync(refresh::performClick);gate.await();
             }
             long deadline=SystemClock.uptimeMillis()+5000;
@@ -1338,10 +1365,11 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             openDemoSessions(factory,vault);
             factory.reply(ARCHIVE+"1&through_revision=7",200,archiveReply(1,false));
-            try(var gate=factory.hold(ARCHIVE+"0",200,archiveReply(1,true))){
+            try(var gate=factory.hold("GET /v1/commands/run/excerpt",200,"{\"messages\":[]}")){
                 click("Testsession");
-                gate.await();assertFalse(controlExists("Verlauf laden"));
+                gate.await();assertFalse(controlExists("Ältere Einträge laden..."));
             }
+            assertEquals(0,factory.count(ARCHIVE+"0"));
             waitLabel("Noch keine OpenCode-Nachrichten verfügbar.");assertFalse(controlExists("Weitere Nachrichten laden"));
             click("OpenCode-Aktionen");
             var archiveItem=dialogNode("Archiv und Anhänge");
@@ -1361,7 +1389,7 @@ public final class AppFlowTest {
                 assertFalse("Archive back action must not open OpenCode",controlExists("OpenCode-Aktionen"));
             }
             waitLabel("Ende des Archivs");
-            assertEquals(2,factory.count(ARCHIVE+"0"));
+            assertEquals(1,factory.count(ARCHIVE+"0"));
             click("Zurück");waitLabel("OpenCode");
             click("Zurück");waitLabel("Sessions");
             click("Navigation öffnen");click("Intents");

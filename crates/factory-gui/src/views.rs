@@ -2667,6 +2667,7 @@ impl App {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
         }
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
+        let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
         let working = self.online && self.snapshot.as_ref().is_some_and(|s| {
             let preparing = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
@@ -2704,10 +2705,12 @@ impl App {
         }
         let follow = tab.follow;
         let show_versions = tab.show_versions;
-        let archive_loading = self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
-            c.kind == CommandKind::RunAgent && c.session_root() == root && c.state != CommandState::Pending
-                && !tab.initialized.contains(&c.id) && !tab.archive_errors.contains_key(&c.id)));
+        let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
         let archive_failed = !tab.archive_errors.is_empty();
+        let loading_older = tab.loading.values().any(|(_, mode)| matches!(mode, crate::backend::ArchiveRead::Older(_)));
+        let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
+        let older_blocked = design::offline(self.online).or(older.filter(|(id, _)| tab.loading.contains_key(id))
+            .map(|_| crate::tr!("OpenCode-Verlauf wird geladen …")));
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if let Some(direct) = direct.as_ref() {
@@ -2751,8 +2754,17 @@ impl App {
             // egui applies the stored offset even on a disabled scroll axis.
             .horizontal_scroll_offset(0.0)
             .auto_shrink([false, false])
+            .animated(!history_prepended && !jump_to_end)
             .stick_to_bottom(follow);
         let display_rows = conversation::display_rows(&rows, show_versions);
+        let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
+        let prior_anchor = if history_prepended && !jump_to_end {
+            ui.data(|data| data.get_temp::<Option<(egui::Id, f32)>>(anchor_id)).flatten()
+        } else { None };
+        let mut next_anchor = None;
+        #[cfg(test)]
+        let mut row_positions = Vec::new();
+        let mut load_older = false;
         let mut toggled_activity = false;
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
             // Cut content at the black viewport on both axes, without egui's
@@ -2761,10 +2773,28 @@ impl App {
             ui.set_clip_rect(ui.clip_rect().intersect(visible));
             egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
             conversation::transcript_style(ui);
+            if loading_older || older.is_some() {
+                load_older = conversation::older_history_control(ui, loading_older, older_blocked);
+            }
+            if let Some(anchor) = prior_anchor {
+                conversation::restore_history_anchor(ui, self, &display_rows, show_versions, visible.top(), anchor);
+            }
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
+                let top = ui.next_widget_position().y;
+                #[cfg(test)]
+                if let conversation::DisplayRow::Original(conversation::TranscriptRow::Message(_, entry)) = &display_rows[index] {
+                    if let Some(text) = entry.message["text"].as_str() {
+                        if top >= visible.top() && top < visible.bottom() {
+                            row_positions.push((text.to_owned(), top));
+                        }
+                    }
+                }
                 toggled_activity |= conversation::show_display_row(ui, self, &display_rows[index], show_versions, false);
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
+                if next_anchor.is_none() && ui.next_widget_position().y > visible.top() && top < visible.bottom() {
+                    next_anchor = Some((display_rows[index].anchor_key(show_versions), top - visible.top()));
+                }
                 1
             });
             let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
@@ -2846,6 +2876,10 @@ impl App {
                 >= scroll.content_size.y - 4.0;
         }
         self.put_list(list_key, list);
+        ui.data_mut(|data| data.insert_temp(anchor_id, next_anchor));
+        #[cfg(test)]
+        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-row-positions"), row_positions));
+        if load_older { self.load_older_archive(index); }
     }
 
     fn discussion_menu_actions(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {

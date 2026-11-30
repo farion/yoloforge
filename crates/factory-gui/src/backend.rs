@@ -73,40 +73,23 @@ pub enum InputAttachment {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchiveRead {
-    Full,
+    Latest,
     Newer(u64),
+    Older(Option<u64>),
 }
 
 async fn read_session_archive<F>(
     mode: ArchiveRead,
-    versions: bool,
-    mut fetch: impl FnMut(Option<u64>, Option<u64>) -> F,
+    fetch: impl FnOnce(Option<u64>, Option<u64>) -> F,
 ) -> Result<ArchiveWindow, String>
 where
     F: std::future::Future<Output = Result<ArchiveWindow, String>>,
 {
-    if let ArchiveRead::Newer(after) = mode {
-        return fetch(Some(after), None).await;
+    match mode {
+        ArchiveRead::Latest => fetch(None, None).await,
+        ArchiveRead::Newer(after) => fetch(Some(after), None).await,
+        ArchiveRead::Older(before) => fetch(None, before).await,
     }
-
-    // Keep the first page's live cursor and status: entries written while we
-    // walk backwards must still be picked up by the next incremental read.
-    let mut archive = fetch(None, None).await?;
-    while let Some(before) = archive.next_before {
-        if before == 0 {
-            return Err("Invalid archive history cursor".into());
-        }
-        let page = fetch(None, Some(before)).await?;
-        if page.next_before.is_some_and(|next| next >= before)
-            || (versions && page.entries.iter().any(|entry| entry.sequence >= before))
-        {
-            return Err("Invalid archive history cursor".into());
-        }
-        archive.next_before = page.next_before;
-        archive.entries.extend(page.entries);
-    }
-    archive.entries.sort_unstable_by_key(|entry| entry.sequence);
-    Ok(archive)
 }
 
 #[cfg(test)]
@@ -120,62 +103,34 @@ mod archive_tests {
                 sequence, sample_revision: 1, captured_unix_ms: sequence,
                 message: serde_json::json!({"id": sequence.to_string()}),
             }).collect(),
-            latest_sequence: cursor, next_after: cursor, next_before: before,
+            latest_sequence: cursor, next_after: cursor, next_before: before, positions: Default::default(),
             more_newer: false, status: None,
         }
     }
 
     #[tokio::test]
-    async fn full_history_follows_every_page_without_skipping_concurrent_updates() {
-        let mut calls = Vec::new();
-        let archive = read_session_archive(ArchiveRead::Full, true, |after, before| {
-            calls.push((after, before));
-            ready(Ok(match before {
-                None => page(65..=96, 96, Some(65)),
-                Some(65) => page(33..=64, 97, Some(33)),
-                Some(33) => page(1..=32, 98, None),
-                _ => panic!("Unexpected cursor {before:?}"),
-            }))
+    async fn session_archive_fetches_only_one_page_per_request() {
+        let archive = read_session_archive(ArchiveRead::Latest, |after, before| {
+            assert_eq!((after, before), (None, None));
+            ready(Ok(page(65..=96, 96, Some(65))))
         }).await.unwrap();
-        assert_eq!(calls, [(None, None), (None, Some(65)), (None, Some(33))]);
-        assert_eq!(archive.entries.iter().map(|entry| entry.sequence).collect::<Vec<_>>(), (1..=96).collect::<Vec<_>>());
-        assert_eq!(archive.next_before, None);
+        assert_eq!(archive.entries.len(), 32);
+        assert_eq!(archive.next_before, Some(65));
         assert_eq!(archive.next_after, 96);
 
-        let update = read_session_archive(ArchiveRead::Newer(archive.next_after), true, |after, before| {
+        let older = read_session_archive(ArchiveRead::Older(archive.next_before), |after, before| {
+            assert_eq!((after, before), (None, Some(65)));
+            ready(Ok(page(33..=64, 97, Some(33))))
+        }).await.unwrap();
+        assert_eq!(older.next_before, Some(33));
+
+        let update = read_session_archive(ArchiveRead::Newer(archive.next_after), |after, before| {
             assert_eq!((after, before), (Some(96), None));
             ready(Ok(page(97..=98, 98, None)))
         }).await.unwrap();
         assert_eq!(update.entries.len(), 2);
     }
 
-    #[tokio::test]
-    async fn full_conversation_accepts_new_revisions_on_older_pages() {
-        let archive = read_session_archive(ArchiveRead::Full, false, |_, before| {
-            ready(Ok(match before {
-                None => page(40..=40, 40, Some(20)),
-                Some(20) => page(41..=41, 41, None),
-                _ => panic!("Unexpected cursor {before:?}"),
-            }))
-        }).await.unwrap();
-        // Compact history pages use first appearance as the backward cursor,
-        // even when the returned message was revised during the read.
-        assert_eq!(archive.entries.iter().map(|entry| entry.sequence).collect::<Vec<_>>(), [40, 41]);
-        assert_eq!(archive.next_after, 40);
-    }
-
-    #[tokio::test]
-    async fn full_history_rejects_non_advancing_cursors_and_failed_pages() {
-        let stuck = read_session_archive(ArchiveRead::Full, false, |_, _| {
-            ready(Ok(page(40..=40, 40, Some(20))))
-        }).await;
-        assert_eq!(stuck.err().as_deref(), Some("Invalid archive history cursor"));
-
-        let failed = read_session_archive(ArchiveRead::Full, false, |_, before| {
-            ready(if before.is_none() { Ok(page(40..=40, 40, Some(20))) } else { Err("offline".into()) })
-        }).await;
-        assert_eq!(failed.err().as_deref(), Some("offline"));
-    }
 }
 
 pub struct Backend {
@@ -583,7 +538,7 @@ impl Backend {
         };
         let s = self.sender();
         self.runtime.spawn(async move {
-            let result = read_session_archive(mode, versions, |after, before| {
+            let result = read_session_archive(mode, |after, before| {
                 let c = &c;
                 async move {
                     if versions {

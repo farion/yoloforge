@@ -93,6 +93,22 @@ pub enum DisplayRow<'a> {
     Activity(Vec<Activity<'a>>),
 }
 
+impl DisplayRow<'_> {
+    pub fn anchor_key(&self, versions: bool) -> egui::Id {
+        match self {
+            Self::Original(TranscriptRow::Message(_, entry)) if versions => egui::Id::new(("revision", entry.sequence)),
+            Self::Original(TranscriptRow::Message(_, entry)) => egui::Id::new(("message", entry.message["id"].as_str())),
+            Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
+            Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", entry.message["id"].as_str(), range.start)),
+            Self::Activity(items) => {
+                // Prepending can extend a group at its beginning, not its end.
+                let last = items.last().unwrap();
+                egui::Id::new(("activity", last.entry.message["id"].as_str(), last.part))
+            }
+        }
+    }
+}
+
 pub struct Activity<'a> {
     command: CommandId,
     entry: &'a ArchivedMessage,
@@ -255,7 +271,7 @@ fn activity_summary(items: &[Activity<'_>]) -> String {
 }
 
 pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Response {
-    let first = &items[0];
+    let first = items.last().unwrap();
     // Virtual row indices can change when the transcript changes.
     let id = egui::Id::new(("session-activity", first.command, first.entry.message["id"].as_str(), first.part));
     let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
@@ -1207,6 +1223,51 @@ pub fn message(
     versions: bool,
 ) -> egui::Response {
     message_content(ui, app, command, entry, versions, None, true, false)
+}
+
+pub(crate) fn older_history_control(ui: &mut egui::Ui, loading: bool, blocked: Option<&str>) -> bool {
+    // Reserve the same row for the link and its ASCII animation.
+    let height = line_height(ui) + 8.0;
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height),
+        egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        if loading {
+            if ui.is_rect_visible(ui.max_rect()) {
+                let frame = (ui.input(|i| i.time) * 8.0) as usize % 4;
+                ui.colored_label(MUTED, ["|", "/", "-", "\\"][frame])
+                    .on_hover_text(crate::tr!("Ältere Einträge werden gerade geladen."));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(125));
+            }
+            return false;
+        }
+        let link = ui.add_enabled(blocked.is_none(), egui::Link::new(crate::tr!("Ältere Einträge laden...")))
+            .on_disabled_hover_text(blocked.unwrap_or_default());
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new("test-opencode-older-link"), link.rect));
+        link.clicked()
+    }).inner
+}
+
+pub(crate) fn restore_history_anchor(ui: &mut egui::Ui, app: &mut App, rows: &[DisplayRow<'_>],
+    show_versions: bool, visible_top: f32, (key, y): (egui::Id, f32),
+) {
+    let Some(index) = rows.iter().position(|row| row.anchor_key(show_versions) == key) else { return; };
+    // Measure to the same row at the current width, including any wrapped or
+    // expanded content and the disappearing final link.
+    let rows_top = ui.next_widget_position().y;
+    let mut measure = ui.new_child(egui::UiBuilder::new().id_salt("measure-history-prefix"));
+    measure.set_invisible();
+    let start = measure.next_widget_position().y;
+    for row in &rows[..index] {
+        show_display_row(&mut measure, app, row, show_versions, false);
+        let height = line_height(&mut measure);
+        measure.add_space(height);
+    }
+    let target = rows_top + measure.next_widget_position().y - start;
+    let delta = target - (visible_top + y);
+    if delta.abs() > 0.5 {
+        ui.scroll_with_delta(egui::vec2(0.0, -delta));
+        ui.ctx().request_discard("keep the OpenCode history anchor visible");
+    }
 }
 
 /// Draw the same transcript row in the session and in the passive text preview.

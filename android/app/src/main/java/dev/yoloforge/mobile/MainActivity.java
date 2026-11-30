@@ -2215,8 +2215,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final LinearLayout transcript;
         private final LinearLayout messages=column(),questions,extra,thinking=new LinearLayout(MainActivity.this);
         private final ScrollView scroll=(ScrollView)page.getParent();
+        private final TextView olderLink=label(MainActivity.this,"",14,BLUE);
         private final ConversationHistory.Reader history=new ConversationHistory.Reader();
         private final Runnable poll=()->request(false);
+        private final Runnable animateOlder=new Runnable(){
+            @Override public void run(){
+                if(!foreground||liveConversation!=LiveConversation.this||!loadingOlder)return;
+                String[] frames={"|","/","-","\\"};
+                olderLink.setText(frames[(int)(android.os.SystemClock.uptimeMillis()/125%frames.length)]);
+                connectionHandler.postDelayed(this,125);
+            }
+        };
         private final List<Runnable> questionDrafts=new ArrayList<>();
         private final TextView working=label(MainActivity.this,"OpenCode arbeitet …",13,MUTED);
         private LinearLayout info;
@@ -2236,12 +2245,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean renderedEmpty;
         private List<ConversationHistory.Message> renderedMessages=List.of();
         private boolean inFlight,forceNext,stickToEnd=true,scrollScheduled,failed;
+        private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
         private java.util.concurrent.Future<?> pendingRead;
         private List<ConversationHistory.Message> lastMessages=List.of();
+        private final Set<String> expandedTranscriptBlocks=new HashSet<>();
 
         LiveConversation(String selected,String directId,Runnable back,LinearLayout transcript,boolean follow){
             this.selected=selected;this.directId=directId;this.back=back;this.follow=follow;
             this.transcript=transcript;
+            olderLink.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+            olderLink.setTypeface(android.graphics.Typeface.MONOSPACE);
+            olderLink.setMinHeight(dp(44));olderLink.setSingleLine(true);
+            olderLink.setOnClickListener(v->loadOlder());updateOlderLink();
+            transcript.addView(olderLink,new LinearLayout.LayoutParams(-1,-2));
             transcript.addView(messages);transcript.addView(thinking);questions=conversationControls();extra=conversationControls();
             thinking.setGravity(Gravity.CENTER_VERTICAL);thinking.setPadding(0,dp(8),0,0);
             ProgressBar spinner=new ProgressBar(MainActivity.this);
@@ -2250,12 +2266,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             working.setPadding(dp(8),0,0,0);thinking.addView(working);
             thinking.setVisibility(View.GONE);
         }
-        void stop(){connectionHandler.removeCallbacks(poll);}
+        void stop(){connectionHandler.removeCallbacks(poll);connectionHandler.removeCallbacks(animateOlder);}
         void close(){stop();if(pendingRead!=null)pendingRead.cancel(true);dismissQuestionDialog();}
         void request(boolean force){
             if(liveConversation!=this)return;
             stop();forceNext|=force;
-            if(!foreground||inFlight)return;
+            if(!foreground)return;
+            if(loadingOlder)animateOlder.run();
+            if(inFlight)return;
+            if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
@@ -2271,11 +2290,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         flow.find("commands",directId==null?selectedId:IntentFlow.field(observedDirect,"current_command_id"));
                     if(followSelected&&directId==null&&observed!=null)observed=flow.latestRun(IntentFlow.root(observed));
                     JSONObject latest=observed;
-                    List<ConversationHistory.Message> rows=null;
-                    try{rows=history.read(client,ConversationHistory.sources(flow,latest),manual);}
+                    ConversationHistory.Page rows=null;
+                    try{rows=history.read(client,ConversationHistory.sources(flow,latest).stream()
+                        .filter(id->!"pending".equals(IntentFlow.field(flow.find("commands",id),"state")))
+                        .collect(java.util.stream.Collectors.toList()),manual);}
                     catch(InterruptedException cancelled){return;}
                     catch(Exception failure){android.util.Log.w("YoloForge","OpenCode history read failed",failure);}
-                    List<ConversationHistory.Message> loaded=rows;
+                    ConversationHistory.Page loaded=rows;
                     ui(()->{
                         if(liveConversation!=this||!foreground){finish();return;}
                         snapshot=fresh;
@@ -2283,14 +2304,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if(direct!=null&&direct.isNull("selection")&&observedDirect!=null&&!observedDirect.isNull("selection")){
                             directSession(observedDirect);finish();return;
                         }
-                        boolean bottom=manual||stickToEnd||atEnd();
+                        boolean bottom=!loadingOlder&&(manual||stickToEnd||atEnd()||initialHistory&&loaded!=null);
                         if(waitingForRun&&latest!=null){
                             selected=latest.optString("id");
                             follow=selected.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id"));
                         }
                         if(latest!=null||observedDirect!=null||waitingForRun&&currentTicket!=null||entry!=null&&entry.problem()!=null)
                             update(flow,latest,currentTicket,observedDirect);
-                        if(loaded!=null){lastMessages=loaded;renderMessages();failed=false;}
+                        if(loaded!=null){applyHistory(loaded);failed=false;if(!lastMessages.isEmpty())initialHistory=false;}
                         else if(manual||!failed){toast("OpenCode-Verlauf konnte nicht geladen werden.");failed=true;}
                         if(bottom)scrollToEnd();
                         finish();
@@ -2306,7 +2327,74 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void finish(){
             inFlight=false;
             if(liveConversation!=this||!foreground)return;
-            if(forceNext)request(false);else connectionHandler.postDelayed(poll,2000);
+            if(olderRequested)readOlder();else if(forceNext)request(false);else connectionHandler.postDelayed(poll,2000);
+        }
+        private void applyHistory(ConversationHistory.Page loaded){
+            lastMessages=loaded.messages();hasOlder=loaded.hasOlder();updateOlderLink();renderMessages();
+        }
+        private void updateOlderLink(){
+            olderLink.setVisibility(loadingOlder||hasOlder?View.VISIBLE:View.GONE);
+            olderLink.setEnabled(online&&!loadingOlder);
+            olderLink.setClickable(online&&!loadingOlder);
+            olderLink.setFocusable(online&&!loadingOlder);
+            olderLink.setTextColor(loadingOlder?MUTED:BLUE);
+            olderLink.setPaintFlags(loadingOlder?olderLink.getPaintFlags()&~android.graphics.Paint.UNDERLINE_TEXT_FLAG:
+                olderLink.getPaintFlags()|android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            olderLink.setContentDescription(loadingOlder?"Ältere Einträge werden gerade geladen.":null);
+            olderLink.setTooltipText(!online&&!loadingOlder?"Keine Verbindung zur Factory.":null);
+            if(!loadingOlder)olderLink.setText("Ältere Einträge laden...");
+        }
+        private void loadOlder(){
+            if(!online||!hasOlder||loadingOlder)return;
+            loadingOlder=true;olderRequested=true;updateOlderLink();animateOlder.run();
+            if(!inFlight)readOlder();
+        }
+        private void readOlder(){
+            connectionHandler.removeCallbacks(poll);inFlight=true;olderRequested=false;
+            pendingRead=conversationWorker.submit(()->{
+                ConversationHistory.Page loaded=null;
+                try{loaded=history.older(api());}
+                catch(InterruptedException cancelled){return;}
+                catch(Exception failure){android.util.Log.w("YoloForge","Older OpenCode history read failed",failure);}
+                ConversationHistory.Page result=loaded;
+                ui(()->{
+                    if(liveConversation!=this)return;
+                    TranscriptAnchor anchor=result==null?null:transcriptAnchor();
+                    loadingOlder=false;connectionHandler.removeCallbacks(animateOlder);
+                    if(result!=null){applyHistory(result);restoreTranscriptAnchor(anchor);}
+                    else{updateOlderLink();if(foreground)toast("Ältere OpenCode-Einträge konnten nicht geladen werden.");}
+                    finish();
+                });
+            });
+        }
+        private record TranscriptAnchor(Object key,int y){}
+        private int viewportY(View view){
+            int[] position=new int[2],viewport=new int[2];
+            view.getLocationInWindow(position);scroll.getLocationInWindow(viewport);
+            return position[1]-viewport[1];
+        }
+        private TranscriptAnchor transcriptAnchor(){
+            for(int i=0;i<messages.getChildCount();i++){
+                View child=messages.getChildAt(i);
+                if(child.getTag()==null)continue;
+                int y=viewportY(child);
+                if(y+child.getHeight()>0&&y<scroll.getHeight())return new TranscriptAnchor(child.getTag(),y);
+            }
+            return null;
+        }
+        private void restoreTranscriptAnchor(TranscriptAnchor anchor){
+            if(anchor==null)return;
+            scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
+                @Override public boolean onPreDraw(){
+                    scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                    if(liveConversation==LiveConversation.this){
+                        View child=messages.findViewWithTag(anchor.key());
+                        if(child!=null)scroll.scrollBy(0,viewportY(child)-anchor.y());
+                    }
+                    return true;
+                }
+            });
+            scroll.invalidate();
         }
         private boolean atEnd(){return !scroll.canScrollVertically(1);}
         void scrollToEnd(){
@@ -2322,7 +2410,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
             scroll.invalidate();
         }
-        void connectionChanged(){update(new IntentFlow(snapshot),run,ticket,direct);if(online)request(false);}
+        void connectionChanged(){updateOlderLink();update(new IntentFlow(snapshot),run,ticket,direct);if(online)request(false);}
         void update(IntentFlow flow,JSONObject latest,JSONObject currentTicket,JSONObject currentDirect){
             run=latest;ticket=currentTicket;direct=currentDirect;
             if(directId==null){
@@ -2554,9 +2642,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 var row=lastMessages.get(i);
                 if(!row.source().equals(source)){
                     if(renderer!=null)renderer.finish();source=row.source();
-                    renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)));
+                    renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks);
                 }
-                renderer.append(row.value());
+                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()));
                 renderQuestions(renderer,questionsAt.get(i));
             }
             if(renderer!=null)renderer.finish();
@@ -2575,7 +2663,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     case "rejected" -> "Antwort nicht angenommen – beantworte die Frage erneut.";
                     default -> "";
                 };
-                renderer.question(q.text(),q.answerText(pending==null?saved:pending),status);
+                renderer.question(q.id(),q.text(),q.answerText(pending==null?saved:pending),status);
             }
         }
     }

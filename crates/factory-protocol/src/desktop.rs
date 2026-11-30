@@ -21,6 +21,9 @@ pub struct ClientPresence {
 pub struct ArchiveWindow {
     pub status: Option<ArchiveStatus>,
     pub entries: Vec<ArchivedMessage>,
+    /// Archive sequence to first appearance (which may precede this revision).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub positions: std::collections::BTreeMap<u64, u64>,
     pub next_after: u64,
     pub next_before: Option<u64>,
     pub latest_sequence: u64,
