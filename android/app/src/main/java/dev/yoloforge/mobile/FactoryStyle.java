@@ -2,6 +2,7 @@ package dev.yoloforge.mobile;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
@@ -20,6 +21,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /** Android counterparts of the desktop palette and component treatments. */
@@ -30,6 +33,31 @@ final class FactoryStyle {
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
 
     private FactoryStyle() {}
+
+    static void projectIdentity(LinearLayout slot,Bitmap bitmap,String name,String key,String tooltip){
+        slot.removeAllViews();
+        if(tooltip==null)return;
+        Context context=slot.getContext();
+        View identity;
+        LinearLayout.LayoutParams params;
+        if(bitmap!=null){
+            ImageView logo=new ImageView(context);
+            logo.setImageBitmap(bitmap);
+            logo.setContentDescription("Projektlogo: "+name);
+            identity=logo;
+            params=new LinearLayout.LayoutParams(dp(context,28),dp(context,28));
+        }else{
+            TextView abbreviation=label(context,key.isEmpty()?name:key,14,TEXT);
+            abbreviation.setSingleLine(true);
+            abbreviation.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            abbreviation.setMaxWidth(dp(context,100));
+            identity=abbreviation;
+            params=new LinearLayout.LayoutParams(-2,-2);
+        }
+        identity.setTooltipText(tooltip);
+        params.setMarginEnd(dp(context,10));
+        slot.addView(identity,params);
+    }
 
     /** Keep the action genuinely disabled and expose its reason to hover and accessibility. */
     static void actionAvailability(View view, String reason, CharSequence actionTooltip) {
