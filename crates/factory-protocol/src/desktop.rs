@@ -9,6 +9,9 @@ pub struct ClientPresence {
     /// Public client address observed by the Factory, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ip: Option<std::net::IpAddr>,
+    /// Client-reported Internet route; informational only, independent of the observed address.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reported_internet: bool,
     pub id: String,
     pub name: String,
     pub device_id: Option<DeviceId>,

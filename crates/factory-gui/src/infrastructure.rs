@@ -54,7 +54,7 @@ struct Graph {
     edges: Vec<(String, String, Color32)>,
     internet: bool,
     internet_client: Option<String>,
-    public_clients: std::collections::BTreeSet<String>,
+    internet_clients: std::collections::BTreeSet<String>,
     internet_runners: std::collections::BTreeSet<String>,
 }
 
@@ -209,9 +209,9 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         edges,
         internet,
         internet_client,
-        public_clients: app.clients.iter().filter(|client| app.online
+        internet_clients: app.clients.iter().filter(|client| app.online
             && now.saturating_sub(client.observed_unix_ms)<30_000
-            && client.ip.is_some_and(crate::connection_info::public_peer))
+            && (client.reported_internet || client.ip.is_some_and(crate::connection_info::public_peer)))
             .map(|client| format!("client:{}",client.id)).collect(),
         internet_runners: Default::default(),
     }
@@ -367,7 +367,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         edges,
         internet: false,
         internet_client: None,
-        public_clients: Default::default(),
+        internet_clients: Default::default(),
         internet_runners: Default::default(),
     }
 }
@@ -598,7 +598,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 Stroke::new(2.0_f32, color.gamma_multiply(0.55)),
             ));
             ui.painter().circle_filled(target, 5.0, color);
-            let internet = (to == "server" && (graph.internet_client.as_ref() == Some(from) || graph.public_clients.contains(from)))
+            let internet = (to == "server" && (graph.internet_client.as_ref() == Some(from) || graph.internet_clients.contains(from)))
                 || (from_server && graph.internet_runners.contains(to));
             if internet {
                 internet_badges.push((center, ui.id().with(("internet-link", from, to))));
@@ -853,6 +853,7 @@ mod tests {
             version:Some(env!("CARGO_PKG_VERSION").into()),
             protocol_version:Some(factory_protocol::PROTOCOL_VERSION),
             ip: Some("192.0.2.10".parse().unwrap()),
+            reported_internet: false,
             id: "client-test".into(),
             name: "Desktop".into(),
             device_id: None,
@@ -914,6 +915,40 @@ mod tests {
         app.online = true;
         app.server_peer = Some("192.168.1.20".parse().unwrap());
         assert!(infrastructure(&app, now_ms()).internet_client.is_none());
+    }
+
+    #[test]
+    fn infrastructure_marks_the_fresh_android_internet_edge_without_a_public_ip() {
+        let mut app = live_fixture();
+        app.settings.page = crate::model::Page::Infrastructure;
+        let mut android = app.clients[0].clone();
+        android.id = "android-test".into();
+        android.name = "Android".into();
+        android.ip = None;
+        android.reported_internet = true;
+        app.clients.push(android);
+        let ctx = app.backend.context().clone();
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
+            ..Default::default()
+        };
+        let badge_id = egui::Id::new(("test-infrastructure-internet-edge", "client:android-test", "server"));
+        for (online, age, reported, expected) in [
+            (true, 0, true, true), (true, 0, false, false),
+            (true, 30_000, true, false), (false, 0, true, false),
+        ] {
+            app.online = online;
+            app.clients[1].observed_unix_ms = now_ms() - age;
+            app.clients[1].reported_internet = reported;
+            ctx.data_mut(|d| d.remove::<Pos2>(badge_id));
+            let output = ctx.run(input(), |ctx| app.draw_shell(ctx));
+            let globes = output.shapes.iter().filter(|shape| matches!(
+                &shape.shape, egui::epaint::Shape::Text(text)
+                    if text.galley.job.text == crate::connection_info::INTERNET_ICON
+            ));
+            assert_eq!(globes.count(), usize::from(expected));
+            assert_eq!(ctx.data_mut(|d| d.get_temp::<Pos2>(badge_id)).is_some(), expected);
+        }
     }
 
     #[test]

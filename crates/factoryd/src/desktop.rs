@@ -154,6 +154,7 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
                     && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))).map(str::to_string),
             protocol_version: headers.get(VERSION_HEADER).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()),
             ip,
+            reported_internet: headers.get("x-factory-client-internet").is_some_and(|v| v == "true"),
             id: key,
             name: name.into(),
             device_id: principal.device_id,
