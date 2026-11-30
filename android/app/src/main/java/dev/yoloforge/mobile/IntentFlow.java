@@ -13,7 +13,7 @@ final class IntentFlow {
     private static final String INTEGRATION_RETRY="Geprüftes Ergebnis wird automatisch erneut integriert.";
     private static final String CHECKOUT_BLOCKED="Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
     static final String DISCUSSION_OPEN_NOTE="Diskussion offen";
-    static final String DISCUSSION_INPUT="Diskussion: Input nötig";
+    static final String DISCUSSION_INPUT="Diskussion: Antwort benötigt";
     private final JSONObject snapshot;
     private final Map<String,Map<String,JSONObject>> indexes=new HashMap<>();
 
@@ -345,6 +345,16 @@ final class IntentFlow {
     String sessionStatus(JSONObject c){
         return sessionStatus(c,spec(c)!=null&&spec(c).optBoolean("discussion"));
     }
+    String conversationStatus(JSONObject run,JSONObject ticket){
+        // Sessions can be opened from the session list without an explicit Intent.
+        if(ticket==null&&discussion(run)){
+            JSONObject owner=sessionIntent(root(run));
+            if(DISCUSSION_OPEN_NOTE.equals(field(owner,"routing_note")))ticket=owner;
+        }
+        if(run!=null&&DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))
+            &&!root(run).equals(root(command(ticket))))return sessionStatus(run);
+        return ticket==null?sessionStatus(run):status(ticket);
+    }
     private String sessionStatus(JSONObject c,boolean discussion){
         for(JSONObject closed:list("session_closures"))if(root(c).equals(field(closed,"root_command_id")))return "Session geschlossen";
         for(JSONObject stopped:list("runtime_terminations"))if(field(c,"id").equals(field(stopped,"command_id")))return switch(field(stopped,"state")){
@@ -396,7 +406,9 @@ final class IntentFlow {
         if(questions.stream().anyMatch(IntentFlow::answerQueued))return "Antwort gespeichert – wartet auf OpenCode";
         if("prepare_workspace".equals(field(command,"kind")))return "Wird vorbereitet";
         if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return "Projekt pausiert";
-        return sessionStatus(command,true);
+        String status=sessionStatus(command,true);
+        // A successful turn in an open discussion is an invitation to reply, not the end of the discussion.
+        return agent(command)&&"Fertig".equals(status)?DISCUSSION_INPUT:status;
     }
     String status(JSONObject ticket){
         String state=field(ticket,"status"),note=field(ticket,"routing_note");

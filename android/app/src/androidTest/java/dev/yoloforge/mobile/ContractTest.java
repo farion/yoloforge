@@ -16,19 +16,20 @@ import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
-    @Test public void discussionStatusRequiresAnOpenInboxQuestionForTheCurrentTurn()throws Exception{
+    @Test public void discussionStatusNeedsAReplyAfterTheCurrentTurnSucceedsEvenWithoutAQuestion()throws Exception{
         var ticket=new JSONObject("""
             {"status":"in_progress","routing_note":"Diskussion offen","execution_command":"turn"}
             """);
         var snapshot=new JSONObject("""
             {"commands":[{"id":"turn","kind":"run_agent","state":"accepted",
                 "agent_spec":{"discussion":true,"read_only":true},"agent_progress":{"phase":"waiting_input"}}],
-             "questions":[{"command_id":"old-turn","state":"pending"}]}
+             "questions":[{"command_id":"old-turn","state":"pending"}],"tickets":[]}
             """);
         var flow=new IntentFlow(snapshot);
         var turn=flow.command(ticket);
         var questions=snapshot.getJSONArray("questions");
-        String input="Diskussion: Input nötig", running="In Bearbeitung";
+        snapshot.getJSONArray("tickets").put(ticket);
+        String input="Diskussion: Antwort benötigt", running="In Bearbeitung";
 
         assertEquals("",IntentFlow.visibleRoutingNote(ticket));
         assertEquals(running,flow.status(ticket)); // WaitingInput alone is not an Inbox question.
@@ -50,7 +51,12 @@ public final class ContractTest {
         assertEquals(running,flow.status(ticket));
         turn.put("state","succeeded");
         turn.getJSONObject("agent_progress").put("phase","succeeded");
-        assertEquals("Fertig",flow.status(ticket));
+        assertEquals(input,flow.status(ticket));
+        assertEquals(input,flow.conversationStatus(turn,null));
+        assertEquals("Fertig",flow.conversationStatus(new JSONObject("{\"id\":\"other\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}"),null));
+        snapshot.put("session_closures",new org.json.JSONArray().put(new JSONObject().put("root_command_id","turn")));
+        assertEquals("Session geschlossen",flow.conversationStatus(turn,ticket));
+        snapshot.remove("session_closures");
         assertEquals(IntentFlow.CURRENT,flow.bucket(ticket));
         turn.put("state","pending");
         turn.remove("agent_progress");
