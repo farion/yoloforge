@@ -1242,6 +1242,25 @@ public final class AppFlowTest {
         }
         throw new AssertionError("Missing visible label: "+label);
     }
+    private TextView findLogLine(View view,String fragment){
+        if(!view.isShown())return null;
+        if(view instanceof TextView line&&line.getTypeface()==android.graphics.Typeface.MONOSPACE
+            &&line.getText().toString().contains(fragment))return line;
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            TextView match=findLogLine(group.getChildAt(i),fragment);if(match!=null)return match;
+        }
+        return null;
+    }
+    private TextView waitLogLine(String fragment)throws Exception{
+        long deadline=SystemClock.uptimeMillis()+16000;
+        do{
+            TextView[] found={null};
+            instrument.runOnMainSync(()->found[0]=findLogLine(activity.getWindow().getDecorView(),fragment));
+            if(found[0]!=null)return found[0];
+            Thread.sleep(50);
+        }while(SystemClock.uptimeMillis()<deadline);
+        throw new AssertionError("Missing log line: "+fragment);
+    }
     private void fill(String hint,String text)throws Exception {EditText view=(EditText)waitView(hint,true);instrument.runOnMainSync(()->view.setText(text));}
     private Spinner spinner(View view){if(view instanceof Spinner)return (Spinner)view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){Spinner found=spinner(group.getChildAt(i));if(found!=null)return found;}}return null;}
     private android.widget.CheckedTextView projectOption(String name)throws Exception{
@@ -1513,7 +1532,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Sessions");waitView("Android UI acceptance",false);
             click("Navigation öffnen");click("Projektaktivität");assertLabel("Projektaktivität");
             click("Navigation öffnen");click("Infrastructure");waitLabel("Android fixture");
-            click("Navigation öffnen");click("Diagnose");waitView("question.created",false);
+            click("Navigation öffnen");click("Log");waitLogLine("[Factory]  question.created");
             click("Navigation öffnen");click("Benachrichtigungen");waitView("Antwort erforderlich",false);
             click("Navigation öffnen");click("App-Einstellungen");click("Android-Benachrichtigungen");click("Benachrichtigungen einschalten");
             NotificationManager notifications=context.getSystemService(NotificationManager.class);
@@ -1554,6 +1573,57 @@ public final class AppFlowTest {
             }
             waitView("Anhang speichern: proof.bin",false);click("Naechste Seite");waitView("Zum Anfang",false);click("Zum Anfang");waitView("Anhang speichern: proof.bin",false);
         } finally {context.stopService(new Intent(context,EventService.class));instrument.runOnMainSync(()->activity.finish());}
+    }
+    @Test public void componentLogFiltersAndLoadsOlderAndLiveEntries()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            String runner="870ec41a-9099-4bba-af29-c02753bdc6c2", other="870ec41a-9099-4bba-af29-c02753bdc6c3";
+            factory.reply(SNAPSHOT,200,new JSONObject(snapshot(false)).put("runners",new org.json.JSONArray()
+                .put(new JSONObject().put("id",runner).put("name","Test-Runner"))
+                .put(new JSONObject().put("id",other).put("name","Zweiter Runner"))).toString());
+            String history="GET /v1/events/history", live="GET /v1/events?after=12";
+            String scheduling=logEvent(10,"command.created","planung",runner,"pending");
+            String accepted=logEvent(11,"command.updated","ausführung",runner,"accepted");
+            String failed=logEvent(12,"command.updated","zweiter-lauf",other,"failed");
+            factory.reply(history,200,"{\"events\":["+scheduling+","+accepted+","+failed+"],\"next_before\":10}");
+            factory.reply(history+"?before=10",200,"{\"events\":["+logEvent(9,"question.created","alt",runner,"")+"],\"next_before\":null}");
+            factory.reply(live,503,"{}");
+            click("Anmelden");click("Navigation öffnen");assertFalse(controlExists("Diagnose"));click("Log");
+            TextView first=waitLogLine("[Runner · Zweiter Runner]  Auftrag fehlgeschlagen");
+            TextView second=waitLogLine("[Runner · Test-Runner]  Auftrag angenommen · run_agent · starting · ausführung");
+            waitLogLine("[Factory]  Auftrag eingeplant");
+            instrument.runOnMainSync(()->assertTrue(first.getTop()<second.getTop()));
+            click("Aktualisieren");waitLogLine("[GUI]  GET /v1/events · HTTP 503");
+            chooseLogSource("GUI","GUI");waitLogLine("[GUI]  GET /v1/events · HTTP 503");
+            assertFalse(controlExists("Ältere Einträge laden"));assertNoLogLine("Auftrag eingeplant");
+            chooseLogSource("Test-Runner","Runner · Test-Runner");waitLogLine("[Runner · Test-Runner]  Auftrag angenommen");
+            assertNoLogLine("Zweiter Runner");assertNoLogLine("Auftrag eingeplant");assertNoLogLine("HTTP 503");
+            chooseLogSource("Factory","Factory");waitLogLine("[Factory]  Auftrag eingeplant");
+            click("Ältere Einträge laden");waitLogLine("[Factory]  question.created · starting · alt");
+            assertFalse(controlExists("Ältere Einträge laden"));assertEquals(1,factory.count(history+"?before=10"));
+            factory.reply(live,200,"{\"events\":["+logEvent(13,"command.created","live",runner,"pending")+"],\"next_cursor\":13}");
+            factory.reply("GET /v1/events?after=13",200,"{\"events\":[],\"next_cursor\":13}");
+            waitLogLine("[Factory]  Auftrag eingeplant · run_agent · starting · live");
+            waitLogLine("question.created · starting · alt");
+        });
+    }
+    private static String logEvent(int sequence,String kind,String item,String runner,String state)throws Exception{
+        return new JSONObject().put("sequence",sequence).put("created_unix_ms",sequence*60_000L).put("kind",kind)
+            .put("aggregate_id",item).put("payload",new JSONObject().put("kind","run_agent").put("state",state)
+                .put("runner_id",runner).put("agent_progress",new JSONObject().put("phase","starting"))).toString();
+    }
+    private void chooseLogSource(String option,String selected)throws Exception{
+        click("Log-Komponente");View item=projectOption(option);
+        instrument.runOnMainSync(()->{
+            assertTrue(item.getParent() instanceof android.widget.ListView);
+            android.widget.ListView menu=(android.widget.ListView)item.getParent();
+            int position=menu.getPositionForView(item);
+            assertTrue(position>=0&&menu.performItemClick(item,position,menu.getItemIdAtPosition(position)));
+        });
+        waitLabel(selected);
+        instrument.waitForIdleSync();
+    }
+    private void assertNoLogLine(String fragment){
+        instrument.runOnMainSync(()->assertNull(fragment,findLogLine(activity.getWindow().getDecorView(),fragment)));
     }
     @Test public void infrastructureUpdatesObservationsWithoutLeavingTheList()throws Exception{
         withDelayedFactory((factory,vault)->{

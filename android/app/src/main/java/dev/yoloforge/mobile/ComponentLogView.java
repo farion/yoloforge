@@ -1,0 +1,115 @@
+package dev.yoloforge.mobile;
+
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.Spinner;
+import android.widget.TextView;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+
+import static dev.yoloforge.mobile.FactoryStyle.*;
+
+final class ComponentLogView {
+    private static final DateTimeFormatter TIME=DateTimeFormatter.ofPattern("dd.MM.uuuu HH:mm:ss",Locale.ROOT);
+    final LinearLayout root;
+    private final Spinner filter;
+    private final Button older;
+    private final ListView list;
+    private final Rows adapter=new Rows();
+    private List<ComponentLog.Source> sources=List.of();
+    private List<ComponentLog.Entry> rows=List.of();
+    private final Map<String,String> names=new HashMap<>();
+
+    ComponentLogView(Context context,ComponentLog log,Runnable loadOlder){
+        root=new LinearLayout(context);root.setOrientation(LinearLayout.VERTICAL);
+        int inset=dp(context,10);root.setPadding(inset,inset,inset,inset);
+        filter=new Spinner(context,Spinner.MODE_DROPDOWN);
+        filter.setContentDescription("Log-Komponente");filter.setMinimumHeight(dp(context,48));
+        root.addView(filter,new LinearLayout.LayoutParams(-1,-2));
+        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                ComponentLog.Source source=(ComponentLog.Source)parent.getItemAtPosition(position);
+                if(source!=null&&!source.key().equals(log.selected)){
+                    log.selected=source.key();renderRows(log,false);
+                }
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
+        older=button(context,"Ältere Einträge laden",false);
+        older.setOnClickListener(v->loadOlder.run());root.addView(older,new LinearLayout.LayoutParams(-1,-2));
+        FrameLayout console=new FrameLayout(context);console.setBackgroundColor(Color.BLACK);
+        root.addView(console,new LinearLayout.LayoutParams(-1,0,1));
+        list=new ListView(context);list.setDivider(null);
+        list.setPadding(inset,inset,inset,inset);list.setClipToPadding(false);list.setAdapter(adapter);
+        console.addView(list,new FrameLayout.LayoutParams(-1,-1));
+        TextView empty=label(context,"Keine Logeinträge für diese Auswahl.",14,MUTED);
+        empty.setTypeface(Typeface.MONOSPACE);empty.setPadding(inset,inset,inset,inset);
+        console.addView(empty,new FrameLayout.LayoutParams(-1,-2));list.setEmptyView(empty);
+    }
+
+    void show(ComponentLog log,boolean online,boolean loading){
+        List<ComponentLog.Source> next=log.sources();
+        if(!next.equals(sources)){
+            sources=next;names.clear();int selection=0;
+            for(int i=0;i<sources.size();i++){
+                ComponentLog.Source source=sources.get(i);names.put(source.key(),source.label());
+                if(source.key().equals(log.selected))selection=i;
+            }
+            ArrayAdapter<ComponentLog.Source> options=new ArrayAdapter<>(root.getContext(),android.R.layout.simple_spinner_item,sources);
+            options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            filter.setAdapter(options);filter.setSelection(selection);
+            adapter.notifyDataSetChanged();
+        }
+        renderRows(log,true);
+        availability(log,online,loading);
+    }
+
+    void availability(ComponentLog log,boolean online,boolean loading){
+        older.setVisibility(log.before()!=0&&!ComponentLog.GUI.equals(log.selected)?View.VISIBLE:View.GONE);
+        actionAvailability(older,!online?"Keine Verbindung zur Factory.":loading?"Logeinträge werden gerade geladen.":null,null);
+    }
+
+    private void renderRows(ComponentLog log,boolean keepPosition){
+        if(!keepPosition)older.setVisibility(log.before()!=0&&!ComponentLog.GUI.equals(log.selected)?View.VISIBLE:View.GONE);
+        List<ComponentLog.Entry> next=log.entries();
+        if(keepPosition&&next.equals(rows))return;
+        int first=list.getFirstVisiblePosition();View top=list.getChildAt(0);
+        int anchor=keepPosition&&first>0&&first<rows.size()?next.indexOf(rows.get(first)):-1;
+        int offset=top==null?0:top.getTop()-list.getPaddingTop();
+        rows=next;adapter.notifyDataSetChanged();
+        list.setSelectionFromTop(Math.max(0,anchor),anchor>=0?offset:0);
+    }
+
+    private final class Rows extends BaseAdapter {
+        @Override public int getCount(){return rows.size();}
+        @Override public ComponentLog.Entry getItem(int position){return rows.get(position);}
+        @Override public long getItemId(int position){return position;}
+        @Override public View getView(int position,View recycled,ViewGroup parent){
+            TextView line=(TextView)recycled;
+            if(line==null){
+                line=label(root.getContext(),"",14,TEXT);line.setTypeface(Typeface.MONOSPACE);
+                line.setTextIsSelectable(true);
+            }
+            ComponentLog.Entry item=getItem(position);
+            String stamp=item.time()==0?"—":TIME.format(Instant.ofEpochMilli(item.time()).atZone(ZoneId.systemDefault()));
+            line.setText(root.getContext().getString(R.string.component_log_line,stamp,names.get(item.source()),item.message()));
+            return line;
+        }
+    }
+}
