@@ -13,8 +13,14 @@ Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
 oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
 Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Inbox,
 Sessions, Projektaktivität und (bei unterstütztem Server) Releases. Der Factory-Block enthält Overview, den
-Benachrichtigungsverlauf, Infrastructure und Log. Lokale Android-Push-
-Einstellungen stehen am Ende des Navigationsmenüs.
+Benachrichtigungsverlauf, Infrastructure und Log.
+
+Im App-Block stehen die App-Einstellungen mit den lokalen Android-Push-
+Einstellungen. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
+**Nicht verbunden**. Antippen öffnet die Factory-Verbindung mit Serveradresse,
+Serverversion, offenen Zustellungen und, falls verfügbar, der Zugriffsrolle.
+**Trennen** meldet die App ab. Die Serveradresse bleibt vorausgefüllt; lokale
+Entwürfe und offene Zustellungen bleiben erhalten.
 
 Der Kopf zeigt den Titel der Ansicht und das Logo des Projekts, alternativ
 sein Kürzel. Dialoge und Detailansichten haben links einen Zurück-Pfeil statt

@@ -304,6 +304,52 @@ public final class AppFlowTest {
         }finally{vault.put("credentials",credentials);vault.put("pending",pending);}
     }
 
+    @Test public void connectionMovesToMenuAndCanBeDisconnectedOffline() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            factory.reply(SNAPSHOT,200,new JSONObject(snapshot(false)).put("server_version","1.2.3-test").toString());
+            factory.reply("GET /v1/me",200,"{\"role\":\"operator\"}");
+            click("Anmelden");
+            waitView("Navigation öffnen",false);
+            instrument.runOnMainSync(()->{
+                View decor=activity.getWindow().getDecorView();
+                assertNull(findLabel(decor,"Verbunden"));
+                assertNull(findLabel(decor,"Verbunden · "+android.net.Uri.parse(factory.endpoint()).getAuthority()));
+            });
+            click("Navigation öffnen");
+            View status=waitView("Verbunden",false);
+            View settings=waitView("App-Einstellungen",false);
+            instrument.runOnMainSync(()->{
+                var rows=(ViewGroup)status.getParent();
+                assertSame(rows.getChildAt(rows.getChildCount()-1),status);
+                assertEquals(settings.getLayoutParams().width,status.getLayoutParams().width);
+            });
+            click("Verbunden");
+            waitLabel("Factory-Verbindung");waitLabel("Dieses Gerät");waitLabel("Factory-Server");
+            waitLabel(factory.endpoint());waitLabel("1.2.3-test");waitLabel("operator");
+            waitView("Trennen",false);click("Zurück");click("Navigation öffnen");
+
+            String health="GET /v1/health";
+            factory.reply(health,503,"{}");
+            waitView("Nicht verbunden",false);
+            try(var gate=factory.hold(health,503,"{}")){
+                click("Nicht verbunden");
+                waitLabel("Verbinde...");gate.await();gate.assertSingleRequest();
+                waitLabel("1.2.3-test");
+                String draftKey="draft:"+factory.endpoint()+":demo";
+                try{
+                    vault.put(draftKey,new JSONObject().put("prompt","Lokaler Entwurf"));
+                    vault.put("pending",new JSONObject().put("base",factory.endpoint()));
+                    click("Trennen");waitView("Anmelden",false);
+                    View endpoint=waitView("Factory-Adresse (HTTPS)",true);
+                    instrument.runOnMainSync(()->assertEquals(factory.endpoint(),((EditText)endpoint).getText().toString()));
+                    assertNull(vault.get("credentials"));
+                    assertEquals("Lokaler Entwurf",vault.get(draftKey).getString("prompt"));
+                    assertEquals(factory.endpoint(),vault.get("pending").getString("base"));
+                }finally{vault.put(draftKey,null);}
+            }
+        });
+    }
+
     private int[] center(View view) {
         int[] point=new int[2];
         instrument.runOnMainSync(()->{
