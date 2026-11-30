@@ -77,7 +77,8 @@ try:
     try: node('App-Einstellungen',4); desktop_navigation=True
     except AssertionError: desktop_navigation=False
     if desktop_navigation:
-        tap('Navigation öffnen');tap('Projekt auswählen');tap('Device acceptance');tap('Neuer Intent')
+        project_label=f"{project['key']} · {project['name']}" if project.get('key') else project['name']
+        tap('Navigation öffnen');tap('Projekt auswählen');tap(project_label);tap('Neuer Intent')
     else:
         tap('Device acceptance');tap('Neuer Prompt')
     enter('Was soll bearbeitet werden?','Device image acceptance')

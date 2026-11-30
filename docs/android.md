@@ -7,7 +7,8 @@ bis zu 16 Dateien (zusammen 4 MiB). Die App bietet feste Sessionwahl,
 paginiertes Sessionarchiv mit Dateiexport und Antworten auf Fragen und Berechtigungsanfragen.
 
 Das Flyout gliedert sich wie am Desktop in **Projekt** und **Factory**.
-Die Projektauswahl öffnet sich über der Navigation, ohne sie zu verschieben.
+Die Projektauswahl nutzt das native Android-Dropdown. Es öffnet sich über der
+Navigation, ohne sie zu verschieben.
 Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
 oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
 Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Inbox,
@@ -98,7 +99,7 @@ bedingte Mehrfachauswahl, Integer-Typen und Update-Transportregeln. Ausfuehren m
 Build; nur einen dedizierten Testemulator verwenden (App-Testdaten werden benutzt).
 `--sign-in-only` prüft die Anmeldung mit gültigem und ungültigem Schlüssel ohne
 Runner- oder Archiv-Testdaten.
-`--project-management` prüft die überlagernde Projektauswahl sowie Pausieren
+`--project-management` prüft das native Projekt-Dropdown sowie Pausieren
 und Fortsetzen.
 `--parity` prüft die Release-Übersicht, das verlaufsfreie Bearbeiten eines
 Entwurfs, die Wiederherstellung lokaler Änderungen und den kompakten Löschdialog.
