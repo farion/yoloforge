@@ -961,7 +961,6 @@ impl TaskDialog {
                         submitted = self.request;
                          if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
                             tab.selected_execution = None;
-                            tab.scroll_to_start = false;
                             tab.follow = true;
                         }
                         self.dirty = true;

@@ -2755,10 +2755,7 @@
     "No archived messages available yet."
   ],
   "OpenCode-Verlauf wird geladen …": ["OpenCode-Verlauf wird geladen …", "Loading OpenCode history …"],
-  "Älterer Verlauf wird geladen …": ["Älterer Verlauf wird geladen …", "Loading older history …"],
-  "Älteren Verlauf laden": ["Älteren Verlauf laden", "Load older history"],
-  "Für diesen Verlauf läuft bereits eine Anfrage.": ["Für diesen Verlauf läuft bereits eine Anfrage.", "A request for this history is already in progress."],
-  "Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen.": ["Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen.", "Could not load older history. Please try again."],
+  "OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.": ["OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.", "Could not load the OpenCode history. The app will retry."],
   "Vollständiges Sessionarchiv exportieren …": [
     "Vollständiges Sessionarchiv exportieren …",
     "Export full Session archive …"

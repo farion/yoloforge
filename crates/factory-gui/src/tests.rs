@@ -1372,8 +1372,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
-    app.tabs[0].loading.insert(command, (999, ArchiveRead::Recent));
-    app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+    app.tabs[0].loading.insert(command, (999, ArchiveRead::Full));
+    app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Full, Ok(Box::new(ArchiveWindow {
         status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command),"type":"user","text":prompt}),
@@ -1452,8 +1452,8 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     let full_prompt = spec.prompt.clone(); // A legacy archive without user_prompt.
     app.tabs[0].root = command.id;
     assert_eq!(app.submitted_session_prompts(0).len(), 1);
-    app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Recent));
-    app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Recent, Ok(Box::new(ArchiveWindow {
+    app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Full));
+    app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Full, Ok(Box::new(ArchiveWindow {
         status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command.id),"type":"user","text":full_prompt}),
@@ -2950,99 +2950,101 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
 }
 
 #[test]
-fn opencode_loads_older_history_at_the_top_without_an_archive_menu_or_duplicate_request() {
-    use crate::backend::ArchiveRead;
-
-    let mut app=fixture();
-    app.online=true;
-    let project=app.settings.project.unwrap();
-    let root=app.snapshot.as_ref().unwrap().commands[0].session_root();
-    app.open_session(project,root);
-    app.tabs[0].older.insert(root,Some(100));
-    app.tabs[0].follow=false;
-    app.tabs[0].scroll_to_start=true;
-    let ctx=app.backend.context().clone();
-    let before=app.next_request;
-    for _ in 0..4 {
-        let _=ctx.run(egui::RawInput {
-            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.0,900.0))),
-            ..Default::default()
-        },|ctx|app.draw_shell(ctx));
-    }
-    assert_eq!(app.tabs[0].loading.get(&root),Some(&(before, ArchiveRead::Older(100))));
-    assert_eq!(app.next_request,before+1,"One pending history request must not be sent repeatedly");
-    assert!(app.settings.pending.is_empty());
+fn opencode_loads_full_history_and_refreshes_without_moving_the_transcript() {
+    assert_stable_opencode_history(egui::vec2(1000.0, 700.0), false);
 }
 
 #[test]
-fn opencode_shows_when_history_is_loading_and_can_fetch_a_prompt_before_visible_tools() {
+fn opencode_dialog_loads_full_history_and_refreshes_without_moving_the_transcript() {
+    assert_stable_opencode_history(egui::vec2(1360.0, 900.0), true);
+}
+
+fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
     use crate::backend::{ArchiveRead, Event};
 
     let mut app = fixture();
     app.online = true;
     let project = app.settings.project.unwrap();
-    let root = app.snapshot.as_ref().unwrap().commands[0].session_root();
-    app.open_session(project, root);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let root = snapshot.commands[0].session_root();
+    let ticket = snapshot.tickets[0].id;
+    snapshot.commands[0].state = CommandState::Succeeded;
+    snapshot.questions.clear();
+    if dialog {
+        app.view_intent_run(ticket, Some(root));
+    } else {
+        app.open_session(project, root);
+    }
     let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, events| {
+    let draw = |app: &mut App, size| {
         let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
-            events, ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            if dialog { app.draw_dialog(ctx); }
+        });
         let mut text = Vec::new();
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-        text
+        let pane = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let offset = egui::scroll_area::State::load(&ctx, pane.0).unwrap().offset.y;
+        (text, pane.1, offset)
     };
-    let button = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-load-older"))).unwrap();
-    let page = |sequence, message, next_before| Ok(Box::new(ArchiveWindow {
-        status: None, latest_sequence: 2, next_after: 2, next_before, more_newer: false,
-        entries: vec![ArchivedMessage { sequence, sample_revision: 1, captured_unix_ms: sequence, message }],
+    let page = |after, entries| Ok(Box::new(ArchiveWindow {
+        status: None, latest_sequence: after, next_after: after, next_before: None, more_newer: false, entries,
     }));
+    let message = |sequence, role, text: String| ArchivedMessage { sequence, sample_revision: 1,
+        captured_unix_ms: sequence, message: json!({"id":format!("msg-{sequence}"),"type":role,"text":text}) };
     let initial = "OpenCode-Verlauf wird geladen …".to_owned();
-    let loading = "Älterer Verlauf wird geladen …".to_owned();
     let load = "Älteren Verlauf laden".to_owned();
-    let tool = "+ 1 Lesezugriff".to_owned();
     let prompt = "Der ältere Prompt".to_owned();
-
-    app.tabs[0].loading.insert(root, (100, ArchiveRead::Recent));
-    let text = draw(&mut app, vec![]);
-    assert!(text.contains(&initial), "{text:?}");
-    assert!(!text.iter().any(|s| s == "Noch keine archivierten Nachrichten verfügbar."));
-
-    app.backend.emit_for_test(Event::Archive(root, 100, ArchiveRead::Recent, page(2,
-        json!({"id":"tool-message","type":"assistant","content":[{"type":"tool","name":"read"}]}), Some(2))));
-    app.receive();
-    let _ = draw(&mut app, vec![]);
-    let text = draw(&mut app, vec![]);
-    assert!(text.contains(&tool) && text.contains(&load), "{text:?}");
-    assert!(!text.contains(&initial) && !text.contains(&prompt));
-
     let request = app.next_request;
-    let _ = draw(&mut app, click_events(button().center()));
-    let text = draw(&mut app, vec![]);
-    assert!(text.contains(&loading) && text.contains(&tool), "{text:?}");
-    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Older(2))));
-    assert_eq!(app.next_request, request + 1);
+    app.poll_tabs();
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Full)));
+    app.tabs[0].next_poll = std::time::Instant::now();
+    app.poll_tabs();
+    assert_eq!(app.next_request, request + 1, "Do not start a second full read while one is in flight");
+    if dialog { let _ = draw(&mut app, size); } // egui measures a newly opened Area before painting it.
+    let (text, initial_pane, _) = draw(&mut app, size);
+    assert!(text.contains(&initial) && !text.contains(&load), "{text:?}");
 
-    app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Older(2), Err("HTTP failure".into())));
-    app.receive();
-    assert!(app.notices.iter().any(|toast| toast.0 == "Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen."));
     app.tabs[0].follow = false;
-    let text = draw(&mut app, vec![]);
-    assert!(text.contains(&load) && text.contains(&tool) && !text.contains(&loading), "{text:?}");
-    assert!(!text.iter().any(|s| s.contains("HTTP failure")));
-    assert_eq!(app.next_request, request + 1, "Do not immediately retry a failed page at the top");
-    let _ = draw(&mut app, click_events(button().center()));
-    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request + 1, ArchiveRead::Older(2))));
-
-    app.backend.emit_for_test(Event::Archive(root, request + 1, ArchiveRead::Older(2), page(1,
-        json!({"id":"prompt-message","type":"user","text":prompt}), None)));
+    let mut history = vec![message(1, "user", prompt.clone())];
+    history.extend((2..=70).map(|n| message(n, "assistant", format!("Antwort {n}"))));
+    app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Full, page(70, history)));
     app.receive();
-    let _ = draw(&mut app, vec![]);
-    let text = draw(&mut app, vec![]);
-    let position = |line: &str| text.iter().position(|s| s == line).unwrap_or_else(|| panic!("Missing {line}: {text:?}"));
-    assert!(position(&prompt) < position(&tool));
-    assert!(!text.contains(&loading) && !text.contains(&load));
+    let (text, full_pane, _) = draw(&mut app, size);
+    assert!(text.contains(&prompt) && !text.contains(&initial) && !text.contains(&load), "{text:?}");
+    assert_eq!(full_pane, initial_pane);
+    let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
+    let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+    state.offset.y = 160.0;
+    state.store(&ctx, id);
+    let (_, pane, offset) = draw(&mut app, size);
+    assert!(offset > 0.0);
+
+    let refresh = request + 1;
+    app.tabs[0].next_poll = std::time::Instant::now();
+    app.poll_tabs();
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh, ArchiveRead::Newer(70))));
+    let (text, pending_pane, pending_offset) = draw(&mut app, size);
+    assert_eq!((pending_pane, pending_offset), (pane, offset));
+    assert!(!text.contains(&initial) && !text.contains(&load));
+
+    app.backend.emit_for_test(Event::Archive(root, refresh, ArchiveRead::Newer(70), Err("HTTP failure".into())));
+    app.receive();
+    assert!(app.notices.iter().any(|toast| toast.0 == "OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut."));
+    let (text, failed_pane, failed_offset) = draw(&mut app, size);
+    assert_eq!((failed_pane, failed_offset), (pane, offset));
+    assert!(!text.iter().any(|s| s.contains("HTTP failure")));
+    app.tabs[0].next_poll = std::time::Instant::now();
+    app.poll_tabs();
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh + 1, ArchiveRead::Newer(70))));
+    app.backend.emit_for_test(Event::Archive(root, refresh + 1, ArchiveRead::Newer(70), page(70, vec![])));
+    app.receive();
+    let (_, refreshed_pane, refreshed_offset) = draw(&mut app, size);
+    assert_eq!((refreshed_pane, refreshed_offset), (pane, offset));
+    assert_eq!(app.tabs[0].archives[&root].len(), 70);
 }
 
 #[test]

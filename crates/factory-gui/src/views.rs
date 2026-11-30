@@ -1,6 +1,5 @@
 use crate::{
     app::{badge, App, AMBER, BLUE, GREEN, MUTED, RED},
-    backend::ArchiveRead,
     conversation, design,
     dialogs::{json_read, Dialog},
     model::*,
@@ -1899,7 +1898,7 @@ impl App {
             .map(|(time, message)| (*time, LogSource::Gui, message.clone())).collect();
         rows.extend(self.runner_log.iter().map(|(time, id, message)| (*time, LogSource::Runner(*id), message.clone())));
         rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| (0, LogSource::Gui, error.clone())));
-        rows.extend(self.tabs.iter().filter_map(|tab| tab.error.as_ref().map(|error|
+        rows.extend(self.tabs.iter().flat_map(|tab| tab.archive_errors.values().map(|error|
             (0, LogSource::Gui, format!("OpenCode · {}: {error}", tab.title)))));
         rows.extend(self.task_errors.iter().map(|(id, (_, error))| (0, LogSource::Gui, format!("{id}: {error}"))));
         rows.extend(events.iter().map(|e| (e.created_unix_ms, log_event_source(e), log_event_message(e))));
@@ -2525,7 +2524,6 @@ impl App {
             let execution = viewed_execution(s, root, selected);
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
-        let current = execution.map(|command| command.id);
         let outcome = execution.and_then(|command| {
             let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
                 .filter_map(|t| t.execution_command)
@@ -2565,8 +2563,6 @@ impl App {
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
         }
-        let jump_to_start = self.tabs[index].scroll_to_start;
-        self.tabs[index].scroll_to_start = false;
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let tab = &self.tabs[index];
         let working = self.online && self.snapshot.as_ref().is_some_and(|s| {
@@ -2604,17 +2600,10 @@ impl App {
         }
         let follow = tab.follow;
         let show_versions = tab.show_versions;
-        let older_loading = tab.loading.values().any(|(_, mode)| matches!(mode, ArchiveRead::Older(_)));
-        let archive_loading = tab.loading.iter().any(|(id, (_, mode))|
-            matches!(mode, ArchiveRead::Recent) || tab.catching_up.contains(id));
-        let has_older = tab.older.values().any(Option::is_some);
-        let older_candidate = |explicit| tab.older.iter().filter_map(|(&id, &before)| {
-            let before = before?;
-            (!tab.loading.contains_key(&id) && (explicit || !tab.older_failed.contains(&id)))
-                .then_some((id, before))
-        }).min_by_key(|(id, _)| Some(*id) != current);
-        let manual_older = older_candidate(true);
-        let auto_older = older_candidate(false);
+        let archive_loading = self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+            c.kind == CommandKind::RunAgent && c.session_root() == root && c.state != CommandState::Pending
+                && !tab.initialized.contains(&c.id) && !tab.archive_errors.contains_key(&c.id)));
+        let archive_failed = !tab.archive_errors.is_empty();
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if let Some(direct) = direct.as_ref() {
@@ -2626,30 +2615,8 @@ impl App {
         } else {
             vec![]
         };
-        let mut load_older = false;
-        if self.online && (older_loading || archive_loading || has_older) {
-            ui.horizontal(|ui| {
-                if older_loading || archive_loading {
-                    ui.add(egui::Spinner::new().size(14.0));
-                    ui.colored_label(MUTED, if older_loading {
-                        crate::tr!("Älterer Verlauf wird geladen …")
-                    } else {
-                        crate::tr!("OpenCode-Verlauf wird geladen …")
-                    });
-                }
-                if has_older && !older_loading {
-                    let button = design::button(ui, egui::Button::new(crate::tr!("Älteren Verlauf laden")),
-                        manual_older.is_none().then_some(crate::tr!("Für diesen Verlauf läuft bereits eine Anfrage.")));
-                    #[cfg(test)]
-                    ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-load-older"), button.rect));
-                    load_older = button.clicked();
-                }
-            });
-        }
-        if self.online && !archive_loading && !older_loading && !has_older && !prompt_blocked
-            && rows.is_empty() && !working && direct.is_none() && outcome.is_none() && submitted.is_empty() && restored.is_empty() {
-            ui.label(crate::tr!("Noch keine archivierten Nachrichten verfügbar."));
-        }
+        let empty = self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none()
+            && outcome.is_none() && submitted.is_empty() && restored.is_empty();
         let list_key = format!("archive/{root}");
         let mut list = self.take_list(
             &list_key,
@@ -2660,15 +2627,20 @@ impl App {
                     .collect::<Vec<_>>(),
             ),
         );
-        let mut scroll = egui::ScrollArea::vertical()
+        // A solid scrollbar animates the available width and makes the virtual
+        // list remeasure and restore its scroll position on successive frames.
+        // Keep the scrollbar in the transcript's existing right inset instead.
+        let scrollbar = &mut ui.style_mut().spacing.scroll;
+        scrollbar.floating = true;
+        scrollbar.floating_allocated_width = 0.0;
+        scrollbar.floating_width = scrollbar.bar_width;
+        scrollbar.dormant_handle_opacity = scrollbar.active_handle_opacity;
+        let scroll = egui::ScrollArea::vertical()
             .id_salt(("session-archive", root))
             // egui applies the stored offset even on a disabled scroll axis.
             .horizontal_scroll_offset(0.0)
             .auto_shrink([false, false])
             .stick_to_bottom(follow);
-        if jump_to_start {
-            scroll = scroll.vertical_scroll_offset(0.0);
-        }
         let display_rows = conversation::display_rows(&rows, show_versions);
         let mut toggled_activity = false;
         let transcript_right = ui.available_rect_before_wrap().right();
@@ -2733,6 +2705,23 @@ impl App {
         let mut background_rect = scroll.inner_rect;
         background_rect.max.x = transcript_right;
         ui.painter().set(background, egui::Shape::rect_filled(background_rect, 0, egui::Color32::BLACK));
+        // Status lives inside the empty viewport without reserving layout space.
+        // Background polls must not move the transcript or change its height.
+        if empty && (archive_loading || !archive_failed) {
+            let mut status = ui.new_child(egui::UiBuilder::new()
+                .max_rect(scroll.inner_rect.shrink(12.0)));
+            status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
+            status.horizontal(|ui| {
+                if archive_loading {
+                    ui.add(egui::Spinner::new().size(14.0));
+                }
+                ui.colored_label(MUTED, if archive_loading {
+                    crate::tr!("OpenCode-Verlauf wird geladen …")
+                } else {
+                    crate::tr!("Noch keine archivierten Nachrichten verfügbar.")
+                });
+            });
+        }
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-scroll"), (scroll.id, scroll.inner_rect)));
         if toggled_activity {
@@ -2745,24 +2734,6 @@ impl App {
         if !toggled_activity && over_transcript && wheel != 0.0 {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
                 >= scroll.content_size.y - 4.0;
-        }
-        if self.online && !older_loading {
-            let older = if load_older {
-                manual_older
-            } else if scroll.state.offset.y <= 8.0
-                && (jump_to_start || !self.tabs[index].follow || (over_transcript && wheel > 0.0)) {
-                auto_older
-            } else {
-                None
-            };
-            if let Some((command, before)) = older {
-                let request = self.next_request;
-                self.next_request += 1;
-                let mode = ArchiveRead::Older(before);
-                self.tabs[index].loading.insert(command, (request, mode));
-                self.backend.archive(command, mode, request, show_versions);
-                ui.ctx().request_repaint();
-            }
         }
         self.put_list(list_key, list);
     }

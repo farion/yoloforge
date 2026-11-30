@@ -44,11 +44,9 @@ pub struct SessionTab {
     pub awaiting_session: bool,
     pub direct_id: Option<CommandId>,
     pub direct_options: crate::directs::Options,
-    pub scroll_to_start: bool,
     pub(crate) scroll_to_end: bool,
     pub selected_execution: Option<CommandId>,
     pub initialized: BTreeSet<CommandId>,
-    pub older: BTreeMap<CommandId, Option<u64>>,
     pub message_positions: BTreeMap<String, u64>,
     pub root: CommandId,
     pub project: ProjectId,
@@ -57,9 +55,7 @@ pub struct SessionTab {
     pub cursors: BTreeMap<CommandId, u64>,
     pub statuses: BTreeMap<CommandId, ArchiveStatus>,
     pub loading: BTreeMap<CommandId, (u64, ArchiveRead)>,
-    pub(crate) older_failed: BTreeSet<CommandId>,
-    pub(crate) catching_up: BTreeSet<CommandId>,
-    pub error: Option<String>,
+    pub(crate) archive_errors: BTreeMap<CommandId, String>,
     pub follow: bool,
     pub show_versions: bool,
     pub next_poll: Instant,
@@ -78,7 +74,6 @@ impl SessionTab {
             self.intent = Some(intent);
             self.selected_execution = execution;
             self.follow = true;
-            self.scroll_to_start = false;
             self.next_poll = Instant::now();
         }
     }
@@ -617,7 +612,6 @@ impl App {
         self.open_session(project, root);
         if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root && tab.project == project) {
             tab.selected_execution = None;
-            tab.scroll_to_start = false;
             tab.scroll_to_end = true;
             tab.follow = true;
             tab.next_poll = Instant::now();
@@ -718,7 +712,6 @@ impl App {
             tab.preview = false;
             if tab.selected_execution != execution {
                 tab.selected_execution = execution;
-                tab.scroll_to_start = false;
                 tab.follow = true;
                 tab.next_poll = Instant::now();
             }
@@ -755,11 +748,9 @@ impl App {
             awaiting_session: false,
             direct_id,
             direct_options: Default::default(),
-            scroll_to_start: false,
             scroll_to_end: false,
             selected_execution: None,
             initialized: BTreeSet::new(),
-            older: BTreeMap::new(),
             message_positions: BTreeMap::new(),
             root,
             project,
@@ -768,9 +759,7 @@ impl App {
             cursors: BTreeMap::new(),
             statuses: BTreeMap::new(),
             loading: BTreeMap::new(),
-            older_failed: BTreeSet::new(),
-            catching_up: BTreeSet::new(),
-            error: None,
+            archive_errors: BTreeMap::new(),
             follow: true,
             show_versions: false,
             next_poll: Instant::now(),
@@ -1561,13 +1550,11 @@ impl App {
                         for tab in &mut self.tabs {
                             tab.archives.clear();
                             tab.initialized.clear();
-                            tab.older.clear();
                             tab.message_positions.clear();
                             tab.cursors.clear();
                             tab.statuses.clear();
                             tab.loading.clear();
-                            tab.older_failed.clear();
-                            tab.catching_up.clear();
+                            tab.archive_errors.clear();
                         }
                         self.notice(crate::tr!("Serverstand zurückgesetzt. Verlaufsdaten werden neu abgeglichen; offene Anfragen bleiben zur Prüfung erhalten."));
                     }
@@ -2427,46 +2414,26 @@ impl App {
                 }
                 Event::Archive(id, request, mode, result) => {
                     let mut failed_history = None;
-                    for tab in &mut self.tabs {
-                        if tab.loading.get(&id) != Some(&(request, mode)) {
-                            continue;
-                        }
+                    if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.loading.get(&id) == Some(&(request, mode))) {
                         tab.loading.remove(&id);
-                        match &result {
+                        let validated = result.and_then(|p| {
+                            let after = match mode { ArchiveRead::Newer(v) => v, ArchiveRead::Full => 0 };
+                            if p.next_after < after || p.next_before.is_some()
+                                || (p.more_newer && p.next_after == after)
+                                || p.entries.iter().any(|e| e.sequence <= after || e.sample_revision == 0)
+                            {
+                                Err(crate::tr!("Ungültige Archivseite; bisheriger Verlauf bleibt erhalten.").into())
+                            } else {
+                                Ok(p)
+                            }
+                        });
+                        match validated {
                             Ok(p) => {
-                                let after = if let ArchiveRead::Newer(v) = mode {
-                                    v
-                                } else {
-                                    0
-                                };
-                                if p.next_after < after
-                                    || p.entries
-                                        .iter()
-                                        .any(|e| e.sequence <= after || e.sample_revision == 0 || (tab.show_versions && matches!(mode, ArchiveRead::Older(before) if e.sequence >= before)))
-                                {
-                                    tab.error = Some(crate::tr!("Ungültige Archivseite; bisheriger Verlauf bleibt erhalten.").into());
-                                    if matches!(mode, ArchiveRead::Older(_)) {
-                                        tab.older_failed.insert(id);
-                                        failed_history = Some(tab.project);
-                                    }
-                                    continue;
-                                }
-                                tab.error = None;
+                                tab.archive_errors.remove(&id);
                                 tab.initialized.insert(id);
-                                if !matches!(mode, ArchiveRead::Older(_)) {
-                                    tab.cursors.insert(id, p.next_after);
-                                }
-                                if !matches!(mode, ArchiveRead::Newer(_)) {
-                                    tab.older.insert(id, p.next_before);
-                                }
-                                if matches!(mode, ArchiveRead::Older(_)) {
-                                    tab.older_failed.remove(&id);
-                                    tab.scroll_to_start = true;
-                                } else if p.more_newer {
-                                    tab.catching_up.insert(id);
+                                tab.cursors.insert(id, p.next_after);
+                                if p.more_newer {
                                     tab.next_poll = Instant::now();
-                                } else {
-                                    tab.catching_up.remove(&id);
                                 }
                                 if let Some(status) = &p.status {
                                     let mut status = status.clone();
@@ -2475,13 +2442,18 @@ impl App {
                                     tab.statuses.insert(id, status);
                                 }
                                 let values = tab.archives.entry(id).or_default();
-                                for entry in &p.entries {
+                                let first_load = matches!(mode, ArchiveRead::Full) && values.is_empty();
+                                for entry in p.entries {
                                     let message_id =
                                         entry.message["id"].as_str().unwrap_or("").to_string();
                                     tab.message_positions
                                         .entry(message_id.clone())
                                         .and_modify(|v| *v = (*v).min(entry.sequence))
                                         .or_insert(entry.sequence);
+                                    if first_load {
+                                        values.push(std::sync::Arc::new(entry));
+                                        continue;
+                                    }
                                     if !tab.show_versions {
                                         if values.iter().any(|old| {
                                             old.message["id"] == message_id
@@ -2492,14 +2464,12 @@ impl App {
                                         values.retain(|old| old.message["id"] != message_id);
                                     }
                                     if !values.iter().any(|v| v.sequence == entry.sequence) {
-                                        values.push(std::sync::Arc::new(entry.clone()));
+                                        values.push(std::sync::Arc::new(entry));
                                     }
                                 }
                             }
                             Err(e) => {
-                                tab.error = Some(e.clone());
-                                if matches!(mode, ArchiveRead::Older(_)) {
-                                    tab.older_failed.insert(id);
+                                if tab.archive_errors.insert(id, e).is_none() {
                                     failed_history = Some(tab.project);
                                 }
                             }
@@ -2507,7 +2477,7 @@ impl App {
                     }
                     if let Some(project) = failed_history {
                         self.project_notice(ToastKind::Error, Some(project),
-                            crate::tr!("Älterer Verlauf konnte nicht geladen werden. Bitte erneut versuchen."));
+                            crate::tr!("OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut."));
                     }
                 }
                 Event::Attachment(target, result) => match result {
@@ -2702,7 +2672,7 @@ impl App {
                     let mode = if tab.initialized.contains(&id) {
                         ArchiveRead::Newer(tab.cursors.get(&id).copied().unwrap_or(0))
                     } else {
-                        ArchiveRead::Recent
+                        ArchiveRead::Full
                     };
                     tab.loading.insert(id, (request, mode));
                     self.backend.archive(id, mode, request, tab.show_versions);
