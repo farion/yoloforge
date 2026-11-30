@@ -1,0 +1,156 @@
+package dev.yoloforge.mobile;
+
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static dev.yoloforge.mobile.FactoryStyle.*;
+import static dev.yoloforge.mobile.IntentFlow.field;
+import static dev.yoloforge.mobile.IntentFlow.records;
+
+/** Information from the same snapshot and client observations as the desktop topology. */
+final class Infrastructure {
+    enum Kind { SERVER, THIS_DEVICE, CLIENT, RUNNER }
+    record Node(Kind kind,String title,int icon,String status,int color,int linkColor,
+                List<String> facts,long observed) {
+        boolean sameDisplay(Node other){
+            return kind==other.kind&&title.equals(other.title)&&icon==other.icon&&status.equals(other.status)
+                &&color==other.color&&linkColor==other.linkColor&&facts.equals(other.facts);
+        }
+    }
+
+    /** Keep topology observations out of the snapshot used by navigation and OpenCode. */
+    static final class Observations {
+        private String endpoint="";
+        private JSONObject navigationSnapshot,latest;
+        private List<JSONObject> clients=List.of();
+
+        void clear(){
+            endpoint="";navigationSnapshot=null;latest=null;clients=List.of();
+        }
+        void open(String endpoint,JSONObject snapshot){
+            if(!this.endpoint.equals(endpoint))clear();
+            this.endpoint=endpoint;
+            if(navigationSnapshot!=snapshot){navigationSnapshot=snapshot;latest=snapshot;}
+        }
+        void update(String endpoint,JSONObject snapshot,List<JSONObject> clients){
+            if(!this.endpoint.equals(endpoint))return;
+            if(snapshot!=null)latest=snapshot;
+            if(clients!=null)this.clients=clients;
+        }
+        List<Node> nodes(String status,int color,boolean online,boolean internet,long now){
+            return Infrastructure.nodes(latest,clients,endpoint,status,color,online,internet,now);
+        }
+    }
+
+    static List<JSONObject> readClients(Api client)throws Exception{
+        try{return records(client.array("/v1/desktop/clients"));}
+        catch(Api.HttpFailure failure){
+            if(failure.status==404||failure.status==405)return List.of(); // Older Factories have no client registry.
+            throw failure;
+        }
+    }
+
+    static List<Node> nodes(JSONObject snapshot,List<JSONObject> clients,String base,String connection,
+                            int connectionColor,boolean online,boolean internet,long now) {
+        if(snapshot==null)snapshot=new JSONObject();
+        int protocol=snapshot.optInt("protocol_version",-1);
+        Activity total=new Activity();
+        Map<String,Activity> perRunner=new HashMap<>();
+        Map<String,Boolean> questions=new HashMap<>();
+        for(JSONObject question:records(snapshot.optJSONArray("questions")))
+            questions.merge(field(question,"command_id"),MainActivity.questionOpen(question),Boolean::logicalOr);
+        for(JSONObject command:records(snapshot.optJSONArray("commands"))){
+            String state=field(command,"state");
+            if(!"pending".equals(state)&&!"accepted".equals(state))continue;
+            String phase=IntentFlow.phase(command);
+            boolean waiting="accepted".equals(state)&&!"finalizing".equals(phase)
+                &&questions.getOrDefault(field(command,"id"),"waiting_input".equals(phase)
+                    &&!"true".equals(field(IntentFlow.spec(command),"discussion")));
+            total.add(state,waiting);
+            perRunner.computeIfAbsent(field(command,"runner_id"),id->new Activity()).add(state,waiting);
+        }
+
+        List<Node> result=new ArrayList<>();
+        result.add(new Node(Kind.SERVER,"Factory-Server",R.drawable.ic_hard_drives,connection,connectionColor,connectionColor,
+            List.of(base,version(field(snapshot,"server_version"),protocol),
+                compatibility(protocol,Api.PROTOCOL_VERSION,online),total.text()),0));
+        JSONObject self=null;
+        for(JSONObject client:clients){
+            if(field(client,"id").endsWith(":"+Api.CLIENT_ID)){self=client;break;}
+        }
+        result.add(client(self,true,protocol,online,internet,now));
+        clients.stream().filter(client->!field(client,"id").endsWith(":"+Api.CLIENT_ID))
+            .sorted(java.util.Comparator.comparing((JSONObject client)->field(client,"name"))
+                .thenComparing(client->field(client,"id")))
+            .forEach(client->result.add(client(client,false,protocol,online,false,now)));
+        List<JSONObject> runners=records(snapshot.optJSONArray("runners"));
+        // Mirror the desktop's server-hosted runner priority without disturbing order within a group.
+        runners.sort(java.util.Comparator.comparing(runner->!"server".equals(field(runner,"location"))));
+        for(JSONObject runner:runners)result.add(runner(runner,perRunner.get(field(runner,"id")),online,now));
+        return result;
+    }
+
+    private static Node client(JSONObject client,boolean self,int serverProtocol,boolean online,boolean internet,long now){
+        long observed=client==null?0:client.optLong("observed_unix_ms");
+        boolean fresh=online&&age(now,observed)<30;
+        int protocol=self?Api.PROTOCOL_VERSION:client.optInt("protocol_version",-1);
+        String name=self?"YoloForge Android":client.optString("name","Client");
+        int color=self?(online?GREEN:BLUE):fresh?GREEN:MUTED;
+        int link=!online||!self&&!fresh?MUTED:
+            (serverProtocol>=0&&protocol>=0&&serverProtocol!=protocol?RED:color);
+        return new Node(self?Kind.THIS_DEVICE:Kind.CLIENT,name,
+            internet?R.drawable.ic_globe:"Desktop".equals(name)?R.drawable.ic_desktop:
+                self||"Android".equals(name)?R.drawable.ic_device_mobile:R.drawable.ic_terminal_window,
+            self?"Dieses Gerät":fresh?"Kürzlich aktiv":"Kontakt veraltet",color,link,
+            List.of(address(client),version(self?BuildConfig.VERSION_NAME:field(client,"version"),protocol),
+                compatibility(serverProtocol,protocol,self?online:fresh),internet?"Über Internet verbunden":""),observed);
+    }
+
+    private static Node runner(JSONObject runner,Activity activity,boolean online,long now){
+        long observed=runner.optLong("last_seen_unix_ms");
+        long age=age(now,observed);
+        String connection=field(runner,"connection");
+        boolean fresh=online&&"online".equals(connection)&&age<30;
+        boolean unreachable="unreachable".equals(connection)||observed>0&&age>=60;
+        int color=!online?MUTED:fresh?GREEN:unreachable?RED:AMBER;
+        String status=!online?"Stand veraltet":fresh?"Online":unreachable?"Nicht erreichbar":"Kontakt ungeklärt";
+        JSONObject opencode=runner.optJSONObject("opencode");
+        String runtimeVersion=field(opencode,"version");
+        String runtime=switch(field(opencode,"status")){
+            case "ready" -> "bereit";
+            case "unavailable" -> "nicht erreichbar";
+            case "unsupported" -> "Version nicht unterstützt";
+            case "not_configured" -> "nicht eingerichtet";
+            default -> "Status unbekannt";
+        };
+        String location=switch(field(runner,"location")){
+            case "server" -> "Auf dem Factory-Server";
+            case "local" -> "Externer Runner";
+            default -> "";
+        };
+        return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
+            fresh&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
+            List.of(address(runner),location,version(field(runner,"version"),-1),
+                "OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
+                (activity==null?new Activity():activity).text()),observed);
+    }
+
+    private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}
+    private static String address(JSONObject node){String ip=field(node,"ip");return ip.isBlank()?"IP unbekannt":ip;}
+    private static String version(String version,int protocol){
+        return (version.isBlank()?"Version unbekannt":version.startsWith("v")?version:"v"+version)
+            +(protocol<0?"":" · Protokoll "+protocol);
+    }
+    private static String compatibility(int server,int client,boolean fresh){
+        return !fresh||server<0||client<0?"":server==client?"Protokoll kompatibel":"Protokoll inkompatibel";
+    }
+
+    private static final class Activity {
+        private int active,waiting,queued;
+        void add(String state,boolean waits){if("pending".equals(state))queued++;else if(waits)waiting++;else active++;}
+        String text(){return active+" aktiv · "+waiting+" warten · "+queued+" eingereiht";}
+    }
+}

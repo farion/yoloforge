@@ -93,7 +93,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final String QUEUED_PROMPT="/queued-prompt";
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
-    private TextView connectionLabel, factoryConnectionBadge;
+    private TextView connectionLabel;
+    private InfrastructureView infrastructureView;
+    private final Infrastructure.Observations infrastructureObservations=new Infrastructure.Observations();
     private ImageView connectionSymbol;
     private final android.os.Handler connectionHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean deliveryInFlight;
@@ -198,23 +200,28 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             connectionHandler.postDelayed(connectionProbe,10000);return;
         }
         boolean releasesSupported=snapshot!=null&&new IntentFlow(snapshot).supports("project-releases-v1");
+        boolean topologyOpen=infrastructureView!=null;
         String releasePath=releaseDetail!=null&&projectId!=null?"/v1/projects/"+projectId+"/releases/"+releaseDetail:null;
         boolean pollRelease=releasePath!=null&&releaseCache.entrySet().stream().anyMatch(entry->entry.getKey().endsWith(releasePath)
             &&"running".equals(IntentFlow.field(IntentFlow.child(entry.getValue(),"release"),"status")));
         if(!online){connecting=true;renderConnectionState();}
         worker.execute(()->{
             boolean reachable, internet=false;JSONObject notices=null, release=null;String base="";
+            List<JSONObject> clients=null;
             try{
                 Api client=api();base=client.base;
-                if(releasesSupported)try{notices=client.request("GET","/v1/snapshot",null);}
-                catch(Exception e){android.util.Log.d("YoloForge","Release notices unavailable",e);}
+                if(releasesSupported||topologyOpen)try{notices=client.request("GET","/v1/snapshot",null);}
+                catch(Exception e){android.util.Log.d("YoloForge","Connection snapshot unavailable",e);}
                 reachable=notices!=null||client.healthy();internet=reachable&&FactoryRoute.internet(client.base);
+                if(reachable&&topologyOpen)try{clients=Infrastructure.readClients(client);}
+                catch(Exception e){android.util.Log.d("YoloForge","Infrastructure clients unavailable",e);}
                 if(reachable)syncNotificationReads(client);
                 if(reachable&&pollRelease)try{release=client.request("GET",releasePath,null);}
                 catch(Exception e){android.util.Log.d("YoloForge","Release status unavailable",e);}
             }
             catch(Exception e){reachable=false;}
             boolean result=reachable, viaInternet=internet;JSONObject notificationSnapshot=notices, observedRelease=release;String endpoint=base;
+            List<JSONObject> observedClients=clients;
             ui(()->{
                 if(watch!=connectionWatch)return;
                 if(notificationSnapshot!=null&&!"Anmeldung".equals(screenTitle))try{
@@ -222,6 +229,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }catch(Exception ignored){}
                 boolean reconciling=result&&reconcileDelivery(endpoint,!online);
                 if(started==generation){
+                    if(topologyOpen)infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
                     boolean changed=result!=online;internetRoute=viaInternet;setOnline(result);
                      if(changed)toast(result?"Wieder mit Factory verbunden.":"Factory nicht erreichbar.");
                      if(changed&&liveConversation!=null)liveConversation.connectionChanged();
@@ -262,12 +270,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             connectionSymbol.setImageResource(viaInternet()?R.drawable.ic_globe:R.drawable.ic_plugs_connected);
             connectionSymbol.setColorFilter(connectionColor());
         }
-        if(factoryConnectionBadge!=null){
-            TextView style=pill(this,nodeStatus(),connectionColor());
-            factoryConnectionBadge.setText(style.getText());
-            factoryConnectionBadge.setTextColor(style.getCurrentTextColor());
-            factoryConnectionBadge.setBackground(style.getBackground());
-        }
+        renderInfrastructure();
         if(flyout!=null){
             View pause=flyout.findViewWithTag("project-pause");
             if(pause!=null)updatePauseAvailability(pause);
@@ -288,6 +291,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         detailBack(null);
         if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}
         overviewTargets.clear();
+        infrastructureView=null;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
         sessionAttachment=null;
         if(saveProjectDraft!=null){saveProjectDraft.run();saveProjectDraft=null;}
@@ -334,7 +338,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         else if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Infrastructure","Diagnose").contains(title))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
         divider(surface);
-        loading=null;connectionLabel=null;connectionSymbol=null;factoryConnectionBadge=null;
+        loading=null;connectionLabel=null;connectionSymbol=null;
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams body=new LinearLayout.LayoutParams(-1,0,1);
         if(scrollContent){
@@ -756,6 +760,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private JSONArray array(String key) { return snapshot == null ? new JSONArray() : snapshot.optJSONArray(key) == null ? new JSONArray() : snapshot.optJSONArray(key); }
     private JSONObject find(String key,String id) { JSONArray values=array(key); for(int i=0;i<values.length();i++){JSONObject v=values.optJSONObject(i);if(v!=null && v.optString("id").equals(id))return v;} return null; }
     private void login() {
+        infrastructureObservations.clear();
         screen("Anmeldung");
         EditText endpoint=input("Factory-Adresse (HTTPS)","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText key=input("Zugangsschlüssel","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -1796,43 +1801,42 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void infrastructure(){
         section=Section.INFRASTRUCTURE;screen("Infrastructure");
-        sectionLabel(page,"FACTORY");
-        factoryConnectionBadge=inboxEntry(page,R.drawable.ic_factory,"","Factory",snapshot.optString("server_version"),
-            nodeStatus(),connectionColor(),this::diagnostics);
-        sectionLabel(page,"RUNNER");
-        List<JSONObject> runners=records(array("runners"));
-        if(runners.isEmpty())emptyList(page,"Keine Runner verbunden.");
-        for(JSONObject runner:runners){
-            boolean connected="online".equals(runner.optString("connection"));
-            JSONObject opencode=runner.optJSONObject("opencode");
-            String ip=IntentFlow.field(runner,"ip");
-            String details=(ip.isEmpty()?"":ip+" · ")+runner.optString("location")+" · "+runner.optString("version")+
-                (opencode==null?"":" · OpenCode: "+opencode.optString("status"));
-            inboxEntry(page,R.drawable.ic_cpu,"",runner.optString("name","Runner"),details,
-                connected?"Online":"Offline",connected?GREEN:MUTED,()->{
-                    screen("Runner");button("Zurueck",this::infrastructure);
-                    text(runner.optString("name"));text(runner.optString("location"));text(runner.optString("version"));
-                     if(opencode!=null)text("OpenCode · "+opencode.optString("status"));
-                     text(ip);
-                });
-        }
-        sectionLabel(page,"CLIENTS");
-        inboxEntry(page,R.drawable.ic_squares_four,"","YoloForge Android",BuildConfig.VERSION_NAME,
-            "Dieses Gerät",MUTED,this::appSettings);
+        Api client;
+        try{client=api();}catch(Exception e){client=null;}
+        infrastructureObservations.open(client==null?"":client.base,snapshot);
+        infrastructureView=new InfrastructureView(this);
+        page.addView(infrastructureView,new LinearLayout.LayoutParams(-1,-2));
+        renderInfrastructure();
+        if(online&&client!=null)loadInfrastructureClients(client);
+    }
+    private void renderInfrastructure(){
+        if(infrastructureView==null)return;
+        infrastructureView.show(infrastructureObservations.nodes(nodeStatus(),connectionColor(),online,
+            viaInternet(),System.currentTimeMillis()),this::openInfrastructureNode);
+    }
+    private void loadInfrastructureClients(Api client){
         int started=generation;
         worker.execute(()->{
             try{
-                List<JSONObject> clients=records(api().array("/v1/desktop/clients"));
+                List<JSONObject> clients=Infrastructure.readClients(client);
                 ui(()->{
                     if(generation!=started)return;
-                    for(JSONObject client:clients){
-                        if(client.optString("id").endsWith(":"+Api.CLIENT_ID))continue;
-                        inboxEntry(page,R.drawable.ic_squares_four,"",client.optString("name","Client"),
-                            client.optString("version"),"Aktiv",GREEN,()->toast(client.optString("ip","Keine Adresse verfügbar")));
-                    }
+                    infrastructureObservations.update(client.base,null,clients);renderInfrastructure();
                 });
-            }catch(Exception e){ui(()->{if(generation==started)toast("Aktive Clients konnten nicht geladen werden.");});}
+            }catch(Exception e){
+                android.util.Log.w("YoloForge","Infrastructure client observations unavailable",e);
+                ui(()->{if(generation==started&&online)toast("Client-Informationen konnten nicht aktualisiert werden.");});
+            }
         });
+    }
+    private void openInfrastructureNode(Infrastructure.Node node){
+        if(node.kind()==Infrastructure.Kind.SERVER){diagnostics();return;}
+        if(node.kind()==Infrastructure.Kind.THIS_DEVICE){appSettings();return;}
+        screen(node.kind()==Infrastructure.Kind.RUNNER?"Runner":"Client");
+        detailBack(this::infrastructure);button("Zurück",this::infrastructure);
+        sectionLabel(page,node.title());text(node.status());
+        for(String fact:node.facts())if(!fact.isBlank())text(fact);
+        if(node.observed()>0)text("Letzter Kontakt: "+date(node.observed()));
     }
     private void diagnostics(){
         section=Section.DIAGNOSE;screen("Diagnose");
