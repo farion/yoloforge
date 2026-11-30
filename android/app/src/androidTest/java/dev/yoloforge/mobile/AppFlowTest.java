@@ -853,13 +853,17 @@ public final class AppFlowTest {
     }
 
     private static int labelPosition(View view,String text){
-        if(view instanceof TextView label&&text.contentEquals(label.getText())){
-            int[] point=new int[2];view.getLocationOnScreen(point);return point[1];
-        }
+        TextView label=findLabel(view,text);
+        if(label==null)return Integer.MIN_VALUE;
+        int[] point=new int[2];label.getLocationOnScreen(point);return point[1];
+    }
+
+    private static TextView findLabel(View view,String text){
+        if(view instanceof TextView label&&text.contentEquals(label.getText()))return label;
         if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
-            int y=labelPosition(group.getChildAt(i),text);if(y!=Integer.MIN_VALUE)return y;
+            TextView label=findLabel(group.getChildAt(i),text);if(label!=null)return label;
         }
-        return Integer.MIN_VALUE;
+        return null;
     }
 
     @Test public void openCodeKeepsDraftDuringLiveUpdatesAndDiscussionActionsInMenu() throws Exception {
@@ -1043,6 +1047,51 @@ public final class AppFlowTest {
         }
         throw new AssertionError("Missing dialog control: "+label);
     }
+    private void clickIntentDeleteMenuItem()throws Exception{
+        click("Weitere Intent-Aktionen");
+        var bounds=new android.graphics.Rect();dialogNode("Intent löschen").getBoundsInScreen(bounds);
+        tap(new int[]{bounds.centerX(),bounds.centerY()});
+    }
+    @Test public void draftDetailsPutEditInHeaderAndOtherActionsInMenu()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            String draftNote="Entwurf — noch nicht freigegeben";
+            JSONObject fixture=new JSONObject(snapshot(false));
+            fixture.put("server_capabilities",new org.json.JSONArray().put("delete-intent-v2"));
+            JSONObject ticket=fixture.getJSONArray("tickets").getJSONObject(0);
+            ticket.put("draft",true).put("key","DEMO-1").put("routing_note",draftNote);
+            factory.reply(SNAPSHOT,200,fixture.toString());
+            vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
+            click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");click("Testintent");
+            View edit=windowControl("Entwurf bearbeiten",false);
+            View more=windowControl("Weitere Intent-Aktionen",false);
+            View close=windowControl("Intent schließen",false);
+            instrument.runOnMainSync(()->{
+                assertTrue(edit instanceof android.widget.ImageButton);
+                assertSame(close.getParent(),edit.getParent());
+                assertSame(close.getParent(),more.getParent());
+                View root=activity.getWindow().getDecorView();
+                assertFalse(hasLabel(root,"Intent löschen"));
+                assertFalse(hasLabel(root,draftNote));
+                TextView reference=findLabel(root,"DEMO-1");
+                TextView status=findLabel(root,new IntentFlow(fixture).status(ticket));
+                assertNotNull(reference);assertNotNull(status);
+                assertTrue(status.getTop()-reference.getBottom()>=FactoryStyle.dp(activity,8));
+                for(String metadata:new String[]{"Modell: Default","Runner: Auto Runner"}){
+                    TextView label=findLabel(root,metadata);
+                    assertNotNull(label);
+                    assertEquals(FactoryStyle.MUTED,label.getCurrentTextColor());
+                    assertTrue(label.getTypeface().isItalic());
+                }
+            });
+            clickIntentDeleteMenuItem();
+            dialogNode("Löschen");
+            var bounds=new android.graphics.Rect();
+            instrument.getUiAutomation().getRootInActiveWindow().getBoundsInScreen(bounds);
+            assertTrue(bounds.height()<activity.getResources().getDisplayMetrics().heightPixels/2);
+            assertTrue(bounds.width()<activity.getResources().getDisplayMetrics().widthPixels);
+            assertTrue(dialogNode("Dialog schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+        });
+    }
     @Test public void projectOverlayAndManagementAgainstRustServer()throws Exception{
         var arguments=InstrumentationRegistry.getArguments();String endpoint=arguments.getString("factoryEndpoint"),key=arguments.getString("factoryKey");assumeNotNull(endpoint,key);
         var context=instrument.getTargetContext();Vault vault=new Vault(context);vault.put("credentials",null);vault.put("pending",null);
@@ -1090,7 +1139,7 @@ public final class AppFlowTest {
             click("Entwurf schließen");click("Entwurf bearbeiten");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
-            click("Entwurf schließen");click("Intent löschen");
+            click("Entwurf schließen");clickIntentDeleteMenuItem();
             var tree=instrument.getUiAutomation().getRootInActiveWindow();
             android.graphics.Rect bounds=new android.graphics.Rect();
             dialogNode("LÖSCHEN");tree=instrument.getUiAutomation().getRootInActiveWindow();tree.getBoundsInScreen(bounds);
