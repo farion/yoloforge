@@ -44,9 +44,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Long archiveRevision;
     private android.net.Uri pickedImage;
     private final List<JSONObject> promptFiles=new ArrayList<>();
-    private FormEditor form;
-    private JSONObject editingQuestion;
-    private String restoreQuestion;
+    private record InboxEntry(String question, String problem){}
+    private InboxEntry inboxEntry;
     private boolean showQuestions;
     private String deepProblem;
     private FrameLayout frame;
@@ -130,7 +129,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private String answerDraftKey(JSONObject q)throws Exception{return "answer-draft:"+api().base+":"+q.getString("id")+":"+q.getLong("revision");}
-    private void saveAnswerDraft()throws Exception {if(form!=null && editingQuestion!=null)vault.put(answerDraftKey(editingQuestion),form.draft());}
 
     private String draftKey()throws Exception{return editTicket==null?"draft:"+api().base+":"+projectId:
         editDraftKey(api().base,editTicket.optString("id"));}
@@ -141,12 +139,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(editTicket!=null)draft.put("ticket",editTicket).put("edit_token",editToken);
         vault.put(draftKey(),draft);
     }
-    @Override public void onPause(){try{saveDraft();saveAnswerDraft();inlineDrafts.forEach(Runnable::run);}catch(Exception e){message("Entwurf konnte nicht gespeichert werden");}super.onPause();}
+    @Override public void onPause(){try{saveDraft();inlineDrafts.forEach(Runnable::run);}catch(Exception e){message("Entwurf konnte nicht gespeichert werden");}super.onPause();}
     @Override public void onSaveInstanceState(Bundle state) {
         try {
             saveDraft();
-            saveAnswerDraft();
-            state.putString("answer",editingQuestion==null?restoreQuestion:editingQuestion.optString("id"));
+            inlineDrafts.forEach(Runnable::run);
+            if(inboxEntry!=null){
+                state.putString("answer",inboxEntry.question());
+                state.putString("inboxProblem",inboxEntry.problem());
+            }
             state.putString("factory",api().base);
             state.putString("project",projectId);
             state.putString("section",section.name());state.putBoolean("sessionArchive",sessionArchive);
@@ -172,7 +173,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         super.onCreate(saved); vault = new Vault(this);readIntent(getIntent());
         getOnBackPressedDispatcher().addCallback(this,detailNavigation);
         getOnBackPressedDispatcher().addCallback(this,drawerBack);
-        if(saved!=null){restoreBase=saved.getString("factory");projectId=saved.getString("project");restoreCompose=saved.getBoolean("compose");restoreQuestion=saved.getString("answer");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");inboxTab=saved.getInt("inboxTab");inboxFilter=saved.getInt("inboxFilter");inboxQuery=saved.getString("inboxQuery","");showQuestions|=saved.getBoolean("inbox");}
+        if(saved!=null){restoreBase=saved.getString("factory");projectId=saved.getString("project");restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");inboxTab=saved.getInt("inboxTab");inboxFilter=saved.getInt("inboxFilter");inboxQuery=saved.getString("inboxQuery","");showQuestions|=saved.getBoolean("inbox");}
+        if(saved!=null&&(saved.getString("answer")!=null||saved.getString("inboxProblem")!=null))
+            inboxEntry=new InboxEntry(saved.getString("answer"),saved.getString("inboxProblem"));
         if(saved!=null){section=Section.valueOf(saved.getString("section",Section.OVERVIEW.name()));sessionArchive=saved.getBoolean("sessionArchive");activityRole=saved.getInt("activityRole");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
         if(saved!=null){openTicket=saved.getString("openTicket");openRun=saved.getString("openRun");overviewPreview=saved.getBoolean("overviewPreview");restoreEdit=saved.getString("editIntent");}
         if(saved!=null){
@@ -227,7 +230,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                      if(changed)toast(result?"Wieder mit Factory verbunden.":"Factory nicht erreichbar.");
                      if(changed&&liveConversation!=null)liveConversation.connectionChanged();
                      if(result&&snapshot==null){refresh();}
-                     else if(result&&!reconciling&&changed&&!composing&&editingQuestion==null&&inlineDrafts.isEmpty()
+                     else if(result&&!reconciling&&changed&&!composing&&inlineDrafts.isEmpty()
                          &&Arrays.asList("Overview","Sessions","Intents","Infrastructure","Releases").contains(screenTitle))refresh();
                      if(observedRelease!=null){
                          JSONObject old=releaseCache.put(endpoint+releasePath,observedRelease);
@@ -284,14 +287,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         rememberOverviewScroll();overviewScrolls=null;
         if(!Arrays.asList("OpenCode","Archiv","Verbinden").contains(title))overviewSession=false;
         detailBack=back;detailNavigation.setEnabled(back!=null);
-        if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}
+        if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;inboxEntry=null;}
         overviewTargets.clear();
         infrastructureView=null;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
         sessionAttachment=null;
         if(saveProjectDraft!=null){saveProjectDraft.run();saveProjectDraft=null;}
-        try{saveDraft();saveAnswerDraft();}catch(Exception e){android.widget.Toast.makeText(this,"Entwurf konnte nicht gespeichert werden",android.widget.Toast.LENGTH_LONG).show();}
-        form=null;editingQuestion=null;
+        try{saveDraft();}catch(Exception e){android.widget.Toast.makeText(this,"Entwurf konnte nicht gespeichert werden",android.widget.Toast.LENGTH_LONG).show();}
         composing=false;
         editTicket=null;editToken=null;editFiles=null;
         if(!title.equals("Archiv") && !title.equals("Verbinden"))archiveCommand=null;
@@ -695,9 +697,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void addControl(LinearLayout target,View view,boolean full){
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(full?-1:-2,-2);params.bottomMargin=dp(6);target.addView(view,params);
     }
-    private void button(String label,Runnable action){
+    private void button(String label,Runnable action){button(page,label,action);}
+    private void button(LinearLayout target,String label,Runnable action){
         boolean primary=Arrays.asList("Neuer Prompt","Senden","Antwort senden","Einmal erlauben").contains(label);
-        Button button=FactoryStyle.button(this,label,primary);button.setOnClickListener(v->action.run());addControl(page,button,false);
+        Button button=FactoryStyle.button(this,label,primary);button.setOnClickListener(v->action.run());addControl(target,button,false);
     }
     private EditText input(String hint,String value,int type){
         EditText edit=new EditText(this);edit.setContentDescription(hint);edit.setInputType(type);edit.setText(value);
@@ -806,10 +809,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             InboxPush.refresh(this,false,null);
             reconcileDelivery(endpoint, verified!=null);
             if(showQuestions){showQuestions=false;questions();return;}
-            try{if(restoreBase!=null && !restoreBase.equals(api().base)){projectId=null;restoreCompose=false;restoreEdit=null;archiveCommand=null;restoreQuestion=null;openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}}catch(Exception e){return;}restoreBase=null;
+            try{if(restoreBase!=null && !restoreBase.equals(api().base)){projectId=null;restoreCompose=false;restoreEdit=null;archiveCommand=null;inboxEntry=null;openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}}catch(Exception e){return;}restoreBase=null;
             if(deepQuestion!=null){JSONObject q=find("questions",deepQuestion);deepQuestion=null;if(q!=null && questionOpen(q)){String target=questionProject(q);projectId=target.isEmpty()?null:target;inboxTab=0;answer(q);}else questions();return;}
             if(deepProblem!=null){JSONObject p=activeProblem(deepProblem);deepProblem=null;if(p!=null){JSONObject t=find("tickets",p.optString("ticket_id"));projectId=t==null?null:t.optString("project_id");inboxTab=0;problem(p);}else questions();return;}
-            if(restoreQuestion!=null){JSONObject q=find("questions",restoreQuestion);restoreQuestion=null;if(q!=null){answer(q);return;}}
+            if(inboxEntry!=null){
+                if(inboxEntry.question()!=null){
+                    JSONObject q=find("questions",inboxEntry.question());
+                    if(q!=null){answer(q);return;}
+                }else{
+                    JSONObject ticket=find("tickets",openTicket);
+                    if(ticket!=null){session(find("commands",openRun),ticket,this::questions,inboxEntry);return;}
+                }
+                questions();return;
+            }
             if(restoreEdit!=null){
                 String edit=restoreEdit;restoreEdit=null;restoreCompose=false;
                 JSONObject current=find("tickets",edit);
@@ -1042,9 +1054,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void intentAction(String method,String path,JSONObject data){try{
         write(method,path,data==null?newRequest():data.put("request_id",UUID.randomUUID().toString()));
     }catch(Exception e){toast("Intent-Aktion konnte nicht ausgeführt werden.");}}
-    private void confirmIntentState(JSONObject ticket,boolean done){
-        button(done?"Als umgesetzt bestätigen":"Intent abbrechen",()->showIntentStateConfirmation(ticket,done));
-    }
     private void showIntentStateConfirmation(JSONObject ticket,boolean done){
         String title=done?"Als umgesetzt bestätigen":"Intent abbrechen";
         String hint=done?"Bestätige nur, wenn die Änderungen bereits übernommen wurden. Der fehlgeschlagene Merger bleibt im Verlauf.":
@@ -2013,8 +2022,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void session(JSONObject latest,Runnable back) {session(latest,null,back);}
     private void session(JSONObject latest,JSONObject ticket,Runnable back) {
+        session(latest,ticket,back,null);
+    }
+    private void session(JSONObject latest,JSONObject ticket,Runnable back,InboxEntry entry) {
         JSONObject project=ticket==null?commandProject(latest):find("projects",ticket.optString("project_id"));
         screen("OpenCode",back,project);
+        inboxEntry=entry;
         String id=IntentFlow.field(latest,"id");
         openRun=latest==null?null:id;openTicket=ticket==null?null:ticket.optString("id");
         IntentFlow flow=new IntentFlow(snapshot);
@@ -2023,7 +2036,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout info=column(),transcript=transcript();
         page.addView(info);addControl(page,transcript,true);
         LiveConversation live=new LiveConversation(id,null,back,transcript,
-            id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
+            (entry==null||entry.question()==null)&&id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
         live.info=info;liveConversation=live;
         actions.setOnClickListener(v->showSessionMenu(actions,live));
         live.update(flow,latest,ticket,null);
@@ -2068,12 +2081,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void showSessionMenu(View anchor,LiveConversation live){
         OverflowMenu.open(anchor,menu->{
             menu.action("Aktualisieren",()->live.request(true));
-            if(overviewSession&&live.ticket!=null)
-                menu.action("Intent-Details",()->intentDetails(live.ticket));
+            if((overviewSession||live.entry!=null)&&live.ticket!=null)
+                menu.action("Intent-Details",()->{
+                    if(live.entry!=null)projectId=live.ticket.optString("project_id");
+                    intentDetails(live.ticket);
+                });
             if(live.run!=null)
                 menu.action("Archiv und Anhänge",()->{
                     JSONObject run=live.run,ticket=live.ticket;
-                    archive(run.optString("id"),0,null,()->session(run,ticket,live.back));
+                    archive(run.optString("id"),0,null,()->session(run,ticket,live.back,live.entry));
                 });
             if(live.controls!=null&&live.controls.discussion()!=null){
                 menu.action("Ohne Umsetzung abschließen",0,live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"close"));
@@ -2086,6 +2102,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private String selected;
         private final String directId;
         private final Runnable back;
+        private final InboxEntry entry=inboxEntry;
         private boolean follow;
         private final LinearLayout transcript;
         private final LinearLayout messages=column(),questions=column(),extra=column(),thinking=new LinearLayout(MainActivity.this);
@@ -2155,7 +2172,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             selected=latest.optString("id");
                             follow=selected.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id"));
                         }
-                        if(latest!=null||observedDirect!=null||waitingForRun&&currentTicket!=null)
+                        if(latest!=null||observedDirect!=null||waitingForRun&&currentTicket!=null||entry!=null&&entry.problem()!=null)
                             update(flow,latest,currentTicket,observedDirect);
                         if(loaded!=null){lastMessages=loaded;renderMessages();failed=false;}
                         else if(manual||!failed){toast("OpenCode-Verlauf konnte nicht geladen werden.");failed=true;}
@@ -2195,11 +2212,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(directId==null){
                 transcript.setVisibility(run==null?View.GONE:View.VISIBLE);
                 String status=ticket==null?flow.sessionStatus(run):flow.status(ticket);
-                String title=run==null?intentPrompt(ticket):sessionTitle(run);
+                String title=run!=null?sessionTitle(run):ticket!=null?intentPrompt(ticket):"OpenCode";
                 List<IntentFlow.RunChoice> choices=ticket==null||run==null?List.of():flow.runChoices(ticket);
+                InboxRecovery recovery=entry==null?null:InboxRecovery.resolve(flow,ticket,entry.problem(),online,MainActivity.this::problemOpen);
                 String key=(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+choices.stream()
                     .map(choice->choice.label()+"/"+choice.matches(run)+"/"+choice.run().optString("id"))
-                    .collect(java.util.stream.Collectors.joining("\n"));
+                    .collect(java.util.stream.Collectors.joining("\n"))+(recovery==null?"":"\n"+recovery.renderKey());
                 if(!key.equals(infoKey)){
                     infoKey=key;info.removeAllViews();
                     TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
@@ -2207,9 +2225,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
                     badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
                     if(run==null)addControl(info,label(MainActivity.this,"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
-                    else if(ticket!=null)sessionRunPicker(info,flow,ticket,run,back);
+                    else if(ticket!=null)sessionRunPicker(info,flow,ticket,run,back,entry);
+                    if(recovery!=null)renderInboxRecovery(info,recovery,ticket);
                 }
-                if(run==null)return;
+                if(run==null){
+                    controls=null;updateEditor(null,null,null);
+                    if(extraAction!=null)extraAction.setVisibility(View.GONE);
+                    questions.setVisibility(View.GONE);return;
+                }
+                questions.setVisibility(View.VISIBLE);
                 openRun=run.optString("id");controls=sessionControls(flow,run,ticket);
                 String root=IntentFlow.root(run), blocked=controls.blocked();
                 updateEditor("/v1/commands/"+root+MANUAL_PROMPT,controls.path(),blocked);
@@ -2223,7 +2247,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             working.setText(!IntentFlow.agent(run)?"Worktree wird vorbereitet …":
                 "pending".equals(IntentFlow.field(run,"state"))?"OpenCode startet …":"OpenCode arbeitet …");
             thinking.setVisibility(active?View.VISIBLE:View.GONE);
-            List<JSONObject> open=flow.questions(run).stream().filter(q->questionOpen(q)||IntentFlow.answerQueued(q)||"unknown".equals(q.optString("state")))
+            String selectedQuestion=entry==null?null:entry.question();
+            List<JSONObject> open=flow.questions(run).stream().filter(q->q.optString("id").equals(selectedQuestion)
+                ||questionOpen(q)||IntentFlow.answerQueued(q)||"unknown".equals(q.optString("state")))
                 .collect(java.util.stream.Collectors.toList());
             String key=open.toString();
             if(!key.equals(questionKey)){
@@ -2395,7 +2421,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String message=queued?"msg_factory_queue_"+sent.optString("request_id").replace("-",""):"msg_factory_"+command.replace("-","");
         sentSessionPrompts.put(message,new SentSessionPrompt(command,draftKey,sent));
     }
-    private void sessionRunPicker(LinearLayout target,IntentFlow flow,JSONObject ticket,JSONObject latest,Runnable back){
+    private void sessionRunPicker(LinearLayout target,IntentFlow flow,JSONObject ticket,JSONObject latest,Runnable back,InboxEntry entry){
         List<IntentFlow.RunChoice> runs=flow.runChoices(ticket);
         if(runs.isEmpty())return;
         String current=runs.stream().filter(run->run.matches(latest)).findFirst()
@@ -2410,7 +2436,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             PopupMenu menu=new PopupMenu(this,picker);
             for(IntentFlow.RunChoice run:runs){
                 menu.getMenu().add(run.label()).setCheckable(true).setChecked(run.matches(latest))
-                    .setOnMenuItemClickListener(item->{session(run.run(),ticket,back);return true;});
+                    .setOnMenuItemClickListener(item->{session(run.run(),ticket,back,entry);return true;});
             }menu.show();
         });
     }
@@ -2419,11 +2445,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(payload==null)return;
         LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(dp(12),dp(10),dp(12),dp(10));
         fields.setBackground(fill(this,CELL,6));addControl(target,fields,true);
-        sectionLabel(fields,payload.optString("title","Rückfrage"));
+        sectionLabel(fields,payload.optString("title",payload.optString("action","Rückfrage")));
         String description=IntentFlow.field(payload,"description");if(!description.isEmpty())fields.addView(label(this,description,14,TEXT));
+        String note=IntentFlow.field(question,"orchestration_note");if(!note.isEmpty())fields.addView(label(this,note,14,MUTED));
         if(!questionOpen(question)){
             boolean queued=IntentFlow.answerQueued(question);
-            fields.addView(label(this,queued?"Antwort gespeichert – wartet auf OpenCode":"Zustellung ungeklärt",14,queued?MUTED:AMBER));return;
+            boolean unknown="unknown".equals(question.optString("state"));
+            fields.addView(label(this,queued?"Antwort gespeichert – wartet auf OpenCode":unknown?"Zustellung ungeklärt":
+                "Diese Frage wurde bereits beantwortet oder geschlossen.",14,unknown?AMBER:MUTED));return;
         }
         if("permission".equals(external.optString("kind"))){
             JSONArray resources=payload.optJSONArray("resources");if(resources!=null)for(int i=0;i<resources.length();i++)fields.addView(label(this,resources.optString(i),14,TEXT));
@@ -2717,24 +2746,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void problem(JSONObject p){
         section=Section.INBOX;
         JSONObject ticket=find("tickets",p.optString("ticket_id"));
-        screen("Problem",this::questions,find("projects",IntentFlow.field(ticket,"project_id")));
-        if(ticket!=null)text(taskLabel(ticket,null));
-        text(p.optString("reason"));
-        if(ticket==null)return;
-        button("Intent anzeigen",()->{projectId=ticket.optString("project_id");intentDetails(ticket);});
-        if(!online||!problemOpen(p))return;
+        if(ticket==null){questions();toast("Der Intent ist nicht mehr verfügbar. Aktualisiere die Inbox.");return;}
+        JSONObject run=find("commands",p.optString("command_id"));
+        if(!IntentFlow.agent(run))run=new IntentFlow(snapshot).currentRun(ticket);
+        session(run,ticket,this::questions,new InboxEntry(null,p.optString("command_id")));
+    }
+    private void renderInboxRecovery(LinearLayout target,InboxRecovery recovery,JSONObject ticket){
+        JSONObject p=recovery.problem();
+        sectionLabel(target,"Problem");target.addView(label(this,p.optString("reason"),14,TEXT));
+        if(!recovery.active())return;
         JSONObject mcp=p.optJSONObject("mcp");
         if(mcp!=null){
-            text("MCP-Einstellungen lassen sich am Desktop öffnen.");
-            if(mcp.optBoolean("optional"))button("Ohne dieses MCP starten",()->{
+            target.addView(label(this,"MCP-Einstellungen lassen sich am Desktop öffnen.",14,MUTED));
+            if(mcp.optBoolean("optional"))button(target,"Ohne dieses MCP starten",()->{
                 try{intentAction("POST","/v1/tasks/"+ticket.getString("id")+"/skip-blocked-mcp",new JSONObject()
                     .put("expected_revision",ticket.getLong("revision")).put("previous_command",p.getString("command_id"))
                     .put("mcp_id",mcp.getString("id")));}
                 catch(Exception e){toast("MCP konnte nicht abgewählt werden.");}
             });
         }
-        IntentFlow flow=new IntentFlow(snapshot);
-        JSONObject command=flow.command(ticket);
         String suggested=switch(p.optString("solution")){
             case "continue_session" -> "In derselben Session fortsetzen";
             case "retry_workspace" -> "Worktree erneut vorbereiten";
@@ -2743,14 +2773,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             default -> "";
         };
         if(!suggested.isEmpty()){
-            text("Vorschlag: "+suggested);
-            button("Lösung annehmen",()->compactConfirmation("Lösung annehmen",suggested,"Annehmen",()->problemAction(ticket,p,"accept-solution")));
-        }else if(IntentFlow.retryable(ticket,command))button("Erneut einreihen",()->retryIntent(ticket,command));
-        if("merger".equals(IntentFlow.role(command))&&"failed".equals(IntentFlow.field(command,"state"))
-            &&flow.list("commands").stream().noneMatch(c->IntentFlow.field(command,"stream_id").equals(c.optString("stream_id"))&&IntentFlow.live(c)))
-            confirmIntentState(ticket,true);
-        if(flow.supports("cancel-intent-v1"))confirmIntentState(ticket,false);
-        if(flow.canReturnToDraft(ticket,p,command))button("Zurück zum Entwurf",()->compactConfirmation("Zurück zum Entwurf",
+            target.addView(label(this,"Vorschlag: "+suggested,14,MUTED));
+            button(target,"Lösung annehmen",()->compactConfirmation("Lösung annehmen",suggested,"Annehmen",()->problemAction(ticket,p,"accept-solution")));
+        }else if(recovery.retry())button(target,"Erneut einreihen",()->retryIntent(ticket,recovery.command()));
+        if(recovery.done())button(target,"Als umgesetzt bestätigen",()->showIntentStateConfirmation(ticket,true));
+        if(recovery.cancel())button(target,"Intent abbrechen",()->showIntentStateConfirmation(ticket,false));
+        if(recovery.draft())button(target,"Zurück zum Entwurf",()->compactConfirmation("Zurück zum Entwurf",
             "Der Runner verwirft die alte Session und ihren Worktree. Prompt, Anhänge und bereits übernommene Änderungen bleiben erhalten.",
             "Zurücksetzen",()->problemAction(ticket,p,"return-to-draft")));
     }
@@ -2761,16 +2789,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void answer(JSONObject q) {
         section=Section.INBOX;
-        screen("Antwort",this::questions,find("projects",questionProject(q)));text(q.optString("orchestration_note"));
-        JSONObject ext=q.optJSONObject("external"),payload=ext==null?null:ext.optJSONObject("payload");if(payload==null)return;
-        text(payload.optString("title",payload.optString("action")));text(payload.optString("description"));
-        if(!questionOpen(q)){text("Diese Frage wurde bereits beantwortet oder geschlossen.");return;}
-        if("permission".equals(ext.optString("kind"))){text(payload.optJSONArray("resources")==null?"":payload.optJSONArray("resources").toString());
-            button("Einmal erlauben",()->permission(q,"once"));button("Ablehnen",()->permission(q,"reject"));return;}
-        JSONArray fields=payload.optJSONArray("fields");if(fields==null)return;
-        try{form=new FormEditor(this,page,fields,vault.get(answerDraftKey(q)));editingQuestion=q;}
-        catch(Exception e){text(e.getMessage());return;}
-        button("Antwort senden",()->{try{sendAnswer(q,form.answer());}catch(Exception e){message(e.getMessage());}});
+        JSONObject run=find("commands",q.optString("command_id"));
+        if(run==null){questions();toast("Keine OpenCode-Session verfügbar. Aktualisiere die Inbox.");return;}
+        session(run,null,this::questions,new InboxEntry(q.optString("id"),null));
     }
     private void permission(JSONObject q,String decision){try{sendAnswer(q,new JSONObject().put("decision",decision));}catch(Exception e){message(e.getMessage());}}
     private void sendAnswer(JSONObject q,JSONObject answer)throws Exception{write("/v1/questions/"+q.getString("id")+"/answer",new JSONObject().put("request_id",UUID.randomUUID().toString()).put("expected_revision",q.getLong("revision")).put("answer",answer));}
@@ -2884,7 +2905,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }else if(task.isNull("id"))section=Section.INTENTS;
                     refresh();
                 }else if(generation==started){
-                    if(!composing&&editingQuestion==null&&inlineDrafts.isEmpty())refresh();
+                    if(!composing&&inlineDrafts.isEmpty())refresh();
                     else if(reason!=null)loading(false);
                 }
             }catch(Exception failure){
@@ -2946,7 +2967,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(!queued||saved.optJSONObject("ticket")==null)
                 vault.put(key,saved.put("ticket",ticket).put("edit_token",editToken));
             ui(()->{
-                if(reconcile&&(generation!=started||composing||editingQuestion!=null))return;
+                if(reconcile&&(generation!=started||composing||inboxEntry!=null))return;
                 JSONArray tickets=array("tickets");
                 for(int i=0;i<tickets.length();i++)if(id.equals(IntentFlow.field(tickets.optJSONObject(i),"id"))){
                     try{tickets.put(i,ticket);}catch(JSONException ignored){}break;
@@ -2955,7 +2976,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });return;
         }
         ui(()->{
-            if(reconcile&&(generation!=started||composing||editingQuestion!=null||!inlineDrafts.isEmpty()))return;
+            if(reconcile&&(generation!=started||composing||!inlineDrafts.isEmpty()))return;
             if(create||"PATCH".equals(method)){
                 saveProjectDraft=null;
                 projectDrafts.remove(client.base+path);
