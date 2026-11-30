@@ -93,6 +93,22 @@ pub enum DisplayRow<'a> {
     Activity(Vec<Activity<'a>>),
 }
 
+impl DisplayRow<'_> {
+    pub fn anchor_key(&self, versions: bool) -> egui::Id {
+        match self {
+            Self::Original(TranscriptRow::Message(_, entry)) if versions => egui::Id::new(("revision", entry.sequence)),
+            Self::Original(TranscriptRow::Message(_, entry)) => egui::Id::new(("message", entry.message["id"].as_str())),
+            Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
+            Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", entry.message["id"].as_str(), range.start)),
+            Self::Activity(items) => {
+                // Prepending can extend a group at its beginning, not its end.
+                let last = items.last().unwrap();
+                egui::Id::new(("activity", last.entry.message["id"].as_str(), last.part))
+            }
+        }
+    }
+}
+
 pub struct Activity<'a> {
     command: CommandId,
     entry: &'a ArchivedMessage,
@@ -255,7 +271,7 @@ fn activity_summary(items: &[Activity<'_>]) -> String {
 }
 
 pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Response {
-    let first = &items[0];
+    let first = items.last().unwrap();
     // Virtual row indices can change when the transcript changes.
     let id = egui::Id::new(("session-activity", first.command, first.entry.message["id"].as_str(), first.part));
     let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();

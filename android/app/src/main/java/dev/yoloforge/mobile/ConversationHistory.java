@@ -3,10 +3,12 @@ package dev.yoloforge.mobile;
 import java.util.*;
 import org.json.JSONObject;
 
-/** Reads the full conversation, not the raw stream of archive revisions. */
+/** A recent conversation window, with independent forward and backward cursors. */
 final class ConversationHistory {
     record Message(String source, JSONObject value, long sequence, long created) {}
-    private record Window(long sequence, boolean complete, List<Message> messages) {}
+    record Page(List<Message> messages, boolean hasOlder) {}
+    private record Window(long sequence, long before, boolean complete, List<Message> messages) {}
+    private record Older(String id, long before) {}
 
     static List<String> sources(IntentFlow flow, JSONObject run) {
         if(!IntentFlow.agent(run))return List.of();
@@ -19,67 +21,86 @@ final class ConversationHistory {
         return List.of(selected);
     }
 
-    private static List<Message> read(Api client,List<String> sources,Map<String,Window> cache,boolean force)throws Exception{
-        List<List<Message>> batches=new ArrayList<>();
-        for(String id:sources){
-            checkCancelled();
-            Window previous=cache.get(id);
-            Window current=!force&&previous!=null&&previous.complete()?previous:window(client,id,previous);
-            cache.put(id,current);
-            batches.add(current.messages());
-        }
-        return ordered(batches);
-    }
-
     static final class Reader {
         private final Map<String,Window> cache=new HashMap<>();
-        List<Message> read(Api client,List<String> sources,boolean force)throws Exception{
-            return ConversationHistory.read(client,sources,cache,force);
-        }
-    }
+        private List<String> sources=List.of();
 
-    private static Window window(Api client,String id,Window previous)throws Exception{
-        String path="/v1/commands/"+id;
-        String endpoint=path+"/archive/window?conversation=true";
-        JSONObject page;
-        try{page=client.optionalObject(endpoint);}
-        catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;page=null;}
-        if(page==null)return legacy(client,id,path);
-        long sequence=page.optLong("latest_sequence",-1);
-        boolean complete=complete(page);
-        if(sequence>=0&&previous!=null&&previous.sequence()==sequence)
-            return new Window(sequence,complete,previous.messages());
-        // Update an already loaded long conversation without re-reading all
-        // older pages for every streaming edit. A raw delta can contain revisions.
-        if(previous!=null&&previous.sequence()>=0&&sequence>previous.sequence()&&page.optLong("next_before")>0)
-            return delta(client,id,endpoint,previous);
-        Deque<List<Message>> pages=new ArrayDeque<>();
-        long before=0;
-        while(true){
-            pages.addFirst(messages(id,page));
-            long next=page.optLong("next_before");
-            if(next<=0)break;
-            if(before>0&&next>=before)throw new IllegalStateException("Conversation cursor did not advance");
-            before=next;
+        Page read(Api client,List<String> sources,boolean force)throws Exception{
+            this.sources=sources;
+            for(int i=sources.size()-1;i>=0;i--){
+                checkCancelled();
+                String id=sources.get(i);Window previous=cache.get(id);
+                if(previous==null){
+                    if(i==sources.size()-1)cache.put(id,latest(client,id));
+                }else if(force||!previous.complete()){
+                    cache.put(id,previous.sequence()<0?excerpt(client,id):delta(client,id,previous));
+                }
+            }
+            return page();
+        }
+
+        Page older(Api client)throws Exception{
+            Older target=older();
+            if(target==null)return page();
             checkCancelled();
-            page=client.request("GET",endpoint+"&before="+before,null);
+            String id=target.id();long before=target.before();
+            if(before==0)cache.put(id,latest(client,id));
+            else{
+                Window previous=cache.get(id);
+                JSONObject reply=client.request("GET",endpoint(id)+"&before="+before,null);
+                long next=reply.optLong("next_before");
+                if(next<0||next>=before)throw new IllegalStateException("Conversation cursor did not advance");
+                cache.put(id,new Window(previous.sequence(),next,previous.complete(),
+                    ordered(List.of(messages(id,reply),previous.messages()))));
+            }
+            return page();
         }
-        List<Message> all=new ArrayList<>();
-        pages.forEach(all::addAll);
-        return new Window(sequence,complete,all);
+
+        private Older older(){
+            for(int i=sources.size()-1;i>=0;i--){
+                String id=sources.get(i);Window window=cache.get(id);
+                if(window==null)return i==sources.size()-1?null:new Older(id,0);
+                if(window.before()>0)return new Older(id,window.before());
+            }
+            return null;
+        }
+
+        private Page page(){
+            List<List<Message>> batches=new ArrayList<>();
+            for(String id:sources){Window window=cache.get(id);if(window!=null)batches.add(window.messages());}
+            return new Page(ordered(batches),older()!=null);
+        }
     }
 
-    private static Window delta(Api client,String id,String endpoint,Window previous)throws Exception{
+    private static String path(String id){return "/v1/commands/"+id;}
+    private static String endpoint(String id){return path(id)+"/archive/window?conversation=true";}
+
+    private static Window latest(Api client,String id)throws Exception{
+        JSONObject page;
+        try{page=client.optionalObject(endpoint(id));}
+        catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;page=null;}
+        if(page==null)return excerpt(client,id);
+        return new Window(page.optLong("next_after",page.optLong("latest_sequence")),page.optLong("next_before"),complete(page),messages(id,page));
+    }
+
+    private static Window delta(Api client,String id,Window previous)throws Exception{
         long cursor=previous.sequence();
         List<Message> changes=new ArrayList<>();
+        Set<String> loaded=new HashSet<>();
+        for(Message message:previous.messages())loaded.add(message.value().optString("id"));
         while(true){
             checkCancelled();
-            JSONObject page=client.request("GET",endpoint+"&after="+cursor,null);
-            changes.addAll(messages(id,page));
+            JSONObject page=client.request("GET",endpoint(id)+"&after="+cursor,null);
+            JSONObject positions=page.optJSONObject("positions");
+            for(Message row:messages(id,page)){
+                long position=positions==null?row.sequence():positions.optLong(Long.toString(row.sequence()),row.sequence());
+                if(position>=previous.before()||loaded.contains(row.value().optString("id")))changes.add(row);
+            }
             long next=page.getLong("next_after");
+            if(next<cursor||page.optBoolean("more_newer")&&next==cursor)throw new IllegalStateException("Conversation cursor did not advance");
             if(!page.optBoolean("more_newer"))
-                return new Window(next,complete(page),ordered(List.of(previous.messages(),changes)));
-            if(next<=cursor)throw new IllegalStateException("Conversation cursor did not advance");
+                return new Window(next,previous.before(),complete(page)&&next>=page.optLong("latest_sequence"),
+                    changes.isEmpty()?previous.messages():ordered(List.of(previous.messages(),changes)));
             cursor=next;
         }
     }
@@ -89,28 +110,14 @@ final class ConversationHistory {
         return status!=null&&status.optBoolean("final_scan_complete");
     }
 
-    private static Window legacy(Api client,String id,String path)throws Exception{
+    // Older servers cannot page backwards. Use their bounded recent excerpt
+    // instead of replaying the complete archive from its first revision.
+    private static Window excerpt(Api client,String id)throws Exception{
         List<Message> all=new ArrayList<>();
-        JSONObject page;
-        try{page=client.optionalObject(path+"/archive?after=0");}
-        catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;page=null;}
-        JSONObject status=IntentFlow.child(page,"status");
-        long revision=status==null?0:status.optLong("revision"),after=0;
-        boolean complete=page!=null&&complete(page);
-        while(page!=null&&page.getJSONArray("entries").length()>0){
-            all.addAll(messages(id,page));
-            long next=page.getLong("next_after");
-            if(next<=after)throw new IllegalStateException("Archive cursor did not advance");
-            after=next;
-            checkCancelled();
-            page=client.request("GET",path+"/archive?after="+after+"&through_revision="+revision,null);
-        }
-        if(after==0){
-            JSONObject excerpt=client.optionalObject(path+"/excerpt");
-            for(JSONObject value:IntentFlow.records(excerpt==null?null:excerpt.optJSONArray("messages")))
-                all.add(message(id,value,all.size(),0));
-        }
-        return new Window(-1,complete,all);
+        JSONObject excerpt=client.optionalObject(path(id)+"/excerpt");
+        for(JSONObject value:IntentFlow.records(excerpt==null?null:excerpt.optJSONArray("messages")))
+            all.add(message(id,value,all.size(),0));
+        return new Window(-1,0,false,all);
     }
 
     private static List<Message> messages(String id,JSONObject page){

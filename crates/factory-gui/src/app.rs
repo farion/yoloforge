@@ -59,6 +59,8 @@ pub struct SessionTab {
     pub title: String,
     pub archives: BTreeMap<CommandId, Vec<std::sync::Arc<ArchivedMessage>>>,
     pub cursors: BTreeMap<CommandId, u64>,
+    pub(crate) older_cursors: BTreeMap<CommandId, u64>,
+    pub(crate) history_prepended: bool,
     pub statuses: BTreeMap<CommandId, ArchiveStatus>,
     pub loading: BTreeMap<CommandId, (u64, ArchiveRead)>,
     pub(crate) archive_errors: BTreeMap<CommandId, String>,
@@ -69,6 +71,24 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
+    fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
+        let mut commands = snapshot.commands.iter().rev().filter(|c|
+            c.kind == CommandKind::RunAgent && c.session_root() == self.root
+                && c.state != CommandState::Pending).collect::<Vec<_>>();
+        commands.sort_by_key(|c| std::cmp::Reverse(c.created_unix_ms));
+        commands.into_iter().map(|c| c.id).collect()
+    }
+
+    pub(crate) fn older_archive(&self, snapshot: &Snapshot) -> Option<(CommandId, Option<u64>)> {
+        let sources = self.archive_sources(snapshot);
+        if !sources.first().is_some_and(|id| self.initialized.contains(id)) { return None; }
+        sources.into_iter().find_map(|id| {
+            if let Some(&cursor) = self.older_cursors.get(&id) { Some((id, Some(cursor))) }
+            else if !self.initialized.contains(&id) { Some((id, None)) }
+            else { None }
+        })
+    }
+
     pub(crate) fn has_question(&self, snapshot: &Snapshot, question: &Question) -> bool {
         snapshot.commands.iter().any(|c| c.id == question.command_id && c.session_root() == self.root)
             || self.direct_id.is_some_and(|id| snapshot.directs.iter().any(|direct|
@@ -763,6 +783,8 @@ impl App {
             title,
             archives: BTreeMap::new(),
             cursors: BTreeMap::new(),
+            older_cursors: BTreeMap::new(),
+            history_prepended: false,
             statuses: BTreeMap::new(),
             loading: BTreeMap::new(),
             archive_errors: BTreeMap::new(),
@@ -1617,6 +1639,9 @@ impl App {
                             tab.initialized.clear();
                             tab.message_positions.clear();
                             tab.cursors.clear();
+                            tab.older_cursors.clear();
+                            tab.history_prepended = false;
+                            tab.follow = true;
                             tab.statuses.clear();
                             tab.loading.clear();
                             tab.archive_errors.clear();
@@ -2505,10 +2530,17 @@ impl App {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.loading.get(&id) == Some(&(request, mode))) {
                         tab.loading.remove(&id);
                         let validated = result.and_then(|p| {
-                            let after = match mode { ArchiveRead::Newer(v) => v, ArchiveRead::Full => 0 };
-                            if p.next_after < after || p.next_before.is_some()
-                                || (p.more_newer && p.next_after == after)
-                                || p.entries.iter().any(|e| e.sequence <= after || e.sample_revision == 0)
+                            let valid_cursor = match mode {
+                                ArchiveRead::Newer(after) => p.next_before.is_none() && p.next_after >= after
+                                    && (!p.more_newer || p.next_after > after)
+                                    && p.entries.iter().all(|e| e.sequence > after),
+                                ArchiveRead::Older(Some(before)) => !p.more_newer
+                                    && p.next_before.is_none_or(|next| next > 0 && next < before)
+                                    && p.entries.iter().all(|e| p.positions.get(&e.sequence)
+                                        .copied().or(tab.show_versions.then_some(e.sequence)).is_none_or(|pos| pos < before)),
+                                _ => !p.more_newer && p.next_before != Some(0),
+                            };
+                            if !valid_cursor || p.entries.iter().any(|e| e.sequence == 0 || e.sample_revision == 0)
                             {
                                 Err(crate::tr!("Ungültige Archivseite; bisheriger Verlauf bleibt erhalten.").into())
                             } else {
@@ -2519,25 +2551,47 @@ impl App {
                             Ok(p) => {
                                 tab.archive_errors.remove(&id);
                                 tab.initialized.insert(id);
-                                tab.cursors.insert(id, p.next_after);
-                                if p.more_newer {
-                                    tab.next_poll = Instant::now();
+                                if !matches!(mode, ArchiveRead::Older(_)) && !p.entries.is_empty()
+                                    && tab.archives.values().all(Vec::is_empty)
+                                {
+                                    // A reopened tab can inherit an egui scroll offset. Start at
+                                    // the end again when the first actual messages arrive.
+                                    tab.follow = true;
+                                    tab.scroll_to_end = true;
                                 }
-                                if let Some(status) = &p.status {
-                                    let mut status = status.clone();
-                                    status.final_scan_complete &= tab.cursors.get(&id)
-                                        .is_some_and(|cursor| *cursor >= p.latest_sequence);
-                                    tab.statuses.insert(id, status);
+                                if !matches!(mode, ArchiveRead::Newer(_)) {
+                                    tab.older_cursors.remove(&id);
+                                    if let Some(before) = p.next_before { tab.older_cursors.insert(id, before); }
+                                }
+                                if matches!(mode, ArchiveRead::Older(_)) {
+                                    tab.history_prepended = true;
+                                }
+                                // An older page can observe a newer server revision. Never advance
+                                // the forward cursor (or conclude the live scan) from that page.
+                                if !matches!(mode, ArchiveRead::Older(Some(_))) {
+                                    tab.cursors.insert(id, p.next_after);
+                                    if p.more_newer { tab.next_poll = Instant::now(); }
+                                    if let Some(status) = &p.status {
+                                        let mut status = status.clone();
+                                        status.final_scan_complete &= p.next_after >= p.latest_sequence;
+                                        tab.statuses.insert(id, status);
+                                    }
                                 }
                                 let values = tab.archives.entry(id).or_default();
-                                let first_load = matches!(mode, ArchiveRead::Full) && values.is_empty();
+                                let first_load = matches!(mode, ArchiveRead::Latest | ArchiveRead::Older(None)) && values.is_empty();
                                 for entry in p.entries {
                                     let message_id =
                                         entry.message["id"].as_str().unwrap_or("").to_string();
+                                    let position = p.positions.get(&entry.sequence).copied().unwrap_or(entry.sequence);
+                                    if !tab.show_versions && matches!(mode, ArchiveRead::Newer(_))
+                                        && tab.older_cursors.get(&id).is_some_and(|before| position < *before)
+                                        && !values.iter().any(|old| old.message["id"] == message_id) {
+                                        continue;
+                                    }
                                     tab.message_positions
                                         .entry(message_id.clone())
-                                        .and_modify(|v| *v = (*v).min(entry.sequence))
-                                        .or_insert(entry.sequence);
+                                        .and_modify(|v| *v = (*v).min(position))
+                                        .or_insert(position);
                                     if first_load {
                                         values.push(std::sync::Arc::new(entry));
                                         continue;
@@ -2557,15 +2611,20 @@ impl App {
                                 }
                             }
                             Err(e) => {
-                                if tab.archive_errors.insert(id, e).is_none() {
-                                    failed_history = Some(tab.project);
+                                if matches!(mode, ArchiveRead::Older(_)) {
+                                    self.action_errors.push((crate::overview::now_ms(), e));
+                                    if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                                    failed_history = Some((tab.project, true));
+                                } else if tab.archive_errors.insert(id, e).is_none() {
+                                    failed_history = Some((tab.project, false));
                                 }
                             }
                         }
                     }
-                    if let Some(project) = failed_history {
+                    if let Some((project, older)) = failed_history {
                         self.project_notice(ToastKind::Error, Some(project),
-                            crate::tr!("OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut."));
+                            if older { crate::tr!("Ältere OpenCode-Einträge konnten nicht geladen werden.") }
+                            else { crate::tr!("OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut.") });
                     }
                 }
                 Event::Attachment(target, result) => match result {
@@ -2741,14 +2800,12 @@ impl App {
                 return;
             }
             tab.next_poll = Instant::now() + Duration::from_secs(2);
-            // Each command has its own archive, even when several commands
-            // belong to one OpenCode session. Never evict its earlier turns.
-            let mut commands = snapshot.commands.iter().rev().filter(|c|
-                c.kind == CommandKind::RunAgent && c.session_root() == tab.root
-                    && c.state != CommandState::Pending
-                    && !tab.loading.contains_key(&c.id)
-                    && !tab.statuses.get(&c.id).is_some_and(|s| s.final_scan_complete)
-            ).map(|c| c.id).collect::<Vec<_>>();
+            // Start with just the newest run. Older runs belong to backward
+            // pagination; only follow live changes for runs we have opened.
+            let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|
+                ((i == 0 || tab.initialized.contains(&id)) && !tab.loading.contains_key(&id)
+                    && !tab.statuses.get(&id).is_some_and(|s| s.final_scan_complete)).then_some(id)
+            ).collect::<Vec<_>>();
             if !commands.is_empty() {
                 let count = commands.len();
                 commands.rotate_left(tab.archive_poll_offset % count);
@@ -2760,13 +2817,26 @@ impl App {
                     let mode = if tab.initialized.contains(&id) {
                         ArchiveRead::Newer(tab.cursors.get(&id).copied().unwrap_or(0))
                     } else {
-                        ArchiveRead::Full
+                        ArchiveRead::Latest
                     };
                     tab.loading.insert(id, (request, mode));
                     self.backend.archive(id, mode, request, tab.show_versions);
                 }
             }
         }
+    }
+
+    pub(crate) fn load_older_archive(&mut self, index: usize) {
+        let Some(snapshot) = &self.snapshot else { return; };
+        let tab = &mut self.tabs[index];
+        let Some((id, before)) = tab.older_archive(snapshot) else { return; };
+        if !self.online || tab.loading.contains_key(&id) || tab.loading.values().any(|(_, mode)| matches!(mode, ArchiveRead::Older(_))) { return; }
+        let request = self.next_request;
+        self.next_request += 1;
+        let mode = ArchiveRead::Older(before);
+        tab.loading.insert(id, (request, mode));
+        tab.follow = false;
+        self.backend.archive(id, mode, request, tab.show_versions);
     }
 }
 impl App {

@@ -2465,7 +2465,7 @@ mod tests {
                     message: serde_json::json!({"id":"response", "type":"assistant",
                         "text": format!("Log 0\n\n**Log 1**\n\nLog 2\n\nLog 3\n\nLog 4\n\n{long}")}),
                 }],
-                latest_sequence: 1, next_after: 1, next_before: None, more_newer: false,
+                latest_sequence: 1, next_after: 1, next_before: None, more_newer: false, positions: Default::default(),
             })]));
 
             frame(&mut app, size, vec![]);
@@ -2530,7 +2530,7 @@ mod tests {
                 entries: messages.into_iter().enumerate().map(|(index, message)| ArchivedMessage {
                     sequence: index as u64 + 1, sample_revision: revision, captured_unix_ms: index as u64, message,
                 }).collect(),
-                latest_sequence: revision, next_after: revision, next_before: None, more_newer: false,
+                latest_sequence: revision, next_after: revision, next_before: None, more_newer: false, positions: Default::default(),
             })]));
         };
         let long = "Letzte Ausgabe ".repeat(30);

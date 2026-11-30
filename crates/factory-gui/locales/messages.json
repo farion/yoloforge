@@ -4331,5 +4331,7 @@
   "Wähle einen verfügbaren Runner aus.": ["Wähle einen verfügbaren Runner aus.", "Select an available runner."],
   "Wähle zuerst ein Projekt aus.": ["Wähle zuerst ein Projekt aus.", "Select a project first."],
   "Ältere Einträge werden gerade geladen.": ["Ältere Einträge werden gerade geladen.", "Older entries are loading."],
+  "Ältere Einträge laden...": ["Ältere Einträge laden...", "Load older entries..."],
+  "Ältere OpenCode-Einträge konnten nicht geladen werden.": ["Ältere OpenCode-Einträge konnten nicht geladen werden.", "Could not load older OpenCode entries."],
   "Änderungen werden gerade gespeichert.": ["Änderungen werden gerade gespeichert.", "Changes are being saved."]
 }

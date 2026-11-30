@@ -175,6 +175,11 @@ fn conversation_history_uses_first_appearance_not_latest_revision_as_its_cursor(
         "Older message may have a newer revision sequence than the history cursor"
     );
     assert_eq!(recent.next_after, 49);
+    let first_position = older.positions[&older.entries[0].sequence];
+    assert!(first_position < recent.next_before.unwrap());
+    let delta = store.conversation_window(c.id, Some(48), None).unwrap();
+    assert_eq!(delta.entries.len(), 1);
+    assert_eq!(delta.positions[&49], first_position);
 }
 
 #[test]

@@ -1385,9 +1385,9 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
-    app.tabs[0].loading.insert(command, (999, ArchiveRead::Full));
-    app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Full, Ok(Box::new(ArchiveWindow {
-        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
+    app.tabs[0].loading.insert(command, (999, ArchiveRead::Latest));
+    app.backend.emit_for_test(Event::Archive(command, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command),"type":"user","text":prompt}),
         }],
@@ -1465,9 +1465,9 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     let full_prompt = spec.prompt.clone(); // A legacy archive without user_prompt.
     app.tabs[0].root = command.id;
     assert_eq!(app.submitted_session_prompts(0).len(), 1);
-    app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Full));
-    app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Full, Ok(Box::new(ArchiveWindow {
-        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false,
+    app.tabs[0].loading.insert(command.id, (999, ArchiveRead::Latest));
+    app.backend.emit_for_test(Event::Archive(command.id, 999, ArchiveRead::Latest, Ok(Box::new(ArchiveWindow {
+        status: None, next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
         entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
             message: json!({"id":agent_message_id(command.id),"type":"user","text":full_prompt}),
         }],
@@ -2979,12 +2979,12 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
 }
 
 #[test]
-fn opencode_loads_full_history_and_refreshes_without_moving_the_transcript() {
+fn opencode_pages_history_without_moving_the_transcript() {
     assert_stable_opencode_history(egui::vec2(1000.0, 700.0), false);
 }
 
 #[test]
-fn opencode_dialog_loads_full_history_and_refreshes_without_moving_the_transcript() {
+fn opencode_dialog_pages_history_without_moving_the_transcript() {
     assert_stable_opencode_history(egui::vec2(1360.0, 900.0), true);
 }
 
@@ -3005,10 +3005,10 @@ fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
         app.open_session(project, root);
     }
     let ctx = app.backend.context().clone();
-    let draw = |app: &mut App, size| {
+    let draw = |app: &mut App, size, events| {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
+            events, ..Default::default()
         }, |ctx| {
             app.draw_shell(ctx);
             if dialog { app.draw_dialog(ctx); }
@@ -3019,61 +3019,90 @@ fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
         let offset = egui::scroll_area::State::load(&ctx, pane.0).unwrap().offset.y;
         (text, pane.1, offset)
     };
-    let page = |after, entries| Ok(Box::new(ArchiveWindow {
-        status: None, latest_sequence: after, next_after: after, next_before: None, more_newer: false, entries,
+    let page = |after, before, entries| Ok(Box::new(ArchiveWindow {
+        status: None, latest_sequence: after, next_after: after, next_before: before, more_newer: false,
+        positions: Default::default(), entries,
     }));
     let message = |sequence, role, text: String| ArchivedMessage { sequence, sample_revision: 1,
         captured_unix_ms: sequence, message: json!({"id":format!("msg-{sequence}"),"type":role,"text":text}) };
     let initial = "OpenCode-Verlauf wird geladen …".to_owned();
-    let load = "Älteren Verlauf laden".to_owned();
-    let prompt = "Der ältere Prompt".to_owned();
+    let load = "Ältere Einträge laden...".to_owned();
     let request = app.next_request;
     app.poll_tabs();
-    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Full)));
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(request, ArchiveRead::Latest)));
     app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
-    assert_eq!(app.next_request, request + 1, "Do not start a second full read while one is in flight");
-    if dialog { let _ = draw(&mut app, size); } // egui measures a newly opened Area before painting it.
-    let (text, initial_pane, _) = draw(&mut app, size);
+    assert_eq!(app.next_request, request + 1, "Do not start a second initial read while one is in flight");
+    if dialog { let _ = draw(&mut app, size, vec![]); }
+    let (text, initial_pane, _) = draw(&mut app, size, vec![]);
     assert!(text.contains(&initial) && !text.contains(&load), "{text:?}");
 
-    app.tabs[0].follow = false;
-    let mut history = vec![message(1, "user", prompt.clone())];
-    history.extend((2..=70).map(|n| message(n, "assistant", format!("Antwort {n}"))));
-    app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Full, page(70, history)));
+    let recent = (39..=70).map(|n| message(n, "assistant", format!("Antwort {n}"))).collect();
+    app.backend.emit_for_test(Event::Archive(root, request, ArchiveRead::Latest, page(70, Some(39), recent)));
     app.receive();
-    let (text, full_pane, _) = draw(&mut app, size);
-    assert!(text.contains(&prompt) && !text.contains(&initial) && !text.contains(&load), "{text:?}");
-    assert_eq!(full_pane, initial_pane);
-    let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
-    let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
-    state.offset.y = 160.0;
-    state.store(&ctx, id);
-    let (_, pane, offset) = draw(&mut app, size);
-    assert!(offset > 0.0);
+    let _ = draw(&mut app, size, vec![]);
+    let (text, pane, bottom) = draw(&mut app, size, vec![]);
+    assert!(bottom > 0.0 && text.contains(&"Antwort 70".into()), "{text:?}");
+    assert_eq!(pane, initial_pane);
+    assert_eq!(app.tabs[0].archives[&root].len(), 32);
+    assert_eq!(app.next_request, request + 1);
 
-    let refresh = request + 1;
+    let id = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap().0;
+    app.tabs[0].follow = false;
+    let mut state = egui::scroll_area::State::load(&ctx, id).unwrap();
+    state.offset.y = 0.0;
+    state.store(&ctx, id);
+    let (text, _, _) = draw(&mut app, size, vec![]);
+    assert!(text.contains(&load), "{text:?}");
+    let link = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-older-link"))).unwrap();
+    let older = app.next_request;
+    let _ = draw(&mut app, size, click_events(link.center()));
+    assert_eq!(app.tabs[0].loading.get(&root), Some(&(older, ArchiveRead::Older(Some(39)))));
+    let (text, _, offset) = draw(&mut app, size, vec![]);
+    assert_eq!(offset, 0.0);
+    assert!(!text.contains(&load) && text.iter().any(|s| ["|", "/", "-", "\\"].contains(&s.as_str())), "{text:?}");
+
+    let row_y = |needle: &str| {
+        ctx.data(|d| d.get_temp::<Vec<(String, f32)>>(egui::Id::new("test-opencode-row-positions")))
+            .unwrap().into_iter().find(|(text, _)| text == needle).unwrap().1
+    };
+    let anchor = row_y("Antwort 39");
+    app.backend.emit_for_test(Event::Archive(root, older, ArchiveRead::Older(Some(39)), Err("HTTP failure".into())));
+    app.receive();
+    assert!(draw(&mut app, size, vec![]).0.contains(&load));
+    assert_eq!(row_y("Antwort 39"), anchor);
+    let older = app.next_request;
+    let _ = draw(&mut app, size, click_events(link.center()));
+    let old = (7..39).map(|n| message(n, "user", format!("Älterer Prompt {n}: {}", "lang ".repeat(n as usize)))).collect();
+    app.backend.emit_for_test(Event::Archive(root, older, ArchiveRead::Older(Some(39)), page(72, None, old)));
+    app.receive();
+    let (_, _, offset) = draw(&mut app, size, vec![]);
+    assert!(offset > 0.0);
+    assert!((row_y("Antwort 39") - anchor).abs() <= 1.0, "The prepend must preserve the viewport within the same frame");
+    assert!(app.tabs[0].older_archive(app.snapshot.as_ref().unwrap()).is_none());
+
+    let refresh = app.next_request;
     app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh, ArchiveRead::Newer(70))));
-    let (text, pending_pane, pending_offset) = draw(&mut app, size);
+    let (text, pending_pane, pending_offset) = draw(&mut app, size, vec![]);
     assert_eq!((pending_pane, pending_offset), (pane, offset));
     assert!(!text.contains(&initial) && !text.contains(&load));
 
     app.backend.emit_for_test(Event::Archive(root, refresh, ArchiveRead::Newer(70), Err("HTTP failure".into())));
     app.receive();
     assert!(app.notices.iter().any(|toast| toast.0 == "OpenCode-Verlauf konnte nicht geladen werden. Die App versucht es erneut."));
-    let (text, failed_pane, failed_offset) = draw(&mut app, size);
+    let (text, failed_pane, failed_offset) = draw(&mut app, size, vec![]);
     assert_eq!((failed_pane, failed_offset), (pane, offset));
     assert!(!text.iter().any(|s| s.contains("HTTP failure")));
     app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(refresh + 1, ArchiveRead::Newer(70))));
-    app.backend.emit_for_test(Event::Archive(root, refresh + 1, ArchiveRead::Newer(70), page(70, vec![])));
+    app.backend.emit_for_test(Event::Archive(root, refresh + 1, ArchiveRead::Newer(70), page(72, None, vec![])));
     app.receive();
-    let (_, refreshed_pane, refreshed_offset) = draw(&mut app, size);
+    let (_, refreshed_pane, refreshed_offset) = draw(&mut app, size, vec![]);
     assert_eq!((refreshed_pane, refreshed_offset), (pane, offset));
-    assert_eq!(app.tabs[0].archives[&root].len(), 70);
+    assert_eq!(app.tabs[0].archives[&root].len(), 64);
 }
 
 #[test]
@@ -8502,8 +8531,8 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 }
 
 #[test]
-fn published_intent_opens_the_complete_implementer_session_read_only() {
-    use crate::backend::Event;
+fn published_intent_opens_the_implementer_session_read_only_and_can_page_back() {
+    use crate::backend::{ArchiveRead, Event};
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -8569,10 +8598,13 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
     assert!(before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
     assert!(!before_archive.iter().any(|s| s.contains(PUBLICATION_PREPARED_PREFIX)), "{before_archive:?}");
 
-    for _ in 0..3 {
-        app.tabs[0].next_poll = std::time::Instant::now();
-        app.poll_tabs();
-        for (&id, &(request, mode)) in &app.tabs[0].loading {
+    app.tabs[0].next_poll = std::time::Instant::now();
+    app.poll_tabs();
+    for (index, &id) in executions.iter().rev().enumerate() {
+            if index > 0 { app.load_older_archive(0); }
+            assert_eq!(app.tabs[0].loading.len(), 1);
+            let (request, mode) = app.tabs[0].loading[&id];
+            assert_eq!(mode, if index == 0 { ArchiveRead::Latest } else { ArchiveRead::Older(None) });
             let sequence = 1 + executions.iter().position(|c| *c == id).unwrap() as u64;
             app.backend.emit_for_test(Event::Archive(id, request, mode, Ok(Box::new(ArchiveWindow {
                 status: Some(ArchiveStatus { session_id: agent_session_id(root), revision: 1,
@@ -8582,9 +8614,8 @@ fn published_intent_opens_the_complete_implementer_session_read_only() {
                         "text":format!("Antwort aus Ausführung {sequence}."),
                         "model":{"id":"gpt-test"}, "time":{"created":0,"completed":4200},
                         "tokens":{"output":181}}) }],
-                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false,
+                next_after: sequence, next_before: None, latest_sequence: sequence, more_newer: false, positions: Default::default(),
             }))));
-        }
         app.receive();
     }
     assert_eq!(app.tabs[0].archives.len(), executions.len());
