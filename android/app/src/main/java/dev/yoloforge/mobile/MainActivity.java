@@ -69,7 +69,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
     private ScrollView[] overviewScrolls;
-    private PopupWindow overviewOptions;
     private final java.util.concurrent.ExecutorService previewWorker=Executors.newFixedThreadPool(2);
     private final Map<String,String> overviewText=new HashMap<>();
     private final Set<String> overviewReading=new HashSet<>();
@@ -282,7 +281,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
         cancelOverviewExpiry();
-        if(overviewOptions!=null)overviewOptions.dismiss();
         rememberOverviewScroll();overviewScrolls=null;
         if(!Arrays.asList("OpenCode","Archiv","Verbinden").contains(title))overviewSession=false;
         detailBack=back;detailNavigation.setEnabled(back!=null);
@@ -366,24 +364,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return button;
     }
     private void showNotificationActions(View anchor){
-        LinearLayout actions=new LinearLayout(this){
-            private final GestureDetector help=FactoryStyle.disabledTooltips(getContext(),()->this);
-            @Override public boolean dispatchTouchEvent(MotionEvent event){
-                help.onTouchEvent(event);
-                return super.dispatchTouchEvent(event);
-            }
-        };
-        actions.setOrientation(LinearLayout.VERTICAL);actions.setPadding(dp(6),0,dp(6),0);
-        PopupWindow popup=new PopupWindow(actions,-2,-2,true);
-        popup.setBackgroundDrawable(fill(this,SHELL,4));popup.setElevation(dp(8));popup.setOutsideTouchable(true);
-        Button update=FactoryStyle.button(this,"Aktualisieren",false);
-        Button readAll=FactoryStyle.button(this,"Alles als gelesen markieren",false);
-        actions.addView(update,new LinearLayout.LayoutParams(-1,-2));
-        actions.addView(readAll,new LinearLayout.LayoutParams(-1,-2));
-        actionAvailability(readAll,unreadNotifications>0?null:"Keine ungelesenen Benachrichtigungen vorhanden.",null);
-        update.setOnClickListener(v->{popup.dismiss();refresh();});
-        readAll.setOnClickListener(v->{popup.dismiss();markAllNotificationsRead();});
-        popup.showAsDropDown(anchor,0,0,Gravity.END);
+        OverflowMenu.open(anchor,menu->{
+            menu.action("Aktualisieren",this::refresh);
+            menu.action("Alles als gelesen markieren",0,
+                unreadNotifications>0?null:"Keine ungelesenen Benachrichtigungen vorhanden.",this::markAllNotificationsRead);
+        });
     }
     private void connectionFooter(LinearLayout target){
         divider(target);
@@ -1227,16 +1212,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             LinearLayout header=(LinearLayout)surface.getChildAt(0);
             ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
             header.removeViewAt(header.getChildCount()-2);
-            actions.setOnClickListener(v->{
-                PopupMenu menu=new PopupMenu(this,actions);
-                menu.getMenu().add("Aktualisieren").setOnMenuItemClickListener(item->{refresh();return true;});
-                menu.getMenu().add("Neue manuelle Session").setIcon(R.drawable.ic_plus).setOnMenuItemClickListener(item->{
+            OverflowMenu.bind(actions,menu->{
+                menu.action("Aktualisieren",this::refresh);
+                menu.action("Neue manuelle Session",R.drawable.ic_plus,null,()->{
                     try{write("/v1/directs",new JSONObject().put("request_id",UUID.randomUUID().toString()).put("project_id",projectId));}
                     catch(Exception e){toast("Manuelle Session konnte nicht angelegt werden.");}
-                    return true;
                 });
-                if(android.os.Build.VERSION.SDK_INT>=29)menu.setForceShowIcon(true);
-                menu.show();
             });
         }
         EditText search=null;
@@ -1360,27 +1341,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         render.run();
     }
     private void showOverviewOptions(View anchor,Runnable render){
-        LinearLayout options=new LinearLayout(this){
-            private final GestureDetector help=FactoryStyle.disabledTooltips(getContext(),()->this);
-            @Override public boolean dispatchTouchEvent(MotionEvent event){
-                help.onTouchEvent(event);return super.dispatchTouchEvent(event);
-            }
-        };
-        options.setOrientation(LinearLayout.VERTICAL);options.setPadding(dp(10),dp(6),dp(12),dp(6));
-        PopupWindow popup=new PopupWindow(options,Math.min(dp(320),surface.getWidth()-dp(28)),-2,true);
-        popup.setBackgroundDrawable(fill(this,SHELL,4));popup.setElevation(dp(8));popup.setOutsideTouchable(true);
-        boolean hasProject=find("projects",projectId)!=null;
-        CheckBox only=new CheckBox(this);only.setText("Nur aktuelles Projekt");only.setMinHeight(dp(48));
-        actionAvailability(only,hasProject?null:"Wähle zuerst ein Projekt aus.",null);
-        only.setChecked(overviewOnlyProject&&hasProject);
-        options.addView(only,new LinearLayout.LayoutParams(-1,-2));
-        CheckBox preview=new CheckBox(this);preview.setText("Aktuellen Session-Text in den Kacheln anzeigen");
-        preview.setMinHeight(dp(48));preview.setChecked(overviewPreview);
-        options.addView(preview,new LinearLayout.LayoutParams(-1,-2));
-        only.setOnCheckedChangeListener((button,checked)->{overviewOnlyProject=checked;render.run();});
-        preview.setOnCheckedChangeListener((button,checked)->{overviewPreview=checked;render.run();});
-        overviewOptions=popup;popup.setOnDismissListener(()->overviewOptions=null);
-        popup.showAsDropDown(anchor,0,0,Gravity.END);
+        OverflowMenu.open(anchor,menu->{
+            boolean hasProject=find("projects",projectId)!=null;
+            menu.toggle("Nur aktuelles Projekt",overviewOnlyProject&&hasProject,
+                hasProject?null:"Wähle zuerst ein Projekt aus.",checked->{overviewOnlyProject=checked;render.run();});
+            menu.toggle("Aktuellen Session-Text in den Kacheln anzeigen",overviewPreview,null,
+                checked->{overviewPreview=checked;render.run();});
+        });
     }
     private void renderStages(TextView[] headings,LinearLayout[] cards){
         cancelOverviewExpiry();
@@ -1520,8 +1487,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     before=result.optLong("next_before");
                 }while(before>0);
                 for(JSONArray ids:batches)queueNotificationReads(client,ids);
-                ui(()->{if(generation==started)factoryNotifications();});
                 syncNotificationReads(client);
+                ui(()->{if(generation==started)factoryNotifications();});
             }catch(Exception e){
                 android.util.Log.w("YoloForge","Mark notifications failed",e);
                 ui(()->{if(generation==started){factoryNotifications();toast("Benachrichtigungen konnten nicht als gelesen markiert werden.");}});
@@ -1940,20 +1907,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
         surface.addView(actions,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
         ImageButton more=iconButton(actions,R.drawable.ic_dots_three,"Anhänge und Session-Zuordnung",null);
-        more.setOnClickListener(v->{
-            PopupMenu menu=new PopupMenu(this,more);
-            addAttachmentActions(menu.getMenu(),11,images,promptFiles,()->{
-                updateAttachmentLabel(imageLabel,images,promptFiles);persistIntentDraft();
-            });
-            var sessions=menu.getMenu().addSubMenu("Session-Zuordnung");
-            for(int i=0;i<roots.size();i++){
-                String root=roots.get(i);
-                sessions.add(1,i,0,labels.get(i)).setChecked(Objects.equals(root,composeRoot))
-                    .setOnMenuItemClickListener(item->{composeRoot=root;persistIntentDraft();return true;});
-            }
-            sessions.setGroupCheckable(1,true,true);
-            menu.show();
-        });
+        OverflowMenu.bind(more,menu->intentComposerMenu(menu,labels,roots));
         actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
@@ -2013,10 +1967,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void pickAttachment(int request){
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);
     }
-    private void addAttachmentActions(android.view.Menu menu,int request,List<JSONObject> pictures,List<JSONObject> files,Runnable removed){
-        menu.add("Anhang auswählen").setOnMenuItemClickListener(item->{pickAttachment(request);return true;});
-        if(!pictures.isEmpty()||!files.isEmpty())menu.add("Anhänge entfernen").setOnMenuItemClickListener(item->{
-            pictures.clear();files.clear();removed.run();return true;
+    private void intentComposerMenu(OverflowMenu menu,List<String> labels,List<String> roots){
+        addAttachmentActions(menu,11,images,promptFiles,()->{
+            updateAttachmentLabel(imageLabel,images,promptFiles);persistIntentDraft();
+        });
+        menu.submenu("Session-Zuordnung",parent->intentComposerMenu(parent,labels,roots),sessions->{
+            for(int i=0;i<roots.size();i++){
+                String root=roots.get(i);
+                sessions.choice(labels.get(i),Objects.equals(root,composeRoot),()->{composeRoot=root;persistIntentDraft();});
+            }
+        });
+    }
+    private void addAttachmentActions(OverflowMenu menu,int request,List<JSONObject> pictures,List<JSONObject> files,Runnable removed){
+        menu.action("Anhang auswählen",()->pickAttachment(request));
+        if(!pictures.isEmpty()||!files.isEmpty())menu.action("Anhänge entfernen",()->{
+            pictures.clear();files.clear();removed.run();
         });
     }
     private void updateAttachmentLabel(TextView label,List<JSONObject> pictures,List<JSONObject> files){
@@ -2101,31 +2066,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             canTakeOver&&!chat&&flow.supports("manual-session-v1"),manual&&!discussionOpen,handoffBlocked);
     }
     private void showSessionMenu(View anchor,LiveConversation live){
-        LinearLayout items=new LinearLayout(this){
-            private final GestureDetector help=FactoryStyle.disabledTooltips(getContext(),()->this);
-            @Override public boolean dispatchTouchEvent(MotionEvent event){help.onTouchEvent(event);return super.dispatchTouchEvent(event);}
-        };
-        items.setOrientation(LinearLayout.VERTICAL);items.setPadding(dp(6),0,dp(6),0);
-        PopupWindow popup=new PopupWindow(items,-2,-2,true);
-        popup.setBackgroundDrawable(fill(this,SHELL,4));popup.setElevation(dp(8));popup.setOutsideTouchable(true);
-        menuAction(items,popup,"Aktualisieren",null,()->live.request(true));
-        if(overviewSession&&live.ticket!=null)
-            menuAction(items,popup,"Intent-Details",null,()->intentDetails(live.ticket));
-        if(live.run!=null)
-            menuAction(items,popup,"Archiv und Anhänge",null,()->{
-                JSONObject run=live.run,ticket=live.ticket;
-                archive(run.optString("id"),0,null,()->session(run,ticket,live.back));
-            });
-        if(live.controls!=null&&live.controls.discussion()!=null){
-            menuAction(items,popup,"Ohne Umsetzung abschließen",live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"close"));
-            menuAction(items,popup,"Umsetzung einreihen",live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"implement"));
-        }
-        popup.showAsDropDown(anchor,0,0,Gravity.END);
-    }
-    private void menuAction(LinearLayout items,PopupWindow menu,String name,String blocked,Runnable action){
-        Button item=FactoryStyle.button(this,name,false);item.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-        items.addView(item,new LinearLayout.LayoutParams(-1,-2));
-        item.setOnClickListener(v->{menu.dismiss();action.run();});actionAvailability(item,blocked,null);
+        OverflowMenu.open(anchor,menu->{
+            menu.action("Aktualisieren",()->live.request(true));
+            if(overviewSession&&live.ticket!=null)
+                menu.action("Intent-Details",()->intentDetails(live.ticket));
+            if(live.run!=null)
+                menu.action("Archiv und Anhänge",()->{
+                    JSONObject run=live.run,ticket=live.ticket;
+                    archive(run.optString("id"),0,null,()->session(run,ticket,live.back));
+                });
+            if(live.controls!=null&&live.controls.discussion()!=null){
+                menu.action("Ohne Umsetzung abschließen",0,live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"close"));
+                menu.action("Umsetzung einreihen",0,live.controls.discussionBlocked(),()->discussion(live.controls.discussion(),"implement"));
+            }
+        });
     }
 
     private final class LiveConversation {
@@ -2409,11 +2363,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             inlineDrafts.add(persist);
             Runnable update=()->updateAttachmentLabel(count,attachments,files);
             ImageButton more=iconButton(actions,R.drawable.ic_dots_three,"Anhänge verwalten",null);
-            more.setOnClickListener(v->{
-                PopupMenu menu=new PopupMenu(this,more);
-                addAttachmentActions(menu.getMenu(),14,attachments,files,()->{update.run();persist.run();});
-                menu.show();
-            });
+            OverflowMenu.bind(more,menu->
+                addAttachmentActions(menu,14,attachments,files,()->{update.run();persist.run();}));
             update.run();
             sessionAttachment=uri->{try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}};
             Button send=FactoryStyle.button(this,"Prompten",true);actions.addView(send);

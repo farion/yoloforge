@@ -316,11 +316,16 @@ public final class AppFlowTest {
     }
 
     private View windowControl(String text,boolean edit) throws Exception {
+        return windowControl(text,edit,false);
+    }
+
+    private View windowControl(String text,boolean edit,boolean focusedWindow) throws Exception {
         long deadline=SystemClock.uptimeMillis()+5000;
         do {
             View[] found={null};
             instrument.runOnMainSync(()->{
                 for(View window:WindowInspector.getGlobalWindowViews()){
+                    if(focusedWindow&&!window.hasWindowFocus())continue;
                     View view=find(window,text,edit);
                     if(view!=null&&view.getWidth()>0&&view.getHeight()>0)found[0]=view;
                 }
@@ -567,7 +572,10 @@ public final class AppFlowTest {
             });
             click("Anhänge und Session-Zuordnung");
             dialogNode("Anhang auswählen");
-            clickMenuItem("Session-Zuordnung");clickMenuItem("Testsession");
+            tap(center(windowControl("Session-Zuordnung",false)));
+            tap(center(windowControl("Zurück",false,true)));
+            tap(center(windowControl("Session-Zuordnung",false)));
+            tap(center(windowControl("Testsession",false)));
 
             String route="POST /v1/tasks/submit";
             for(String choice:new String[]{"Entwurf & neu","Einreihen & neu","Entwurf","Einreihen"}){
@@ -871,6 +879,47 @@ public final class AppFlowTest {
         fail("Screen was not rebuilt: "+label);
     }
 
+    @Test public void notificationsAndSessionsUseTheSameOverflowRows() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            factory.reply(NOTICES,200,"{\"unread\":0,\"entries\":[]}");
+            openDemoSessions(factory,vault);
+            click("Weitere Aktionen");
+            TextView sessionRefresh=(TextView)windowControl("Aktualisieren",false,true);
+            TextView create=(TextView)windowControl("Neue manuelle Session",false);
+            instrument.runOnMainSync(()->{
+                assertNotNull(create.getCompoundDrawablesRelative()[0]);
+                assertOverflowRows(sessionRefresh,create);
+            });
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+
+            click("Navigation öffnen");click("Benachrichtigungen");waitLabel("Keine Benachrichtigungen.");
+            click("Weitere Aktionen");
+            TextView notificationRefresh=(TextView)windowControl("Aktualisieren",false,true);
+            TextView readAll=(TextView)windowControl("Alles als gelesen markieren",false);
+            instrument.runOnMainSync(()->{
+                assertOverflowRows(notificationRefresh,readAll);
+                assertEquals(sessionRefresh.getHeight(),notificationRefresh.getHeight());
+                assertEquals(sessionRefresh.getPaddingStart(),notificationRefresh.getPaddingStart());
+                assertEquals(sessionRefresh.getTextSize(),notificationRefresh.getTextSize(),0f);
+                assertEquals(sessionRefresh.getCurrentTextColor(),notificationRefresh.getCurrentTextColor());
+                assertFalse(readAll.isEnabled());
+            });
+        });
+    }
+
+    private static void assertOverflowRows(TextView first,TextView second){
+        assertSame(first.getParent(),second.getParent());
+        assertEquals(first.getWidth(),second.getWidth());
+        assertEquals(first.getBottom(),second.getTop());
+        assertTrue(first.getHeight()>=FactoryStyle.dp(first.getContext(),48));
+        assertTrue((first.getGravity()&android.view.Gravity.START)==android.view.Gravity.START);
+        assertFalse(first instanceof Button);
+        var visible=new android.graphics.Rect();
+        assertTrue(second.getLocalVisibleRect(visible));
+        assertEquals(second.getWidth(),visible.width());
+        assertEquals(second.getHeight(),visible.height());
+    }
+
     @Test public void delayedNotificationRequestsExplainTheirOverlaysAndEmptyAction() throws Exception {
         withDelayedFactory((factory,vault)->{
             click("Anmelden");click("Navigation öffnen");
@@ -890,14 +939,14 @@ public final class AppFlowTest {
             }
             waitLabel("Ältere Testmeldung");assertEquals(1,factory.count(NOTICES+"?before=4"));
             click("Weitere Aktionen");
-            View mark=windowControl("Alles als gelesen markieren",false);int[] markPoint=center(mark);
+            View mark=windowControl("Alles als gelesen markieren",false,true);int[] markPoint=center(mark);
             try(var gate=factory.hold(MARK_READ,200,"{}")){
                 tap(markPoint);gate.await();factory.reply(NOTICES,200,"{\"unread\":0,\"entries\":[]}");
                 probeRequest(gate,"Alle als gelesen markieren","Ungelesene Benachrichtigungen werden als gelesen markiert.",markPoint);
                 assertEquals(4,new JSONObject(gate.body).getJSONArray("ids").getInt(0));
             }
             waitLabel("Keine Benachrichtigungen.");click("Weitere Aktionen");
-            View empty=windowControl("Alles als gelesen markieren",false);
+            View empty=windowControl("Alles als gelesen markieren",false,true);
             probeBlocked("Keine ungelesenen Benachrichtigungen","Keine ungelesenen Benachrichtigungen vorhanden.",center(empty),()->{
                 instrument.runOnMainSync(()->{assertTrue(empty.isAttachedToWindow());assertFalse(empty.isEnabled());});
                 assertEquals(1,factory.count(MARK_READ));
@@ -987,9 +1036,10 @@ public final class AppFlowTest {
             }
             assertFalse(controlExists("Ohne Umsetzung abschließen"));assertFalse(controlExists("Umsetzung einreihen"));
             click("OpenCode-Aktionen");
-            View implement=windowControl("Umsetzung einreihen",false);
+            View implement=windowControl("Umsetzung einreihen",false,true);
             assertFalse(implement.isEnabled());assertFalse(windowControl("Ohne Umsetzung abschließen",false).isEnabled());
-            instrument.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            assertSame(draft,waitView("OpenCode-Prompt",true));
 
             org.json.JSONArray entries=new org.json.JSONArray().put(conversationEntry("answer",2,1,"Überarbeitete Antwort"));
             for(int i=0;i<30;i++)entries.put(conversationEntry("row-"+i,3+i,2+i,"Zeile "+i));
@@ -998,8 +1048,8 @@ public final class AppFlowTest {
             run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
             assertSame(draft,waitView("OpenCode-Prompt",true));
-            click("Anhänge verwalten");dialogNode("Anhang auswählen");
-            instrument.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+            click("Anhänge verwalten");windowControl("Anhang auswählen",false,true);
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             instrument.runOnMainSync(()->{
                 assertEquals("Mein Entwurf",draft.getText().toString());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet …"));
