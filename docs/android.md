@@ -15,6 +15,11 @@ Sessions, Projektaktivität und (bei unterstütztem Server) Releases. Der Factor
 Benachrichtigungsverlauf, Infrastructure und Diagnose. Lokale Android-Push-
 Einstellungen stehen am Ende des Navigationsmenüs.
 
+Der Kopf zeigt den Titel der Ansicht und das Logo des Projekts, alternativ
+sein Kürzel. Dialoge und Detailansichten haben links einen Zurück-Pfeil statt
+des Hauptmenüs. Pfeil und Android-Zurück führen zur vorherigen Ansicht;
+lokale Intent- und Antwortentwürfe bleiben erhalten.
+
 - **Overview:** Orchestrator, Implementer, Validierung und Erledigt zeigen
   Status, Ticketnummer und auf Wunsch bis zu drei Zeilen aus OpenCode.
   Abschlusskarten verschwinden nach zwei Minuten aus der Overview, bleiben
