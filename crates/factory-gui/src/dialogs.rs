@@ -71,6 +71,7 @@ pub enum Dialog {
     RestartLocalRunner { id: RunnerId, name: String },
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
+    TaskQueue(Box<TaskDialog>),
     IntentView(CommandId),
     IntentHistory { task: Box<TaskDialog>, parent: Option<CommandId> },
     TaskEditing {
@@ -107,9 +108,7 @@ pub struct TaskDialog {
     pub dirty: bool,
     pub error: Option<String>,
     pub request: Option<u64>,
-    compare_before_submit: bool,
     submit_action: TaskSubmitAction,
-    pub(crate) enqueue_on_open: bool,
     pub(crate) keep_queued: bool,
     history: TaskHistory,
     model: crate::model_settings::Load<Option<factory_protocol::models::TaskModels>>,
@@ -186,6 +185,8 @@ impl Dialog {
             image_keys: vec![],
             focused: false,
             draft: TaskDraft {
+                base: None,
+                queue_resolution: None,
                 edit_token: None,
                 server,
                 project,
@@ -204,9 +205,7 @@ impl Dialog {
             dirty: false,
             error: None,
             request: None,
-            compare_before_submit: false,
             submit_action: TaskSubmitAction::Queue,
-            enqueue_on_open: false,
             keep_queued: false,
             history: TaskHistory::default(),
             model: Default::default(),
@@ -252,12 +251,21 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
-        if let Self::TaskEditing { id, request, .. } = self {
+        if let Self::TaskQueue(task) = self {
+            if task.queue_from_list(app) {
+                return true;
+            }
+            design::window_loading_overlay(ctx, egui::Id::new(("factory-task-queue-loading", task.id)),
+                crate::tr!("Der Intent wird eingereiht."));
+            return false;
+        }
+        if let Self::TaskEditing { id, request, enqueue } = self {
             if !app.in_flight.contains(request) {
                 return true;
             }
             design::window_loading_overlay(ctx, egui::Id::new(("factory-task-edit-loading", *id)),
-                crate::tr!("Der Intent wird zur Bearbeitung geladen."));
+                if *enqueue { crate::tr!("Der Intent wird eingereiht.") }
+                else { crate::tr!("Der Intent wird zur Bearbeitung geladen.") });
             return false;
         }
         if let Self::Task(task) = self {
@@ -320,7 +328,7 @@ impl Dialog {
                 crate::tr!("Neue Aufgabe")
             }
             .into(),
-            Self::TaskEditing { .. } => unreachable!("Task edit admission uses a window overlay"),
+            Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentView(_) => "OpenCode".into(),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
@@ -600,7 +608,7 @@ impl Dialog {
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
                  Self::ModelDefaultsConfigured { .. }=>{},
-                 Self::TaskEditing { .. } => unreachable!(),
+                  Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!(),
                 Self::Form(form) => close = form.show(ui, app, if form.is_project_editor() { body_height } else { height }),
                 Self::Read { request, path, .. } if is_project_usage(path) => {
                     match app.responses.get(request) {
@@ -1387,15 +1395,6 @@ impl TaskDialog {
         }
         app.settings_dirty = true;
     }
-    fn conflicting_ticket<'a>(&self, app: &'a App) -> Option<&'a Ticket> {
-        if !app.online || self.draft.server != app.server || self.draft.edit_token.is_none() {
-            return None;
-        }
-        app.snapshot.as_ref()?.tickets.iter().find(|ticket| {
-            Some(ticket.id) == self.draft.ticket && ticket.revision != self.draft.revision
-        })
-    }
-
     fn show_body(&mut self, ui: &mut egui::Ui, app: &mut App) -> bool {
         ui.spacing_mut().item_spacing.y = 6.0;
         if !self.read_only && !self.session_prompt && app.online {
@@ -1403,25 +1402,6 @@ impl TaskDialog {
         }
         if self.read_only {
             return self.show_read_only_body(ui, app);
-        }
-        if self.compare_before_submit && self.request.is_none() {
-            if let Some(current) = self.conflicting_ticket(app) {
-                let comparison = ui.collapsing(crate::tr!("Serverstand vergleichen"), |ui| {
-                    ui.add(
-                        egui::Label::new(current.prompt.as_deref().unwrap_or(&current.description))
-                            .wrap(),
-                    );
-                    if design::button(ui, egui::Button::new(crate::tr!("Verglichenen Stand als Basis übernehmen")), None).clicked()
-                    {
-                        self.draft.revision = current.revision;
-                        self.compare_before_submit = false;
-                        self.dirty = true;
-                    }
-                });
-                design::action_tooltip(ui, comparison.header_response, None);
-            } else {
-                self.compare_before_submit = false;
-            }
         }
         let locked = self.request.is_some();
         if self.image_keys.len() != self.draft.images.len() {
@@ -1557,6 +1537,14 @@ impl TaskDialog {
             if !self.draft.model_loaded {
                 if let Some(value) = &self.model.value {
                     self.draft.implementer = value.as_ref().and_then(|models| models.implementer_override.clone());
+                    if let Some(base) = &mut self.draft.base {
+                        if !base.model_known && app.snapshot.as_ref().is_some_and(|snapshot|
+                            snapshot.tickets.iter().any(|t| t.id == ticket && t.revision == self.draft.revision))
+                        {
+                            base.model_known = true;
+                            base.implementer = self.draft.implementer.clone();
+                        }
+                    }
                     self.draft.model_loaded = true;
                 }
             }
@@ -1632,11 +1620,14 @@ impl TaskDialog {
             return;
         }
         self.error = None;
-        if self.conflicting_ticket(app).is_some() {
-            self.compare_before_submit = true;
+        if app.snapshot.as_ref().is_some_and(|snapshot| snapshot.tickets.iter().any(|ticket|
+            Some(ticket.id) == self.draft.ticket && ticket.revision.0 > self.draft.revision.0))
+        {
+            app.project_notice(crate::app::ToastKind::Error, Some(self.draft.project), crate::tr!(
+                "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent."
+            ));
             return;
         }
-        self.compare_before_submit = false;
         self.submit_action = action;
         let body = SubmitTask {
             edit_token: self.draft.edit_token,
@@ -1662,12 +1653,97 @@ impl TaskDialog {
         self.request = Some(app.write(label, "POST", path.into(), value));
     }
 
-    fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool) -> bool {
-        if self.enqueue_on_open && (!app.models.managed() || self.draft.model_loaded) {
-            self.enqueue_on_open = false;
-            self.submit(app, TaskSubmitAction::Queue);
-            ui.ctx().request_repaint();
+    fn queue_from_list(&mut self, app: &mut App) -> bool {
+        use crate::persistence::DraftQueueResolution;
+        let project = Some(self.draft.project);
+        let newer = app.online && app.server == self.draft.server && app.snapshot.as_ref().is_some_and(|s|
+            s.tickets.iter().any(|t| Some(t.id) == self.draft.ticket && t.draft && t.revision.0 > self.draft.revision.0));
+        if let Some(request) = self.request {
+            if let Some(result) = app.responses.get(&request) {
+                if let Err(error) = result {
+                    let uncertain = error.uncertain;
+                    app.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                    if !uncertain && newer {
+                        app.enqueue_draft(self.draft.ticket.unwrap());
+                        return true;
+                    }
+                    app.project_notice(crate::app::ToastKind::Error, project, if uncertain {
+                        crate::tr!("Anfrage zum Einreihen gespeichert. Die App gleicht sie automatisch ab.")
+                    } else {
+                        crate::tr!("Intent konnte nicht eingereiht werden. Der Entwurf bleibt erhalten. Details stehen im Log.")
+                    });
+                }
+                return true;
+            }
+            return false;
         }
+        if !app.online || app.server != self.draft.server {
+            app.project_notice(crate::app::ToastKind::Error, project,
+                crate::tr!("Zum Einreihen zuerst mit der Factory verbinden und erneut versuchen."));
+            return true;
+        }
+        if newer {
+            app.enqueue_draft(self.draft.ticket.unwrap());
+            return true;
+        }
+        // Do not mistake a still-loading managed Factory for a legacy one and
+        // send an empty model override over the saved server choice.
+        if app.models.setup_pending() { return false; }
+        self.load_model(app);
+        if app.models.managed() && !self.draft.model_loaded {
+            if let Some(error) = &self.model.error {
+                app.action_errors.push((crate::overview::now_ms(), error.clone()));
+                app.project_notice(crate::app::ToastKind::Error, project,
+                    crate::tr!("Gespeicherte Modellauswahl konnte nicht geladen werden. Bitte erneut einreihen."));
+                return true;
+            }
+            return false;
+        }
+        if let Some(local) = app.settings.task_drafts.iter_mut().find(|local|
+            local.server == self.draft.server && local.project == self.draft.project
+                && local.ticket == self.draft.ticket && local.revision != self.draft.revision
+                && local.queue_resolution != Some(DraftQueueResolution::LocalCopySaved))
+        {
+            let fresh = &self.draft;
+            let mut rebased = local.clone();
+            if !rebased.model_loaded { rebased.implementer = fresh.implementer.clone(); }
+            if rebased.local_mcps.is_none() { rebased.local_mcps = fresh.local_mcps.clone(); }
+            let local_content = rebased.content_digest();
+            let same = local_content == fresh.content_digest() && rebased.implementer == fresh.implementer;
+            let unchanged = local.base.as_ref().is_some_and(|base|
+                base.content == local_content && (!local.model_loaded
+                    || base.model_known && base.implementer == local.implementer));
+            let server_unchanged = local.base.as_ref().is_some_and(|base|
+                base.content == fresh.content_digest() && (if base.model_known {
+                    base.implementer == fresh.implementer
+                } else { !local.model_loaded }));
+            if !same && !unchanged {
+                if server_unchanged {
+                    rebased.revision = fresh.revision;
+                    rebased.base = fresh.base.clone();
+                    rebased.edit_token = fresh.edit_token;
+                    rebased.model_loaded = fresh.model_loaded;
+                    self.draft = rebased;
+                } else {
+                    local.queue_resolution = Some(DraftQueueResolution::Conflict);
+                    app.settings_dirty = true;
+                    app.project_notice(crate::app::ToastKind::Error, project, crate::tr!(
+                        "Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“."
+                    ));
+                    return true;
+                }
+            }
+        }
+        self.draft.queue_resolution = None;
+        self.persist(app);
+        self.submit(app, TaskSubmitAction::Queue);
+        if let Some(error) = self.error.take() {
+            app.project_notice(crate::app::ToastKind::Error, project, error);
+        }
+        self.request.is_none()
+    }
+
+    fn show_footer(&mut self, ui: &mut egui::Ui, app: &mut App, submit_from_prompt: bool) -> bool {
         if self.read_only {
             let execution = app.snapshot.as_ref().and_then(|s| {
                 let ticket = s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket)?;

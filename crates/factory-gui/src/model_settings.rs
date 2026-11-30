@@ -74,6 +74,10 @@ pub struct Models {
 }
 
 impl Models {
+    pub(crate) fn setup_pending(&self) -> bool {
+        self.setup.value.is_none() && self.setup.request.is_some()
+    }
+
     pub fn managed(&self) -> bool {
         self.setup.value.as_ref().is_some_and(|s| s.managed)
     }

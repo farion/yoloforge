@@ -152,6 +152,39 @@ impl App {
         }
     }
 
+    pub(crate) fn separate_conflicting_draft(&mut self, ticket: TicketId) {
+        use crate::persistence::DraftQueueResolution;
+        let mut settings = self.settings.clone();
+        let Some(local) = settings.task_drafts.iter_mut().find(|d|
+            d.server == self.server && d.ticket == Some(ticket)
+                && d.queue_resolution == Some(DraftQueueResolution::Conflict)) else { return; };
+        let mut copy = local.clone();
+        copy.ticket = None;
+        copy.edit_token = None;
+        copy.revision = Revision(0);
+        copy.base = None;
+        copy.queue_resolution = None;
+        local.queue_resolution = Some(DraftQueueResolution::LocalCopySaved);
+        let project = Some(copy.project);
+        let project_name = self.available_projects().iter().find(|p| p.id == copy.project)
+            .map_or_else(|| crate::tr!("Nicht mehr verfügbares Projekt").into(), |p| p.name.clone());
+        settings.offline_tasks.push(OfflineTask {
+            id: RequestId::new(), draft: copy.clone(), project_name,
+            edit: Some(copy), sync_request: None, sync_error: None,
+        });
+        if !cfg!(test) && !self.backend.flush(settings.clone()) {
+            self.project_notice(crate::app::ToastKind::Error, project,
+                crate::tr!("Aufgabe konnte nicht lokal gespeichert werden. Bitte erneut versuchen."));
+            return;
+        }
+        self.settings = settings;
+        self.settings_dirty = true;
+        self.project_notice(crate::app::ToastKind::Success, project, crate::tr!(
+            "Lokale Änderungen sind unter „{section}“ gesichert. Klicke beim ursprünglichen Entwurf erneut auf „Einreihen“.",
+            section = crate::tr!("Lokal vorbereitete Aufgaben")
+        ));
+    }
+
     pub(crate) fn sync_offline_tasks(&mut self, reconnected: bool) {
         if !self.online {
             return;

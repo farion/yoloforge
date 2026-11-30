@@ -1050,9 +1050,11 @@ impl App {
             .cloned();
         if let Some(ticket) = ticket {
             if !self.online {
-                self.notice(crate::tr!("Zum sicheren Bearbeiten zuerst mit der Factory verbinden."));
+                self.notice(if enqueue { crate::tr!("Zum Einreihen zuerst mit der Factory verbinden und erneut versuchen.") }
+                    else { crate::tr!("Zum sicheren Bearbeiten zuerst mit der Factory verbinden.") });
                 return;
             }
+            if enqueue && !ticket.draft { return; }
             if let Some(pending) = self
                 .settings
                 .pending
@@ -1065,9 +1067,16 @@ impl App {
                 .cloned()
             {
                 if let Some((submitted, implementer, local_mcps)) = crate::model_settings::submitted(&pending.path, &pending.body) {
+                    if enqueue && submitted.draft {
+                        self.retry(pending.id);
+                        self.notice(crate::tr!("Der Entwurf wird noch gespeichert. Bitte danach erneut einreihen."));
+                        return;
+                    }
                     let mut dialog = Dialog::task(self.server.clone(), ticket.project_id, None);
                     if let Dialog::Task(task) = &mut dialog {
                         task.draft = crate::persistence::TaskDraft {
+                            base: None,
+                            queue_resolution: None,
                             edit_token: submitted.edit_token,
                             server: self.server.clone(),
                             project: submitted.task.project_id,
@@ -1084,6 +1093,10 @@ impl App {
                         task.request = Some(pending.id);
                     }
                     self.retry(pending.id);
+                    if enqueue {
+                        let Dialog::Task(task) = dialog else { unreachable!() };
+                        dialog = Dialog::TaskQueue(task);
+                    }
                     self.dialog = Some(dialog);
                     return;
                 }
@@ -1117,7 +1130,7 @@ impl App {
                     .find(|d| d.server == self.server && d.ticket == Some(id))
                     .and_then(|d| d.edit_token)).flatten();
                 self.write(
-                    crate::tr!("Aufgabe zum Bearbeiten sichern"),
+                    if enqueue { crate::tr!("Aufgabe einreihen") } else { crate::tr!("Aufgabe zum Bearbeiten sichern") },
                     "POST",
                     path,
                     serde_json::json!(BeginTaskEdit {
@@ -1256,6 +1269,12 @@ impl App {
     }
     pub(crate) fn accept_task_edit(&mut self, request: u64, edit: TaskEdit) {
         let ticket = edit.ticket;
+        let enqueue = match self.dialog {
+            Some(Dialog::TaskEditing { request: pending, enqueue, .. }) if pending == request => Some(enqueue),
+            _ => None,
+        };
+        let reserved_from = self.settings.pending.iter().find(|r| r.id == request)
+            .and_then(|r| r.body["expected_revision"].as_u64());
         let newer = self
             .snapshot
             .as_ref()
@@ -1286,39 +1305,54 @@ impl App {
         }
         let mut dialog = Dialog::task(self.server.clone(), ticket.project_id, Some(&ticket));
         if let Dialog::Task(task) = &mut dialog {
+            use crate::persistence::{DraftQueueResolution, TaskDraftBase};
             task.keep_queued = !ticket.draft;
+            task.draft.edit_token = ticket.draft.then_some(edit.edit_token);
+            task.draft.local_mcps = Some(edit.local_mcps.clone());
+            task.draft.base = Some(TaskDraftBase {
+                content: task.draft.content_digest(), model_known: false, implementer: None,
+            });
+            let mut keep_local = false;
             if let Some(draft) = self
                 .settings
                 .task_drafts
-                .iter()
+                .iter_mut()
                 .find(|d| d.server == self.server && d.ticket == Some(ticket.id))
             {
-                task.draft = draft.clone();
-                if task.draft.revision == ticket.revision
-                    || (task.draft.edit_token.is_none()
-                        && task.draft.revision.0.checked_add(1) == Some(ticket.revision.0))
-                {
-                    task.draft.revision = ticket.revision;
+                // Acquiring or renewing our reservation may increment the revision without
+                // changing the draft content. Only advance a local draft based on that input.
+                if reserved_from == Some(draft.revision.0)
+                    && draft.revision.0.checked_add(1) == Some(ticket.revision.0) {
+                    draft.revision = ticket.revision;
+                }
+                draft.edit_token = task.draft.edit_token;
+                self.settings_dirty = true;
+                if draft.queue_resolution != Some(DraftQueueResolution::LocalCopySaved) {
+                    if enqueue == Some(true) && draft.revision != ticket.revision {
+                        // Compare with the full server payload (including its model) before
+                        // writing anything over this local draft.
+                        keep_local = true;
+                    } else {
+                        task.draft = draft.clone();
+                        if task.draft.local_mcps.is_none() {
+                            task.draft.local_mcps = Some(edit.local_mcps.clone());
+                        }
+                    }
                 }
             }
-            task.draft.edit_token = ticket.draft.then_some(edit.edit_token);
-            if task.draft.local_mcps.is_none() {
-                task.draft.local_mcps = Some(edit.local_mcps);
+            if !keep_local {
+                task.persist(self);
             }
-            task.persist(self);
         }
         if newer.is_none() {
             self.task_payloads
                 .insert(ticket.id, std::sync::Arc::new(ticket));
         }
-        if let Some(enqueue) = match self.dialog {
-            Some(Dialog::TaskEditing { request: pending, enqueue, .. }) if pending == request => Some(enqueue),
-            _ => None,
-        } {
-            if let Dialog::Task(task) = &mut dialog {
-                task.enqueue_on_open = enqueue && newer.is_none();
-            }
-            self.dialog = Some(dialog);
+        if let Some(enqueue) = enqueue {
+            self.dialog = Some(if enqueue {
+                let Dialog::Task(task) = dialog else { unreachable!() };
+                Dialog::TaskQueue(task)
+            } else { dialog });
         }
     }
     pub fn take_list(&mut self, key: &str, version: u64) -> CachedList {
@@ -1781,6 +1815,7 @@ impl App {
                     self.next_events_poll = Instant::now();
                     self.in_flight.remove(&id);
                     let mut result = result;
+                    let mut retry_draft_admission = None;
                     if let Some(local) = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server
                         && matches!(r.method.as_str(), "LOCAL_SSH_SAVE" | "RUNNER_HELPER")) {
                         if let Err(error) = &result {
@@ -1861,11 +1896,30 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                            self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.")
-                            } else {
-                                crate::tr!("Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.")
-                            });
+                            let enqueue = match self.dialog {
+                                Some(Dialog::TaskEditing { id: ticket, request: pending, enqueue: true, .. })
+                                    if pending == id => Some(ticket),
+                                _ => None,
+                            };
+                            if let (Some(ticket), Some(expected)) = (enqueue, request.body["expected_revision"].as_u64()) {
+                                if !error.uncertain && self.online && request.server == self.server
+                                    && self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
+                                        t.id == ticket && t.draft && t.revision.0 > expected))
+                                {
+                                    retry_draft_admission = Some(ticket);
+                                }
+                            }
+                            if retry_draft_admission.is_none() {
+                                self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                    if enqueue.is_some() {
+                                        crate::tr!("Der Entwurf wird noch abgeglichen. Bitte danach erneut einreihen.")
+                                    } else { crate::tr!("Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.") }
+                                } else if enqueue.is_some() {
+                                    crate::tr!("Intent konnte nicht eingereiht werden. Warte auf die Aktualisierung der Entwurfsliste und klicke erneut auf „Einreihen“.")
+                                } else {
+                                    crate::tr!("Intent konnte nicht zum Bearbeiten geöffnet werden. Details stehen im Log.")
+                                });
+                            }
                             self.action_errors.push((crate::overview::now_ms(), format!("{}: {}", request.label, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                         }
@@ -2439,6 +2493,9 @@ impl App {
                         self.settings_dirty = true;
                     }
                     self.responses.insert(id, result);
+                    if let Some(ticket) = retry_draft_admission {
+                        self.enqueue_draft(ticket);
+                    }
                 }
                 Event::OverviewArchive(root, request, result) => {
                     crate::overview::receive_activity(self, root, request, result);
