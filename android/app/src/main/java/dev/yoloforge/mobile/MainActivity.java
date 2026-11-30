@@ -280,8 +280,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void screen(String title){screen(title,true);}
     private void screen(String title,boolean scrollContent){screen(title,scrollContent,null,find("projects",projectId));}
     private void screen(String title,Runnable back){screen(title,back,find("projects",projectId));}
-    private void screen(String title,Runnable back,JSONObject project){screen(title,true,back,project);}
-    private void screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
+    private LinearLayout screen(String title,Runnable back,JSONObject project){return screen(title,true,back,project);}
+    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
         cancelOverviewExpiry();
         if(overviewOptions!=null)overviewOptions.dismiss();
@@ -348,6 +348,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             page.setPadding(dp(14),dp(14),dp(14),dp(14));scroll.addView(page);
         }else surface.addView(page,body);
         if(snapshot!=null && !"Anmeldung".equals(title)) connectionFooter(surface);
+        return header;
     }
     private void updateHeaderProject(JSONObject project){
         FactoryStyle.projectIdentity(headerProject,projectLogo(project),IntentFlow.field(project,"name"),
@@ -994,8 +995,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void intentDetails(JSONObject ticket){
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject command=flow.command(ticket),run=flow.currentRun(ticket);
-        screen("Intent",this::showSection,find("projects",ticket.optString("project_id")));openTicket=ticket.optString("id");
-        if(!ticketReference(ticket).isEmpty())page.addView(pill(this,ticketReference(ticket),MUTED),new LinearLayout.LayoutParams(-2,-2));
+        LinearLayout header=screen("Intent",this::showSection,find("projects",ticket.optString("project_id")));
+        openTicket=ticket.optString("id");
+        intentDetailActions(header,flow,ticket,command,run);
+        String reference=ticketReference(ticket);
+        if(!reference.isEmpty()){
+            LinearLayout.LayoutParams number=new LinearLayout.LayoutParams(-2,-2);
+            number.bottomMargin=dp(8);
+            page.addView(pill(this,reference,MUTED),number);
+        }
         String status=flow.status(ticket);
         page.addView(pill(this,status,IntentFlow.color(status)),new LinearLayout.LayoutParams(-2,-2));
         sectionLabel(page,"Prompt");
@@ -1007,33 +1015,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         JSONObject assigned=command==null?find("commands",ticket.optString("requested_session","")):command;
         JSONObject spec=assigned==null?null:assigned.optJSONObject("agent_spec");
         String model=intentModel(spec==null?null:spec.optJSONObject("profile"),"provider_id");
-        TextView modelLabel=label(this,"Modell: "+(model.isEmpty()?"Default":model),15,TEXT);
-        page.addView(modelLabel);
+        TextView modelLabel=intentMetadata("Modell: "+(model.isEmpty()?"Default":model));
         JSONObject runner=assigned==null?null:find("runners",assigned.optString("runner_id"));
-        text("Runner: "+(assigned==null?"Auto Runner":runner==null?"Nicht verfügbar":runner.optString("name","Runner")));
+        intentMetadata("Runner: "+(assigned==null?"Auto Runner":runner==null?"Nicht verfügbar":runner.optString("name","Runner")));
         String routingNote=IntentFlow.visibleRoutingNote(ticket);
         if(!routingNote.isEmpty())text(routingNote);
-        Runnable back=()->intentDetails(ticket);
-        if(flow.editable(ticket)&&online){
-            button(ticket.optBoolean("draft")?"Entwurf bearbeiten":"Bearbeiten",()->beginDraftEdit(ticket));
-            if(!ticket.optBoolean("draft"))button("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
-        }
-        if(online&&IntentFlow.retryable(ticket,command))button("Erneut ausführen",()->retryIntent(ticket,command));
-        if(online&&flow.supports("delete-intent-v2"))button("Intent löschen",()->compactConfirmation("Intent löschen",
-            "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null)));
-        if(online&&flow.supports("cancel-intent-v1")&&!ticket.optBoolean("draft")&&!Arrays.asList("done","cancelled").contains(ticket.optString("status")))
-            confirmIntentState(ticket,false);
-        if(online&&flow.supports("intent-discussion-v1")&&run!=null&&"done".equals(ticket.optString("status")))
-            button("Diskussion fortsetzen",()->discussion(ticket,"resume"));
         Set<String> linked=new HashSet<>();
-        if(run!=null){
-            linked.add(run.optString("id"));
-            button("OpenCode anzeigen",()->session(run,ticket,back));
-        }
+        if(run!=null)linked.add(run.optString("id"));
         if(!ticket.optBoolean("draft")){
             sectionLabel(page,"Verlauf");
             LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);page.addView(timeline);
-            loadIntentHistory(ticket,0,timeline,back,linked);
+            loadIntentHistory(ticket,0,timeline,()->intentDetails(ticket),linked);
         }
         String id=ticket.optString("id");
         if(online&&command==null){
@@ -1049,6 +1041,38 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
         }
     }
+    private TextView intentMetadata(String value){
+        TextView label=label(this,value,15,MUTED);
+        label.setTypeface(label.getTypeface(),android.graphics.Typeface.ITALIC);
+        page.addView(label);
+        return label;
+    }
+    private void intentDetailActions(LinearLayout header,IntentFlow flow,JSONObject ticket,JSONObject command,JSONObject run){
+        Map<String,Runnable> actions=new java.util.LinkedHashMap<>();
+        boolean draft=ticket.optBoolean("draft");
+        if(online){
+            if(flow.editable(ticket)){
+                iconButton(header,R.drawable.ic_pencil_simple,draft?"Entwurf bearbeiten":"Bearbeiten",()->beginDraftEdit(ticket));
+                if(!draft)actions.put("Aus der Queue nehmen",()->beginDraftEdit(ticket,false));
+            }
+            if(IntentFlow.retryable(ticket,command))actions.put("Erneut ausführen",()->retryIntent(ticket,command));
+            if(flow.supports("delete-intent-v2"))actions.put("Intent löschen",()->compactConfirmation("Intent löschen",
+                "Der Intent wird entfernt. OpenCode-Verlauf und Dateien bleiben erhalten.","Löschen",()->intentAction("DELETE","/v1/tasks/"+ticket.optString("id")+"/intent",null)));
+            String status=ticket.optString("status");
+            if(flow.supports("cancel-intent-v1")&&!draft&&!Arrays.asList("done","cancelled").contains(status))
+                actions.put("Intent abbrechen",()->showIntentStateConfirmation(ticket,false));
+            if(flow.supports("intent-discussion-v1")&&run!=null&&"done".equals(status))
+                actions.put("Diskussion fortsetzen",()->discussion(ticket,"resume"));
+        }
+        if(run!=null)actions.put("OpenCode anzeigen",()->session(run,ticket,()->intentDetails(ticket)));
+        if(actions.isEmpty())return;
+        ImageButton more=iconButton(header,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
+        more.setOnClickListener(v->{
+            PopupMenu menu=new PopupMenu(this,more,Gravity.END);
+            actions.forEach((title,action)->menu.getMenu().add(title).setOnMenuItemClickListener(item->{action.run();return true;}));
+            menu.show();
+        });
+    }
     private void retryIntent(JSONObject ticket,JSONObject command){try{
         write("/v1/tasks/"+ticket.getString("id")+"/retry",newRequest().put("expected_revision",ticket.getLong("revision"))
             .put("previous_command",command.getString("id")));
@@ -1058,13 +1082,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         write(method,path,data==null?newRequest():data.put("request_id",UUID.randomUUID().toString()));
     }catch(Exception e){toast("Intent-Aktion konnte nicht ausgeführt werden.");}}
     private void confirmIntentState(JSONObject ticket,boolean done){
+        button(done?"Als umgesetzt bestätigen":"Intent abbrechen",()->showIntentStateConfirmation(ticket,done));
+    }
+    private void showIntentStateConfirmation(JSONObject ticket,boolean done){
         String title=done?"Als umgesetzt bestätigen":"Intent abbrechen";
         String hint=done?"Bestätige nur, wenn die Änderungen bereits übernommen wurden. Der fehlgeschlagene Merger bleibt im Verlauf.":
             "Der Intent bleibt im Archiv. Ein laufender Auftrag wird zum Stopp aufgefordert.";
-        button(title,()->compactConfirmation(title,hint,done?"Bestätigen":"Intent abbrechen",()->{
+        compactConfirmation(title,hint,done?"Bestätigen":"Intent abbrechen",()->{
             try{intentAction("PATCH","/v1/tickets/"+ticket.getString("id"),new JSONObject().put("expected_revision",ticket.getLong("revision"))
                 .put("status",done?"done":"cancelled"));}catch(Exception e){toast("Intent-Status konnte nicht geändert werden.");}
-        }));
+        });
     }
     private void discussion(JSONObject ticket,String action){try{
         write("/v1/tasks/"+ticket.getString("id")+"/discussion",newRequest().put("action",action));

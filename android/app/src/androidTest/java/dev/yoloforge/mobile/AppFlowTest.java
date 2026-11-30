@@ -1135,6 +1135,68 @@ public final class AppFlowTest {
         }
         throw new AssertionError("Missing dialog control: "+label);
     }
+
+    private void openAndDismissCompactIntentDeleteDialog()throws Exception{
+        click("Weitere Intent-Aktionen");
+        Rect item=new Rect();dialogNode("Intent löschen").getBoundsInScreen(item);
+        tap(new int[]{item.centerX(),item.centerY()});
+        dialogNode("Löschen");
+        Rect bounds=new Rect();instrument.getUiAutomation().getRootInActiveWindow().getBoundsInScreen(bounds);
+        var display=activity.getResources().getDisplayMetrics();
+        assertTrue("Confirmation must remain compact: "+bounds,bounds.height()<display.heightPixels/2);
+        assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
+        assertTrue(dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+    }
+
+    @Test public void draftDetailsPutEditInHeaderAndOtherActionsInMenu()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            String draftNote="Entwurf — noch nicht freigegeben";
+            JSONObject fixture=new JSONObject(snapshot(false));
+            fixture.put("server_capabilities",new org.json.JSONArray().put("delete-intent-v2"));
+            JSONObject ticket=fixture.getJSONArray("tickets").getJSONObject(0);
+            ticket.put("draft",true).put("key","DEMO-1").put("revision",7).put("routing_note",draftNote);
+            factory.reply(SNAPSHOT,200,fixture.toString());
+            vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
+            click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");click("Testintent");
+            View edit=windowControl("Entwurf bearbeiten",false);
+            View more=windowControl("Weitere Intent-Aktionen",false);
+            View back=windowControl("Zurück",false);
+            String status=new IntentFlow(fixture).status(ticket);
+            instrument.runOnMainSync(()->{
+                assertTrue(edit instanceof android.widget.ImageButton);
+                ViewGroup header=(ViewGroup)back.getParent();
+                assertSame(back,header.getChildAt(0));
+                assertSame(header,edit.getParent());
+                assertSame(header,more.getParent());
+                assertTrue(header.indexOfChild(edit)<header.indexOfChild(more));
+                View root=activity.getWindow().getDecorView();
+                assertFalse(hasLabel(root,"Intent löschen"));
+                assertFalse(hasLabel(root,draftNote));
+                View number=findLabel(root,"DEMO-1"),badge=findLabel(root,status);
+                assertNotNull(number);assertNotNull(badge);
+                assertEquals(FactoryStyle.dp(activity,8),badge.getTop()-number.getBottom());
+                for(String metadata:new String[]{"Modell: Default","Runner: Auto Runner"}){
+                    View view=findLabel(root,metadata);
+                    assertTrue("Missing intent metadata: "+metadata,view instanceof TextView);
+                    TextView label=(TextView)view;
+                    assertEquals(FactoryStyle.MUTED,label.getCurrentTextColor());
+                    assertTrue(label.getTypeface().isItalic());
+                }
+            });
+            openAndDismissCompactIntentDeleteDialog();
+            assertEquals(0,factory.count("DELETE /v1/tasks/intent/intent"));
+            String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
+            try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
+                click("Entwurf bearbeiten");
+                request.await();
+                JSONObject body=new JSONObject(request.body);
+                assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
+                assertFalse(body.optBoolean("keep_queued"));
+                request.assertSingleRequest();
+            }
+            waitView("Was soll bearbeitet werden?",true);
+        });
+    }
     @Test public void projectOverlayAndManagementAgainstRustServer()throws Exception{
         var arguments=InstrumentationRegistry.getArguments();String endpoint=arguments.getString("factoryEndpoint"),key=arguments.getString("factoryKey");assumeNotNull(endpoint,key);
         var context=instrument.getTargetContext();Vault vault=new Vault(context);vault.put("credentials",null);vault.put("pending",null);
@@ -1182,14 +1244,7 @@ public final class AppFlowTest {
             click("Zurück");click("Entwurf bearbeiten");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
-            click("Zurück");click("Intent löschen");
-            var tree=instrument.getUiAutomation().getRootInActiveWindow();
-            android.graphics.Rect bounds=new android.graphics.Rect();
-            dialogNode("LÖSCHEN");tree=instrument.getUiAutomation().getRootInActiveWindow();tree.getBoundsInScreen(bounds);
-            int height=activity.getResources().getDisplayMetrics().heightPixels;
-            assertTrue("Confirmation must remain compact: "+bounds, bounds.height()<height/2);
-            assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<activity.getResources().getDisplayMetrics().widthPixels);
-            dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+            click("Zurück");openAndDismissCompactIntentDeleteDialog();
             waitView("Entwurf bearbeiten",false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }

@@ -35,7 +35,7 @@ final class IntentFlow {
     static String field(JSONObject object,String key){return object==null||object.isNull(key)?"":object.optString(key);}
     static String visibleRoutingNote(JSONObject ticket){
         String note=field(ticket,"routing_note");
-        return DISCUSSION_OPEN_NOTE.equals(note)?"":note;
+        return DISCUSSION_OPEN_NOTE.equals(note)||"Entwurf — noch nicht freigegeben".equals(note)?"":note;
     }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
