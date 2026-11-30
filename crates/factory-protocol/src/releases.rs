@@ -7,6 +7,8 @@ pub const CAPABILITY: &str = "project-releases-v1";
 pub const AGENT_ROLE: &str = "release-agent";
 pub const AGENT_WORKSPACE: &str = "factory:release-agent";
 pub const AGENT_SESSION_MISSING: &str = "Release Agent session no longer exists; reopening it.";
+pub const CONTINUATION_NOT_SENT: &str =
+    "[yoloforge:session-stopped]\nOpenCode continuation stopped before sending the prompt; worktree retained. Requeue the intent to start a fresh session.";
 pub const SCRIPT: &str = ".factory/release.sh";
 pub const MANIFEST: &str = ".factory/release.json";
 pub const LOG_LIMIT: usize = 1024 * 1024;

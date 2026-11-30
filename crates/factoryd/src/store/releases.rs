@@ -645,6 +645,15 @@ mod tests {
         ack(&continuation);
         complete(
             &continuation,
+            agent_result(&continuation, AgentPhase::Failed, CONTINUATION_NOT_SENT),
+        );
+        prompt(None, "Refine the script");
+        let continuation = next();
+        assert_eq!(continuation.session_id(), first.session_id());
+        assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+        ack(&continuation);
+        complete(
+            &continuation,
             agent_result(&continuation, AgentPhase::Failed, AGENT_SESSION_MISSING),
         );
         let replacement = next();

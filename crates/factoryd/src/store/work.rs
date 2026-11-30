@@ -712,14 +712,37 @@ impl Store {
                     ORDER BY rowid DESC LIMIT 1",params![id.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX],|r|r.get(0)).optional()?;
                 let parent: RunnerCommand =
                     serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                if parent.id != previous {
+                    return Err(StoreError::WorkConflict);
+                }
+                // A Release Agent turn rejected before submission never
+                // changed the native session and has no archive to wait for.
+                let mut parent = parent;
+                while release_agent && parent.state == CommandState::Failed
+                    && matches!(&parent.result, Some(CommandOutput::Agent { agent }) if
+                        agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT)
+                {
+                    let Some(prior) = parent.agent_spec.as_ref().and_then(|s| s.continuation.as_ref()) else {
+                        break;
+                    };
+                    let raw: String = tx.query_row("SELECT data FROM commands WHERE id=?1 AND stream_id=?2
+                        AND rowid < (SELECT rowid FROM commands WHERE id=?3)",
+                        params![prior.previous_command_id.to_string(), id.to_string(), parent.id.to_string()],
+                        |row| row.get(0))?;
+                    let predecessor: RunnerCommand = serde_json::from_str(&raw)?;
+                    if predecessor.session_root() != parent.session_root() {
+                        return Err(StoreError::WorkConflict);
+                    }
+                    parent = predecessor;
+                }
+                let previous = parent.id;
                 if super::sessions::closed(tx, parent.session_root())? {
                     return Err(StoreError::WorkConflict);
                 }
                 if super::termination::load(tx, parent.id)?.is_some() {
                     return Err(StoreError::WorkConflict);
                 }
-                if parent.id != previous
-                    || !(can_continue_after(&parent, direct || intent_recovery)
+                if !(can_continue_after(&parent, direct || intent_recovery)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
                     || parent.ownership_epoch != owner.ownership_epoch

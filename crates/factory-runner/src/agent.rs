@@ -241,7 +241,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
         {
             eprintln!("OpenCode continuation {} stopped before prompt submission: {error:#}", command.id);
             Ok(progress(&command, AgentPhase::Failed,
-                &format!("{SESSION_STOPPED_PREFIX}\nOpenCode continuation stopped before sending the prompt; worktree retained. Requeue the intent to start a fresh session.")))
+                factory_protocol::releases::CONTINUATION_NOT_SENT))
         }
         Err(error) => {
             eprintln!("OpenCode reconciliation for {}: {error:#}", command.id);
@@ -631,7 +631,7 @@ async fn advance(
                         || session_stopped_without_result(&previous.result)
                         || recovering_failure)
                     && prior.endpoint == execution.endpoint
-                    && prior.workspace == execution.workspace
+                    && same_continuation_workspace(&spec.role, &prior.workspace, &execution.workspace)
                     && prior.runtime == execution.runtime,
                 "Continuation predecessor identity or completion differs"
             );
@@ -920,6 +920,30 @@ async fn settle_inactive(
     }
     Ok(progress(command, AgentPhase::Finalizing, "OpenCode session is idle; checking for a final response"))
 }
+fn same_continuation_workspace(role: &str, prior: &Workspace, current: &Workspace) -> bool {
+    // The Release Agent uses the live checkout. Its base_commit is the HEAD
+    // observed at the start of each turn, not a pinned worktree base.
+    if role == factory_protocol::releases::AGENT_ROLE {
+        prior.path == current.path && prior.branch == current.branch
+    } else {
+        prior == current
+    }
+}
+
+#[test]
+fn release_continuation_accepts_a_new_head_in_the_same_checkout() {
+    let prior = Workspace { path: "/repo".into(), branch: "main".into(), base_commit: "old".into() };
+    let mut current = Workspace { base_commit: "new".into(), ..prior.clone() };
+    let role = factory_protocol::releases::AGENT_ROLE;
+    assert!(same_continuation_workspace(role, &prior, &current));
+    assert!(!same_continuation_workspace("implementer", &prior, &current));
+    current.branch = "other".into();
+    assert!(!same_continuation_workspace(role, &prior, &current));
+    current.branch = prior.branch.clone();
+    current.path = "/other".into();
+    assert!(!same_continuation_workspace(role, &prior, &current));
+}
+
 fn blocks_session_completion(kind: &str, item: &serde_json::Value) -> bool {
     kind != "inbox" || item["type"] != "synthetic" || item["delivery"] != "steer"
 }
