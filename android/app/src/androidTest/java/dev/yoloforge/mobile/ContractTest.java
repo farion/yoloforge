@@ -90,6 +90,45 @@ public final class ContractTest {
             choices.stream().map(IntentFlow.RunChoice::label).collect(Collectors.toList()));
     }
 
+    @Test public void discussionInboxEntryReopensOnTheLatestTurn()throws Exception{
+        var snapshot=new JSONObject("""
+            {"projects":[{"id":"p"},{"id":"other"}],
+             "tickets":[{"id":"intent","project_id":"p","status":"in_progress",
+                         "routing_note":"Diskussion offen","execution_command":"root"}],
+             "streams":[{"id":"stream","project_id":"p","ticket_ids":["intent"]}],
+             "commands":[{"id":"root","stream_id":"stream","kind":"run_agent","state":"accepted",
+                          "agent_spec":{"discussion":true}}],
+             "questions":[{"command_id":"root","state":"pending"},{"command_id":"root","state":"pending"}]}
+            """);
+        var flow=new IntentFlow(snapshot);
+        assertTrue(flow.inboxDiscussions("other").isEmpty());
+        var entries=flow.inboxDiscussions("p");
+        assertEquals(1,entries.size());
+        assertTrue(entries.get(0).open());
+        var questions=snapshot.getJSONArray("questions");
+        questions.getJSONObject(0).put("state","answer_queued");
+        questions.getJSONObject(1).put("state","answered");
+        assertFalse(flow.inboxDiscussions("p").get(0).open());
+
+        var ticket=snapshot.getJSONArray("tickets").getJSONObject(0);
+        ticket.put("execution_command","next");
+        snapshot.getJSONArray("commands").put(new JSONObject("""
+            {"id":"next","stream_id":"stream","kind":"run_agent","state":"accepted",
+             "agent_spec":{"discussion":true,"continuation":{"root_command_id":"root"}}}
+            """));
+        questions.getJSONObject(0).put("state","rejected");
+        flow=new IntentFlow(snapshot);
+        assertFalse(flow.inboxDiscussions("p").get(0).open());
+        questions.put(new JSONObject("{\"command_id\":\"next\",\"state\":\"pending\"}"));
+        entries=flow.inboxDiscussions("p");
+        assertEquals(1,entries.size());
+        assertTrue(entries.get(0).open());
+        assertEquals("next",entries.get(0).command().getString("id"));
+        assertEquals("root",IntentFlow.root(entries.get(0).command()));
+        ticket.put("status","cancelled");
+        assertFalse(flow.inboxDiscussions("p").get(0).open());
+    }
+
     @Test public void gitMergeDoesNotCountAsAMergerAttempt()throws Exception{
         var ticket=new JSONObject("{\"id\":\"intent\",\"project_id\":\"project\",\"execution_command\":\"agent-2\"}");
         var snapshot=new JSONObject("""

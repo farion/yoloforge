@@ -5244,6 +5244,68 @@ fn question_archive_contains_only_answered_questions_and_sessions_close_only_on_
 }
 
 #[test]
+fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
+    let mut app = fixture();
+    app.set_page(Page::Questions);
+    let project = app.settings.project.unwrap();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+    s.commands[0].agent_spec.as_mut().unwrap().discussion = true;
+    let root = s.commands[0].id;
+    let assert_entry = |s: &Snapshot, open, turn| {
+        let entries = inbox_discussions(s, project);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].open, open);
+        assert_eq!(entries[0].command.session_root(), root);
+        assert_eq!(entries[0].command.id, turn);
+        assert!(question_task_groups(s, project, false).is_empty());
+        assert!(question_task_groups(s, project, true).is_empty());
+    };
+    assert_entry(s, true, root); // Multiple questions, one row.
+    for q in &mut s.questions { q.state = QuestionState::AnswerQueued; }
+    assert_entry(s, false, root); // Delivery is not new input.
+    s.questions[0].state = QuestionState::Rejected;
+    assert_entry(s, true, root);
+    s.commands[0].state = CommandState::Succeeded;
+    s.questions[1].state = QuestionState::Answered;
+    assert_entry(s, false, root);
+
+    let mut followup = s.commands[0].clone();
+    let turn = CommandId::new();
+    followup.id = turn;
+    followup.state = CommandState::Accepted;
+    followup.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+        root_command_id: root, previous_command_id: root,
+    });
+    s.tickets[0].execution_command = Some(turn);
+    s.commands.push(followup);
+    assert_entry(s, false, turn); // Stale questions and phase hints do not reopen it.
+    let mut question = s.questions[0].clone();
+    question.id = QuestionId::new();
+    question.command_id = turn;
+    question.state = QuestionState::Pending;
+    s.questions.push(question);
+    assert_entry(s, true, turn);
+    s.tickets[0].status = TicketState::Cancelled;
+    assert_entry(s, false, turn);
+    s.tickets[0].status = TicketState::InProgress;
+
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    for _ in 0..4 { let _ = draw(&mut app, vec![]); }
+    let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-discussion-inbox-open", root)))).unwrap();
+    let _ = draw(&mut app, click_events(button.center()));
+    assert!(app.dialog.is_none());
+    let tab = &app.tabs[app.active_tab - 1];
+    assert_eq!(tab.root, root);
+    assert_eq!(tab.selected_execution, None);
+    assert!(tab.follow);
+}
+
+#[test]
 fn question_cards_group_each_task_keep_partial_answers_and_hide_question_text() {
     let mut app = fixture();
     app.set_page(Page::Questions);

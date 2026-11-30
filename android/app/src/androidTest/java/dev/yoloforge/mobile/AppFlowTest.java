@@ -385,10 +385,32 @@ public final class AppFlowTest {
     }
 
     private void selectDemo() throws Exception {
-        click("Anmelden");click("Navigation öffnen");
-        instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
-        instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
+        click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
         waitView("Intent-Verarbeitung pausieren",false);
+    }
+
+    @Test public void projectChooserUsesNativeDropdownAndPreservesSelectionOnBack() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("projects").put(demo(true).put("id","other").put("name","Anderes Projekt").put("key","AND"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            click("Anmelden");click("Navigation öffnen");
+            selectProject("Projekt auswählen","Anderes Projekt");
+            View chooser=projectSpinner("AND · Anderes Projekt");
+            assertEquals("other",vault.get("project-choice:"+factory.endpoint()).getString("id"));
+
+            instrument.runOnMainSync(chooser::performClick);
+            var option=projectOption("AND · Anderes Projekt");
+            instrument.runOnMainSync(()->{
+                assertNotSame(chooser.getRootView(),option.getRootView());
+                assertTrue(option.isChecked());
+            });
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            waitForDetach(option);
+            assertSame(chooser,projectSpinner("AND · Anderes Projekt"));
+            assertEquals("other",vault.get("project-choice:"+factory.endpoint()).getString("id"));
+            assertNotNull(windowControl("Intent-Verarbeitung fortsetzen",false));
+        });
     }
 
     @Test public void projectIdentityAndDialogBackFollowAndroidNavigation() throws Exception {
@@ -405,10 +427,10 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
 
             click("Anmelden");waitLabel("Overview");assertFalse(controlExists("Zurück"));
-            click("Navigation öffnen");click("Projekt auswählen");click("Logoprojekt");
+            click("Navigation öffnen");selectProject("Projekt auswählen","Logoprojekt");
             assertLabel("Projektlogo: Logoprojekt");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
-            click("LOGO · Logoprojekt");click("Testprojekt");assertLabel("DEMO");
+            selectProject("LOGO · Logoprojekt","Testprojekt");assertLabel("DEMO");
             click("Neuer Intent");assertLabel("Prompt");assertLabel("DEMO");
             assertFalse(controlExists("Navigation öffnen"));assertFalse(controlExists("Entwurf schließen"));
             View back=windowControl("Zurück",false);
@@ -434,9 +456,7 @@ public final class AppFlowTest {
                 .put(new JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\"}"))
                 .put(new JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"prompt\":\"Anderes Projekt\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
-            click("Anmelden");click("Navigation öffnen");
-            instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
-            instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
+            click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
             click("Inbox");
             assertFilterTabs(0,"Offen (0)","Archiv (0)");
             click("Navigation öffnen");click("Intents");
@@ -529,7 +549,7 @@ public final class AppFlowTest {
             JSONObject sample=new JSONObject(snapshot(false));
             sample.getJSONArray("commands").getJSONObject(0).put("agent_spec",new JSONObject().put("role","implementer"));
             factory.reply(SNAPSHOT,200,sample.toString());
-            click("Anmelden");click("Navigation öffnen");click("Projekt auswählen");click("Testprojekt");click("Neuer Intent");
+            click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");click("Neuer Intent");
             EditText first=(EditText)windowControl("Was soll bearbeitet werden?",true);
             View more=windowControl("Anhänge und Session-Zuordnung",false);
             View mode=windowControl("Einreichmodus wählen",false);
@@ -693,9 +713,7 @@ public final class AppFlowTest {
             String conversation="GET /v1/commands/run/archive/window?conversation=true";
             factory.reply(conversation,200,"{\"entries\":[]}");
             factory.reply("GET /v1/tasks/intent/history",200,"{\"entries\":[]}");
-            click("Anmelden");click("Navigation öffnen");
-            instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
-            instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
+            click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
             waitView("Intent-Verarbeitung pausieren",false);click("Overview");
 
             View routed=windowControl("Testintent",false);
@@ -1170,8 +1188,55 @@ public final class AppFlowTest {
     }
     private void fill(String hint,String text)throws Exception {EditText view=(EditText)waitView(hint,true);instrument.runOnMainSync(()->view.setText(text));}
     private Spinner spinner(View view){if(view instanceof Spinner)return (Spinner)view;if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++){Spinner found=spinner(group.getChildAt(i));if(found!=null)return found;}}return null;}
-    private int screenY(View view){
-        int[] position=new int[2];instrument.runOnMainSync(()->view.getLocationOnScreen(position));return position[1];
+    private android.widget.CheckedTextView projectOption(String name)throws Exception{
+        long deadline=SystemClock.uptimeMillis()+5000;
+        do{
+            android.widget.CheckedTextView[] found={null};
+            instrument.runOnMainSync(()->{
+                for(View window:WindowInspector.getGlobalWindowViews()){
+                    if(window==activity.getWindow().getDecorView())continue;
+                    View match=findProjectOption(window,name);
+                    if(match instanceof android.widget.CheckedTextView item){
+                        var visible=new android.graphics.Rect();
+                        if(item.getLocalVisibleRect(visible)&&visible.contains(item.getWidth()/2,item.getHeight()/2))found[0]=item;
+                    }
+                }
+            });
+            if(found[0]!=null)return found[0];
+            Thread.sleep(30);
+        }while(SystemClock.uptimeMillis()<deadline);
+        throw new AssertionError("Missing project dropdown option: "+name);
+    }
+    private View findProjectOption(View view,String name){
+        if(!view.isShown())return null;
+        if(view instanceof android.widget.CheckedTextView item){
+            String label=item.getText().toString();
+            if(label.equals(name)||label.endsWith(" · "+name))return item;
+        }
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            View found=findProjectOption(group.getChildAt(i),name);
+            if(found!=null)return found;
+        }
+        return null;
+    }
+    private void selectProject(String chooser,String project)throws Exception{
+        View trigger=projectSpinner(chooser);
+        instrument.runOnMainSync(trigger::performClick);
+        tap(center(projectOption(project)));
+        waitForDetach(trigger);
+    }
+    private Spinner projectSpinner(String label)throws Exception{
+        long deadline=SystemClock.uptimeMillis()+5000;
+        do{
+            Spinner[] found={null};
+            instrument.runOnMainSync(()->{
+                View view=find(activity.getWindow().getDecorView(),label,false);
+                if(view instanceof Spinner chooser&&chooser.getWidth()>0)found[0]=chooser;
+            });
+            if(found[0]!=null)return found[0];
+            Thread.sleep(30);
+        }while(SystemClock.uptimeMillis()<deadline);
+        throw new AssertionError("Missing project spinner: "+label);
     }
     private android.view.accessibility.AccessibilityNodeInfo dialogNode(String label)throws Exception{
         var automation=instrument.getUiAutomation();
@@ -1185,6 +1250,68 @@ public final class AppFlowTest {
         }
         throw new AssertionError("Missing dialog control: "+label);
     }
+
+    private void openAndDismissCompactIntentDeleteDialog()throws Exception{
+        click("Weitere Intent-Aktionen");
+        Rect item=new Rect();dialogNode("Intent löschen").getBoundsInScreen(item);
+        tap(new int[]{item.centerX(),item.centerY()});
+        dialogNode("Löschen");
+        Rect bounds=new Rect();instrument.getUiAutomation().getRootInActiveWindow().getBoundsInScreen(bounds);
+        var display=activity.getResources().getDisplayMetrics();
+        assertTrue("Confirmation must remain compact: "+bounds,bounds.height()<display.heightPixels/2);
+        assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
+        assertTrue(dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+    }
+
+    @Test public void draftDetailsPutEditInHeaderAndOtherActionsInMenu()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            String draftNote="Entwurf — noch nicht freigegeben";
+            JSONObject fixture=new JSONObject(snapshot(false));
+            fixture.put("server_capabilities",new org.json.JSONArray().put("delete-intent-v2"));
+            JSONObject ticket=fixture.getJSONArray("tickets").getJSONObject(0);
+            ticket.put("draft",true).put("key","DEMO-1").put("revision",7).put("routing_note",draftNote);
+            factory.reply(SNAPSHOT,200,fixture.toString());
+            vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
+            click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");click("Testintent");
+            View edit=windowControl("Entwurf bearbeiten",false);
+            View more=windowControl("Weitere Intent-Aktionen",false);
+            View back=windowControl("Zurück",false);
+            String status=new IntentFlow(fixture).status(ticket);
+            instrument.runOnMainSync(()->{
+                assertTrue(edit instanceof android.widget.ImageButton);
+                ViewGroup header=(ViewGroup)back.getParent();
+                assertSame(back,header.getChildAt(0));
+                assertSame(header,edit.getParent());
+                assertSame(header,more.getParent());
+                assertTrue(header.indexOfChild(edit)<header.indexOfChild(more));
+                View root=activity.getWindow().getDecorView();
+                assertFalse(hasLabel(root,"Intent löschen"));
+                assertFalse(hasLabel(root,draftNote));
+                View number=findLabel(root,"DEMO-1"),badge=findLabel(root,status);
+                assertNotNull(number);assertNotNull(badge);
+                assertEquals(FactoryStyle.dp(activity,8),badge.getTop()-number.getBottom());
+                for(String metadata:new String[]{"Modell: Default","Runner: Auto Runner"}){
+                    View view=findLabel(root,metadata);
+                    assertTrue("Missing intent metadata: "+metadata,view instanceof TextView);
+                    TextView label=(TextView)view;
+                    assertEquals(FactoryStyle.MUTED,label.getCurrentTextColor());
+                    assertTrue(label.getTypeface().isItalic());
+                }
+            });
+            openAndDismissCompactIntentDeleteDialog();
+            assertEquals(0,factory.count("DELETE /v1/tasks/intent/intent"));
+            String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
+            try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
+                click("Entwurf bearbeiten");
+                request.await();
+                JSONObject body=new JSONObject(request.body);
+                assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
+                assertFalse(body.optBoolean("keep_queued"));
+                request.assertSingleRequest();
+            }
+            waitView("Was soll bearbeitet werden?",true);
+        });
+    }
     @Test public void projectOverlayAndManagementAgainstRustServer()throws Exception{
         var arguments=InstrumentationRegistry.getArguments();String endpoint=arguments.getString("factoryEndpoint"),key=arguments.getString("factoryKey");assumeNotNull(endpoint,key);
         var context=instrument.getTargetContext();Vault vault=new Vault(context);vault.put("credentials",null);vault.put("pending",null);
@@ -1193,14 +1320,12 @@ public final class AppFlowTest {
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
             click("Navigation öffnen");
             View shortcut=waitView("Neuer Intent",false);
-            int before=screenY(shortcut);
-            click("Projekt auswählen");View option=waitView("Android acceptance",false);
-            assertEquals(before,screenY(shortcut));
-            assertTrue("Dropdown must overlap the navigation",screenY(option)+option.getHeight()>before);
+            click("Projekt auswählen");View option=projectOption("Android acceptance");
+            instrument.runOnMainSync(()->assertNotSame(shortcut.getRootView(),option.getRootView()));
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
-            instrument.runOnMainSync(()->assertFalse(option.isAttachedToWindow()));
+            waitForDetach(option);
 
-            click("Projekt auswählen");click("Android acceptance");
+            selectProject("Projekt auswählen","Android acceptance");
             View pause=waitView("Intent-Verarbeitung pausieren",false);
             instrument.runOnMainSync(pause::performClick);
             waitForProjectPause(endpoint,key,true);
@@ -1217,7 +1342,7 @@ public final class AppFlowTest {
         activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
-            click("Navigation öffnen");click("Projekt auswählen");click("Android acceptance");
+            click("Navigation öffnen");selectProject("Projekt auswählen","Android acceptance");
             click("Navigation öffnen");click("Releases");waitLabel("Noch keine Releases.");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Android draft parity");
             View composer=waitView("Was soll bearbeitet werden?",true);
@@ -1232,14 +1357,7 @@ public final class AppFlowTest {
             click("Zurück");click("Entwurf bearbeiten");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
-            click("Zurück");click("Intent löschen");
-            var tree=instrument.getUiAutomation().getRootInActiveWindow();
-            android.graphics.Rect bounds=new android.graphics.Rect();
-            dialogNode("LÖSCHEN");tree=instrument.getUiAutomation().getRootInActiveWindow();tree.getBoundsInScreen(bounds);
-            int height=activity.getResources().getDisplayMetrics().heightPixels;
-            assertTrue("Confirmation must remain compact: "+bounds, bounds.height()<height/2);
-            assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<activity.getResources().getDisplayMetrics().widthPixels);
-            dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+            click("Zurück");openAndDismissCompactIntentDeleteDialog();
             waitView("Entwurf bearbeiten",false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
@@ -1251,7 +1369,7 @@ public final class AppFlowTest {
         activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
-            click("Navigation öffnen");click("Projekt auswählen");click("Android acceptance");
+            click("Navigation öffnen");selectProject("Projekt auswählen","Android acceptance");
             Api api=new Api(endpoint,key);
             String project=api.request("GET","/v1/snapshot",null).getJSONArray("projects").getJSONObject(0).getString("id");
             String releasePath="/v1/projects/"+project+"/releases",taskPath="/v1/tasks/"+id;
@@ -1319,7 +1437,7 @@ public final class AppFlowTest {
             assertNull("An invalid key must not be stored",vault.get("credentials"));
             fill("Zugangsschlüssel",key);click("Anmelden");
             waitView("Navigation öffnen",false);
-            click("Navigation öffnen");click("Projekt auswählen");waitView("Android acceptance",false);
+            click("Navigation öffnen");click("Projekt auswählen");projectOption("Android acceptance");
             assertTrue("The verified key must be stored in the vault",key.equals(vault.get("credentials").getString("token")));
         } finally {instrument.runOnMainSync(()->activity.finish());}
     }
@@ -1330,8 +1448,7 @@ public final class AppFlowTest {
         try {
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
             click("Navigation öffnen");assertLabel("Overview");
-            click("Projekt auswählen");assertLabel("Overview");
-            click("Android acceptance");assertLabel("Overview");assertLabel("Projektlogo: Android acceptance");
+            selectProject("Projekt auswählen","Android acceptance");assertLabel("Overview");assertLabel("Projektlogo: Android acceptance");
             click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Zurück");
             click("Navigation öffnen");click("Sessions");waitView("Android UI acceptance",false);
             click("Navigation öffnen");click("Projektaktivität");assertLabel("Projektaktivität");

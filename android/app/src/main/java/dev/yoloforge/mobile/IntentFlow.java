@@ -13,7 +13,7 @@ final class IntentFlow {
     private static final String INTEGRATION_RETRY="Geprüftes Ergebnis wird automatisch erneut integriert.";
     private static final String CHECKOUT_BLOCKED="Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
     static final String DISCUSSION_OPEN_NOTE="Diskussion offen";
-    private static final String DISCUSSION_INPUT="Diskussion: Input nötig";
+    static final String DISCUSSION_INPUT="Diskussion: Input nötig";
     private final JSONObject snapshot;
     private final Map<String,Map<String,JSONObject>> indexes=new HashMap<>();
 
@@ -35,7 +35,7 @@ final class IntentFlow {
     static String field(JSONObject object,String key){return object==null||object.isNull(key)?"":object.optString(key);}
     static String visibleRoutingNote(JSONObject ticket){
         String note=field(ticket,"routing_note");
-        return DISCUSSION_OPEN_NOTE.equals(note)?"":note;
+        return DISCUSSION_OPEN_NOTE.equals(note)||"Entwurf — noch nicht freigegeben".equals(note)?"":note;
     }
     static JSONObject child(JSONObject object,String key){return object==null?null:object.optJSONObject(key);}
     static JSONObject spec(JSONObject command){return child(command,"agent_spec");}
@@ -180,9 +180,46 @@ final class IntentFlow {
         runs.sort(Comparator.comparingLong((JSONObject run)->run.optLong("created_unix_ms")).thenComparing(run->field(run,"id")));
         return runs;
     }
-    private static boolean discussion(JSONObject run){
+    static boolean discussion(JSONObject run){
         JSONObject spec=spec(run);
         return spec!=null&&spec.optBoolean("discussion");
+    }
+    record DiscussionInboxEntry(JSONObject command,JSONObject ticket,boolean open){}
+    List<DiscussionInboxEntry> inboxDiscussions(String projectId){
+        Set<String> roots=new HashSet<>();
+        Set<String> waiting=new HashSet<>();
+        for(JSONObject question:list("questions")){
+            if("automation pending".equals(field(question,"orchestration_note")))continue;
+            JSONObject run=find("commands",field(question,"command_id"));
+            if(!discussion(run))continue;
+            roots.add(root(run));
+            if(MainActivity.questionOpen(question))waiting.add(field(run,"id"));
+        }
+        List<JSONObject> runs=list("commands");
+        List<JSONObject> tickets=list("tickets");
+        List<JSONObject> closures=list("session_closures"), terminations=list("runtime_terminations");
+        List<DiscussionInboxEntry> entries=new ArrayList<>();
+        for(int i=runs.size()-1;i>=0;i--){
+            JSONObject run=runs.get(i);
+            String root=root(run),id=field(run,"id");
+            if(!discussion(run)||!roots.remove(root))continue;
+            JSONObject stream=find("streams",field(run,"stream_id"));
+            String project=field(stream,"project_id");
+            if(find("projects",project)==null||(projectId!=null&&!projectId.equals(project)))continue;
+            JSONObject ticket=tickets.stream().filter(t->project.equals(field(t,"project_id"))
+                &&id.equals(field(t,"execution_command"))).findFirst().orElse(null);
+            if(ticket==null){
+                JSONArray ids=stream.optJSONArray("ticket_ids");
+                if(ids!=null&&ids.length()==1)ticket=find("tickets",ids.optString(0));
+            }
+            boolean open=ticket!=null&&!ticket.optBoolean("draft")&&"in_progress".equals(field(ticket,"status"))
+                &&DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))&&id.equals(field(ticket,"execution_command"))
+                &&"accepted".equals(field(run,"state"))&&!"finalizing".equals(phase(run))&&waiting.contains(id)
+                &&closures.stream().noneMatch(c->root.equals(field(c,"root_command_id")))
+                &&terminations.stream().noneMatch(t->id.equals(field(t,"command_id"))&&"stopped".equals(field(t,"state")));
+            entries.add(new DiscussionInboxEntry(run,ticket,open));
+        }
+        return entries;
     }
     private static boolean sessionStage(JSONObject run){return discussion(run)||"Implementer".equals(runRole(run));}
     private static boolean mergerStage(JSONObject run){return "Merger".equals(runRole(run));}

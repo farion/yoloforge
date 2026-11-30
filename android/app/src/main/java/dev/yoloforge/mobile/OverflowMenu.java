@@ -31,19 +31,21 @@ final class OverflowMenu {
     private final PopupWindow popup;
 
     static void bind(View anchor,Consumer<OverflowMenu> populate){
-        anchor.setOnClickListener(v->{
-            if(!v.isAttachedToWindow())return;
-            OverflowMenu menu=new OverflowMenu(v);
-            populate.accept(menu);
-            // A screen or inline composer can replace the anchor without closing the activity.
-            View.OnAttachStateChangeListener detach=new View.OnAttachStateChangeListener(){
-                @Override public void onViewAttachedToWindow(View view){}
-                @Override public void onViewDetachedFromWindow(View view){menu.popup.dismiss();}
-            };
-            menu.popup.setOnDismissListener(()->v.removeOnAttachStateChangeListener(detach));
-            menu.show();
-            if(menu.popup.isShowing())v.addOnAttachStateChangeListener(detach);
-        });
+        anchor.setOnClickListener(v->open(v,populate));
+    }
+
+    static void open(View anchor,Consumer<OverflowMenu> populate){
+        if(!anchor.isAttachedToWindow())return;
+        OverflowMenu menu=new OverflowMenu(anchor);
+        populate.accept(menu);
+        // A screen or inline composer can replace the anchor without closing the activity.
+        View.OnAttachStateChangeListener detach=new View.OnAttachStateChangeListener(){
+            @Override public void onViewAttachedToWindow(View view){}
+            @Override public void onViewDetachedFromWindow(View view){menu.popup.dismiss();}
+        };
+        menu.popup.setOnDismissListener(()->anchor.removeOnAttachStateChangeListener(detach));
+        menu.show();
+        if(menu.popup.isShowing())anchor.addOnAttachStateChangeListener(detach);
     }
 
     private OverflowMenu(View anchor) {

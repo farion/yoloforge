@@ -668,6 +668,41 @@ pub fn question_blocks_prompt(q: &Question) -> bool {
     needs_answer(q) || q.state == QuestionState::AnswerQueued
 }
 
+pub struct DiscussionInboxEntry<'a> {
+    pub command: &'a RunnerCommand,
+    pub ticket: Option<&'a Ticket>,
+    pub open: bool,
+}
+
+pub fn inbox_discussions(s: &Snapshot, project: ProjectId) -> Vec<DiscussionInboxEntry<'_>> {
+    let discussed_roots: std::collections::BTreeSet<_> = s.questions.iter()
+        .filter(|q| !question_under_automation(q))
+        .filter_map(|q| s.commands.iter().find(|c| c.id == q.command_id))
+        .filter(|c| c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
+        .map(RunnerCommand::session_root)
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    s.commands.iter().rev().filter_map(|command| {
+        let root = command.session_root();
+        if !command.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
+            || !discussed_roots.contains(&root) || !seen.insert(root)
+        {
+            return None;
+        }
+        let stream = s.streams.iter().find(|w| w.id == command.stream_id && w.project_id == project)?;
+        let ticket = s.tickets.iter().find(|t| t.project_id == project && t.execution_command == Some(command.id))
+            .or_else(|| {
+                let [id] = stream.ticket_ids.as_slice() else { return None };
+                s.tickets.iter().find(|t| t.id == *id && t.project_id == project)
+            });
+        let open = command.state == CommandState::Accepted && !session_closed(s, command)
+            && ticket.is_some_and(|t| !t.draft && t.status == TicketState::InProgress
+                && t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE && t.execution_command == Some(command.id))
+            && waits_for_answer(s, command, false);
+        Some(DiscussionInboxEntry { command, ticket, open })
+    }).collect()
+}
+
 pub fn inbox_problems(s: &Snapshot, project: ProjectId) -> impl Iterator<Item = (&IntentProblem, &Ticket)> {
     inbox_problems_for_tab(s, project, false)
 }
@@ -1129,7 +1164,8 @@ pub fn question_task_groups(s: &Snapshot, project: ProjectId, archived: bool) ->
     let mut groups: Vec<QuestionTaskGroup<'_>> = Vec::new();
     for q in &s.questions {
         let Some(command) = s.commands.iter().find(|c| c.id == q.command_id
-            && command_project(s, c) == Some(project)) else { continue };
+            && command_project(s, c) == Some(project)
+            && !c.agent_spec.as_ref().is_some_and(|spec| spec.discussion)) else { continue };
         if let Some(group) = groups.iter_mut().find(|group| group.command.id == command.id) {
             group.questions.push(q.clone());
         } else {
