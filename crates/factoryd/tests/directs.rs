@@ -16,7 +16,7 @@ fn upgrades_either_version_57_prompt_schema() {
         db.execute_batch("PRAGMA user_version=57;").unwrap();
         Store::open(&path).unwrap().snapshot().unwrap();
         let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 58);
+        assert_eq!(version, factoryd::store::SCHEMA_VERSION);
         for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
             db.prepare(&format!("SELECT * FROM {table}")).unwrap();
         }

@@ -26,3 +26,4 @@ libc = "0.2"
 
 [dev-dependencies]
 axum.workspace = true
+factoryd = { path = "../factoryd" }

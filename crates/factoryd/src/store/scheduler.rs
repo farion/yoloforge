@@ -1417,6 +1417,35 @@ impl Store {
             if paused {
                 continue;
             }
+            let sync = super::project_sync::state(&tx, p.project_id)?;
+            let automatic = automatic && sync.is_none();
+            if let Some(sync) = &sync {
+                p.runner_ids = if let Some(head) = &sync.head {
+                    super::project_sync::ready(&tx, p.project_id, None, head)?
+                } else { Vec::new() };
+                // Retract only first turns that have not been accepted. A late
+                // acknowledgement is fenced in work::acknowledge.
+                let mut stmt = tx.prepare("SELECT t.data,c.data,r.prompt FROM scheduler_runs r
+                    JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
+                    WHERE t.project_id=?1 AND c.state='pending'
+                      AND json_extract(c.data,'$.workspace_spec.setup.repository_source') LIKE 'factory:sync:%'")?;
+                let rows = stmt.query_map([p.project_id.to_string()], |row| Ok((
+                    row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (ticket, command, prompt) in rows {
+                    let mut ticket: Ticket = serde_json::from_str(&ticket)?;
+                    let mut command: RunnerCommand = serde_json::from_str(&command)?;
+                    let spec = command.workspace_spec.as_ref().ok_or(StoreError::Internal)?;
+                    let pinned = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source));
+                    let runner_lost = !p.runner_ids.is_empty() && !p.runner_ids.contains(&command.runner_id);
+                    if (pinned == sync.head.as_deref() && !runner_lost) || ticket.status != TicketState::InProgress { continue; }
+                    command.state = CommandState::Failed;
+                    super::work::save_command(&tx, &command, "failed")?;
+                    let mut owner = super::work::stream(&tx, command.stream_id)?;
+                    super::work::save_stream(&tx, &mut owner, StreamState::Blocked)?;
+                    super::tasks::queue_fresh_worktree(&tx, &mut ticket, command.id, &prompt)?;
+                }
+            }
             super::tasks::recover_stopped(&tx, p.project_id)?;
             super::validation::resume_legacy_snapshots(&tx, p.project_id)?;
             super::validation::resolve(&tx, p.project_id)?;
@@ -1430,7 +1459,7 @@ impl Store {
             tx.execute_batch("RELEASE validation_start")?;
             let mut all = tickets(&tx, p.project_id)?;
             let priority = super::intent_actions::priority_implementations(&tx, p.project_id)?;
-            if let Some(ticket) = all.values().filter(|t| !t.draft && t.requested_session.is_none()
+            if let Some(ticket) = all.values().filter(|t| sync.is_none() && !t.draft && t.requested_session.is_none()
                 && matches!(t.status, TicketState::Backlog | TicketState::Ready)
                 && t.depends_on.iter().all(|id| all.get(id).is_some_and(|t| t.status == TicketState::Done)))
                 .min_by_key(|t| (!priority.contains(&t.id), std::cmp::Reverse(t.priority), t.created_unix_ms, t.id))
@@ -1501,16 +1530,27 @@ impl Store {
                     continue;
                 }
                 let owner = super::work::stream(&tx, sid)?;
-                // Remapping controls new assignments, not work already pinned to a runner.
-                if !mapped && !p.runner_ids.contains(&owner.runner_id) {
-                    continue;
-                }
                 if !super::checkpoints::offline_seed_is_current(&tx, &owner)? {
                     let mut ticket = t.clone();
                     super::routing::note(&tx, &mut ticket, "Auto wartet auf einen aktuellen Projekt-Checkpoint, bevor der vorbereitete Auftrag startet.")?;
                     continue;
                 }
                 let latest = latest_command(&tx, sid)?;
+                if let Some(sync) = &sync {
+                    if let Some(pinned) = latest.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
+                        .and_then(|setup| sync_commit(&setup.repository_source)) {
+                        let runner_lost = !p.runner_ids.is_empty() && !p.runner_ids.contains(&owner.runner_id);
+                        if (sync.head.as_deref() != Some(pinned) || runner_lost) && latest.state == CommandState::Succeeded {
+                            let mut ticket = t.clone();
+                            super::tasks::queue_fresh_worktree(&tx, &mut ticket, latest.id, &prompt)?;
+                            continue;
+                        }
+                    }
+                }
+                // Remapping controls new assignments, not work already pinned to a runner.
+                if !mapped && !p.runner_ids.contains(&owner.runner_id) {
+                    continue;
+                }
                 let target_git = super::routing::assigned_git(&tx, tid)?;
                 let baseline = if latest.kind == CommandKind::Checkpoint {
                     super::checkpoints::load(&tx, latest.id)?.is_some_and(|spec| spec.committed_only)
@@ -1625,6 +1665,16 @@ impl Store {
                 tx.execute_batch("RELEASE scheduled_start")?;
             }
             if p.runner_ids.is_empty() {
+                if let Some(sync) = &sync {
+                    let note = if sync.head.is_none() && !sync.conflict.is_empty() {
+                        "Kein gemeinsamer Projektstand: Git-Konflikt in der Inbox auflösen."
+                    } else {
+                        "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen."
+                    };
+                    for mut ticket in all.values().filter(|t| !t.draft && matches!(t.status, TicketState::Backlog | TicketState::Ready)).cloned() {
+                        super::routing::note(&tx, &mut ticket, note)?;
+                    }
+                }
                 continue;
             }
             let mut stmt = tx.prepare("SELECT s.data FROM streams s WHERE s.project_id=?1 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)")?;
@@ -1742,7 +1792,7 @@ impl Store {
                     prompt = embedded_prompt!("implementer/attachment-task.md").into();
                 }
                 let goal = t.title.chars().take(60).collect::<String>();
-                if seed.is_none() {
+                if seed.is_none() && sync.is_none() {
                     let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
                         [p.project_id.to_string()], |row| row.get(0))?;
                     let project: Project = serde_json::from_str(&raw)?;

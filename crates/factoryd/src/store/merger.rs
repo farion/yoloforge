@@ -293,7 +293,7 @@ pub(super) fn owns_conflict(original: &RunnerCommand, owner: &Workstream) -> boo
             .and_then(|s| s.setup.as_ref())
             .is_some_and(|setup| {
                 setup.repository_path.is_empty()
-                    && (setup.repository_source == "factory:managed"
+                    && (managed_repository(&setup.repository_source)
                         || super::work::absolute_runner_path(&setup.repository_source))
             })
 }

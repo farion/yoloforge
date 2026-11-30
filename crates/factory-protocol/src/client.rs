@@ -8,6 +8,7 @@ pub use live::EventFeed;
 #[derive(Clone)]
 pub struct FactoryClient {
     http: Client,
+    bundles: Client,
     base: String,
 }
 
@@ -56,6 +57,37 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    pub async fn sync_projects(&self, runner: RunnerId, reg: RegistrationId) -> Result<Vec<project_sync::Project>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-sync", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).send().await).await
+    }
+    pub async fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input, path: Option<&std::path::Path>) -> Result<project_sync::State> {
+        let request = self.bundles.put(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
+            .header(RUNNER_HEADER, input.registration.to_string()).query(input);
+        let request = if let Some(path) = path {
+            let file = tokio::fs::File::open(path).await?;
+            request.header(header::CONTENT_LENGTH, file.metadata().await?.len()).body(file)
+        } else {
+            request.body("")
+        };
+        Ok(Self::decode(request.send().await).await?)
+    }
+    pub async fn sync_bundle(&self, runner: RunnerId, reg: RegistrationId, id: ProjectId, input: &project_sync::Download, path: &std::path::Path) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+
+        let mut response = self.bundles.get(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).query(input).send().await?.error_for_status()?;
+        let mut file = tokio::fs::File::create_new(path).await?;
+        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), response.chunk()).await?? {
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        Ok(())
+    }
+    pub async fn sync_ack(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
+            .header(RUNNER_HEADER, input.registration.to_string()).json(input).send().await).await
+    }
     pub async fn release_checkouts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<releases::Checkout>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/checkouts", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(4)).send().await).await
@@ -1511,13 +1543,14 @@ impl FactoryClient {
             headers.insert("x-factory-client-version",
                 header::HeaderValue::from_static(env!("CARGO_PKG_VERSION")));
         }
-        Ok(Self {
-            http: Client::builder()
-                .default_headers(headers)
+        let builder = || Client::builder()
+                .default_headers(headers.clone())
                 .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(5))
-                .build()?,
+                .redirect(reqwest::redirect::Policy::none());
+        Ok(Self {
+            http: builder().timeout(Duration::from_secs(5)).build()?,
+            // No whole-request deadline: creating or uploading a full pack can take a while.
+            bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,
             base: url.trim_end_matches('/').to_owned(),
         })
     }

@@ -754,12 +754,17 @@ impl ProjectSettings {
     }
     fn show_mode(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, embedded: bool) -> bool {
         let mut close = false;
+        let synced = self.project.is_some_and(|id| app.snapshot.as_ref().is_some_and(|s| s.project_sync.contains_key(&id)));
+        if synced && self.selected == ProjectSection::Runner {
+            self.selected = ProjectSection::General;
+        }
         ui.horizontal_top(|ui| {
             let nav_width=(ui.available_width()*0.27).clamp(215.0,245.0);
             let _nav=ui.allocate_ui_with_layout(egui::vec2(nav_width,height),egui::Layout::top_down(egui::Align::LEFT),|ui| {
                 egui::ScrollArea::vertical().id_salt((self.project,"project-settings-nav")).max_height(height).show(ui,|ui| {
                     ui.set_width(nav_width);
                     for &section in if self.project.is_some() {ProjectSection::ALL.as_slice()} else {ProjectSection::FACTORY.as_slice()} {
+                        if synced && section == ProjectSection::Runner { continue; }
                         let row=design::navigation_row(ui,section.title(),self.selected==section,None);
                         #[cfg(test)]
                         ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new(("test-project-section",section.title())),row.rect));

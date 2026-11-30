@@ -124,7 +124,7 @@ fn prepare_merger(j: &Journal, record: &Record, source: CommandId) -> Result<()>
         return Ok(());
     }
     let managed = record.command.workspace_spec.as_ref().and_then(|s| s.setup.as_ref())
-        .is_some_and(|s| s.repository_source == "factory:managed");
+        .is_some_and(|s| managed_repository(&s.repository_source));
     let current = if managed {
         git(&plan.repository, &["rev-parse", &format!("refs/heads/{}", plan.branch)])?
     } else {
@@ -216,7 +216,7 @@ fn target_at(target: &Path, branch: &str, parent: &str) -> Result<()> {
     Ok(())
 }
 
-fn unchanged_target(target: &Path, branch: &str, parent: &str) -> Result<()> {
+pub(crate) fn unchanged_target(target: &Path, branch: &str, parent: &str) -> Result<()> {
     target_at(target, branch, parent)?;
     ensure!(
         git(target, &["status", "--porcelain", "--untracked-files=all"])?.is_empty(),
@@ -453,7 +453,7 @@ fn preview_local_layers(target: &Path, parent: &str, reviewed: &str) -> Result<L
     let unstaged = merge_layer(&index, &staged_base, &work, "ungestagten Änderungen")?;
     Ok(LocalLayers { original_index, original_work, staged, unstaged })
 }
-fn safe_checkout_filters(target: &Path) -> Result<()> {
+pub(crate) fn safe_checkout_filters(target: &Path) -> Result<()> {
     ensure!(!git(target, &["config", "--list", "--name-only"])?.lines()
         .any(|key| key.starts_with("filter.") &&
             (key.ends_with(".clean") || key.ends_with(".smudge") || key.ends_with(".process"))),
@@ -701,7 +701,7 @@ pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<(
     let reference = format!("refs/yoloforge/publication-snapshots/{source}");
     ensure!(git(&plan.repository, &["rev-parse", &reference])? == *snapshot, "Reviewed snapshot changed");
     let managed = r.command.workspace_spec.as_ref().and_then(|s| s.setup.as_ref())
-        .is_some_and(|setup| setup.repository_source == "factory:managed");
+        .is_some_and(|setup| managed_repository(&setup.repository_source));
     let destination = if managed { &plan.repository } else { &plan.target };
     let branch = format!("refs/heads/{}", plan.branch);
     if git(destination, &["merge-base", "--is-ancestor", snapshot, &branch]).is_ok()
@@ -745,7 +745,7 @@ pub(crate) fn cleanup_merged_worktree(j: &Journal, r: &Record, args: &Args) -> R
         "Merged worktree repository differs from the journal");
     let branch = format!("refs/heads/{}", plan.branch);
     let target = if r.command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref())
-        .is_some_and(|s| s.repository_source == "factory:managed") { &plan.repository } else { &plan.target };
+        .is_some_and(|s| managed_repository(&s.repository_source)) { &plan.repository } else { &plan.target };
     git(target, &["merge-base", "--is-ancestor", &plan.commit, &branch])?;
     safe_checkout_filters(path)?;
     ensure!(git(path, &["ls-files", "--unmerged"])?.is_empty(), "Worktree has unresolved changes");
@@ -784,7 +784,7 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
     let Some(setup) = &spec.setup else {
         return Ok(None);
     };
-    if setup.repository_source == "factory:managed" && setup.repository_path.is_empty() {
+    if managed_repository(&setup.repository_source) && setup.repository_path.is_empty() {
         return publish_managed(j, r, args, summary, prepare_only);
     }
     // Remote URLs and Factory-managed storage have no user-selected local output folder.

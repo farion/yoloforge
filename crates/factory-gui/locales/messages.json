@@ -1,4 +1,9 @@
 {
+  "Git-Projektkonflikt": ["Git-Projektkonflikt", "Project Git conflict"],
+  "Neue Intents verwenden den letzten gemeinsamen Stand. Die abweichenden Commits sind gesichert.": ["Neue Intents verwenden den letzten gemeinsamen Stand. Die abweichenden Commits sind gesichert.", "New Intents use the last shared revision. Both conflicting commits are preserved."],
+  "Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.": ["Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.", "There is no shared revision yet. Choose a commit or merge the revisions before starting new Intents."],
+  "Diesen Stand übernehmen": ["Diesen Stand übernehmen", "Use this revision"],
+  "Stände zusammenführen": ["Stände zusammenführen", "Merge revisions"],
   "Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an.": ["Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an.", "The request remains saved. Sign in to the same Factory again."],
   "Öffne das SSH-Profil des Runners erneut und vergleiche die gespeicherte Konfiguration mit deinem Entwurf.": ["Öffne das SSH-Profil des Runners erneut und vergleiche die gespeicherte Konfiguration mit deinem Entwurf.", "Reopen the runner's SSH profile and compare the saved configuration with your draft."],
   "Prüfe den Review-Branch beim Git-Host, bevor du erneut veröffentlichst.": ["Prüfe den Review-Branch beim Git-Host, bevor du erneut veröffentlichst.", "Check the review branch on the Git host before publishing again."],

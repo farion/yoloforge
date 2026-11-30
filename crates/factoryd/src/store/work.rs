@@ -363,6 +363,15 @@ impl Store {
             if supervised { "supervisor" } else { "" },
         )
     }
+
+    pub(super) fn enqueue_project_setup(tx: &Transaction<'_>, owner: &Workstream, project: &Project,
+        request_id: RequestId) -> Result<RunnerCommand> {
+        let workspace = WorkspaceSpec { project_id: project.id, branch: owner.branch.clone(), base_branch: project.base_branch.clone(),
+            setup: project.setup.clone(), checkpoint: None, target_git: None };
+        Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand { request_id,
+            expected_revision: owner.revision, kind: CommandKind::PrepareWorkspace, prompt: None },
+            None, "", None, None, None, None, false, false, false, Some(&workspace), false)
+    }
     pub(super) fn enqueue_role(
         tx: &Transaction<'_>,
         id: StreamId,
@@ -558,7 +567,22 @@ impl Store {
                 |r| r.get(0),
             )?;
             let project: Project = serde_json::from_str(&data)?;
-            let setup = if release_agent {
+            let synced = if body.kind == CommandKind::PrepareWorkspace && !release_agent && owner.checkpoint.is_none() {
+                super::project_sync::state(tx, project.id)?
+            } else { None };
+            let setup = if let Some(sync) = synced {
+                let head = sync.head.ok_or(StoreError::Invalid("Git-Projektstand fehlt; Quelle oder Inbox prüfen"))?;
+                if super::project_sync::ready(tx, project.id, Some(owner.runner_id), &head)?.is_empty() {
+                    return Err(StoreError::Invalid("Runner hat den bestätigten Projektstand noch nicht; Runner und Git-Quelle prüfen"));
+                }
+                Some(ProjectSetup {
+                    runner_id: owner.runner_id,
+                    repository_source: format!("{SYNC_REPOSITORY_PREFIX}{head}"),
+                    repository_path: String::new(),
+                    service_registration: project.runner_bindings.get(&owner.runner_id).map(|b| b.service_registration.clone()).unwrap_or_default(),
+                    harness: project.setup.as_ref().and_then(|s| s.harness.clone()),
+                })
+            } else if release_agent {
                 let checkout = super::releases::checkout(&project, owner.runner_id)
                     .ok_or(StoreError::Invalid("Release Agent requires an existing target checkout"))?;
                 let mut setup = project.setup.clone().ok_or(StoreError::WorkConflict)?;
@@ -580,14 +604,18 @@ impl Store {
                     setup.repository_path.clear();
                     setup.service_registration.clear();
                 } else {
-                    if !super::scheduler::has_runner_repository_source(tx, &project, owner.runner_id)? {
+                    if body.kind != CommandKind::RunAgent && !super::scheduler::has_runner_repository_source(tx, &project, owner.runner_id)? {
                         return Err(StoreError::Invalid("No runner-local repository or verified checkpoint configured"));
                     }
-                    let binding = binding.ok_or(StoreError::Invalid(
-                        "Configure project setup for the target runner before preparing new work",
-                    ))?;
-                    setup.repository_path = binding.repository_path.clone();
-                    setup.service_registration = binding.service_registration.clone();
+                    if let Some(binding) = binding {
+                        setup.repository_path = binding.repository_path.clone();
+                        setup.service_registration = binding.service_registration.clone();
+                    } else if body.kind == CommandKind::RunAgent {
+                        setup.repository_path.clear();
+                        setup.service_registration.clear();
+                    } else {
+                        return Err(StoreError::Invalid("Configure project setup for the target runner before preparing new work"));
+                    }
                 }
                 Some(setup)
             } else {
@@ -911,6 +939,15 @@ impl Store {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
                 if value.state == CommandState::Pending {
                     super::tasks::require_no_publication_recovery(tx, stream(tx, value.stream_id)?.project_id)?;
+                    if let Some(spec) = &value.workspace_spec {
+                        if let Some(pinned) = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)) {
+                            let scheduled_first: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE COALESCE(agent_id,prepare_id)=?1)",
+                                [value.id.to_string()], |row| row.get(0))?;
+                            if scheduled_first && super::project_sync::state(tx, spec.project_id)?.and_then(|s| s.head).as_deref() != Some(pinned) {
+                                return Err(StoreError::WorkConflict);
+                            }
+                        }
+                    }
                     if let Some(setup) = value.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                         .filter(|setup| setup.repository_source == CHECKPOINT_RETURN)
                     {

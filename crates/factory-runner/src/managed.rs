@@ -47,6 +47,12 @@ fn repository_path(root: &Path, dir: &Path, spec: &WorkspaceSpec, command: Comma
 pub fn resolve(spec: &WorkspaceSpec, root: &Path) -> Result<PathBuf> {
     let setup = spec.setup.as_ref().context("Setup missing")?;
     let root = fs::canonicalize(root)?;
+    if let Some(oid) = sync_commit(&setup.repository_source) {
+        let path = crate::project_sync::repo(&root, spec.project_id);
+        ensure!(fs::canonicalize(&path)? == path && git(&path, &["rev-parse", "--is-bare-repository"])? == "true", "Factory sync repository missing");
+        ensure!(git(&path, &["rev-parse", "--verify", &format!("refs/factory/commits/{oid}^{{commit}}")])? == oid, "Confirmed project commit missing");
+        return Ok(path);
+    }
     let dir = directory(&root, spec)?;
     ensure!(
         fs::canonicalize(&dir)? == dir,
@@ -100,6 +106,9 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
         .context("Workspace root missing")?;
     fs::create_dir_all(root)?;
     let root = fs::canonicalize(root)?;
+    if sync_commit(&setup.repository_source).is_some() {
+        return resolve(&spec, &root).map(|_| ());
+    }
     let dir = directory(&root, &spec)?;
     fs::create_dir_all(&dir)?;
     ensure!(
