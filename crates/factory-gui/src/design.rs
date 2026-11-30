@@ -1338,9 +1338,21 @@ pub fn session_choice(
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    icon_action(ui, icon, label, blocked, None)
+}
+
+pub fn accent_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, fill: Color32) -> egui::Response {
+    icon_action(ui, icon, label, blocked, Some(fill))
+}
+
+fn icon_action(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, fill: Option<Color32>) -> egui::Response {
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
+            if let Some(fill) = fill {
+                ui.visuals_mut().widgets.inactive.bg_fill = fill;
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = fill;
+            }
             button(
                 ui,
                 egui::Button::new(RichText::new(icon).size(20.0))
@@ -1522,21 +1534,23 @@ pub fn content_header<const N: usize>(
             .map_or(ink.bottom(), |glyph| glyph.pos.y.clamp(ink.top(), ink.bottom()));
         line.pos.y + (ink.top() + baseline) / 2.0
     });
-    let title_y = icon_half.y - line_center;
-    let height = 30.0_f32.max(title_y + galley.size().y);
+    let title_y = if with_close { icon_half.y - line_center }
+        else { (30.0 - galley.size().y).max(0.0) / 2.0 };
+    let min_height = if with_close { 30.0 } else { ICON_BUTTON_SIZE };
+    let height = min_height.max(title_y + galley.size().y);
     let (id, row) = ui.allocate_space(egui::vec2(width, height));
     let icon_center = row.right_top() + egui::vec2(-icon_half.x, icon_half.y);
     let close_rect = egui::Rect::from_center_size(
         icon_center,
         egui::Vec2::splat(ICON_BUTTON_SIZE),
     );
-    let title_pos = row.left_top() + egui::vec2(0.0, title_y);
+    let title_pos = row.left_top() + egui::vec2(0.0, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
         .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
     if let Some((text, color)) = status {
-        let origin = egui::pos2(title_rect.right() + gap, row.top() + 3.0);
+        let origin = egui::pos2(title_rect.right() + gap, row.top() + if with_close { 3.0 } else { (height - 18.0) / 2.0 });
         let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
             .max_rect(egui::Rect::from_min_size(origin, egui::vec2(status_width, height))));
         let _response = compact_status_pill(&mut pill, text, color, status_width).on_hover_text(text);
@@ -1570,7 +1584,7 @@ pub fn content_header<const N: usize>(
         let rect = if with_close {
             close_rect.translate(egui::vec2(-((index + 1) as f32) * control_step, 0.0))
         } else {
-            let center = row.right_top() - egui::vec2(ICON_BUTTON_SIZE / 2.0 + index as f32 * control_step, -icon_half.y);
+            let center = egui::pos2(row.right() - ICON_BUTTON_SIZE / 2.0 - index as f32 * control_step, row.center().y);
             egui::Rect::from_center_size(center, egui::Vec2::splat(ICON_BUTTON_SIZE))
         };
         let response = ui.interact(rect, id.with(("header-action", index)), egui::Sense::click());

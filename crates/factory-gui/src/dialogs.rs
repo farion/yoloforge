@@ -925,63 +925,66 @@ impl TaskDialog {
             }
         }
         let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
-        let submit_from_prompt = egui::Frame::new()
-            .fill(egui::Color32::BLACK)
+        let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()))
+            .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
+        let (submit_from_prompt, submit) = egui::Frame::new()
             .inner_margin(crate::conversation::SURFACE_INSET)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
-                    .max_height(editor_height)
-                    // Measure against the editor budget, not the bottom panel's cached
-                    // height. Auto-shrink still fits short prompts to their content.
-                    .min_scrolled_height(editor_height)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| self.show_body(ui, app)).inner
-            }).inner;
-        let mut submitted = None;
-        ui.horizontal(|ui| {
-            let editable = self.request.is_none();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                 let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(!editable))
-                     .or(match direct.as_ref() {
-                         Some((blocked, _)) => *blocked,
-                          None => session_blocked,
-                     });
-                 let submit = design::accent_button(ui, egui::Button::new(crate::tr!("Prompten")), blocked, BLUE.gamma_multiply(0.7));
-                #[cfg(test)]
-                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect));
-                 #[cfg(test)]
-                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-enabled", root)), submit.enabled()));
-                if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
-                    if !self.has_prompt_content() {
-                        self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
-                    } else if let Err(error) = validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files)) {
-                        self.error = Some(error.into());
-                    } else {
-                        self.error = None;
-                        self.persist(app);
-                         let body = if let Some((_, selection)) = direct.as_ref().filter(|_| !native_queue) {
-                             json!(factory_protocol::directs::PromptDirect {
-                                 request_id: self.id, prompt: self.draft.prompt.clone(),
-                                 selection: selection.clone(), images: self.draft.images.clone(), files: self.draft.files.clone(),
-                             })
-                         } else { json!(PromptSession {
-                             request_id: self.id, prompt: self.draft.prompt.clone(),
-                             images: self.draft.images.clone(), files: self.draft.files.clone(),
-                         }) };
-                         self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
-                        submitted = self.request;
-                         if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
-                            tab.selected_execution = None;
-                            tab.follow = true;
-                        }
-                        self.dirty = true;
-                    }
-                }
-                if self.request.is_some() {
-                    ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
-                }
-            });
+            .show(ui, |ui| ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
+                egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
+                let width = (ui.available_width() - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(1.0);
+                let submit_from_prompt = ui.vertical(|ui| {
+                    ui.set_width(width);
+                    egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
+                        .max_height(editor_height)
+                        // Measure against the editor budget, not the bottom panel's cached
+                        // height. Auto-shrink still fits short prompts to their content.
+                        .min_scrolled_height(editor_height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| self.show_body(ui, app)).inner
+                }).inner;
+                let submit = design::accent_icon_button(ui, egui_phosphor::regular::ARROW_RIGHT,
+                    crate::tr!("Prompten"), blocked, BLUE.gamma_multiply(0.7));
+                (submit_from_prompt, submit)
+            }).inner).inner;
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect);
+            d.insert_temp(egui::Id::new(("test-session-prompt-enabled", root)), submit.enabled());
         });
+        let mut submitted = None;
+        if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
+            if !self.has_prompt_content() {
+                self.error = Some(crate::tr!("Bitte Text oder Anhänge angeben.").into());
+            } else if let Err(error) = validate_images(&self.draft.images).and_then(|()| validate_files(&self.draft.files)) {
+                self.error = Some(error.into());
+            } else {
+                self.error = None;
+                self.persist(app);
+                let body = if let Some((_, selection)) = direct.as_ref().filter(|_| !native_queue) {
+                    json!(factory_protocol::directs::PromptDirect {
+                        request_id: self.id, prompt: self.draft.prompt.clone(),
+                        selection: selection.clone(), images: self.draft.images.clone(), files: self.draft.files.clone(),
+                    })
+                } else { json!(PromptSession {
+                    request_id: self.id, prompt: self.draft.prompt.clone(),
+                    images: self.draft.images.clone(), files: self.draft.files.clone(),
+                }) };
+                self.request = Some(app.write(crate::tr!("Session prompten"), "POST", path.clone(), body));
+                submitted = self.request;
+                if let Some(tab) = app.tabs.iter_mut().find(|tab| tab.root == native_root.unwrap_or(root)) {
+                    tab.selected_execution = None;
+                    tab.follow = true;
+                }
+                self.dirty = true;
+            }
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(RED, error);
+        }
+        if self.request.is_some() {
+            ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
+        }
         if self.dirty {
             self.persist(app);
             self.dirty = false;
@@ -1516,7 +1519,7 @@ impl TaskDialog {
             }
             submit
         }).inner;
-        if let Some(error) = &self.error {
+        if let Some(error) = self.error.as_ref().filter(|_| !self.session_prompt) {
             ui.colored_label(RED, error);
         }
         if let Some(id) = self.request.filter(|id| !self.session_prompt && !app.in_flight.contains(id)) {

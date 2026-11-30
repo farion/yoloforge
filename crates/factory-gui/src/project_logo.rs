@@ -357,6 +357,45 @@ mod tests {
         .is_none());
     }
 
+    #[test]
+    fn session_tab_breadcrumb_prefers_the_project_logo_over_the_key() {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let ticket = snapshot.tickets[0].id;
+        snapshot.projects[0].key = "TABKEY".into();
+        app.show_intent_run(ticket, None, true);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut crate::app::App| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx))
+        };
+        let has_key = |output: &egui::FullOutput| {
+            let mut text = vec![];
+            for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+            text.iter().any(|value| value == "TABKEY")
+        };
+        assert!(has_key(&draw(&mut app)));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].logo = Some(logo());
+        // The real egui image loader decodes PNGs on a background thread.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let (output, image) = loop {
+            let output = draw(&mut app);
+            let image = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(shape) if shape.brush.is_some() && shape.rect.size() == egui::vec2(24.0, 24.0) => Some(shape.rect),
+                _ => None,
+            });
+            if let Some(image) = image { break (output, image); }
+            assert!(std::time::Instant::now() < deadline, "The project logo was not painted");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert!(!has_key(&output));
+        let title: Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-intent-title"))).unwrap();
+        assert!(image.right() < title.left());
+        assert!((image.center().y - title.center().y).abs() <= 1.0, "{image:?} vs {title:?}");
+    }
+
     fn render(
         dialog: &mut Dialog,
         app: &mut crate::app::App,

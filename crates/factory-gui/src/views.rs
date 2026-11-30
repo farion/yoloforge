@@ -480,53 +480,32 @@ impl App {
                         });
                 });
         }
-        let direct_tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
-            .is_some_and(|tab| tab.direct_id.is_some());
+        let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
+        egui::TopBottomPanel::top("breadcrumb")
+            .show_separator_line(session_index.is_none())
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 12)))
+            .show(ctx, |ui| {
+                if let Some(index) = session_index {
+                    if !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == self.tabs[index].root) {
+                        self.session_header(ui, index, false);
+                    }
+                } else {
+                    let project = (!self.page().global()).then(|| self.project()).flatten();
+                    let name = project.map_or("Factory", |p| p.name.as_str());
+                    ui.label(RichText::new(format!("{name}  ›  {}", self.page().title())).size(20.0));
+                }
+            });
         if self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
             .is_some_and(|tab| tab.direct_id.is_none() && tab.intent.is_none() && tab.sidebar_visible
                 && !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == tab.root))
         {
             self.session_sidebar(ctx);
         }
-        egui::TopBottomPanel::top("breadcrumb")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 12)))
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let context = if direct_tab {
-                         crate::tr!("OpenCode · Manuelle Session")
-                    } else if self.active_tab > 0 {
-                        crate::tr!("OpenCode · schreibgeschützt")
-                    } else {
-                        self.page().title()
-                    };
-                    ui.label(
-                        RichText::new(format!(
-                            "{}  ›  {context}",
-                            self.active_tab
-                                .checked_sub(1)
-                                .and_then(|i| self.tabs.get(i))
-                                .and_then(|t| self
-                                    .snapshot
-                                    .as_ref()?
-                                    .projects
-                                    .iter()
-                                    .find(|p| p.id == t.project))
-                                .or_else(|| if self.page().global() {
-                                    None
-                                } else {
-                                    self.project()
-                                })
-                                .map_or("Factory", |p| p.name.as_str())
-                        ))
-                        .size(20.0),
-                    );
-                });
-            });
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgb(22, 25, 31))
-                    .inner_margin(24),
+                    .inner_margin(if session_index.is_some() && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
                  if self.page() == Page::Releases && self.active_tab == 0 && self.settings.project.is_some() {
@@ -2243,13 +2222,23 @@ impl App {
         }
         // The dialog renders this same tab state instead of rendering it twice.
         if !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == self.tabs[index].root) {
-            self.session_view(ui, index, ui.available_height(), false);
+            self.session_body(ui, index, ui.available_height(), false);
         }
     }
 
-    /// The same header switches between the two presentations. Only the dialog has a close button.
     pub(crate) fn session_view(&mut self, ui: &mut egui::Ui, index: usize, height: f32, dialog: bool) -> bool {
         let header_top = ui.cursor().top();
+        if self.session_header(ui, index, dialog) {
+            return dialog;
+        }
+        ui.separator();
+        let body_height = (height - (ui.cursor().top() - header_top)).max(0.0);
+        self.session_body(ui, index, body_height, dialog);
+        false
+    }
+
+    /// The same actions switch presentations. Only the tab has a project breadcrumb.
+    fn session_header(&mut self, ui: &mut egui::Ui, index: usize, dialog: bool) -> bool {
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
         let intent = snapshot.as_deref().and_then(|s| {
@@ -2271,13 +2260,32 @@ impl App {
             (egui_phosphor::regular::APP_WINDOW, crate::tr!("Als Dialog öffnen"))
         };
         let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
-        let (close, switch, sidebar, more) = if tab.direct_id.is_none() {
-            let (close, [more, switch, sidebar]) = design::content_header(ui, &tab.title,
-                [more_action, switch_action, sidebar_action], status, true, dialog);
-            (close, switch, Some(sidebar), Some(more))
+        let controls = |ui: &mut egui::Ui| {
+            if tab.direct_id.is_none() {
+                let (close, [more, switch, sidebar]) = design::content_header(ui, &tab.title,
+                    [more_action, switch_action, sidebar_action], status, true, dialog);
+                (close, switch, Some(sidebar), Some(more))
+            } else {
+                let (close, [switch]) = design::content_header(ui, &tab.title, [switch_action], status, true, dialog);
+                (close, switch, None, None)
+            }
+        };
+        let (close, switch, sidebar, more) = if dialog {
+            controls(ui)
         } else {
-            let (close, [switch]) = design::content_header(ui, &tab.title, [switch_action], status, true, dialog);
-            (close, switch, None, None)
+            let project = snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == tab.project));
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
+                egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                if let Some(project) = project {
+                    if project.logo.as_ref().and_then(|logo| crate::project_logo::show_image(ui, logo, 24.0)).is_none() {
+                        let key = if project.key.is_empty() { &project.name } else { &project.key };
+                        ui.add(egui::Label::new(RichText::new(key).size(16.0)).truncate())
+                            .on_hover_text(&project.name);
+                    }
+                    ui.label(RichText::new(egui_phosphor::regular::CARET_RIGHT).color(MUTED));
+                }
+                controls(ui)
+            }).inner
         };
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(if dialog {
@@ -2292,7 +2300,7 @@ impl App {
             } else {
                 self.dialog = Some(Dialog::IntentView(tab.root));
             }
-            return dialog;
+            return true;
         }
         if close.is_some_and(|button| button.clicked()) {
             return true;
@@ -2316,30 +2324,31 @@ impl App {
                 // its menu above the preview's foreground input layer.
                 ui.memory_mut(|memory| memory.areas_mut().set_sublayer(more.layer_id, menu.response.layer_id));
             }
-            if menu.is_some_and(|menu| menu.inner) { return dialog; }
+            if menu.is_some_and(|menu| menu.inner) { return true; }
         }
         let tab = &self.tabs[index];
-        if let Some((s, ticket)) = intent {
-            if let Some(run) = Self::session_run_controls(ui, s, ticket, tab.root, tab.selected_execution) {
-                self.show_intent_run(ticket.id, Some(run), !dialog);
-                return dialog;
+        if let Some((s, ticket)) = intent.filter(|_| dialog) {
+            if let Some(run) = Self::session_run_controls(ui, s, ticket, tab.root, tab.selected_execution, false) {
+                self.show_intent_run(ticket.id, Some(run), false);
+                return true;
             }
         }
-        ui.separator();
-        let body_height = (height - (ui.cursor().top() - header_top)).max(0.0);
-        self.session_body(ui, index, body_height, dialog);
         false
     }
 
     fn session_run_controls(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
-        root: CommandId, selected: Option<CommandId>,
+        root: CommandId, selected: Option<CommandId>, in_menu: bool,
     ) -> Option<CommandId> {
         let runs = intent_runs(snapshot, ticket);
+        if runs.iter().all(|run| intent_run_stage(run) == "Discussion" && run.session_root() == root) {
+            return None;
+        }
         if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger")) {
             return None;
         }
+        if in_menu { ui.separator(); }
         let mut choice = None;
-        ui.horizontal_wrapped(|ui| {
+        let render = |ui: &mut egui::Ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
                 let Some(latest) = group.last() else { continue; };
@@ -2372,6 +2381,25 @@ impl App {
                     "Merger" => crate::tr!("Merger Versuch {}", index + 1),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
+                if in_menu {
+                    for (index, run) in attempts.iter().enumerate() {
+                        let title = match role {
+                            "Git Merge" => format!("{} · {}", label(index), timestamp(run.created_unix_ms)),
+                            "Orchestrator" => format!("{role} · {}", label(index)),
+                            _ => label(index),
+                        };
+                        let item = ui.add(egui::Button::selectable(active && Some(key(run)) == selected_key, title)
+                            .min_size(egui::vec2(ui.available_width(), 24.0)))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        #[cfg(test)]
+                        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), item.rect));
+                        if item.clicked() {
+                            ui.close();
+                            choice = Some(run.id);
+                        }
+                    }
+                    continue;
+                }
                 let show_menu = active && attempts.len() > 1;
                 if !matches!(role, "Implementer" | "Merger") || !show_menu {
                     let title = match role {
@@ -2408,7 +2436,8 @@ impl App {
                     ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-attempt-menu"), _menu.response.rect));
                 }
             }
-        });
+        };
+        if in_menu { ui.scope(render); } else { ui.horizontal_wrapped(render); }
         choice
     }
 
@@ -2421,8 +2450,10 @@ impl App {
         let session_bounds = if sidebar_visible {
             let sidebar_width = (width * 0.34).min(360.0);
             let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
+            let sidebar_rect = if dialog { left.with_max_x(left.right() - 12.0) }
+                else { left.shrink2(egui::vec2(12.0, 0.0)) };
             let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
-                .max_rect(left.with_max_x(left.right() - 12.0)));
+                .max_rect(sidebar_rect));
             sidebar.shrink_clip_rect(left);
             if has_intent {
                 self.intent_list(&mut sidebar, index);
@@ -2435,6 +2466,7 @@ impl App {
         };
         let mut session = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-session").max_rect(session_bounds));
         session.shrink_clip_rect(session_bounds);
+        session.painter().rect_filled(session_bounds, 0, egui::Color32::BLACK);
         self.session_content(&mut session, index);
     }
 
@@ -2520,7 +2552,7 @@ impl App {
             let base = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending));
             ui.separator();
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
-                // The discussion footer uses the handoff that preserves discussion history.
+                // Use the dedicated discussion handoff to preserve discussion history.
                 if action == IntentAction::Implement && ticket.routing_note == DISCUSSION_OPEN_NOTE
                     && server_supports(s, DISCUSSION_CAPABILITY) { continue; }
                 let blocked = base.or_else(|| intent_action_blocker(s, ticket, action));
@@ -2551,15 +2583,25 @@ impl App {
             }
         }
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
+        let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
         let resume_discussion = !manual && self.discussion_ticket(root, false).is_some();
         let legacy = !self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY));
         let handoff = legacy && manual && self.discussion_ticket(root, true).is_none();
         let takeover = legacy && !manual && self.snapshot.as_ref().is_some_and(|s| can_take_over_session(s, project, root));
-        if takeover || handoff || resume_discussion {
+        if let Some(ticket) = discussion {
+            if intent.is_some() { ui.separator(); }
+            self.discussion_menu_actions(ui, root, ticket);
+        } else if takeover || handoff || resume_discussion {
             if intent.is_some() { ui.separator(); }
             self.manual_session_action(ui, root, manual, true);
         } else if intent.is_none() {
             ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
+        }
+        if let Some((s, ticket)) = intent.filter(|_| !dialog) {
+            if let Some(run) = Self::session_run_controls(ui, s, ticket, root, self.tabs[index].selected_execution, true) {
+                self.show_intent_run(ticket.id, Some(run), true);
+                return true;
+            }
         }
         false
     }
@@ -2615,12 +2657,7 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut new_prompt = None;
-        if let Some(ticket) = discussion {
-            egui::TopBottomPanel::bottom(egui::Id::new(("discussion-footer", root)))
-                .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
-                .show_inside(ui, |ui| self.discussion_footer(ui, root, ticket));
-        } else if chat && manual {
+        if discussion.is_none() && chat && manual {
             egui::TopBottomPanel::bottom(egui::Id::new(("session-handoff", root)))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
@@ -2731,8 +2768,6 @@ impl App {
             .stick_to_bottom(follow);
         let display_rows = conversation::display_rows(&rows, show_versions);
         let mut toggled_activity = false;
-        let transcript_right = ui.available_rect_before_wrap().right();
-        let background = ui.painter().add(egui::Shape::Noop);
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
             // Cut content at the black viewport on both axes, without egui's
             // extra clip margin leaking scrolling text into the header.
@@ -2794,10 +2829,6 @@ impl App {
             }
             });
         });
-        // Paint behind the scrollbar gutter too, up to the prompt's edge.
-        let mut background_rect = scroll.inner_rect;
-        background_rect.max.x = transcript_right;
-        ui.painter().set(background, egui::Shape::rect_filled(background_rect, 0, egui::Color32::BLACK));
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         if empty && (archive_loading || !archive_failed) {
@@ -2831,7 +2862,7 @@ impl App {
         self.put_list(list_key, list);
     }
 
-    fn discussion_footer(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {
+    fn discussion_menu_actions(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {
         let path = format!("/v1/tasks/{ticket}/discussion");
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
         let ready = self.manual_session_idle(root) && self.snapshot.as_ref()
@@ -2839,26 +2870,18 @@ impl App {
             .is_some_and(|c| c.state == CommandState::Succeeded);
         let blocked = design::offline(self.online).or(design::pending(pending))
             .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true), |ui| {
-            for (label, action) in [
-                (crate::tr!("Umsetzung einreihen"), DiscussionAction::Implement),
-                (crate::tr!("Ohne Umsetzung abschließen"), DiscussionAction::Close),
-            ] {
-                let button = egui::Button::new(label);
-                let main = matches!(action, DiscussionAction::Implement);
-                let response = if main {
-                    design::accent_button(ui, button, blocked, BLUE.gamma_multiply(0.7))
-                } else {
-                    design::button(ui, button.frame_when_inactive(false), blocked)
-                };
-                #[cfg(test)]
-                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-discussion-action", main)),
-                    (response.rect, response.enabled())));
-                if response.clicked() {
-                    self.write(label, "POST", path.clone(), json!(SetDiscussion { request_id: RequestId::new(), action }));
-                }
+        for (label, action) in [
+            (crate::tr!("Umsetzung einreihen"), DiscussionAction::Implement),
+            (crate::tr!("Ohne Umsetzung abschließen"), DiscussionAction::Close),
+        ] {
+            let response = session_menu_item(ui, label, blocked);
+            #[cfg(test)]
+            ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-discussion-action", matches!(action, DiscussionAction::Implement))),
+                (response.rect, response.enabled())));
+            if response.clicked() {
+                self.write(label, "POST", path.clone(), json!(SetDiscussion { request_id: RequestId::new(), action }));
             }
-        });
+        }
     }
 
     fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool, in_menu: bool) {
