@@ -118,6 +118,13 @@ final class OpenCodeTranscript {
 
     void finish(){flushTools();}
 
+    void question(String text,String answer,String status){
+        flushTools();
+        markdown(text);
+        if(!answer.isEmpty())user(answer);
+        if(!status.isEmpty())line(rows,status,MUTED);
+    }
+
     private void userPrompt(String text){
         if(spec==null||!text.equals(string(spec,"prompt"))){user(text);return;}
         String role=string(spec,"role"), original=spec.optString("user_prompt",null);
