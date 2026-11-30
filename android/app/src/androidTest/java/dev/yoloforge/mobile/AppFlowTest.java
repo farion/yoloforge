@@ -492,6 +492,62 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void inboxUsesNativeOpenCodeDetailForQuestionsAndRecovery() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("commands").put(new JSONObject("{\"id\":\"prep\",\"stream_id\":\"stream\",\"kind\":\"prepare_workspace\",\"state\":\"failed\"}"));
+            JSONObject ticket=sample.getJSONArray("tickets").getJSONObject(0);
+            ticket.put("status","blocked").put("execution_command","prep").put("revision",1);
+            JSONObject question=new JSONObject("""
+                {"id":"question","command_id":"run","state":"pending","revision":1,"external":{"kind":"form",
+                  "payload":{"title":"Name eingeben","fields":[{"key":"name","type":"string","required":true}]}}}
+                """);
+            sample.put("questions",new org.json.JSONArray().put(question));
+            sample.put("intent_problems",new org.json.JSONArray().put(new JSONObject("""
+                {"ticket_id":"intent","command_id":"prep","reason":"Worktree fehlgeschlagen","solution":"retry_workspace"}
+                """)));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            click("Anmelden");click("Navigation öffnen");click("Inbox");
+            fill("Inbox durchsuchen …","Name");click("Name eingeben");
+            waitLabel("OpenCode");assertLabel("Testsession");assertLabel("Testprojekt");
+            fill("name","Unsent answer");click("Zurück");
+            EditText search=(EditText)waitView("Inbox durchsuchen …",true);
+            instrument.runOnMainSync(()->assertEquals("Name",search.getText().toString()));
+            click("Name eingeben");
+            EditText draft=(EditText)waitView("name",true);
+            instrument.runOnMainSync(()->assertEquals("Unsent answer",draft.getText().toString()));
+            try(var answer=factory.hold("POST /v1/questions/question/answer",200,"{}")){
+                click("Antwort senden");answer.await();
+                assertEquals("Unsent answer",new JSONObject(answer.body).getJSONObject("answer").getString("name"));
+                question.put("state","answered").put("revision",2);
+                factory.reply(SNAPSHOT,200,sample.toString());
+            }
+            waitLabel("Diese Frage wurde bereits beantwortet oder geschlossen.");
+            click("Zurück");click("Archiv (1)");click("Name eingeben");
+            waitLabel("OpenCode");assertLabel("Diese Frage wurde bereits beantwortet oder geschlossen.");
+            assertFalse(controlExists("Antwort senden"));
+            instrument.runOnMainSync(()->((MainActivity)activity).getOnBackPressedDispatcher().onBackPressed());
+            assertFilterTabs(1,"Offen (1)","Archiv (1)");
+
+            click("Offen (1)");fill("Inbox durchsuchen …","");click("Testintent");
+            waitLabel("OpenCode");assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
+            assertLabel("Worktree fehlgeschlagen");
+            View action=windowControl("Lösung annehmen",false);
+            try(var recovery=factory.hold("POST /v1/tasks/intent/accept-solution",200,"{}")){
+                click("Lösung annehmen");dialogNode("Annehmen");assertCompactConfirmationBounds();
+                instrument.runOnMainSync(windowControl("Annehmen",false)::performClick);
+                recovery.await();
+                JSONObject request=new JSONObject(recovery.body);
+                assertEquals("prep",request.getString("previous_command"));
+                assertEquals(1,request.getLong("expected_revision"));
+                ticket.put("status","backlog").put("execution_command",JSONObject.NULL).put("revision",2);
+                factory.reply(SNAPSHOT,200,sample.toString());
+            }
+            waitForDetach(action);assertFalse(controlExists("Lösung annehmen"));
+            assertLabel("OpenCode");click("Zurück");waitLabel("Inbox");
+        });
+    }
+
     private void assertIntentPills(String title,String reference,String status) throws Exception {
         ViewGroup card=(ViewGroup)windowControl(title,false);
         instrument.runOnMainSync(()->{
@@ -1256,11 +1312,15 @@ public final class AppFlowTest {
         Rect item=new Rect();dialogNode("Intent löschen").getBoundsInScreen(item);
         tap(new int[]{item.centerX(),item.centerY()});
         dialogNode("Löschen");
+        assertCompactConfirmationBounds();
+        assertTrue(dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+    }
+
+    private void assertCompactConfirmationBounds(){
         Rect bounds=new Rect();instrument.getUiAutomation().getRootInActiveWindow().getBoundsInScreen(bounds);
         var display=activity.getResources().getDisplayMetrics();
         assertTrue("Confirmation must remain compact: "+bounds,bounds.height()<display.heightPixels/2);
         assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<display.widthPixels);
-        assertTrue(dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
     }
 
     @Test public void draftDetailsPutEditInHeaderAndOtherActionsInMenu()throws Exception{
@@ -1462,7 +1522,9 @@ public final class AppFlowTest {
             assertTrue("SSE service must publish the pending question from its initial snapshot",questionNotice);
             click("Zurück");click("Zurück");click("Navigation öffnen");click("Inbox");assertLabel("Inbox");
             click("Archiv (0)");click("Offen (1)");
-            fill("Inbox durchsuchen …","Name");click("Name eingeben");fill("name","Android UI proof");click("Antwort senden");
+            fill("Inbox durchsuchen …","Name");click("Name eingeben");waitLabel("OpenCode");
+            fill("name","Android UI proof");click("Antwort senden");
+            waitLabel("Antwort gespeichert – wartet auf OpenCode");click("Zurück");
             waitLabel("Inbox");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
             instrument.runOnMainSync(()->spinner(activity.getWindow().getDecorView()).setSelection(1));
