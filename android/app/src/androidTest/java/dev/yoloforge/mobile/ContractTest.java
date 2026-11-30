@@ -248,7 +248,17 @@ public final class ContractTest {
                 renderer.append(prompt);renderer.append(answer);renderer.append(publication);renderer.finish();
                 var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
                 assertFalse(labels.stream().anyMatch(v->v.getText().toString().contains("Interne Vorgabe")));
-                assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1 Anweisung")));
+                assertTrue(labels.stream().anyMatch(v->v.getText().toString().equals("\nOriginal\n")));
+                var toggle=labels.stream().filter(v->v instanceof android.widget.Button&&"Factory Prompt".contentEquals(v.getText()))
+                    .findFirst().orElseThrow(()->new AssertionError("Missing Factory Prompt toggle"));
+                var details=((android.widget.LinearLayout)toggle.getParent()).getChildAt(1);
+                assertEquals(android.view.View.GONE,details.getVisibility());
+                assertTrue(toggle.performClick());
+                assertEquals(android.view.View.VISIBLE,details.getVisibility());
+                var expanded=new ArrayList<android.widget.TextView>();collectLabels(details,expanded);
+                assertTrue(expanded.stream().anyMatch(v->"Interne Vorgabe".contentEquals(v.getText())));
+                assertTrue(toggle.performClick());
+                assertEquals(android.view.View.GONE,details.getVisibility());
                 assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1.0 s · Änderungen übernommen")));
                 var cell=labels.stream().filter(v->v.getText().toString().startsWith("Wert: a|b")).findFirst().orElseThrow();
                 rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);

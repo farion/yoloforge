@@ -30,8 +30,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String deepQuestion;
     private int generation;
     private boolean composing;
-    private Spinner composeSessions;
-    private ArrayList<String> composeRoots;
+    private String composeRoot;
     private JSONObject editTicket;
     private String editToken;
     private JSONArray editFiles;
@@ -130,9 +129,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         editDraftKey(api().base,editTicket.optString("id"));}
     static String editDraftKey(String base,String id){return "intent-edit:"+base+":"+id;}
     private void saveDraft()throws Exception {
-        if(!composing || prompt==null || composeSessions==null)return;
-        String root=composeRoots.get(composeSessions.getSelectedItemPosition());
-        JSONObject draft=new JSONObject().put("prompt",prompt.getText().toString()).put("images",new JSONArray(images)).put("files",new JSONArray(promptFiles)).put("requested_session",root==null?JSONObject.NULL:root);
+        if(!composing || prompt==null)return;
+        JSONObject draft=new JSONObject().put("prompt",prompt.getText().toString()).put("images",new JSONArray(images)).put("files",new JSONArray(promptFiles)).put("requested_session",composeRoot==null?JSONObject.NULL:composeRoot);
         if(editTicket!=null)draft.put("ticket",editTicket).put("edit_token",editToken);
         vault.put(draftKey(),draft);
     }
@@ -784,7 +782,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(failure instanceof Api.HttpFailure e && (e.status==401||e.status==403)){
                         login();toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
                     }
-                    if(snapshot==null){message("");toast("Factory nicht erreichbar. Bitte Verbindung prüfen.");}
+                     if(restoreCompose&&restoreEdit==null&&projectId!=null&&snapshot!=null){restoreCompose=false;compose();}
+                     else if(snapshot==null){message("");toast("Factory nicht erreichbar. Bitte Verbindung prüfen.");}
                     else if(showQuestions){showQuestions=false;questions();}else showSection();
                 });return;
             }
@@ -1817,6 +1816,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return prompt.trim().isEmpty() ? task.optString("title") : prompt;
     }
     private void compose() {compose(null,null);}
+    private enum IntentSubmitMode {
+        QUEUE("Einreihen",false,false), QUEUE_NEXT("Einreihen & neu",false,true),
+        DRAFT("Entwurf",true,false), DRAFT_NEXT("Entwurf & neu",true,true),
+        SAVE("Speichern",false,false);
+        final String label;
+        final boolean draft,next;
+        IntentSubmitMode(String label,boolean draft,boolean next){this.label=label;this.draft=draft;this.next=next;}
+        static final List<IntentSubmitMode> OPTIONS=List.of(QUEUE,QUEUE_NEXT,DRAFT,DRAFT_NEXT);
+    }
     private void compose(JSONObject ticket,String token) {
         if(ticket==null)section=Section.INTENTS;
         boolean queued=ticket!=null&&!ticket.optBoolean("draft");
@@ -1824,10 +1832,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Runnable back=ticket==null?this::project:()->intentDetails(ticket);
         detailBack(back);iconButton((LinearLayout)surface.getChildAt(0),R.drawable.ic_x,"Entwurf schließen",back);
         editTicket=ticket;editToken=token;editFiles=ticket==null?null:ticket.optJSONArray("files");
-        JSONObject draft=null;try{draft=vault.get(draftKey());}catch(Exception e){message("Gespeicherter Entwurf nicht lesbar");}
+        JSONObject draft=null;try{draft=vault.get(draftKey());}catch(Exception e){toast("Gespeicherter Entwurf nicht lesbar");}
         if(draft==null)draft=ticket;
         promptFiles.addAll(records(draft!=null&&draft.has("files")?draft.optJSONArray("files"):editFiles));
-        prompt=input("Was soll bearbeitet werden?",draft==null?"":draft.optString("prompt"),InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(5);
         if(draft!=null && draft.optJSONArray("images")!=null){JSONArray saved=draft.optJSONArray("images");for(int i=0;i<saved.length();i++)images.add(saved.optJSONObject(i));}
         ArrayList<String> labels=new ArrayList<>(),roots=new ArrayList<>();labels.add("Orchestrator entscheidet");roots.add(null);
         IntentFlow flow=new IntentFlow(snapshot);
@@ -1837,38 +1844,74 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject continuation=spec.optJSONObject("continuation");String root=continuation==null?c.optString("id"):continuation.optString("root_command_id");
             if(seen.add(root)&&flow.canAssign(c)){labels.add(sessionTitle(c));roots.add(root);}
         }
-        String savedRoot=draft==null || draft.isNull("requested_session")?null:draft.optString("requested_session",null);
-        if(savedRoot!=null && !roots.contains(savedRoot)){roots.add(savedRoot);labels.add("Gespeicherte feste Session · "+savedRoot);}
-        Spinner sessions=new Spinner(this);sessions.setContentDescription("Feste Session oder Orchestrator");sessions.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));sessions.setSelection(Math.max(0,roots.indexOf(savedRoot)));page.addView(sessions);
-        composeSessions=sessions;composeRoots=roots;composing=true;
-        imageLabel=label(this,attachmentSummary(images,promptFiles),13,MUTED);page.addView(imageLabel);
+        composeRoot=draft==null || draft.isNull("requested_session")?null:draft.optString("requested_session",null);
+        if(composeRoot!=null&&!roots.contains(composeRoot)){roots.add(composeRoot);labels.add("Gespeicherte feste Session · "+composeRoot);}
+        imageLabel=label(this,"",13,MUTED);truncate(imageLabel);page.addView(imageLabel);
+        updateAttachmentLabel(imageLabel,images,promptFiles);
+        prompt=openCodePrompt(this,"Was soll bearbeitet werden?",IntentFlow.field(draft,"prompt"),5,Integer.MAX_VALUE);
+        page.addView(prompt,new LinearLayout.LayoutParams(-1,-2));
+        composing=true;
         if(pickedImage!=null){android.net.Uri uri=pickedImage;pickedImage=null;addImage(uri);}
-        button("Anhang auswählen",()->pickAttachment(11));
-        button("Anhänge entfernen",()->{images.clear();promptFiles.clear();imageLabel.setText("");});
-        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);actions.setPadding(dp(10),0,dp(10),0);
-        surface.addView(actions,Math.max(0,surface.getChildCount()-2),new LinearLayout.LayoutParams(-1,-2));
-        Button save=FactoryStyle.button(this,ticket==null?"Als Entwurf speichern":"Speichern",false);
-        Button submit=FactoryStyle.button(this,ticket==null?"Senden":"Einreihen",true);
-        if(queued)submit.setText("Speichern");
-        if(!queued)actions.addView(save,new LinearLayout.LayoutParams(0,-2,1));
-        actions.addView(submit,new LinearLayout.LayoutParams(0,-2,1));
-        save.setOnClickListener(v->submitDraft(true));submit.setOnClickListener(v->submitDraft(false));
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
+        surface.addView(actions,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
+        ImageButton more=iconButton(actions,R.drawable.ic_dots_three,"Anhänge und Session-Zuordnung",null);
+        more.setOnClickListener(v->{
+            PopupMenu menu=new PopupMenu(this,more);
+            addAttachmentActions(menu.getMenu(),11,images,promptFiles,()->{
+                updateAttachmentLabel(imageLabel,images,promptFiles);persistIntentDraft();
+            });
+            var sessions=menu.getMenu().addSubMenu("Session-Zuordnung");
+            for(int i=0;i<roots.size();i++){
+                String root=roots.get(i);
+                sessions.add(1,i,0,labels.get(i)).setChecked(Objects.equals(root,composeRoot))
+                    .setOnMenuItemClickListener(item->{composeRoot=root;persistIntentDraft();return true;});
+            }
+            sessions.setGroupCheckable(1,true,true);
+            menu.show();
+        });
+        actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        var preferences=getPreferences(MODE_PRIVATE);
+        IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
+        if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
+            if(choice.name().equals(preferences.getString("intent-submit-mode","")))mode[0]=choice;
+        Button submit=FactoryStyle.button(this,mode[0].label,true);
+        if(!queued){
+            ImageButton modePicker=iconButton(actions,R.drawable.ic_caret_down,"Einreichmodus wählen",null);
+            modePicker.setOnClickListener(v->{
+                PopupMenu menu=new PopupMenu(this,modePicker,Gravity.END);
+                for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
+                    menu.getMenu().add(1,choice.ordinal(),0,choice.label).setChecked(mode[0]==choice)
+                        .setOnMenuItemClickListener(item->{
+                            mode[0]=choice;submit.setText(choice.label);
+                            preferences.edit().putString("intent-submit-mode",choice.name()).apply();return true;
+                        });
+                menu.getMenu().setGroupCheckable(1,true,true);
+                menu.show();
+            });
+        }
+        actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
+        submit.setOnClickListener(v->submitDraft(mode[0]));
     }
-    private void submitDraft(boolean draft){try{
+    private void persistIntentDraft(){
+        try{saveDraft();}catch(Exception e){android.util.Log.w("YoloForge","Intent draft save failed",e);toast("Entwurf konnte nicht gespeichert werden.");}
+    }
+    private void submitDraft(IntentSubmitMode mode){try{
         String value=prompt.getText().toString();
         if(value.trim().isEmpty()&&images.isEmpty()&&promptFiles.isEmpty()){prompt.setError("Text oder Anhang erforderlich");return;}
+        if(vault.get("pending")!=null){deliveryNotice();return;}
         JSONObject task=new JSONObject().put("request_id",UUID.randomUUID().toString())
             .put("id",editTicket==null?JSONObject.NULL:editTicket.getString("id"))
             .put("expected_revision",editTicket==null?0:editTicket.getLong("revision"))
             .put("project_id",editTicket==null?projectId:editTicket.getString("project_id"))
             .put("prompt",value).put("images",new JSONArray(images));
-        String root=composeRoots.get(composeSessions.getSelectedItemPosition());task.put("requested_session",root==null?JSONObject.NULL:root);
-        if(!draft&&editTicket==null&&promptFiles.isEmpty()){write("/v1/tasks",task);return;}
-        JSONObject body=new JSONObject().put("request_id",task.getString("request_id")).put("task",task).put("draft",draft);
+        task.put("requested_session",composeRoot==null?JSONObject.NULL:composeRoot);
+        JSONObject body=new JSONObject().put("request_id",task.getString("request_id")).put("task",task).put("draft",mode.draft);
         if(!promptFiles.isEmpty())body.put("files",new JSONArray(promptFiles));
         if(editToken!=null&&!editToken.isEmpty())body.put("edit_token",editToken);
-        write("/v1/tasks/submit",body);
-    }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);message("Intent konnte nicht gespeichert werden.");}}
+        saveDraft();
+        new Outbox(vault).prepare(api(),"POST","/v1/tasks/submit",body,null,mode.next);
+        retry("Der Intent wird gerade übermittelt.");
+    }catch(Exception e){android.util.Log.w("YoloForge","Intent submission failed",e);toast("Intent konnte nicht gespeichert werden.");}}
     @Override public void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);
         if(request==12){if(result==RESULT_OK && data!=null && data.getData()!=null)exportArchiveFile(data.getData());else try{vault.put("archive-export",null);}catch(Exception e){message(e.getMessage());}return;}
         if(request==14){if(result==RESULT_OK&&data!=null&&data.getData()!=null&&sessionAttachment!=null)sessionAttachment.accept(data.getData());return;}
@@ -1878,12 +1921,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void addImage(android.net.Uri uri){
         try{
             appendAttachment(uri,images,promptFiles);
-            imageLabel.setText(attachmentSummary(images,promptFiles));
+            updateAttachmentLabel(imageLabel,images,promptFiles);
             saveDraft();prompt.requestFocus();
         }catch(Exception e){message(e.getMessage());}
     }
     private void pickAttachment(int request){
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);
+    }
+    private void addAttachmentActions(android.view.Menu menu,int request,List<JSONObject> pictures,List<JSONObject> files,Runnable removed){
+        menu.add("Anhang auswählen").setOnMenuItemClickListener(item->{pickAttachment(request);return true;});
+        if(!pictures.isEmpty()||!files.isEmpty())menu.add("Anhänge entfernen").setOnMenuItemClickListener(item->{
+            pictures.clear();files.clear();removed.run();return true;
+        });
+    }
+    private void updateAttachmentLabel(TextView label,List<JSONObject> pictures,List<JSONObject> files){
+        String summary=attachmentSummary(pictures,files);
+        label.setText(summary);label.setTooltipText(summary.isEmpty()?null:summary);
+        label.setVisibility(summary.isEmpty()?View.GONE:View.VISIBLE);
     }
     private String attachmentSummary(List<JSONObject> pictures,List<JSONObject> files){
         List<String> labels=new ArrayList<>();
@@ -2027,18 +2081,21 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             LinearLayout editor=new LinearLayout(this);editor.setOrientation(LinearLayout.VERTICAL);
             editor.setBackgroundColor(android.graphics.Color.BLACK);editor.setPadding(dp(10),dp(8),dp(10),dp(8));
             surface.addView(editor,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
-            EditText input=new EditText(this);input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-            input.setTypeface(android.graphics.Typeface.MONOSPACE);input.setMaxLines(3);
-            FactoryStyle.input(input,"OpenCode-Prompt");input.setText(IntentFlow.field(saved,"prompt"));editor.addView(input);
+            EditText input=openCodePrompt(this,"OpenCode-Prompt",IntentFlow.field(saved,"prompt"),1,3);
+            editor.addView(input,new LinearLayout.LayoutParams(-1,-2));
             LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);editor.addView(actions);
-            TextView count=label(this,"",13,MUTED);actions.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+            TextView count=label(this,"",13,MUTED);truncate(count);actions.addView(count,new LinearLayout.LayoutParams(0,-2,1));
             Runnable persist=()->{try{vault.put(key,new JSONObject().put("prompt",input.getText().toString()).put("images",new JSONArray(attachments)).put("files",new JSONArray(files)));}
                 catch(Exception e){android.util.Log.w("YoloForge","Session draft save failed",e);}};
             inlineDrafts.add(persist);
-            Button remove=FactoryStyle.button(this,"Anhänge entfernen",false);
-            Runnable update=()->{count.setText(attachmentSummary(attachments,files));remove.setVisibility(attachments.isEmpty()&&files.isEmpty()?View.GONE:View.VISIBLE);};
-            iconButton(actions,R.drawable.ic_folder_simple,"Anhang auswählen",()->pickAttachment(14));
-            actions.addView(remove);remove.setOnClickListener(v->{attachments.clear();files.clear();update.run();persist.run();});update.run();
+            Runnable update=()->updateAttachmentLabel(count,attachments,files);
+            ImageButton more=iconButton(actions,R.drawable.ic_dots_three,"Anhänge verwalten",null);
+            more.setOnClickListener(v->{
+                PopupMenu menu=new PopupMenu(this,more);
+                addAttachmentActions(menu.getMenu(),14,attachments,files,()->{update.run();persist.run();});
+                menu.show();
+            });
+            update.run();
             sessionAttachment=uri->{try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}};
             Button send=FactoryStyle.button(this,"Prompten",true);actions.addView(send);
             actionAvailability(send,blocked,null);
@@ -2557,7 +2614,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void write(String method,String path,JSONObject body,String draftPath)throws Exception {
         if(vault.get("pending")!=null){deliveryNotice();return;}
         new Outbox(vault).prepare(api(),method,path,body,draftPath);
-        if(composing){if("/v1/tasks".equals(path))vault.put(draftKey(),null);else saveDraft();composing=false;}
         if(path.equals("/v1/projects")||path.startsWith("/v1/projects/")){
             closeProjectDropdown();
             String reason=path.equals("/v1/projects")?"Das Projekt wird gerade angelegt."
@@ -2638,8 +2694,33 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if("/v1/tasks/submit".equals(path)){
             JSONObject submission=pending.getJSONObject("body"),task=submission.getJSONObject("task");
             JSONObject attachments=new JSONObject().put("images",task.optJSONArray("images")).put("files",submission.optJSONArray("files"));
-            clearSentDraft(task.isNull("id")?"draft:"+client.base+":"+task.getString("project_id"):editDraftKey(client.base,task.getString("id")),
-                task,attachments,"prompt","requested_session");
+            String targetProject=task.getString("project_id");
+            String key=task.isNull("id")?"draft:"+client.base+":"+targetProject:editDraftKey(client.base,task.getString("id"));
+            ui(()->{try{
+                if(!client.base.equals(api().base))return;
+                boolean active=composing&&key.equals(draftKey());
+                if(active)saveDraft();
+                boolean cleared=clearSentDraft(key,task,attachments,"prompt","requested_session");
+                toast(submission.optBoolean("draft")?"Entwurf gespeichert."
+                    :!task.isNull("id")&&submission.optString("edit_token").isEmpty()?"Intent gespeichert.":"Intent eingereiht.");
+                if(active&&cleared){
+                    composing=false;
+                    if(pending.optBoolean("next_intent")){
+                        // When submitting an existing draft, don't overwrite an independent new-intent draft.
+                        String newKey="draft:"+client.base+":"+targetProject;
+                        restoreCompose=true;
+                        if(vault.get(newKey)!=null)toast("Der lokale Entwurf für dieses Projekt bleibt geöffnet.");
+                    }
+                    refresh();
+                }else if(generation==started){
+                    if(!composing&&editingQuestion==null&&inlineDrafts.isEmpty())refresh();
+                    else if(reason!=null)loading(false);
+                }
+            }catch(Exception failure){
+                if(generation==started)loading(false);
+                android.util.Log.w("YoloForge","Could not clear submitted intent draft",failure);
+                toast("Intent übermittelt, der lokale Entwurf konnte nicht abgeglichen werden.");
+            }});return;
         }
         if(sessionPromptPath(path)&&result!=null){
             boolean queued=path.endsWith(QUEUED_PROMPT);
