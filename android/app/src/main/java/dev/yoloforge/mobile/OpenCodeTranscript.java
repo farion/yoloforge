@@ -129,6 +129,16 @@ final class OpenCodeTranscript {
 
     void finish(){flushTools();}
 
+    void question(String id,String text,String answer,String status){
+        flushTools();
+        // A question can move from the fallback position to its archived tool
+        // call when an older page arrives. Its scroll anchor must move with it.
+        messageKey="question/"+id;blockOrdinal=0;
+        markdown(text);
+        if(!answer.isEmpty())user(answer);
+        if(!status.isEmpty())line(rows,status,MUTED).setTag(blockKey());
+    }
+
     private void userPrompt(String text){
         if(spec==null||!text.equals(string(spec,"prompt"))){user(text);return;}
         String role=string(spec,"role"), original=spec.optString("user_prompt",null);

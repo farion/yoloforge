@@ -293,6 +293,7 @@ mod tests {
         snapshot.directs.push(direct.clone());
         assert_eq!(question_task_groups(snapshot, direct.project_id, false).len(), 1);
         app.open_direct(&direct);
+        let title = app.tabs[app.active_tab - 1].title.clone();
         let ctx = app.backend.context().clone();
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
@@ -300,9 +301,10 @@ mod tests {
         }, |ctx| app.draw_shell(ctx));
         let mut text = Vec::new();
         for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-        for expected in ["OpenCode · Manuelle Session", "Neuer Entwurf", "Wichtiger Inhalt", "Intent einreihen"] {
+        for expected in [&title, "Neuer Entwurf", "Wichtiger Inhalt", "Intent einreihen"] {
             assert!(text.iter().any(|line| line.contains(expected)), "{expected:?}: {text:?}");
         }
+        assert!(!text.iter().any(|line| line.contains(crate::tr!("OpenCode · Manuelle Session"))));
         assert!(!text.iter().any(|line| line.contains("erweiterte Freigabe")));
         assert!(app.settings.pending.is_empty());
     }

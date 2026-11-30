@@ -1093,14 +1093,16 @@ fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible()
 }
 
 #[test]
-fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_exit() {
+fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit() {
     for (dialog, main, action, size) in [
         (false, true, "implement", egui::vec2(1360.0, 900.0)),
+        (false, false, "close", egui::vec2(820.0, 560.0)),
         (true, false, "close", egui::vec2(820.0, 560.0)),
         (true, true, "implement", egui::vec2(1360.0, 900.0)),
     ] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.projects[0].key = "PARITY".into();
         snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
         snapshot.questions.clear();
         let root = snapshot.commands[0].id;
@@ -1112,7 +1114,7 @@ fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_
         ticket.status = TicketState::InProgress;
         ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
         let ticket = ticket.id;
-        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+        app.show_intent_run(ticket, None, !dialog);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
@@ -1120,40 +1122,66 @@ fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_
         }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
         let control = |main| ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
             egui::Id::new(("test-discussion-action", main)))).unwrap();
+        let texts = |output: &egui::FullOutput| {
+            let mut text = Vec::new();
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        let _ = draw(&mut app, vec![]);
+        let before_menu = texts(&draw(&mut app, vec![]));
+        for label in [crate::tr!("Umsetzung einreihen"), crate::tr!("Ohne Umsetzung abschließen"), crate::tr!("Diskussion")] {
+            assert!(!before_menu.iter().any(|text| text == label), "Unexpected {label}");
+        }
+        assert!(!before_menu.iter().any(|text| text.contains(crate::tr!("OpenCode · schreibgeschützt"))));
+        if !dialog { assert!(before_menu.iter().any(|label| label == "PARITY")); }
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
         for _ in 0..2 { let _ = draw(&mut app, vec![]); }
         let completed_turn = draw(&mut app, vec![]);
-        if dialog {
-            let mut text = Vec::new();
-            for shape in &completed_turn.shapes { shape_text(&shape.shape, &mut text); }
-            assert_eq!(text.iter().filter(|label| *label == crate::tr!("Diskussion: Antwort benötigt")).count(), 2,
-                "The dialog header and Intent sidebar must both show that it's the user's turn");
-        }
+        let text = texts(&completed_turn);
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
-        let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(if dialog {
-            "test-intent-preview-bounds"
-        } else { "test-footer-panel" }))).unwrap();
-        for (rect, enabled) in [control(true), control(false)] {
-            assert!(enabled && rect.top() >= panel.bottom());
-            assert!(if dialog { bounds.contains_rect(rect) } else { rect.bottom() <= bounds.top() });
+        let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
+        let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
+        assert!(title.right() < pill.left() && pill.right() < more.left());
+        assert!(title.y_range().intersects(more.y_range()));
+        assert!(control(true).1 && control(false).1, "Completed discussion must offer both exits");
+        if !dialog {
+            let (_, transcript) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+            let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+            let editor = completed_turn.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Vec(shapes) => match shapes.as_slice() {
+                    [egui::Shape::Rect(surface), egui::Shape::Rect(accent)]
+                        if panel.contains_rect(surface.rect) && accent.rect.width() == 6.0 => Some(surface.rect),
+                    _ => None,
+                },
+                _ => None,
+            }).expect("The prompt field must be visible in the tab");
+            assert!(panel.contains_rect(submit) && editor.right() < submit.left());
+            assert!((editor.bottom() - submit.bottom()).abs() <= 1.0);
+            assert!(text.iter().any(|label| label == egui_phosphor::regular::ARROW_RIGHT));
+            assert!(!text.iter().any(|label| label == crate::tr!("Prompten")));
+            assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.fill == crate::app::BLUE.gamma_multiply(0.7)
+                    && rect.rect.expand(1.0).contains_rect(submit))));
+            assert!((transcript.top() - more.bottom() - 12.0).abs() <= 1.0, "No extra strip between header and transcript");
+            assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
+                    && rect.rect.expand(1.0).contains_rect(transcript)
+                    && rect.rect.expand(1.0).contains_rect(panel))));
         }
-        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
-        let _ = draw(&mut app, click_events(more.center()));
-        let menu = draw(&mut app, vec![]);
-        let mut text = Vec::new();
-        for shape in &menu.shapes { shape_text(&shape.shape, &mut text); }
         assert_eq!(text.iter().filter(|label| *label == crate::tr!("Umsetzung einreihen")).count(), 1);
         assert_eq!(text.iter().filter(|label| *label == crate::tr!("Ohne Umsetzung abschließen")).count(), 1);
         assert!(!text.iter().any(|label| matches!(label.as_str(), "Diskussion abschließen" | "Close discussion")
             || label.starts_with(crate::tr!("Jetzt implementieren"))));
-        let _ = draw(&mut app, click_events(more.center()));
-        let _ = draw(&mut app, vec![]);
         let _ = draw(&mut app, click_events(control(main).0.center()));
         let [request] = app.settings.pending.as_slice() else { panic!("Expected one discussion request") };
         assert_eq!(request.path, format!("/v1/tasks/{ticket}/discussion"));
         assert_eq!(request.body["action"], action);
+        let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
     }
@@ -1181,7 +1209,8 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     let output = render(&mut app, vec![]);
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == "Prompten"));
+    assert!(text.iter().any(|t| t == egui_phosphor::regular::ARROW_RIGHT));
+    assert!(!text.iter().any(|t| t == crate::tr!("Prompten")));
     assert!(!text.iter().any(|t| t == "Implementer-Modell" || t == "MCPs" || t == "Zuordnung"));
     for icon in [egui_phosphor::regular::PAPERCLIP, egui_phosphor::regular::CLIPBOARD] {
         assert!(!text.iter().any(|t| t == icon));
@@ -1209,8 +1238,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     assert!(panel.bottom() <= footer.top());
     assert!(footer.top() - panel.bottom() < 32.0);
     let editor: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
-    let mut visible_editor = editor.intersect(panel);
-    visible_editor.max.y = visible_editor.max.y.min(submit.top());
+    let visible_editor = editor.intersect(panel);
     assert!(visible_editor.is_positive());
     let _ = render(&mut app, click_events(visible_editor.center()));
     let _ = render(&mut app, enter_events(egui::Modifiers::SHIFT));
@@ -3949,7 +3977,7 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
 }
 
 #[test]
-fn task_list_restores_three_lines_and_top_right_pills_without_an_opencode_button() {
+fn task_list_shows_full_width_prompt_and_a_shared_metadata_and_actions_row() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         check_task_list_layout(size);
     }
@@ -3958,6 +3986,10 @@ fn task_list_restores_three_lines_and_top_right_pills_without_an_opencode_button
 fn check_task_list_layout(size: egui::Vec2) {
     let mut app = fixture();
     app.online = true;
+    let prompt = format!("{}\nLetzte Zeile", "Ein langer Prompt mit normalem Text. ".repeat(30));
+    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    ticket.key = "TEST-1".into();
+    ticket.prompt = Some(prompt.clone());
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
         ctx.run(
@@ -3980,7 +4012,9 @@ fn check_task_list_layout(size: egui::Vec2) {
         shape_text(&shape.shape, &mut text);
     }
     assert!(text.iter().any(|s| s == "Aufgabe Grüße"));
-    assert!(text.iter().any(|s| s == "0 Anhänge"));
+    let date = timestamp(app.snapshot.as_ref().unwrap().tickets[0].created_unix_ms);
+    let footer = format!("0 Anhänge · {date}");
+    assert!(text.contains(&footer));
     assert!(text.iter().any(|s| s == "— Tks"));
     assert_eq!(text.iter().filter(|s| s.as_str() == "Anzeigen").count(), 1);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
@@ -3998,7 +4032,6 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    assert!(text.contains(&timestamp(s.tickets[0].created_unix_ms)));
     assert!(text.iter().any(|s| s == "Braucht Antwort"));
     let action = ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
@@ -4007,15 +4040,26 @@ fn check_task_list_layout(size: egui::Vec2) {
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-title", id))))
         .unwrap();
     let pills: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-pills", id)))).unwrap();
-    let metadata = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(
-        egui::Id::new(("test-task-row-metadata-lines", id)),
-    )).unwrap();
-    let (attachments, created) = metadata();
-    assert!(title.bottom() < attachments.top() && attachments.bottom() < created.top());
-    assert!((created.top() - attachments.bottom() - crate::design::TASK_METADATA_LINE_GAP).abs() < 1.0);
+    let painted_text = |text: &str| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::epaint::Shape::Text(shape) if shape.galley.text() == text => Some(shape),
+            _ => None,
+        }).unwrap_or_else(|| panic!("Missing text: {text}"))
+    };
+    let reference = painted_text("TEST-1").visual_bounding_rect();
+    assert!(reference.right() < title.left() && reference.y_range().intersects(title.y_range()));
+    let preview = painted_text(&prompt);
+    let metadata = painted_text(&footer).visual_bounding_rect();
+    assert_eq!(preview.galley.rows.len(), 3);
+    assert_eq!(preview.galley.rows[2].glyphs.last().unwrap().chr, '…');
+    assert!(preview.galley.job.sections[0].format.font_id.size
+        < painted_text("Aufgabe Grüße").galley.job.sections[0].format.font_id.size);
+    assert!(title.bottom() < preview.pos.y && preview.visual_bounding_rect().bottom() < metadata.top());
+    assert!(preview.pos.x < reference.left());
+    assert!((preview.pos.x + preview.galley.job.wrap.max_width - action.right()).abs() < 1.0);
     assert!(title.right() <= pills.left() && title.y_range().intersects(pills.y_range()), "{title:?} {pills:?}");
     assert!((pills.right() - action.right()).abs() < 1.0);
-    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
+    assert!(action.left() > metadata.right() && action.y_range().contains(metadata.center().y));
     assert!(output.shapes.iter().any(|s|matches!(&s.shape,egui::epaint::Shape::Rect(r) if r.rect==action && r.fill!=egui::Color32::TRANSPARENT)),"Anzeigen must be a real button, not a text link");
     let frame = crate::design::task_row_frame();
     assert_eq!(frame.stroke, egui::Stroke::NONE);
@@ -4028,6 +4072,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     ticket.execution_command = None;
     ticket.status = TicketState::Backlog;
     ticket.draft = true;
+    ticket.prompt = Some("Kurzer Prompt".into());
     s.editable_tasks.clear();
     app.task_filter = TaskBucket::Draft.index();
     for _ in 0..3 {
@@ -4045,8 +4090,21 @@ fn check_task_list_layout(size: egui::Vec2) {
             d.get_temp::<(egui::Rect, &'static str)>(egui::Id::new(("test-task-row-action", id)))
         })
         .unwrap();
-    let (_, created) = metadata();
-    assert!(action.left() > created.right() && (action.bottom() - created.bottom()).abs() < 1.0);
+    let mut short_preview_visible = false;
+    let mut metadata_on_action_row = false;
+    for shape in &output.shapes {
+        if let egui::epaint::Shape::Text(shape) = &shape.shape {
+            if shape.galley.text() == "Kurzer Prompt" {
+                assert_eq!(shape.galley.rows.len(), 1);
+                assert!(!shape.galley.elided);
+                short_preview_visible = true;
+            } else if shape.galley.text() == footer {
+                let metadata = shape.visual_bounding_rect();
+                metadata_on_action_row = action.left() > metadata.right() && action.y_range().contains(metadata.center().y);
+            }
+        }
+    }
+    assert!(short_preview_visible && metadata_on_action_row);
     assert!(!text.iter().any(|s| s == "OpenCode anzeigen"));
     assert!(
         app.settings.pending.is_empty(),
@@ -4269,40 +4327,29 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-history-button"))).is_none());
         let submit = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let (_, transcript) = ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
-        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
-                && rect.fill.a() > 0 && (rect.rect.min - transcript.min).length() <= 1.0
-                && (rect.rect.bottom() - transcript.bottom()).abs() <= 1.0
-                && (rect.rect.right() - submit.right()).abs() <= 1.0)));
-        let prompt_surface = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
-                && rect.fill.a() > 0
-                && (rect.rect.top() - transcript.bottom()).abs() <= 1.0
-                && (rect.rect.left() - transcript.left()).abs() <= 1.0
-                && (rect.rect.right() - submit.right()).abs() <= 1.0
-                && rect.rect.bottom() <= submit.top() => Some(rect.rect),
+        let surface = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0 && rect.fill.a() > 0
+                && rect.rect.expand(1.0).contains_rect(transcript) && rect.rect.expand(1.0).contains_rect(submit)
+                && (rect.rect.left() - transcript.left()).abs() <= 1.0 => Some(rect.rect),
             _ => None,
-        }).unwrap_or_else(|| panic!("Black prompt surface should continue {transcript:?} and stop before {submit:?}"));
+        }).unwrap_or_else(|| panic!("The transcript {transcript:?} and composer {submit:?} should share one black surface; found {:?}",
+            output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0 && rect.fill.a() > 0 => Some(rect.rect),
+                _ => None,
+            }).collect::<Vec<_>>()));
         let editor_surface = output.shapes.iter().find_map(|shape| match &shape.shape {
             egui::Shape::Vec(shapes) => match shapes.as_slice() {
                 [egui::Shape::Rect(surface), egui::Shape::Rect(accent)]
-                    if prompt_surface.contains_rect(surface.rect) && accent.rect.width() == 6.0
+                    if accent.rect.width() == 6.0 && surface.rect.top() >= transcript.bottom() - 1.0
                     && accent.rect.left_top() == surface.rect.left_top()
                     && accent.rect.bottom() == surface.rect.bottom() => Some(surface.rect),
                 _ => None,
             },
             _ => None,
-        }).expect("Prompt editor should be inside the black surface");
-        let inset = crate::conversation::SURFACE_INSET;
-        for (actual, expected) in [
-            (editor_surface.left() - prompt_surface.left(), inset.left),
-            (prompt_surface.right() - editor_surface.right(), inset.right),
-            (editor_surface.top() - prompt_surface.top(), inset.top),
-            (prompt_surface.bottom() - editor_surface.bottom(), inset.bottom),
-        ] {
-            assert!((actual - f32::from(expected)).abs() <= 1.0,
-                "{size:?}: expected a {expected} pt black inset, got {actual} pt");
-        }
+        }).expect("Prompt editor should be below the transcript");
+        assert!(surface.contains_rect(editor_surface));
+        assert!(editor_surface.right() < submit.left());
+        assert!((editor_surface.bottom() - submit.bottom()).abs() <= 1.0, "{size:?}: {editor_surface:?} vs {submit:?}");
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         let history = rect("test-intent-history-button");
@@ -4609,7 +4656,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());
         assert!(rect(toggle).right() < rect(open_dialog).left());
         assert!(rect(egui::Id::new("test-intent-title-pill")).right() < rect(toggle).left());
-        assert!(rect(reviewer).bottom() < transcript().top());
+        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(reviewer)).is_none());
         let expanded = transcript();
         let output = draw(&mut app, click_events(rect(toggle).center()));
         assert!(sidebar_drawn(&output));
@@ -4641,13 +4688,16 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert_eq!(app.tabs.len(), 1, "Switching back must reuse the existing tab");
 
         let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect(reviewer).center()));
+        let more = rect(egui::Id::new("test-session-more"));
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let latest = rect(egui::Id::new(("test-session-attempt", latest_review)));
+        let _ = draw(&mut app, click_events(latest.center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(latest_review));
         let _ = draw(&mut app, vec![]);
-        let menu = rect(egui::Id::new("test-session-attempt-menu"));
-        assert!(menu.bottom() < transcript().top());
-        let _ = draw(&mut app, click_events(menu.center()));
+        let more = rect(egui::Id::new("test-session-more"));
+        let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         let first = rect(egui::Id::new(("test-session-attempt", first_review)));
         let _ = draw(&mut app, click_events(first.center()));
@@ -8717,13 +8767,13 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
         let (_, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
         let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let background = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0
-                && rect.fill.a() > 0 && (rect.rect.min - pane.min).length() <= 1.0
-                && (rect.rect.bottom() - pane.bottom()).abs() <= 1.0 => Some(rect.rect),
+            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0 && rect.fill.a() > 0
+                && (rect.rect.min - pane.min).length() <= 1.0
+                && rect.rect.expand(1.0).contains_rect(pane) => Some(rect.rect),
             _ => None,
         }).expect("Black transcript background");
-        assert!((background.right() - submit.right()).abs() <= 1.0,
-            "Transcript {background:?} does not align with the prompt actions {submit:?}");
+        assert!(background.expand(1.0).contains_rect(submit),
+            "Transcript and prompt actions should share a surface: {background:?}, {submit:?}");
         for expected in [&prose, &code, &token, &tool] {
             let (text, clip) = output.shapes.iter().find_map(|shape| match &shape.shape {
                 egui::Shape::Text(text) if &text.galley.job.text == expected => Some((text, shape.clip_rect)),
