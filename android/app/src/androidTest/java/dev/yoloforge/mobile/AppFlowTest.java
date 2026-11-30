@@ -1154,7 +1154,7 @@ public final class AppFlowTest {
             JSONObject fixture=new JSONObject(snapshot(false));
             fixture.put("server_capabilities",new org.json.JSONArray().put("delete-intent-v2"));
             JSONObject ticket=fixture.getJSONArray("tickets").getJSONObject(0);
-            ticket.put("draft",true).put("key","DEMO-1").put("routing_note",draftNote);
+            ticket.put("draft",true).put("key","DEMO-1").put("revision",7).put("routing_note",draftNote);
             factory.reply(SNAPSHOT,200,fixture.toString());
             vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
             click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");click("Testintent");
@@ -1184,6 +1184,17 @@ public final class AppFlowTest {
                 }
             });
             openAndDismissCompactIntentDeleteDialog();
+            assertEquals(0,factory.count("DELETE /v1/tasks/intent/intent"));
+            String editResponse=new JSONObject().put("ticket",ticket).put("edit_token","test-edit-token").toString();
+            try(var request=factory.hold("POST /v1/tasks/intent/edit",200,editResponse)){
+                click("Entwurf bearbeiten");
+                request.await();
+                JSONObject body=new JSONObject(request.body);
+                assertEquals(ticket.getLong("revision"),body.getLong("expected_revision"));
+                assertFalse(body.optBoolean("keep_queued"));
+                request.assertSingleRequest();
+            }
+            waitView("Was soll bearbeitet werden?",true);
         });
     }
     @Test public void projectOverlayAndManagementAgainstRustServer()throws Exception{

@@ -280,8 +280,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void screen(String title){screen(title,true);}
     private void screen(String title,boolean scrollContent){screen(title,scrollContent,null,find("projects",projectId));}
     private void screen(String title,Runnable back){screen(title,back,find("projects",projectId));}
-    private void screen(String title,Runnable back,JSONObject project){screen(title,true,back,project);}
-    private void screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
+    private LinearLayout screen(String title,Runnable back,JSONObject project){return screen(title,true,back,project);}
+    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
         cancelOverviewExpiry();
         if(overviewOptions!=null)overviewOptions.dismiss();
@@ -348,6 +348,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             page.setPadding(dp(14),dp(14),dp(14),dp(14));scroll.addView(page);
         }else surface.addView(page,body);
         if(snapshot!=null && !"Anmeldung".equals(title)) connectionFooter(surface);
+        return header;
     }
     private void updateHeaderProject(JSONObject project){
         FactoryStyle.projectIdentity(headerProject,projectLogo(project),IntentFlow.field(project,"name"),
@@ -994,9 +995,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void intentDetails(JSONObject ticket){
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject command=flow.command(ticket),run=flow.currentRun(ticket);
-        screen("Intent",this::showSection,find("projects",ticket.optString("project_id")));openTicket=ticket.optString("id");
-        Runnable back=()->intentDetails(ticket);
-        intentDetailActions((LinearLayout)surface.getChildAt(0),flow,ticket,command,run,back);
+        LinearLayout header=screen("Intent",this::showSection,find("projects",ticket.optString("project_id")));
+        openTicket=ticket.optString("id");
+        intentDetailActions(header,flow,ticket,command,run);
         String reference=ticketReference(ticket);
         if(!reference.isEmpty()){
             LinearLayout.LayoutParams number=new LinearLayout.LayoutParams(-2,-2);
@@ -1024,7 +1025,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!ticket.optBoolean("draft")){
             sectionLabel(page,"Verlauf");
             LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);page.addView(timeline);
-            loadIntentHistory(ticket,0,timeline,back,linked);
+            loadIntentHistory(ticket,0,timeline,()->intentDetails(ticket),linked);
         }
         String id=ticket.optString("id");
         if(online&&command==null){
@@ -1046,7 +1047,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         page.addView(label);
         return label;
     }
-    private void intentDetailActions(LinearLayout header,IntentFlow flow,JSONObject ticket,JSONObject command,JSONObject run,Runnable back){
+    private void intentDetailActions(LinearLayout header,IntentFlow flow,JSONObject ticket,JSONObject command,JSONObject run){
         Map<String,Runnable> actions=new java.util.LinkedHashMap<>();
         boolean draft=ticket.optBoolean("draft");
         if(online){
@@ -1063,7 +1064,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(flow.supports("intent-discussion-v1")&&run!=null&&"done".equals(status))
                 actions.put("Diskussion fortsetzen",()->discussion(ticket,"resume"));
         }
-        if(run!=null)actions.put("OpenCode anzeigen",()->session(run,ticket,back));
+        if(run!=null)actions.put("OpenCode anzeigen",()->session(run,ticket,()->intentDetails(ticket)));
         if(actions.isEmpty())return;
         ImageButton more=iconButton(header,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
         more.setOnClickListener(v->{
