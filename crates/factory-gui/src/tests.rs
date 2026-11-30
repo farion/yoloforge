@@ -1288,7 +1288,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     assert!(app.session_prompts[&root].draft.files.is_empty());
     assert_ne!(app.session_prompts[&root].id, target);
     assert!(app.settings.session_prompts.is_empty());
-    assert_eq!(app.notices.last().unwrap().0, "Prompt in die Session eingereiht.");
+    assert!(!app.notices.iter().any(|notice| notice.0 == "Prompt in die Session eingereiht."));
     assert_eq!(app.snapshot.as_ref().unwrap().tickets.len(), snapshot.tickets.len());
     app.tabs[tab_index].archives.insert(execution, vec![std::sync::Arc::new(ArchivedMessage {
         sequence: 1, sample_revision: 1, captured_unix_ms: 1,
@@ -1370,7 +1370,7 @@ fn queued_session_prompt_is_rendered_in_the_transcript_before_archive_arrives() 
 
 #[test]
 fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
-    use crate::backend::{ArchiveRead, Event};
+    use crate::{app::{BLUE, RED}, backend::{ArchiveRead, Event}};
     let mut app = fixture();
     Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1387,8 +1387,20 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
             events, ..Default::default()
         }, |ctx| app.draw_shell(ctx));
         let mut text = vec![];
-        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-        text
+        let mut markers = vec![];
+        let composer = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+        for shape in output.shapes {
+            shape_text(&shape.shape, &mut text);
+            if let egui::Shape::Vec(shapes) = shape.shape {
+                if let [egui::Shape::Rect(background), egui::Shape::Rect(marker)] = shapes.as_slice() {
+                    if marker.rect.width() == 6.0 && marker.rect.left_top() == background.rect.left_top()
+                        && marker.rect.height() == background.rect.height() && !composer.contains(marker.rect.center()) {
+                        markers.push(marker.fill);
+                    }
+                }
+            }
+        }
+        (text, markers)
     };
     let _ = render(&mut app, vec![]);
     let prompt = "Bitte sofort im Verlauf anzeigen.";
@@ -1396,20 +1408,33 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
     let editor_id = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::new("test-task-prompt-id"))).unwrap();
     ctx.memory_mut(|m| m.request_focus(editor_id));
-    let text = render(&mut app, enter_events(egui::Modifiers::NONE));
+    let (text, markers) = render(&mut app, enter_events(egui::Modifiers::NONE));
     assert_eq!(app.settings.pending.len(), 1);
-    assert!(text.iter().any(|line| line == crate::tr!("Wird gesendet …")), "{text:?}");
+    assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
+    assert!(!text.iter().any(|line| line == crate::tr!("Wird gesendet …")));
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
     assert!(app.tabs[0].selected_execution.is_none());
 
     let turn = manual_command_receipt(&snapshot.commands[0], prompt);
     let command = turn.id;
     let request = app.settings.pending[0].id;
+    let notices = app.notices.len();
+    app.backend.emit_for_test(Event::Request(request, Err(crate::backend::Failure {
+        message: "Network timeout".into(), uncertain: true,
+    })));
+    app.receive();
+    let (text, markers) = render(&mut app, vec![]);
+    assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
+    assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
+    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.settings.pending.len(), 1);
     app.backend.emit_for_test(Event::Request(request, Ok(json!(turn))));
     app.receive();
-    let text = render(&mut app, vec![]);
+    let (text, markers) = render(&mut app, vec![]);
+    assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
     assert!(app.session_prompts[&root].draft.prompt.is_empty());
+    assert_eq!(app.notices.len(), notices);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
@@ -1421,7 +1446,8 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         }],
     }))));
     app.receive();
-    let text = render(&mut app, vec![]);
+    let (text, markers) = render(&mut app, vec![]);
+    assert_eq!(markers, [BLUE]);
     assert_eq!(text.iter().filter(|line| line.as_str() == prompt).count(), 1, "{text:?}");
     assert!(app.queued_session_prompts.is_empty());
 
@@ -1434,8 +1460,13 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
         message: "Request rejected".into(), uncertain: false,
     })));
     app.receive();
-    let _ = render(&mut app, vec![]);
+    let (text, markers) = render(&mut app, vec![]);
     assert!(app.submitted_session_prompts(0).is_empty());
+    assert_eq!(markers, [BLUE, RED]);
+    assert!(text.iter().any(|line| line == "Nicht angenommener Prompt"), "{text:?}");
+    assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
+    assert_eq!(app.notices.len(), notices);
+    assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
 }
 
@@ -1472,7 +1503,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
     let button = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", direct.id)))).unwrap();
     let text = render(&mut app, click_events(button.center()));
-    assert!(text.iter().any(|line| line == crate::tr!("Wird gesendet …")), "{text:?}");
+    assert!(!text.iter().any(|line| line == crate::tr!("Wird gesendet …")), "{text:?}");
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
 
     direct.current_command_id = Some(CommandId::new()); // PrepareWorkspace, not an OpenCode turn.
@@ -1480,9 +1511,19 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     app.backend.emit_for_test(Event::Request(request, Ok(json!(direct))));
     app.receive();
     let text = render(&mut app, vec![]);
-    assert!(text.iter().any(|line| line == crate::tr!("Eingereiht")), "{text:?}");
+    assert!(!text.iter().any(|line| line == crate::tr!("Eingereiht")), "{text:?}");
     assert_eq!(text.iter().filter(|line| line.as_str() == prompt).count(), 1, "{text:?}");
 
+    let notices = app.notices.len();
+    direct.preparation_failed = true;
+    let mut failed = app.snapshot.as_deref().unwrap().clone();
+    failed.directs[0] = direct.clone();
+    app.backend.emit_for_test(Event::Snapshot(Ok(failed)));
+    app.receive();
+    assert_eq!(app.submitted_session_prompts(0).values().next().unwrap().1, crate::app::RED);
+    assert_eq!(app.notices.len(), notices);
+
+    direct.preparation_failed = false;
     direct.root_command_id = Some(command.id);
     direct.current_command_id = Some(command.id);
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

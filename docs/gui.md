@@ -594,7 +594,9 @@ Vorrang. Details und festgelegte Quellversion: `vendor/sdl3-sys/YOLOFORGE-PATCH.
   neue Zeile ein. Strg+V hängt kopierte Dateien an und setzt den Fokus zurück
   in den Prompt. Das gilt auch für den Prompt in der OpenCode-Ansicht.
 - Direkt in der OpenCode-Ansicht gesendete Prompts erscheinen sofort im Verlauf
-  und werden ohne zusätzlichen Text in genau diese Session eingereiht.
+  derselben Session. Der linke Balken bleibt grau, bis die Nachricht im
+  OpenCode-Verlauf auftaucht. Dann wird er blau. Scheitert die Zustellung,
+  bleibt der Prompt mit rotem Balken sichtbar. Separate Statusmeldungen entfallen.
 - Automatische Verteilung oder eine konkrete bestehende Arbeitssession auswählen.
 - Bilder und Dateien über Dateiauswahl oder Drag-and-drop hinzufügen; Bilder auch
   aus der Zwischenablage. Anhänge können vor dem Senden entfernt werden.
