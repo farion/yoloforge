@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -126,6 +127,10 @@ public final class AppFlowTest {
                         decor.getWidth()>delete.getWidth()&&decor.getWidth()<viewport.getWidth());
                 assertTrue("Dialog height "+decor.getHeight()+" of "+viewport.getHeight(),
                         decor.getHeight()>0&&decor.getHeight()<viewport.getHeight()*0.65f);
+                View back=find(decor,"Zurück",false);
+                assertNotNull(back);
+                assertSame(back,((ViewGroup)back.getParent()).getChildAt(0));
+                assertNull(find(decor,"Schließen",false));
                 assertFalse(delete.isEnabled());
                 assertEquals(reason,delete.getTooltipText());
                 delete.getLocationOnScreen(location);
@@ -383,7 +388,42 @@ public final class AppFlowTest {
         click("Anmelden");click("Navigation öffnen");
         instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
         instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
-        waitView("Projekt pausieren",false);
+        waitView("Intent-Verarbeitung pausieren",false);
+    }
+
+    @Test public void projectIdentityAndDialogBackFollowAndroidNavigation() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            var projects=sample.getJSONArray("projects");
+            projects.getJSONObject(0).put("key","DEMO");
+            var image=android.graphics.Bitmap.createBitmap(128,128,android.graphics.Bitmap.Config.ARGB_8888);
+            image.eraseColor(0xff42aaff);
+            var png=new java.io.ByteArrayOutputStream();
+            assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,png));
+            projects.put(new JSONObject().put("id","logo").put("name","Logoprojekt").put("key","LOGO")
+                .put("logo",new JSONObject().put("png_base64",android.util.Base64.encodeToString(png.toByteArray(),android.util.Base64.NO_WRAP))));
+            factory.reply(SNAPSHOT,200,sample.toString());
+
+            click("Anmelden");waitLabel("Overview");assertFalse(controlExists("Zurück"));
+            click("Navigation öffnen");click("Projekt auswählen");click("Logoprojekt");
+            assertLabel("Projektlogo: Logoprojekt");
+            instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
+            click("LOGO · Logoprojekt");click("Testprojekt");assertLabel("DEMO");
+            click("Neuer Intent");assertLabel("Prompt");assertLabel("DEMO");
+            assertFalse(controlExists("Navigation öffnen"));assertFalse(controlExists("Entwurf schließen"));
+            View back=windowControl("Zurück",false);
+            instrument.runOnMainSync(()->assertSame(back,((ViewGroup)back.getParent()).getChildAt(0)));
+            fill("Was soll bearbeitet werden?","Lokaler Testentwurf");
+            click("Zurück");waitLabel("Overview");assertFalse(controlExists("Zurück"));
+            click("Navigation öffnen");click("Neuer Intent");
+            EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
+            instrument.runOnMainSync(()->assertEquals("Lokaler Testentwurf",restored.getText().toString()));
+            instrument.runOnMainSync(()->((MainActivity)activity).getOnBackPressedDispatcher().onBackPressed());
+            waitLabel("Overview");assertFalse(controlExists("Zurück"));
+            click("Navigation öffnen");click("App-Einstellungen");click("Android-Benachrichtigungen");
+            assertFalse(controlExists("Navigation öffnen"));click("Zurück");waitLabel("App-Einstellungen");
+            click("Zurück");waitLabel("Overview");
+        });
     }
 
     @Test public void projectListsShareInboxTabsAndIntentsShowProjectCounts() throws Exception {
@@ -416,6 +456,48 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Projektaktivität");
             assertFilterTabs(0,"Offen (0)","Geschlossen (0)");
         });
+    }
+
+    @Test public void intentCardsAlignNumberAndStatusAbovePrompt() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            var tickets=sample.getJSONArray("tickets");
+            tickets.getJSONObject(0).put("key","DEMO-1");
+            tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\"}"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            selectDemo();click("Intents");
+            assertIntentPills("Testintent","DEMO-1","Eingereiht");
+            click("Entwurf (1)");
+            assertIntentPills("Unnummerierter Entwurf",null,"Entwurf");
+        });
+    }
+
+    private void assertIntentPills(String title,String reference,String status) throws Exception {
+        ViewGroup card=(ViewGroup)windowControl(title,false);
+        instrument.runOnMainSync(()->{
+            Rect badgeBounds=intentLabelBounds(card,status);
+            Rect bodyBounds=intentLabelBounds(card,title);
+            assertEquals("Status pill must align with the card's right content edge",card.getWidth()-card.getPaddingRight(),badgeBounds.right);
+            assertTrue("Status pill must appear above the intent text",badgeBounds.bottom<=bodyBounds.top);
+            if(reference!=null){
+                Rect numberBounds=intentLabelBounds(card,reference);
+                assertEquals("Intent number must align with the card's left content edge",card.getPaddingLeft(),numberBounds.left);
+                assertEquals("Both pills must be on the same row",numberBounds.centerY(),badgeBounds.centerY());
+                assertTrue("Intent number must appear to the left of the status pill",numberBounds.right<badgeBounds.left);
+            }
+        });
+    }
+
+    private Rect intentLabelBounds(ViewGroup card,String label){
+        var matches=new java.util.ArrayList<View>();
+        card.findViewsWithText(matches,label,View.FIND_VIEWS_WITH_TEXT);
+        for(View view:matches){
+            if(!(view instanceof TextView text)||!label.contentEquals(text.getText()))continue;
+            Rect bounds=new Rect(0,0,view.getWidth(),view.getHeight());
+            card.offsetDescendantRectToMyCoords(view,bounds);
+            return bounds;
+        }
+        throw new AssertionError("Missing intent text: "+label);
     }
 
     private void assertFilterTabs(int active,String... labels) throws Exception {
@@ -471,7 +553,7 @@ public final class AppFlowTest {
             click("Anhänge und Session-Zuordnung");
             dialogNode("Anhang auswählen");
             tap(center(windowControl("Session-Zuordnung",false)));
-            tap(center(windowControl("Zurück",false)));
+            tap(center(windowControl("Zurück",false,true)));
             tap(center(windowControl("Session-Zuordnung",false)));
             tap(center(windowControl("Testsession",false)));
 
@@ -496,7 +578,7 @@ public final class AppFlowTest {
                     EditText next=(EditText)windowControl("Was soll bearbeitet werden?",true);
                     instrument.runOnMainSync(()->assertEquals("",next.getText().toString()));
                 }else{
-                    waitLabel("Testprojekt  ›  Intents");
+                    waitLabel("Intents");
                     if(choice.equals("Entwurf")){click("Navigation öffnen");click("Neuer Intent");}
                 }
             }
@@ -539,7 +621,7 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             selectDemo();
             for(boolean pause:new boolean[]{true,false}){
-                String button=pause?"Projekt pausieren":"Projekt fortsetzen";
+                String button=pause?"Intent-Verarbeitung pausieren":"Intent-Verarbeitung fortsetzen";
                 View action=windowControl(button,false);
                 factory.reply(SNAPSHOT,200,snapshot(pause));
                 try(var gate=factory.hold("POST "+PROJECT+"/pause",200,"{}")){
@@ -549,7 +631,7 @@ public final class AppFlowTest {
                     probeRequest(gate,button,pause?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt.",point);
                     assertEquals(pause,new JSONObject(gate.body).getBoolean("paused"));
                 }
-                waitLabel("Factory  ›  Overview");
+                waitLabel("Overview");
                 long deadline=SystemClock.uptimeMillis()+5000;
                 boolean[] detached={false};
                 do{instrument.runOnMainSync(()->detached[0]=!action.isAttachedToWindow());if(!detached[0])Thread.sleep(25);}
@@ -569,7 +651,7 @@ public final class AppFlowTest {
                 try(var gate=factory.hold(route,200,"{\"id\":\"demo\"}")){
                     click("Speichern");probeRequest(gate,route,create?"Das Projekt wird gerade angelegt.":"Die Projekteinstellungen werden gerade gespeichert.",save);
                 }
-                waitLabel("Factory  ›  Overview");assertEquals(1,factory.count(route));
+                waitLabel("Overview");assertEquals(1,factory.count(route));
             }
 
             int[] navigation=center(windowControl("Navigation öffnen",false));
@@ -584,9 +666,9 @@ public final class AppFlowTest {
                 instrument.runOnMainSync(delete::performClick);
                 probeRequest(gate,"Projekt löschen","Das Projekt wird gerade gelöscht.",navigation);
                 assertEquals("Testprojekt",new JSONObject(gate.body).getString("confirm_name"));
-                assertFalse("Navigation must not open while deletion is pending",controlExists("Projekt pausieren"));
+                assertFalse("Navigation must not open while deletion is pending",controlExists("Intent-Verarbeitung pausieren"));
             }
-            waitLabel("Factory  ›  Overview");assertEquals(1,factory.count("DELETE "+PROJECT));
+            waitLabel("Overview");assertEquals(1,factory.count("DELETE "+PROJECT));
         });
     }
 
@@ -648,20 +730,21 @@ public final class AppFlowTest {
                 executionScroll.scrollTo(0,0);
             });
             try(var gate=factory.hold(conversation,200,"{\"entries\":[]}")){
-                tap(center(first));gate.await();waitLabel("Factory  ›  OpenCode");
+                tap(center(first));gate.await();waitLabel("OpenCode");
                 assertEquals(0,factory.count("GET /v1/tasks/execute-0/history"));
             }
-            click("OpenCode schließen");
+            click("Zurück");
             var reopened=ancestor(windowControl("Implementierung 0",false),androidx.viewpager.widget.ViewPager.class);
             assertSnapped(reopened,1);
             swipe(reopened,.12f,.48f,.88f,.50f);assertSnapped(reopened,0);
             int reads=factory.count(conversation);
-            tap(center(windowControl("Testintent",false)));waitLabel("Factory  ›  OpenCode");
+            tap(center(windowControl("Testintent",false)));waitLabel("OpenCode");
+            assertLabel("Testprojekt");assertFalse(controlExists("Navigation öffnen"));
             assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
             assertEquals(reads,factory.count(conversation));
             assertEquals(0,factory.count("GET /v1/tasks/intent/history"));
 
-            View close=windowControl("OpenCode schließen",false);
+            View back=windowControl("Zurück",false);
             click("OpenCode-Aktionen");
             assertNotNull(windowControl("Intent-Details",false));
             assertFalse(controlExists("Archiv und Anhänge"));
@@ -675,10 +758,10 @@ public final class AppFlowTest {
                 instrument.runOnMainSync(refresh::performClick);gate.await();
             }
             waitLabel("Testsession");waitLabel("Antwort aus der neuen Session");
-            assertSame(close,windowControl("OpenCode schließen",false));
+            assertSame(back,windowControl("Zurück",false));
             assertFalse(controlExists("Für diesen Intent gibt es noch keine OpenCode-Session."));
-            click("OpenCode schließen");
-            waitLabel("Factory  ›  Overview");
+            click("Zurück");
+            waitLabel("Overview");
         });
     }
 
@@ -733,7 +816,7 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             selectDemo();click("Overview");
             for(boolean paused:new boolean[]{false,true}){
-                String button=paused?"Projekt fortsetzen":"Projekt pausieren";
+                String button=paused?"Intent-Verarbeitung fortsetzen":"Intent-Verarbeitung pausieren";
                 View refresh=windowControl("Aktualisieren",false);
                 factory.reply(SNAPSHOT,503,"{}");
                 factory.reply("GET /v1/health",503,"{}");
@@ -758,10 +841,11 @@ public final class AppFlowTest {
                 factory.reply("GET /v1/health",200,"{}");
                 tap(center(offlineRefresh));waitForReplacement("Aktualisieren",offlineRefresh);
                 click("Navigation öffnen");
-                View resumed=windowControl("Projekt fortsetzen",false);
+                View resumed=windowControl("Intent-Verarbeitung fortsetzen",false);
                 instrument.runOnMainSync(()->{
                     assertTrue(resumed.isEnabled());
-                    assertEquals("Projekt fortsetzen",resumed.getTooltipText());
+                    assertNotNull(resumed.getTooltipText());
+                    assertNotEquals("Keine Verbindung zur Factory.",resumed.getTooltipText());
                 });
                 click("Overview");
             }
@@ -987,7 +1071,7 @@ public final class AppFlowTest {
                 assertNotNull("Archive menu item is not clickable",clickable);
                 assertTrue(clickable.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
                 gate.await();
-                assertLabel("Factory  ›  Archiv");
+                assertLabel("Archiv");
                 probeRequest(gate,"Archiv öffnen","Das Archiv wird gerade geladen.",center(windowControl("Zurück",false)));
                 assertFalse("Archive back action must not open OpenCode",controlExists("OpenCode-Aktionen"));
             }
@@ -997,6 +1081,9 @@ public final class AppFlowTest {
                 assertFalse("Archive back action must not open OpenCode",controlExists("OpenCode-Aktionen"));
             }
             waitLabel("Ende des Archivs");
+            assertEquals(2,factory.count(ARCHIVE+"0"));
+            click("Zurück");waitLabel("OpenCode");
+            click("Zurück");waitLabel("Sessions");
             click("Navigation öffnen");click("Intents");
             String history="GET /v1/tasks/intent/history";
             try(var gate=factory.hold(history,200,"{\"entries\":[],\"next_before\":3}")){
@@ -1008,7 +1095,6 @@ public final class AppFlowTest {
                 probeRequest(gate,"Älterer Intent-Verlauf","Der Intent-Verlauf wird gerade geladen.",more);
             }
             assertEquals(1,factory.count(history+"?before=3"));
-            assertEquals(2,factory.count(ARCHIVE+"0"));
         });
     }
 
@@ -1058,20 +1144,26 @@ public final class AppFlowTest {
     }
     private void click(String label)throws Exception {View view=waitView(label,false);instrument.runOnMainSync(()->view.performClick());}
     private boolean hasLabel(View view,String label){
-        if(!view.isShown())return false;
-        if(label.equals(view.getContentDescription())||view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return true;
-        if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)if(hasLabel(group.getChildAt(i),label))return true;}
-        return false;
+        return findLabel(view,label)!=null;
+    }
+    private View findLabel(View view,String label){
+        if(!view.isShown())return null;
+        if(label.equals(view.getContentDescription())||view instanceof TextView&&label.contentEquals(((TextView)view).getText()))return view;
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            View found=findLabel(group.getChildAt(i),label);
+            if(found!=null)return found;
+        }
+        return null;
     }
     private void assertLabel(String label){
         instrument.runOnMainSync(()->assertTrue("Missing visible label: "+label,hasLabel(activity.getWindow().getDecorView(),label)));
     }
-    private void waitLabel(String label)throws Exception{
+    private View waitLabel(String label)throws Exception{
         long deadline=System.nanoTime()+20_000_000_000L;
         while(System.nanoTime()<deadline){
-            boolean[] found={false};
-            instrument.runOnMainSync(()->found[0]=hasLabel(activity.getWindow().getDecorView(),label));
-            if(found[0])return;
+            View[] found={null};
+            instrument.runOnMainSync(()->found[0]=findLabel(activity.getWindow().getDecorView(),label));
+            if(found[0]!=null)return found[0];
             Thread.sleep(50);
         }
         throw new AssertionError("Missing visible label: "+label);
@@ -1109,13 +1201,13 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->assertFalse(option.isAttachedToWindow()));
 
             click("Projekt auswählen");click("Android acceptance");
-            View pause=waitView("Projekt pausieren",false);
+            View pause=waitView("Intent-Verarbeitung pausieren",false);
             instrument.runOnMainSync(pause::performClick);
             waitForProjectPause(endpoint,key,true);
             long deadline=System.nanoTime()+5_000_000_000L;
             while(pause.isAttachedToWindow()&&System.nanoTime()<deadline)Thread.sleep(50);
             assertFalse(pause.isAttachedToWindow());
-            click("Navigation öffnen");click("Projekt fortsetzen");
+            click("Navigation öffnen");click("Intent-Verarbeitung fortsetzen");
             waitForProjectPause(endpoint,key,false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
@@ -1137,17 +1229,17 @@ public final class AppFlowTest {
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"Verlauf"));
                 edited.setText("Unsent Android edit");
             });
-            click("Entwurf schließen");click("Entwurf bearbeiten");
+            click("Zurück");click("Entwurf bearbeiten");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->assertEquals("Unsent Android edit",restored.getText().toString()));
-            click("Entwurf schließen");click("Intent löschen");
+            click("Zurück");click("Intent löschen");
             var tree=instrument.getUiAutomation().getRootInActiveWindow();
             android.graphics.Rect bounds=new android.graphics.Rect();
             dialogNode("LÖSCHEN");tree=instrument.getUiAutomation().getRootInActiveWindow();tree.getBoundsInScreen(bounds);
             int height=activity.getResources().getDisplayMetrics().heightPixels;
             assertTrue("Confirmation must remain compact: "+bounds, bounds.height()<height/2);
             assertTrue("Confirmation must have side margins: "+bounds,bounds.width()<activity.getResources().getDisplayMetrics().widthPixels);
-            dialogNode("Dialog schließen").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+            dialogNode("Zurück").performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
             waitView("Entwurf bearbeiten",false);
         }finally{instrument.runOnMainSync(()->activity.finish());}
     }
@@ -1172,6 +1264,7 @@ public final class AppFlowTest {
             assertEquals(initial,api.request("GET",taskPath,null).getLong("revision"));
             instrument.runOnMainSync(()->assertNull(find(activity.getWindow().getDecorView(),"Was soll bearbeitet werden?",true)));
 
+            click("Zurück");waitLabel("Intents");
             click("Navigation öffnen");click("Releases");click("Neues Release");
             fill("Anzahl","0");fill("Testnotiz","Android confirmation fixture");click("Release starten");
             var back=dialogNode("Zurück");
@@ -1188,6 +1281,7 @@ public final class AppFlowTest {
             click("Release aktualisieren");waitLabel("SIMULATED: no script executed\n");
 
             Thread.sleep(Math.max(0,Long.parseLong(expires)-System.currentTimeMillis()+200));
+            click("Zurück");
             click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");click("Entwurf bearbeiten");
             EditText reopened=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Draft lock fixture",reopened.getText().toString());reopened.setText("Android after lock expiry");});
@@ -1235,13 +1329,13 @@ public final class AppFlowTest {
         activity=instrument.startActivitySync(new Intent(context,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try {
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
-            click("Navigation öffnen");assertLabel("Factory  ›  Overview");
-            click("Projekt auswählen");assertLabel("Factory  ›  Overview");
-            click("Android acceptance");assertLabel("Factory  ›  Overview");assertLabel("Projektlogo");
-            click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Entwurf schließen");
+            click("Navigation öffnen");assertLabel("Overview");
+            click("Projekt auswählen");assertLabel("Overview");
+            click("Android acceptance");assertLabel("Overview");assertLabel("Projektlogo: Android acceptance");
+            click("Neuer Intent");waitView("Was soll bearbeitet werden?",true);click("Zurück");
             click("Navigation öffnen");click("Sessions");waitView("Android UI acceptance",false);
-            click("Navigation öffnen");click("Projektaktivität");assertLabel("Android acceptance  ›  Projektaktivität");
-            click("Navigation öffnen");click("Infrastructure");waitView("Android fixture",false);
+            click("Navigation öffnen");click("Projektaktivität");assertLabel("Projektaktivität");
+            click("Navigation öffnen");click("Infrastructure");waitLabel("Android fixture");
             click("Navigation öffnen");click("Diagnose");waitView("question.created",false);
             click("Navigation öffnen");click("Benachrichtigungen");waitView("Antwort erforderlich",false);
             click("Navigation öffnen");click("App-Einstellungen");click("Android-Benachrichtigungen");click("Benachrichtigungen einschalten");
@@ -1249,13 +1343,13 @@ public final class AppFlowTest {
             long deadline=System.nanoTime()+20_000_000_000L;boolean questionNotice=false;
             while(System.nanoTime()<deadline){for(var notification:notifications.getActiveNotifications())if(notification.getTag()!=null)questionNotice=true;if(questionNotice)break;Thread.sleep(100);}
             assertTrue("SSE service must publish the pending question from its initial snapshot",questionNotice);
-            click("Navigation öffnen");click("Inbox");assertLabel("Android acceptance  ›  Inbox");
+            click("Zurück");click("Zurück");click("Navigation öffnen");click("Inbox");assertLabel("Inbox");
             click("Archiv (0)");click("Offen (1)");
             fill("Inbox durchsuchen …","Name");click("Name eingeben");fill("name","Android UI proof");click("Antwort senden");
-            waitLabel("Android acceptance  ›  Inbox");
+            waitLabel("Inbox");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
             instrument.runOnMainSync(()->spinner(activity.getWindow().getDecorView()).setSelection(1));
-            click("Entwurf schließen");click("Navigation öffnen");click("Neuer Intent");
+            click("Zurück");click("Navigation öffnen");click("Neuer Intent");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{assertEquals("Prompt from Android UI",restored.getText().toString());assertEquals(1,spinner(activity.getWindow().getDecorView()).getSelectedItemPosition());});
             android.app.Instrumentation.ActivityMonitor monitor=instrument.addMonitor(MainActivity.class.getName(),null,false);
@@ -1281,5 +1375,29 @@ public final class AppFlowTest {
             }
             waitView("Anhang speichern: proof.bin",false);click("Naechste Seite");waitView("Zum Anfang",false);click("Zum Anfang");waitView("Anhang speichern: proof.bin",false);
         } finally {context.stopService(new Intent(context,EventService.class));instrument.runOnMainSync(()->activity.finish());}
+    }
+    @Test public void infrastructureUpdatesObservationsWithoutLeavingTheList()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            JSONObject before=new JSONObject(snapshot(false)).put("server_version","1.2.3").put("protocol_version",1);
+            factory.reply(SNAPSHOT,200,before.toString());
+            String clients="GET /v1/desktop/clients";
+            factory.reply(clients,200,"[]");
+            click("Anmelden");click("Navigation öffnen");click("Infrastructure");
+            waitLabel("Factory-Server");waitLabel("v1.2.3 · Protokoll 1");waitLabel("Dieses Gerät");
+            JSONObject desktop=new JSONObject().put("id","test:desktop").put("name","Desktop-Testclient")
+                .put("ip","192.0.2.5").put("observed_unix_ms",System.currentTimeMillis()).put("protocol_version",1);
+            factory.reply(clients,200,new org.json.JSONArray().put(desktop).toString());
+            factory.reply(SNAPSHOT,200,before.put("server_version","1.2.4").toString());
+            waitLabel("v1.2.4 · Protokoll 1");
+            View client=waitLabel("Desktop-Testclient");assertLabel("192.0.2.5");
+            assertLabel("Infrastructure");
+            instrument.runOnMainSync(()->{
+                View card=client;
+                while(!card.isClickable()&&card.getParent() instanceof View parent)card=parent;
+                assertTrue(card.performClick());
+            });
+            waitLabel("Client");assertFalse(controlExists("Navigation öffnen"));
+            click("Zurück");waitLabel("Desktop-Testclient");waitLabel("Infrastructure");
+        });
     }
 }

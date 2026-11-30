@@ -30,7 +30,23 @@ final class OverflowMenu {
     private final ScrollView scroll;
     private final PopupWindow popup;
 
-    OverflowMenu(View anchor) {
+    static void bind(View anchor,Consumer<OverflowMenu> populate){
+        anchor.setOnClickListener(v->{
+            if(!v.isAttachedToWindow())return;
+            OverflowMenu menu=new OverflowMenu(v);
+            populate.accept(menu);
+            // A screen or inline composer can replace the anchor without closing the activity.
+            View.OnAttachStateChangeListener detach=new View.OnAttachStateChangeListener(){
+                @Override public void onViewAttachedToWindow(View view){}
+                @Override public void onViewDetachedFromWindow(View view){menu.popup.dismiss();}
+            };
+            menu.popup.setOnDismissListener(()->v.removeOnAttachStateChangeListener(detach));
+            menu.show();
+            if(menu.popup.isShowing())v.addOnAttachStateChangeListener(detach);
+        });
+    }
+
+    private OverflowMenu(View anchor) {
         this.anchor=anchor;context=anchor.getContext();
         scroll=new ScrollView(context){
             private final GestureDetector help=FactoryStyle.disabledTooltips(context,()->this);
@@ -109,7 +125,7 @@ final class OverflowMenu {
         return icon;
     }
 
-    void show(){
+    private void show(){
         Rect visible=new Rect(),padding=new Rect();anchor.getWindowVisibleDisplayFrame(visible);
         if(popup.getBackground()!=null)popup.getBackground().getPadding(padding);
         int maxWidth=Math.max(1,Math.min(visible.width(),Math.max(dp(context,320),visible.width()/2)));
@@ -138,6 +154,4 @@ final class OverflowMenu {
         }
     }
 
-    void onDismiss(Runnable run){popup.setOnDismissListener(run::run);}
-    void dismiss(){popup.dismiss();}
 }

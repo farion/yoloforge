@@ -57,7 +57,7 @@ final class IntentFlow {
     }
     static boolean agent(JSONObject command){return "run_agent".equals(field(command,"kind"));}
     static boolean live(JSONObject command){return Arrays.asList("pending","accepted").contains(field(command,"state"));}
-    private static String phase(JSONObject command){return field(child(command,"agent_progress"),"phase");}
+    static String phase(JSONObject command){return field(child(command,"agent_progress"),"phase");}
     private static JSONObject result(JSONObject command){return child(child(command,"result"),"agent");}
     private static boolean readOnly(JSONObject command){return spec(command)!=null&&spec(command).optBoolean("read_only");}
 

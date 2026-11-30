@@ -10,6 +10,7 @@ import org.json.JSONArray;
 import org.json.JSONTokener;
 
 final class Api {
+    static final int PROTOCOL_VERSION=1;
     static final String CLIENT_ID=java.util.UUID.randomUUID().toString();
     final String base;
     private final String token;
@@ -25,7 +26,7 @@ final class Api {
     HttpURLConnection open(String path) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URI(base + path).toURL().openConnection();
         connection.setInstanceFollowRedirects(false); connection.setConnectTimeout(10000); connection.setReadTimeout(20000);
-        connection.setRequestProperty("x-factory-protocol", "1");
+        connection.setRequestProperty("x-factory-protocol", Integer.toString(PROTOCOL_VERSION));
         connection.setRequestProperty("x-factory-client-id",CLIENT_ID);
         connection.setRequestProperty("x-factory-client-kind","android");
         connection.setRequestProperty("x-factory-client-version",BuildConfig.VERSION_NAME);
