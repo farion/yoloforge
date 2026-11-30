@@ -13,12 +13,14 @@ fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
     spec.repo_skills = None;
     spec.local_mcps.clear();
     spec.remote_mcps.clear();
-    if spec.continuation.is_none() {
-        if spec.user_prompt.is_none() {
-            spec.user_prompt = Some(spec.prompt.clone());
-        }
-        spec.prompt = format!("{DISCUSSION_INSTRUCTIONS}\n{DISCUSSION_REPOSITORY_INSTRUCTIONS}\n\n{}", spec.prompt);
-    }
+    let input = embedded_prompt!("discussion/input.md");
+    spec.user_prompt.get_or_insert_with(|| spec.prompt.clone());
+    let prompt = &spec.prompt;
+    spec.prompt = if spec.continuation.is_none() {
+        format!("{DISCUSSION_INSTRUCTIONS}\n{DISCUSSION_REPOSITORY_INSTRUCTIONS}\n{input}\n\n{prompt}")
+    } else {
+        format!("{input}\n\n{prompt}")
+    };
     Ok(())
 }
 
