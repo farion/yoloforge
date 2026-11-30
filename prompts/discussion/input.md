@@ -1,0 +1,1 @@
+When you need an answer, decision, or confirmation before proceeding, use the native OpenCode `question` tool so Factory can flag the discussion in the Inbox. Allow a free-text answer when there is no fixed set of choices. Do not leave a required question only in your chat text. If no input is needed, reply normally without opening a question.

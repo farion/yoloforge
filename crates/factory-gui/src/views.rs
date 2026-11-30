@@ -1242,10 +1242,11 @@ impl App {
             }).partition(|group| group.questions.iter().any(inbox_question));
         let mut selected = usize::from(self.show_answered);
         let filter = self.inbox_filter;
+        let discussions = inbox_discussions(&s, project);
         let tabs = [
-            (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() }
+            (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() + discussions.iter().filter(|d| d.open).count() }
                 + if filter == InboxFilter::Questions { 0 } else { inbox_problems(&s, project).count() }),
-            (crate::tr!("Archiv"), if filter == InboxFilter::Problems { 0 } else { archived.len() }
+            (crate::tr!("Archiv"), if filter == InboxFilter::Problems { 0 } else { archived.len() + discussions.iter().filter(|d| !d.open).count() }
                 + if filter == InboxFilter::Questions { 0 } else { inbox_problems_for_tab(&s, project, true).count() }),
         ];
         design::section_toolbar_extras(
@@ -1298,10 +1299,16 @@ impl App {
             needle.is_empty() || [&ticket.key, &ticket.title, &problem.reason]
                 .into_iter().any(|text| text.to_lowercase().contains(&needle))).collect();
         let show_problems = self.inbox_filter != InboxFilter::Questions;
+        let discussions: Vec<_> = discussions.into_iter().filter(|d| {
+            self.inbox_filter != InboxFilter::Problems && d.open != self.show_answered
+                && (needle.is_empty() || crate::tr!("Diskussion").to_lowercase().contains(&needle)
+                    || session_title(&s, d.command).to_lowercase().contains(&needle)
+                    || d.ticket.is_some_and(|t| [&t.key, &t.title].iter().any(|text| text.to_lowercase().contains(&needle))))
+        }).collect();
         if self.inbox_filter == InboxFilter::Problems {
             groups.clear();
         }
-        if groups.is_empty() && (!show_problems || problems.is_empty()) {
+        if groups.is_empty() && discussions.is_empty() && (!show_problems || problems.is_empty()) {
             if self.inbox_filter == InboxFilter::Problems {
                 design::list_empty_state(ui, Page::Questions.icon(), if needle.is_empty() {
                     if self.show_answered { crate::tr!("Keine archivierten Probleme") }
@@ -1324,6 +1331,33 @@ impl App {
             .show(ui, |ui| {
                 if show_problems {
                     self.intent_problems(ui, &s, problems);
+                }
+                for entry in discussions {
+                    let root = entry.command.session_root();
+                    let key = entry.ticket.map_or("", |t| t.key.as_str());
+                    let title = entry.ticket.map(|t| t.title.clone()).filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| session_title(&s, entry.command));
+                    ui.push_id(("discussion-inbox", root), |ui| {
+                        design::task_row_frame().show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            design::ticket_title(ui, design::ListEntryKind::Question, key, &title,
+                                egui::FontId::proportional(18.0), ui.available_width()).on_hover_text(&title);
+                            if entry.open {
+                                badge(ui, crate::tr!("Diskussion: Input nötig"), AMBER);
+                            } else {
+                                ui.colored_label(MUTED, crate::tr!("Diskussion"));
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                let button = ui.button(crate::tr!("OpenCode anzeigen"))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-discussion-inbox-open", root)), button.rect));
+                                if button.clicked() {
+                                    self.open_question_session(project, root);
+                                }
+                            });
+                        });
+                    });
                 }
                 for group in groups {
                     let command = group.command;
@@ -3038,6 +3072,9 @@ fn project_navigation_badges_with_archive(
                 TaskBucket::Archive => None,
             }).for_each(&mut count),
         Page::Questions => {
+            for _ in inbox_discussions(s, project).iter().filter(|d| d.open) {
+                count((crate::tr!("Diskussion"), AMBER));
+            }
             for _ in question_task_groups(s, project, false).iter()
                 .filter(|group| group.questions.iter().any(inbox_question)) {
                 count((crate::tr!("Fragen"), AMBER));

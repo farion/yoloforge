@@ -27,6 +27,8 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
 - **Intents und Inbox:** Entwürfe öffnen ohne Verlauf; laufende und archivierte
   Intents zeigen den Originalprompt und ihre Läufe. Für Probleme zeigt die App
   serverseitig angebotene Lösungen, Wiederholung oder die Rückkehr zum Entwurf.
+  Eine Diskussion hat ab der ersten OpenCode-Rückfrage einen Inbox-Eintrag.
+  Er ist nur bei benötigter Eingabe offen und öffnet direkt die OpenCode-Session.
 - **OpenCode:** Historische Läufe bleiben lesbar. Unterstützte Arbeitssessions
   lassen sich übernehmen und nach abgeschlossenem Prompt an Factory übergeben.
   Diskussionssitzungen lassen sich fortsetzen, abschließen oder zur Umsetzung

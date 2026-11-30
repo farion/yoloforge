@@ -2643,6 +2643,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         }
         if(inboxFilter!=2){
+            for(var discussion:new IntentFlow(snapshot).inboxDiscussions(projectId)){
+                if(archive==discussion.open())continue;
+                JSONObject command=discussion.command(),ticket=discussion.ticket();
+                String title=ticket==null?sessionTitle(command):taskLabel(ticket,command);
+                String key=IntentFlow.field(ticket,"key");
+                if(!matchesQuery(query,title,key,sessionTitle(command),"Diskussion"))continue;
+                inboxEntry(entries,R.drawable.ic_chat_circle_text,key,title,"Diskussion",
+                    archive?"Archiv":"Input nötig",archive?MUTED:AMBER,()->session(command,ticket,this::questions));
+            }
             JSONArray questions=array("questions");
             for(int i=0;i<questions.length();i++){
                 JSONObject q=questions.optJSONObject(i);if(!inboxQuestionVisible(q,archive))continue;
@@ -2714,6 +2723,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int inboxCount(boolean archive,int filter){
         int count=0;
         if(filter!=2){
+            for(var discussion:new IntentFlow(snapshot).inboxDiscussions(projectId))if(archive!=discussion.open())count++;
             JSONArray questions=array("questions");
             for(int i=0;i<questions.length();i++)if(inboxQuestionVisible(questions.optJSONObject(i),archive))count++;
         }
@@ -2740,6 +2750,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private boolean inboxQuestionVisible(JSONObject q,boolean archive){
         if(q==null||"automation pending".equals(q.optString("orchestration_note")))return false;
+        if(IntentFlow.discussion(find("commands",q.optString("command_id"))))return false;
         String project=questionProject(q);
         if(project.isEmpty()||find("projects",project)==null||(projectId!=null&&!projectId.equals(project)))return false;
         return archive!=questionOpen(q);

@@ -1049,10 +1049,38 @@ fn run_discussion_handoff(from_chat: bool) {
     let spec = first.agent_spec.as_ref().unwrap();
     assert!(spec.discussion && spec.read_only && !spec.defer_publication);
     assert!(spec.prompt.starts_with(DISCUSSION_INSTRUCTIONS));
+    assert!(spec.prompt.contains("native OpenCode `question` tool"));
     assert!(spec.user_prompt.is_some());
     let action = |action| store.set_discussion(ticket.id, SetDiscussion { request_id: RequestId::new(), action });
     assert!(action(DiscussionAction::Close).is_err());
-    agent_reply(&store, &first, "Would CSV or JSON fit?");
+    store.acknowledge(runner, first.id, AckCommand {
+        request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
+    }).unwrap();
+    let questions = store.sync_questions(runner, first.id, QuestionSnapshot {
+        ownership_epoch: first.ownership_epoch,
+        questions: vec![ExternalQuestion {
+            kind: QuestionKind::Form, external_id: "request_format".into(),
+            payload: serde_json::json!({"id":"request_format","sessionID":first.session_id(),"title":"Would CSV or JSON fit?",
+                "fields":[{"key":"format","type":"string","required":true}]}),
+        }],
+    }).unwrap();
+    assert_eq!(questions[0].state, QuestionState::Pending);
+    assert!(questions[0].orchestration_note.is_empty());
+    let queued = store.answer_question(questions[0].id, AnswerQuestion {
+        request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"format":"JSON"}),
+    }).unwrap();
+    assert_eq!(queued.state, QuestionState::AnswerQueued);
+    store.answer_delivery(runner, queued.id, AnswerDelivery {
+        request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
+        answer_request: queued.answer_request.unwrap(), state: QuestionState::Answered,
+    }).unwrap();
+    store.complete(runner, first.id, CommandResult {
+        request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
+        result: CommandOutput::Agent { agent: AgentProgress {
+            session_id: first.session_id(), message_id: agent_message_id(first.id),
+            phase: AgentPhase::Succeeded, summary: "JSON fits.".into(),
+        } },
+    }).unwrap();
     final_archive(&store, &first);
     store.scheduler_tick().unwrap();
     let snapshot = store.snapshot().unwrap();
@@ -1068,7 +1096,9 @@ fn run_discussion_handoff(from_chat: bool) {
     }).unwrap();
     assert_eq!(followup.session_root(), first.id);
     assert!(followup.agent_spec.as_ref().unwrap().discussion);
-    assert_eq!(followup.agent_spec.as_ref().unwrap().prompt, "We decided on JSON only");
+    let spec = followup.agent_spec.as_ref().unwrap();
+    assert_eq!(spec.user_prompt.as_deref(), Some("We decided on JSON only"));
+    assert!(spec.prompt.contains("native OpenCode `question` tool"));
     let early_reply = format!("The outcome is JSON import. Please implement it now. {} Keep the legacy import alias.", "context ".repeat(350));
     agent_reply(&store, &followup, &early_reply);
     let next = store.prompt_manual_session(first.id, PromptSession {
