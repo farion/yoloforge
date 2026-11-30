@@ -248,7 +248,17 @@ public final class ContractTest {
                 renderer.append(prompt);renderer.append(answer);renderer.append(publication);renderer.finish();
                 var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
                 assertFalse(labels.stream().anyMatch(v->v.getText().toString().contains("Interne Vorgabe")));
-                assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1 Anweisung")));
+                assertTrue(labels.stream().anyMatch(v->"\nOriginal\n".contentEquals(v.getText())));
+                var factoryPrompt=(android.widget.Button)labels.stream()
+                    .filter(v->"Factory Prompt".contentEquals(v.getText())).findFirst().orElseThrow();
+                var factoryDetails=((android.view.ViewGroup)factoryPrompt.getParent()).getChildAt(1);
+                assertEquals(android.view.View.GONE,factoryDetails.getVisibility());
+                factoryPrompt.performClick();
+                assertEquals(android.view.View.VISIBLE,factoryDetails.getVisibility());
+                var factoryLabels=new ArrayList<android.widget.TextView>();collectLabels(factoryDetails,factoryLabels);
+                assertTrue(factoryLabels.stream().anyMatch(v->"Interne Vorgabe".contentEquals(v.getText())));
+                factoryPrompt.performClick();
+                assertEquals(android.view.View.GONE,factoryDetails.getVisibility());
                 assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1.0 s · Änderungen übernommen")));
                 var cell=labels.stream().filter(v->v.getText().toString().startsWith("Wert: a|b")).findFirst().orElseThrow();
                 rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);

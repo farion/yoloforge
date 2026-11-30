@@ -527,41 +527,128 @@ public final class AppFlowTest {
     }
 
     private static String archiveReply(long next,boolean hasEntry){
-        return "{\"status\":{\"revision\":7},\"next_after\":"+next+",\"entries\":"+(hasEntry?"[{}]":"[]")+"}";
+        return "{\"status\":{\"revision\":7,\"final_scan_complete\":true},\"next_after\":"+next+",\"entries\":"+(hasEntry?"[{}]":"[]")+"}";
     }
 
-    @Test public void latestConversationKeepsTheLoadingTooltipWhenPagingBack() throws Exception {
+    private void openDemoSessions(DelayedFactory factory,Vault vault)throws Exception{
+        vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
+        click("Anmelden");click("Navigation öffnen");click("Sessions");
+    }
+
+    private static JSONObject conversationEntry(String id,long sequence,long created,String text)throws Exception{
+        return new JSONObject().put("sequence",sequence).put("message",new JSONObject().put("id",id).put("type","assistant")
+            .put("text",text).put("time",new JSONObject().put("created",created)));
+    }
+
+    @Test public void openCodeLoadsAllPagesAndKeepsTheLatestRevisionInConversationOrder() throws Exception {
         withDelayedFactory((factory,vault)->{
-            selectDemo();click("Sessions");
+            openDemoSessions(factory,vault);
             String window="GET /v1/commands/run/archive/window?conversation=true";
-            String reason="Der OpenCode-Verlauf wird gerade geladen.";
-            try(var gate=factory.hold(window,200,"{\"entries\":[],\"next_before\":3}")){
-                click("Testsession");
-                probeRequest(gate,"Neuestes OpenCode-Fenster",reason,center(windowControl("Verlauf laden",false)));
+            factory.reply(window,200,new JSONObject().put("latest_sequence",8).put("next_before",3).put("entries",new org.json.JSONArray()
+                .put(conversationEntry("first",8,2,"Überarbeitete Antwort"))
+                .put(conversationEntry("last",7,3,"Neueste Antwort"))).toString());
+            try(var gate=factory.hold(window+"&before=3",200,new JSONObject().put("entries",new org.json.JSONArray()
+                .put(conversationEntry("early",1,1,"Älteste Antwort"))).toString())){
+                click("Testsession");gate.await();
+                assertFalse(controlExists("Verlauf laden"));assertFalse(controlExists("Ältere Nachrichten laden"));
             }
-            try(var gate=factory.hold(window+"&before=3",200,"{\"entries\":[]}")){
-                int[] point=center(windowControl("Ältere Nachrichten laden",false));tap(point);
-                probeRequest(gate,"Älteres OpenCode-Fenster",reason,point);
-            }
+            waitLabel("Älteste Antwort");waitLabel("Überarbeitete Antwort");waitLabel("Neueste Antwort");
+            instrument.runOnMainSync(()->{
+                View decor=activity.getWindow().getDecorView();
+                assertTrue(labelPosition(decor,"Älteste Antwort")<labelPosition(decor,"Überarbeitete Antwort"));
+                assertTrue(labelPosition(decor,"Überarbeitete Antwort")<labelPosition(decor,"Neueste Antwort"));
+            });
             assertEquals(1,factory.count(window));
             assertEquals(1,factory.count(window+"&before=3"));
             assertEquals(0,factory.count(ARCHIVE+"0"));
+            factory.reply(window+"&after=8",200,new JSONObject().put("next_after",9).put("entries",new org.json.JSONArray()
+                .put(conversationEntry("early",9,1,"Frühe Antwort korrigiert"))).toString());
+            factory.reply(window,200,"{\"latest_sequence\":9,\"next_before\":3,\"entries\":[]}");
+            waitLabel("Frühe Antwort korrigiert");
+            instrument.runOnMainSync(()->{
+                View decor=activity.getWindow().getDecorView();
+                assertFalse(hasLabel(decor,"Älteste Antwort"));
+                assertTrue(labelPosition(decor,"Frühe Antwort korrigiert")<labelPosition(decor,"Überarbeitete Antwort"));
+            });
+            assertEquals(1,factory.count(window+"&before=3"));
+        });
+    }
+
+    private static int labelPosition(View view,String text){
+        if(view instanceof TextView label&&text.contentEquals(label.getText())){
+            int[] point=new int[2];view.getLocationOnScreen(point);return point[1];
+        }
+        if(view instanceof ViewGroup group)for(int i=0;i<group.getChildCount();i++){
+            int y=labelPosition(group.getChildAt(i),text);if(y!=Integer.MIN_VALUE)return y;
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    @Test public void openCodeKeepsDraftDuringLiveUpdatesAndDiscussionActionsInMenu() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject active=new JSONObject(snapshot(false));
+            active.put("server_capabilities",new org.json.JSONArray(java.util.List.of("session-chat-v1","intent-discussion-v1","session-prompt-queue-v1")));
+            active.put("manual_sessions",new org.json.JSONArray().put("run"));
+            active.put("runners",new org.json.JSONArray().put(new JSONObject("{\"id\":\"runner\",\"connection\":\"online\",\"capabilities\":[\"session-prompt-queue-v1\"]}")));
+            JSONObject run=active.getJSONArray("commands").getJSONObject(0);
+            run.put("state","accepted").put("runner_id","runner").put("agent_progress",new JSONObject().put("phase","running"))
+                .put("agent_spec",new JSONObject().put("discussion",true));
+            active.getJSONArray("tickets").getJSONObject(0).put("execution_command","run").put("routing_note","Diskussion offen").put("status","in_progress");
+            factory.reply(SNAPSHOT,200,active.toString());
+            String window="GET /v1/commands/run/archive/window?conversation=true";
+            factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray().put(conversationEntry("answer",1,1,"Erste Antwort"))).toString());
+            openDemoSessions(factory,vault);click("Testsession");waitLabel("OpenCode arbeitet …");waitLabel("Erste Antwort");
+            EditText draft=(EditText)waitView("OpenCode-Prompt",true);fill("OpenCode-Prompt","Mein Entwurf");
+            assertTrue(waitView("Prompten",false).isEnabled());
+            try(var gate=factory.hold("POST /v1/commands/run/queued-prompt",409,"{}")){
+                click("Prompten");gate.await();
+                assertEquals("Mein Entwurf",new JSONObject(gate.body).getString("prompt"));
+                waitLabel("\nMein Entwurf\n");
+            }
+            assertFalse(controlExists("Ohne Umsetzung abschließen"));assertFalse(controlExists("Umsetzung einreihen"));
+            click("OpenCode-Aktionen");
+            View implement=windowControl("Umsetzung einreihen",false);
+            assertFalse(implement.isEnabled());assertFalse(windowControl("Ohne Umsetzung abschließen",false).isEnabled());
+            instrument.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
+
+            org.json.JSONArray entries=new org.json.JSONArray().put(conversationEntry("answer",2,1,"Überarbeitete Antwort"));
+            for(int i=0;i<30;i++)entries.put(conversationEntry("row-"+i,3+i,2+i,"Zeile "+i));
+            entries.put(conversationEntry("tail",33,40,"Aktuellster Eintrag"));
+            factory.reply(window,200,new JSONObject().put("latest_sequence",33).put("entries",entries).toString());
+            run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
+            waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
+            assertSame(draft,waitView("OpenCode-Prompt",true));
+            instrument.runOnMainSync(()->{
+                assertEquals("Mein Entwurf",draft.getText().toString());
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet …"));
+            });
+            click("OpenCode-Aktionen");assertTrue(windowControl("Umsetzung einreihen",false).isEnabled());
+            View refresh=windowControl("Aktualisieren",false);
+            ViewGroup composer=(ViewGroup)draft.getParent(), surface=(ViewGroup)composer.getParent();
+            android.widget.ScrollView scroll=(android.widget.ScrollView)surface.getChildAt(2);
+            instrument.runOnMainSync(()->{scroll.scrollTo(0,0);assertTrue(scroll.canScrollVertically(1));});
+            try(var gate=factory.hold(window,200,new JSONObject().put("latest_sequence",33).put("entries",entries).toString())){
+                instrument.runOnMainSync(refresh::performClick);gate.await();
+            }
+            long deadline=SystemClock.uptimeMillis()+5000;
+            boolean[] atEnd={false};
+            do{
+                instrument.runOnMainSync(()->atEnd[0]=!scroll.canScrollVertically(1));
+                if(!atEnd[0])Thread.sleep(40);
+            }while(!atEnd[0]&&SystemClock.uptimeMillis()<deadline);
+            assertTrue("Manually refreshing must scroll to the newest entry",atEnd[0]);
         });
     }
 
     @Test public void delayedArchiveAndHistoryPagesKeepTheirTooltipAndBlockDuplicates() throws Exception {
         withDelayedFactory((factory,vault)->{
-            selectDemo();click("Sessions");
-            for(int after=1;after<16;after++)factory.reply(ARCHIVE+after+"&through_revision=7",200,archiveReply(after+1,true));
+            openDemoSessions(factory,vault);
+            factory.reply(ARCHIVE+"1&through_revision=7",200,archiveReply(1,false));
             try(var gate=factory.hold(ARCHIVE+"0",200,archiveReply(1,true))){
                 click("Testsession");
-                gate.await(); // The modern window button is replaced before the legacy request starts.
-                probeRequest(gate,"OpenCode-Verlauf","Der OpenCode-Verlauf wird gerade geladen.",center(windowControl("Verlauf laden",false)));
+                gate.await();assertFalse(controlExists("Verlauf laden"));
             }
-            try(var gate=factory.hold(ARCHIVE+"16&through_revision=7",200,archiveReply(16,false))){
-                int[] more=center(windowControl("Weitere Nachrichten laden",false));tap(more);
-                probeRequest(gate,"Weitere OpenCode-Nachrichten","Der OpenCode-Verlauf wird gerade geladen.",more);
-            }
+            waitLabel("Noch keine OpenCode-Nachrichten verfügbar.");assertFalse(controlExists("Weitere Nachrichten laden"));
             click("OpenCode-Aktionen");
             var archiveItem=dialogNode("Archiv und Anhänge");
             try(var gate=factory.hold(ARCHIVE+"0",200,archiveReply(1,true))){
