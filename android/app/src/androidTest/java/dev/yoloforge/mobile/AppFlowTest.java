@@ -589,6 +589,138 @@ public final class AppFlowTest {
         return exists[0];
     }
 
+    @Test public void overviewSnapsThroughFourColumnsAndOpensSessionsDirectly() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("projects").put(demo(false).put("id","other").put("name","Anderes Projekt"));
+            var tickets=sample.getJSONArray("tickets");
+            for(int i=0;i<36;i++)tickets.put(new JSONObject().put("id","execute-"+i).put("project_id","demo")
+                .put("status","in_progress").put("created_unix_ms",i).put("execution_command","run")
+                .put("prompt","Implementierung "+i));
+            tickets.put(new JSONObject().put("id","other-intent").put("project_id","other")
+                .put("status","backlog").put("prompt","Anderer Intent"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            String conversation="GET /v1/commands/run/archive/window?conversation=true";
+            factory.reply(conversation,200,"{\"entries\":[]}");
+            factory.reply("GET /v1/tasks/intent/history",200,"{\"entries\":[]}");
+            click("Anmelden");click("Navigation öffnen");
+            instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
+            instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
+            waitView("Intent-Verarbeitung pausieren",false);click("Overview");
+
+            View routed=windowControl("Testintent",false);
+            var pager=ancestor(routed,androidx.viewpager.widget.ViewPager.class);
+            var routingScroll=ancestor(routed,android.widget.ScrollView.class);
+            assertSnapped(pager,0);
+            assertFalse(controlExists("Nur aktuelles Projekt"));
+            assertFalse(controlExists("Aktuellen Session-Text in den Kacheln anzeigen"));
+            tap(center(windowControl("Overview-Optionen",false)));
+            View filter=windowControl("Nur aktuelles Projekt",false);
+            assertNotNull(windowControl("Aktuellen Session-Text in den Kacheln anzeigen",false));
+            tap(center(filter));
+            instrument.runOnMainSync(()->{
+                assertTrue(((android.widget.CheckBox)filter).isChecked());
+                assertNull(find(routingScroll,"Anderer Intent",false));
+            });
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+
+            swipe(pager,.88f,.48f,.12f,.50f);assertSnapped(pager,1);
+            View first=windowControl("Implementierung 0",false);
+            var executionScroll=ancestor(first,android.widget.ScrollView.class);
+            swipe(executionScroll,.52f,.82f,.50f,.24f);assertSnapped(pager,1);
+            instrument.runOnMainSync(()->assertTrue(executionScroll.getScrollY()>0));
+            swipe(pager,.88f,.48f,.12f,.50f);assertSnapped(pager,2);
+            swipe(pager,.88f,.48f,.12f,.50f);assertSnapped(pager,3);
+            swipe(pager,.88f,.48f,.12f,.50f);assertSnapped(pager,3);
+            swipe(pager,.12f,.48f,.88f,.50f);assertSnapped(pager,2);
+            swipe(pager,.12f,.48f,.88f,.50f);assertSnapped(pager,1);
+            instrument.runOnMainSync(()->{
+                assertTrue(executionScroll.getScrollY()>0);
+                assertEquals(0,routingScroll.getScrollY());
+                executionScroll.scrollTo(0,0);
+            });
+            try(var gate=factory.hold(conversation,200,"{\"entries\":[]}")){
+                tap(center(first));gate.await();waitLabel("Factory  ›  OpenCode");
+                assertEquals(0,factory.count("GET /v1/tasks/execute-0/history"));
+            }
+            click("OpenCode schließen");
+            var reopened=ancestor(windowControl("Implementierung 0",false),androidx.viewpager.widget.ViewPager.class);
+            assertSnapped(reopened,1);
+            swipe(reopened,.12f,.48f,.88f,.50f);assertSnapped(reopened,0);
+            int reads=factory.count(conversation);
+            tap(center(windowControl("Testintent",false)));waitLabel("Factory  ›  OpenCode");
+            assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
+            assertEquals(reads,factory.count(conversation));
+            assertEquals(0,factory.count("GET /v1/tasks/intent/history"));
+
+            View close=windowControl("OpenCode schließen",false);
+            click("OpenCode-Aktionen");
+            assertNotNull(windowControl("Intent-Details",false));
+            assertFalse(controlExists("Archiv und Anhänge"));
+            View refresh=windowControl("Aktualisieren",false);
+            String history=new JSONObject().put("entries",new org.json.JSONArray()
+                .put(conversationEntry("overview",1,1,"Antwort aus der neuen Session"))).toString();
+            try(var gate=factory.hold(conversation,200,history)){
+                tickets.getJSONObject(0).put("status","in_progress").put("execution_command","run");
+                factory.reply(conversation,200,history);
+                factory.reply(SNAPSHOT,200,sample.toString());
+                instrument.runOnMainSync(refresh::performClick);gate.await();
+            }
+            waitLabel("Testsession");waitLabel("Antwort aus der neuen Session");
+            assertSame(close,windowControl("OpenCode schließen",false));
+            assertFalse(controlExists("Für diesen Intent gibt es noch keine OpenCode-Session."));
+            click("OpenCode schließen");
+            waitLabel("Factory  ›  Overview");
+        });
+    }
+
+    private static <T extends View> T ancestor(View view,Class<T> type){
+        for(View current=view;current!=null;current=current.getParent() instanceof View parent?parent:null)
+            if(type.isInstance(current))return type.cast(current);
+        throw new AssertionError("Missing parent: "+type.getSimpleName());
+    }
+
+    private void assertSnapped(androidx.viewpager.widget.ViewPager pager,int column) throws Exception {
+        long deadline=SystemClock.uptimeMillis()+2000;
+        int[] actual=new int[3];
+        boolean previouslySnapped=false;
+        do{
+            instrument.runOnMainSync(()->{
+                actual[0]=pager.getCurrentItem();actual[1]=pager.getScrollX();actual[2]=Integer.MAX_VALUE;
+                for(int i=0;i<pager.getChildCount();i++){
+                    View lane=pager.getChildAt(i);
+                    if(lane.getWidth()>0&&hasLabel(lane,(column+1)+" / 4"))actual[2]=lane.getLeft();
+                }
+            });
+            boolean snapped=actual[2]!=Integer.MAX_VALUE&&actual[0]==column&&Math.abs(actual[1]-actual[2])<=1;
+            if(snapped&&previouslySnapped)return;
+            previouslySnapped=snapped;
+            Thread.sleep(50);
+        }while(SystemClock.uptimeMillis()<deadline);
+        fail("Expected column "+(column+1)+" at x="+actual[2]+", got "+(actual[0]+1)+" at x="+actual[1]);
+    }
+
+    private void swipe(View view,float fromX,float fromY,float toX,float toY){
+        int[][] points=new int[11][2];
+        instrument.runOnMainSync(()->{
+            int[] p=new int[2];view.getLocationOnScreen(p);
+            for(int i=0;i<points.length;i++){
+                float step=i/10f;
+                points[i][0]=p[0]+Math.round(view.getWidth()*(fromX+step*(toX-fromX)));
+                points[i][1]=p[1]+Math.round(view.getHeight()*(fromY+step*(toY-fromY)));
+            }
+        });
+        long now=SystemClock.uptimeMillis();
+        sendPointer(now,MotionEvent.ACTION_DOWN,InputDevice.SOURCE_TOUCHSCREEN,points[0]);
+        for(int i=1;i<points.length;i++){
+            SystemClock.sleep(15);
+            sendPointer(now,MotionEvent.ACTION_MOVE,InputDevice.SOURCE_TOUCHSCREEN,points[i]);
+        }
+        // The vertical test is a drag, not a fling that would still be settling during the next swipe.
+        if(Math.abs(toY-fromY)>Math.abs(toX-fromX))SystemClock.sleep(120);
+        sendPointer(now,MotionEvent.ACTION_UP,InputDevice.SOURCE_TOUCHSCREEN,points[10]);
+    }
+
     @Test public void offlineProjectActionsExplainTheirLockAfterFailedRefresh() throws Exception {
         withDelayedFactory((factory,vault)->{
             selectDemo();click("Overview");

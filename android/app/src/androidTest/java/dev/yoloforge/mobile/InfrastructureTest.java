@@ -20,6 +20,28 @@ import static org.junit.Assert.*;
 
 @RunWith(AndroidJUnit4.class)
 public final class InfrastructureTest {
+    @Test public void topologyCacheRetainsObservationsOfflineAndRejectsOtherEndpoints()throws Exception{
+        var observations=new Infrastructure.Observations();
+        String first="https://first.example",second="https://second.example";
+        var initial=new JSONObject().put("server_version","1.2.3");
+        var polled=new JSONObject().put("server_version","1.2.4");
+        var desktop=new JSONObject().put("id","desktop:fixture").put("name","Fixture Desktop");
+        observations.open(first,initial);
+        observations.update(first,polled,List.of(desktop));
+        observations.open(first,initial); // Reopen after an unsuccessful refresh.
+        var offline=observations.nodes("Offline",MUTED,false,false,100000);
+        assertTrue(offline.get(0).facts().contains("v1.2.4"));
+        assertEquals("Fixture Desktop",offline.get(2).title());
+
+        observations.open(first,new JSONObject().put("server_version","1.2.5"));
+        assertTrue(observations.nodes("Online",GREEN,true,false,100000).get(0).facts().contains("v1.2.5"));
+        observations.open(second,new JSONObject().put("server_version","2.0.0"));
+        observations.update(first,polled,List.of(desktop));
+        var switched=observations.nodes("Online",GREEN,true,false,100000);
+        assertTrue(switched.get(0).facts().contains("v2.0.0"));
+        assertEquals(2,switched.size());
+    }
+
     @Test public void cardsUseReportedDetailsAndRetainOfflineObservations()throws Exception{
         JSONObject snapshot=new JSONObject("""
             {"server_version":"1.2.3","protocol_version":1,

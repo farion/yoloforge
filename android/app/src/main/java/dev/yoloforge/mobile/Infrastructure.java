@@ -21,6 +21,38 @@ final class Infrastructure {
         }
     }
 
+    /** Keep topology observations out of the snapshot used by navigation and OpenCode. */
+    static final class Observations {
+        private String endpoint="";
+        private JSONObject navigationSnapshot,latest;
+        private List<JSONObject> clients=List.of();
+
+        void clear(){
+            endpoint="";navigationSnapshot=null;latest=null;clients=List.of();
+        }
+        void open(String endpoint,JSONObject snapshot){
+            if(!this.endpoint.equals(endpoint))clear();
+            this.endpoint=endpoint;
+            if(navigationSnapshot!=snapshot){navigationSnapshot=snapshot;latest=snapshot;}
+        }
+        void update(String endpoint,JSONObject snapshot,List<JSONObject> clients){
+            if(!this.endpoint.equals(endpoint))return;
+            if(snapshot!=null)latest=snapshot;
+            if(clients!=null)this.clients=clients;
+        }
+        List<Node> nodes(String status,int color,boolean online,boolean internet,long now){
+            return Infrastructure.nodes(latest,clients,endpoint,status,color,online,internet,now);
+        }
+    }
+
+    static List<JSONObject> readClients(Api client)throws Exception{
+        try{return records(client.array("/v1/desktop/clients"));}
+        catch(Api.HttpFailure failure){
+            if(failure.status==404||failure.status==405)return List.of(); // Older Factories have no client registry.
+            throw failure;
+        }
+    }
+
     static List<Node> nodes(JSONObject snapshot,List<JSONObject> clients,String base,String connection,
                             int connectionColor,boolean online,boolean internet,long now) {
         if(snapshot==null)snapshot=new JSONObject();
