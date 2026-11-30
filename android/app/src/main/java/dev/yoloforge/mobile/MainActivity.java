@@ -1446,15 +1446,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String model=intentModel(profile,"provider_id");
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(12),dp(9),dp(12),dp(9));card.setBackground(interactive(this,CELL,8));
-        if(!ticketReference(ticket).isEmpty())card.addView(pill(this,ticketReference(ticket),MUTED),new LinearLayout.LayoutParams(-2,-2));
+        String reference=ticketReference(ticket);
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
+        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        if(!reference.isEmpty()){
+            FrameLayout referenceSlot=new FrameLayout(this);
+            LinearLayout.LayoutParams referenceLayout=new LinearLayout.LayoutParams(0,-2,1);
+            referenceLayout.setMarginEnd(dp(8));
+            header.addView(referenceSlot,referenceLayout);
+            referenceSlot.addView(pill(this,reference,MUTED),new FrameLayout.LayoutParams(-2,-2,Gravity.START));
+        }
         TextView badge=pill(this,status,IntentFlow.color(status));
         if(flow.working(assigned)){
             var gear=getDrawable(R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(BLUE);gear.setBounds(0,0,dp(14),dp(14));}
             badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
         }
-        LinearLayout.LayoutParams badgeLayout=new LinearLayout.LayoutParams(-2,-2);badgeLayout.topMargin=dp(4);card.addView(badge,badgeLayout);
+        header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         TextView body=label(this,title,14,TEXT);body.setMaxLines(3);body.setEllipsize(android.text.TextUtils.TruncateAt.END);body.setPadding(0,dp(6),0,dp(4));card.addView(body);
-        card.setTooltipText((ticketReference(ticket).isEmpty()?"":ticketReference(ticket)+" · ")+title);
+        card.setTooltipText((reference.isEmpty()?"":reference+" · ")+title);
         card.setContentDescription(title);
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),12,MUTED);truncate(meta);card.addView(meta);
         if(preview&&run!=null){

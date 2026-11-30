@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -450,6 +451,48 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Projektaktivität");
             assertFilterTabs(0,"Offen (0)","Geschlossen (0)");
         });
+    }
+
+    @Test public void intentCardsAlignNumberAndStatusAbovePrompt() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            var tickets=sample.getJSONArray("tickets");
+            tickets.getJSONObject(0).put("key","DEMO-1");
+            tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\"}"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            selectDemo();click("Intents");
+            assertIntentPills("Testintent","DEMO-1","Eingereiht");
+            click("Entwurf (1)");
+            assertIntentPills("Unnummerierter Entwurf",null,"Entwurf");
+        });
+    }
+
+    private void assertIntentPills(String title,String reference,String status) throws Exception {
+        ViewGroup card=(ViewGroup)windowControl(title,false);
+        instrument.runOnMainSync(()->{
+            Rect badgeBounds=intentLabelBounds(card,status);
+            Rect bodyBounds=intentLabelBounds(card,title);
+            assertEquals("Status pill must align with the card's right content edge",card.getWidth()-card.getPaddingRight(),badgeBounds.right);
+            assertTrue("Status pill must appear above the intent text",badgeBounds.bottom<=bodyBounds.top);
+            if(reference!=null){
+                Rect numberBounds=intentLabelBounds(card,reference);
+                assertEquals("Intent number must align with the card's left content edge",card.getPaddingLeft(),numberBounds.left);
+                assertEquals("Both pills must be on the same row",numberBounds.centerY(),badgeBounds.centerY());
+                assertTrue("Intent number must appear to the left of the status pill",numberBounds.right<badgeBounds.left);
+            }
+        });
+    }
+
+    private Rect intentLabelBounds(ViewGroup card,String label){
+        var matches=new java.util.ArrayList<View>();
+        card.findViewsWithText(matches,label,View.FIND_VIEWS_WITH_TEXT);
+        for(View view:matches){
+            if(!(view instanceof TextView text)||!label.contentEquals(text.getText()))continue;
+            Rect bounds=new Rect(0,0,view.getWidth(),view.getHeight());
+            card.offsetDescendantRectToMyCoords(view,bounds);
+            return bounds;
+        }
+        throw new AssertionError("Missing intent text: "+label);
     }
 
     private void assertFilterTabs(int active,String... labels) throws Exception {
