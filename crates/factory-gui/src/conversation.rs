@@ -63,7 +63,7 @@ impl SubmittedPrompt {
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
             }
-            ui.colored_label(color, status);
+            if !status.is_empty() { ui.colored_label(color, status); }
             ui.add_space(height);
         }).response;
         paint_user_background(ui, background, response.rect);
@@ -598,7 +598,7 @@ pub(crate) struct ExecutionOutcome {
     label: &'static str,
     color: Color32,
     fallback: Option<String>,
-    factory_failure: bool,
+    pub(crate) factory_failure: bool,
     hide_label: bool,
 }
 
@@ -681,6 +681,9 @@ pub(crate) fn execution_outcome(
             !text.is_empty() && (summary.contains(text) || text.starts_with(summary.as_ref()))
         }))
         .map(|summary| match summary.as_ref() {
+            WORKSPACE_SCRATCH_WRITE_FAILURE => crate::tr!(
+                "Git konnte bei der Workspace-Prüfung nicht schreiben: Speicherplatz oder Schreiblimit erschöpft. Der Prompt wurde nicht an OpenCode gesendet."
+            ).into(),
             WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                 "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet."
             ).into(),

@@ -127,7 +127,7 @@ impl Store {
                 }
                 Some(IntentSolution::ContinueSession) => super::tasks::continue_failed_agent(tx, &mut ticket, &failed)?,
                 Some(IntentSolution::RetryWorkspace) if failed.kind == CommandKind::PrepareWorkspace
-                    || matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE) =>
+                    || matches!(&failed.result, Some(CommandOutput::Agent { agent }) if workspace_identity_failure(&agent.summary)) =>
                 {
                     ticket = super::tasks::retry_failed(tx, id, &RetryTask {
                         request_id: body.request_id, expected_revision: body.expected_revision,
@@ -223,12 +223,12 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
            OR (json_extract(c.data,'$.kind')='run_agent'
                AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'')=''
                AND json_extract(c.data,'$.result.agent.phase')='failed'
-               AND (json_extract(c.data,'$.result.agent.summary')=?2
+               AND (json_extract(c.data,'$.result.agent.summary') IN (?2,?3)
                     OR EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=c.id
                     AND json_extract(a.data,'$.final_scan_complete')=1)))) ORDER BY c.rowid",
     )?;
     let rows = stmt
-        .query_map(params![p.project_id.to_string(), WORKSPACE_IDENTITY_FAILURE], |r| {
+        .query_map(params![p.project_id.to_string(), WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -251,7 +251,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         }
         let owner = super::work::stream(tx, failed.stream_id)?;
         if is_implementer(&failed) && matches!(&failed.result,
-            Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE)
+            Some(CommandOutput::Agent { agent }) if workspace_identity_failure(&agent.summary))
         {
             if !super::manual_sessions::held(tx, owner.id)? && !super::draft_resets::retired(tx, owner.id)? {
                 super::tasks::recover_missing_worktree(tx, &owner, &failed)?;

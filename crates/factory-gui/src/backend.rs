@@ -814,7 +814,9 @@ impl SnapshotStatus {
     fn report_failure(&mut self, error: &ClientError) -> bool {
         let transient = match error {
             ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
-            ClientError::Http { status, .. } => status.is_server_error() || status.as_u16() == 429,
+            ClientError::Http { status, code, .. } =>
+                status.is_server_error() || status.as_u16() == 429
+                    || (status.as_u16() == 404 && code.is_none()),
             ClientError::InvalidResponse => false,
         };
         // Only an already established connection gets a grace attempt.
@@ -825,7 +827,7 @@ impl SnapshotStatus {
 fn snapshot_error(error: &ClientError) -> String {
     match error {
         ClientError::Http { status, .. } if status.as_u16() == 404 =>
-            crate::tr!("Dieser Server unterstützt die Desktop-API noch nicht (/v1/desktop/snapshot fehlt). Wahrscheinlich läuft eine ältere factoryd-Version oder die Serveradresse ist falsch. Ein fehlendes Projekt ist nicht die Ursache. Server aktualisieren und neu starten oder über „Verbindung …“ eine separate lokale Factory starten. Neu bauen allein aktualisiert laufende Prozesse nicht.").into(),
+            crate::tr!("Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.").into(),
         ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403) =>
             crate::tr!("Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.").into(),
         ClientError::Transport =>
@@ -931,7 +933,7 @@ mod startup_tests {
     }
 
     #[tokio::test]
-    async fn missing_desktop_endpoint_explains_old_server_not_missing_project() {
+    async fn unstructured_snapshot_404_does_not_assume_an_old_server() {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -953,8 +955,11 @@ mod startup_tests {
         let error = client.desktop_snapshot().await.unwrap_err();
         let message = snapshot_error(&error);
         assert!(message.contains("/v1/desktop/snapshot"));
-        assert!(message.contains("Ein fehlendes Projekt ist nicht die Ursache"));
-        assert!(message.contains("Neu bauen allein"));
+        assert!(message.contains("Proxy-Routing"));
+        let mut state = SnapshotStatus::default();
+        state.succeeded();
+        assert!(!state.report_failure(&error));
+        assert!(state.report_failure(&error));
         assert!(!message.contains("aktuelle Revision"));
         server.join().unwrap();
     }

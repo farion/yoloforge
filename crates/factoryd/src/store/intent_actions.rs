@@ -101,6 +101,7 @@ impl Store {
                             "command_id": next.id, "source_command_id": source.id,
                             "device_id": device, "request_id": body.request_id,
                         }))?;
+                        super::delivery::clear(tx, id, "integration")?;
                         ticket.execution_command = Some(next.id);
                         ticket.status = TicketState::InProgress;
                         ticket.routing_note = "Manuell freigegebener Stand ist beim Merger eingereiht.".into();

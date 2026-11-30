@@ -420,6 +420,9 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
 
 /// Canonical user-facing Intent status shared by lists, Overview and sessions.
 pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
+    if t.status == TicketState::Blocked && t.routing_note == MERGER_ATTEMPTS_EXHAUSTED_NOTE {
+        return crate::tr!("Fehlgeschlagen");
+    }
     if t.status == TicketState::Done || manually_completed_merger(s, t) {
         return crate::tr!("Abgeschlossen");
     }
@@ -465,7 +468,17 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if routing_waits_for_session(&t.routing_note) {
         return crate::tr!("Warten auf Session");
     }
-    if command.is_some() {
+    if let Some(command) = command {
+        if t.routing_note == factory_protocol::IMPLEMENT_DISCUSSION {
+            if command.kind == CommandKind::PrepareWorkspace
+                && matches!(command.state, CommandState::Pending | CommandState::Accepted | CommandState::Succeeded)
+            {
+                return crate::tr!("Wird vorbereitet");
+            }
+            if command.kind == CommandKind::RunAgent && command.state == CommandState::Pending {
+                return crate::tr!("Wartet auf Start");
+            }
+        }
         return crate::tr!("Implementieren");
     }
     if routing.is_some_and(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending))

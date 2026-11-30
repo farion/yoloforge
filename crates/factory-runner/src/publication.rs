@@ -2115,7 +2115,7 @@ mod tests {
         let mut merger = f.journal.receive(merger_command(&source.command)).unwrap();
         let workspace = execution_workspace(&f.journal, &merger, &f.args, true).unwrap();
         let work = Path::new(&workspace.path);
-        assert_eq!(work, original_work);
+        assert_eq!(fs::canonicalize(work).unwrap(), fs::canonicalize(&original_work).unwrap());
         assert!(publish(&f.journal, &merger, &f.args).is_err());
         assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), target);
         git(work, &["add", "--all"]).unwrap();

@@ -371,7 +371,9 @@ impl Dialog {
                 .default_size(content_size + frame.total_margin().sum()));
         }
         let blocked = matches!(self, Self::Task(task) if task.is_transferring(app))
-            .then_some(crate::tr!("Der Intent wird gerade übertragen."));
+            .then_some(crate::tr!("Der Intent wird gerade übertragen."))
+            .or_else(|| matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
+                .then(|| design::pending(true)).flatten());
         let response = modal.show(ctx, |ui| {
             let mut draw = |ui: &mut egui::Ui| {
                 ui.set_width(width);
@@ -684,6 +686,7 @@ impl Dialog {
                 close = settings.overlay(ctx, app);
             }
         } else if matches!(self, Self::Task(task) if task.is_transferring(app))
+            || matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
         {
             design::dialog_loading_overlay(&response.response, frame.corner_radius);
         } else if header_close || response.should_close() {
@@ -2735,6 +2738,10 @@ impl FormDialog {
         } else { None }
     }
 
+    fn intent_confirmation_loading(&self, app: &App) -> bool {
+        self.intent_confirmation().is_some() && self.request.is_some_and(|id| app.in_flight.contains(&id))
+    }
+
     fn show_form(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, settings_bottom: Option<f32>, staged: bool) -> bool {
         if !staged { self.restore_pending(app); }
         if self.method == "POST" && self.path.starts_with("/v1/devices/") && self.path.ends_with("/revoke") {
@@ -3049,9 +3056,7 @@ impl FormDialog {
             }
             let close = ui.button(crate::tr!("Abbrechen")).clicked();
             if let Some(id) = self.request.filter(|_| !rejected) {
-                if app.in_flight.contains(&id) {
-                    ui.spinner();
-                } else {
+                if !app.in_flight.contains(&id) {
                     ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
                 }
             }

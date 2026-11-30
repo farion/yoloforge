@@ -2410,6 +2410,7 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             ticket.execution_command = Some(root);
             ticket.status = TicketState::Blocked;
             let (id, revision) = (ticket.id, ticket.revision);
+            ticket.key = "YOLO-103".into();
             app.view_intent(id);
             let ctx = app.backend.context().clone();
             let draw = |app: &mut App, events| ctx.run(egui::RawInput {
@@ -2435,6 +2436,9 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             assert!(ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(menu_id)).is_none());
             open(&mut app);
             let Some(Dialog::Form(form)) = &app.dialog else { panic!("Expected {action:?} confirmation"); };
+            if action == IntentAction::Merge {
+                assert!(form.title.ends_with(" · YOLO-103"), "{}", form.title);
+            }
             let modal = egui::Id::new(("factory-form", form.id));
             let _ = draw(&mut app, vec![]);
             let confirm = rect("test-session-intent-action-confirm");
@@ -2461,6 +2465,16 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             assert_eq!(request.path, format!("/v1/tasks/{id}/action"));
             let body: RunIntentAction = serde_json::from_value(request.body.clone()).unwrap();
             assert_eq!((body.action, body.expected_revision), (action, revision));
+            let request_id = request.id;
+            if action == IntentAction::Merge {
+                app.in_flight.insert(request_id);
+                let Some(Dialog::Form(form)) = &app.dialog else { panic!("Expected loading confirmation"); };
+                let modal = egui::Id::new(("factory-form", form.id));
+                let _ = draw(&mut app, vec![]);
+                assert_eq!(rect("test-dialog-loading-overlay"), ctx.memory(|m| m.area_rect(modal)).unwrap());
+                let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
+                assert!(matches!(app.dialog, Some(Dialog::Form(_))));
+            }
         }
     }
 }

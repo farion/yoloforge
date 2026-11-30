@@ -1884,7 +1884,7 @@ impl Store {
                 if let Some(resumed_prompt) = resumed_prompt { prompt = resumed_prompt; }
                 let context_kind = match t.routing_note.as_str() {
                     DISCUSSION_OPEN_NOTE => Some("discussion.restart"),
-                    super::manual_sessions::IMPLEMENT_DISCUSSION => Some("discussion.implement"),
+                    IMPLEMENT_DISCUSSION => Some("discussion.implement"),
                     _ => None,
                 };
                 if let Some(kind) = context_kind {

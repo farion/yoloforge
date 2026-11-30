@@ -21,7 +21,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 59;
+pub const SCHEMA_VERSION: u32 = 60;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -283,8 +283,10 @@ impl Store {
             tx.execute_batch(include_str!("../migrations/057_deferred_manual_turns.sql"))?;
             tx.execute_batch(include_str!("../migrations/058_session_prompt_queue.sql"))?;
         }
-        if version < 59 {
+        if version < 60 {
+            // Both parents used version 59; ensure both changes are applied.
             tx.execute_batch(include_str!("../migrations/059_project_sync.sql"))?;
+            tx.execute_batch(include_str!("../migrations/060_delivery_retry_pacing.sql"))?;
         }
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;

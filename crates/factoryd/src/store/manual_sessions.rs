@@ -2,7 +2,6 @@ use super::*;
 use factory_protocol::models::ModelSelection;
 
 const HELD_NOTE: &str = "OpenCode-Session wird manuell geführt";
-pub(super) const IMPLEMENT_DISCUSSION: &str = "Umsetzung aus Diskussion angefordert";
 
 fn discussion_spec(command: &mut RunnerCommand) -> Result<()> {
     let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
@@ -328,8 +327,10 @@ impl Store {
             |tx| {
                 let (previous, owner, mut ticket) = context(tx, root)?;
                 let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
-                let discussion_reply = discussion && previous.state == CommandState::Succeeded
-                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
+                let discussion_reply = discussion
+                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
+                    && (previous.state == CommandState::Succeeded
+                        || super::work::unsent_discussion_reply(&previous));
                 let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
                     AND (json_extract(data,'$.state') IN ('pending','answer_queued','rejected')
                         OR (?2 AND json_extract(data,'$.state')='unknown')))",

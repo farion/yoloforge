@@ -4,6 +4,10 @@
   "Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.": ["Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.", "There is no shared revision yet. Choose a commit or merge the revisions before starting new Intents."],
   "Diesen Stand übernehmen": ["Diesen Stand übernehmen", "Use this revision"],
   "Stände zusammenführen": ["Stände zusammenführen", "Merge revisions"],
+  "Git konnte bei der Workspace-Prüfung nicht schreiben: Speicherplatz oder Schreiblimit erschöpft. Der Prompt wurde nicht an OpenCode gesendet.": [
+    "Git konnte bei der Workspace-Prüfung nicht schreiben: Speicherplatz oder Schreiblimit erschöpft. Der Prompt wurde nicht an OpenCode gesendet.",
+    "Git could not write while verifying the workspace: disk space or write quota exhausted. The prompt was not sent to OpenCode."
+  ],
   "Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an.": ["Die Anfrage bleibt gespeichert. Melde dich erneut bei derselben Factory an.", "The request remains saved. Sign in to the same Factory again."],
   "Öffne das SSH-Profil des Runners erneut und vergleiche die gespeicherte Konfiguration mit deinem Entwurf.": ["Öffne das SSH-Profil des Runners erneut und vergleiche die gespeicherte Konfiguration mit deinem Entwurf.", "Reopen the runner's SSH profile and compare the saved configuration with your draft."],
   "Prüfe den Review-Branch beim Git-Host, bevor du erneut veröffentlichst.": ["Prüfe den Review-Branch beim Git-Host, bevor du erneut veröffentlichst.", "Check the review branch on the Git host before publishing again."],
@@ -3770,9 +3774,9 @@
     "Desktop-Benachrichtigungen nicht verfügbar; alle Meldungen bleiben in der App.",
     "Desktop notifications unavailable; all notifications remain in the app."
   ],
-  "Dieser Server unterstützt die Desktop-API noch nicht (/v1/desktop/snapshot fehlt). Wahrscheinlich läuft eine ältere factoryd-Version oder die Serveradresse ist falsch. Ein fehlendes Projekt ist nicht die Ursache. Server aktualisieren und neu starten oder über „Verbindung …“ eine separate lokale Factory starten. Neu bauen allein aktualisiert laufende Prozesse nicht.": [
-    "Dieser Server unterstützt die Desktop-API noch nicht (/v1/desktop/snapshot fehlt). Wahrscheinlich läuft eine ältere factoryd-Version oder die Serveradresse ist falsch. Ein fehlendes Projekt ist nicht die Ursache. Server aktualisieren und neu starten oder über „Verbindung …“ eine separate lokale Factory starten. Neu bauen allein aktualisiert laufende Prozesse nicht.",
-    "This server does not support the desktop API yet (/v1/desktop/snapshot missing). An older factoryd version may be running or the server address may be wrong. A missing project is not the cause. Update and restart the server, or start a separate local Factory using “Connection …”. Rebuilding alone does not update running processes."
+  "Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.": [
+    "Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.",
+    "The desktop API returned HTTP 404 (/v1/desktop/snapshot). If the connection worked before, check proxy routing and the Factory health check. For a new connection, also check the server address and Factory version."
   ],
   "Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.": [
     "Zugang zum Server abgelehnt. Unter „Verbindung …“ Serveradresse und Zugangstoken prüfen; ein Projekt muss dafür noch nicht eingerichtet sein.",
