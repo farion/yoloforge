@@ -22,6 +22,7 @@ const TOOL_CALL: Color32 = Color32::from_rgb(183, 188, 197);
 const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
+pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
 const ANSWER_BACKGROUND: Color32 = Color32::from_rgb(29, 36, 45);
 
 #[derive(Clone)]
@@ -32,6 +33,10 @@ pub(crate) struct SubmittedPrompt {
 }
 
 impl SubmittedPrompt {
+    pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
+        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), native_message_id: None }
+    }
+
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
         Self {
             text: spec.user_prompt.as_ref().unwrap_or(&spec.prompt).clone(),
@@ -52,7 +57,7 @@ impl SubmittedPrompt {
         })
     }
 
-    pub(crate) fn show(&self, ui: &mut egui::Ui, status: &str, color: Color32) -> egui::Response {
+    pub(crate) fn show(&self, ui: &mut egui::Ui, marker: Color32) -> egui::Response {
         let width = ui.available_width();
         let background = ui.painter().add(egui::epaint::Shape::Noop);
         let response = egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
@@ -63,20 +68,19 @@ impl SubmittedPrompt {
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
             }
-            if !status.is_empty() { ui.colored_label(color, status); }
             ui.add_space(height);
         }).response;
-        paint_user_background(ui, background, response.rect);
+        paint_user_background(ui, background, response.rect, marker);
         response
     }
 }
 
-fn paint_user_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, rect: egui::Rect) {
+fn paint_user_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, rect: egui::Rect, marker: Color32) {
     ui.painter().set(background, egui::epaint::Shape::Vec(vec![
         egui::epaint::Shape::rect_filled(rect, 0, USER_BACKGROUND),
         egui::epaint::Shape::rect_filled(
             egui::Rect::from_min_size(rect.left_top(), egui::vec2(USER_MARKER_WIDTH, rect.height())),
-            0, BLUE,
+            0, marker,
         ),
     ]));
 }
@@ -1513,7 +1517,7 @@ fn message_content(
         })
         .response;
     if let Some(background) = background {
-        paint_user_background(ui, background, response.rect);
+        paint_user_background(ui, background, response.rect, BLUE);
     }
     response
 }

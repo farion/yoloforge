@@ -101,7 +101,7 @@ fn overview_filter_tooltip(ui: &egui::Ui, toolbar: egui::Rect, reason: &str) {
     }
 }
 
-fn queued_prompt_row<'a>(
+fn initial_prompt_row<'a>(
     command: CommandId, id: String, created: u64, text: &str,
     names: impl Iterator<Item = &'a str>,
 ) -> (CommandId, std::sync::Arc<ArchivedMessage>) {
@@ -2639,6 +2639,12 @@ impl App {
                 .find(|c| c.id != command.id && command_publication_blocked(c)
                     && publication_session_source(s, c).is_some_and(|source| source.id == command.id)));
             let shown = delivery.unwrap_or(command);
+            if shown.state == CommandState::Failed && !command_publication_blocked(shown)
+                && shown.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn)
+                && !self.tabs[index].message_positions.contains_key(&agent_message_id(shown.id)) {
+                // A failed manual prompt that never appeared in OpenCode is marked on the prompt itself.
+                return None;
+            }
             conversation::execution_outcome(shown,
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
@@ -2698,7 +2704,7 @@ impl App {
             if !entries.iter().any(|(cmd, entry)| *cmd == command.id
                 && (entry.message["id"] == id || entry.message["type"] == "user" || entry.message["role"] == "user"))
             {
-                entries.push(queued_prompt_row(command.id, id, command.created_unix_ms,
+                entries.push(initial_prompt_row(command.id, id, command.created_unix_ms,
                     task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
                         .chain(ticket.files.iter().map(|f| f.name.as_str()))));
             }
@@ -2725,8 +2731,14 @@ impl App {
         if submitted.is_empty() && restored.is_empty() {
             if let Some((id, prompt)) = failed_followup {
                 if !self.tabs[index].archives.values().flatten().any(|entry| entry.message["id"] == id) {
-                    submitted.insert(u64::MAX, (prompt, crate::tr!("Fehlgeschlagen"), RED));
+                    submitted.insert(u64::MAX, (prompt, RED));
                 }
+            }
+        }
+        let tab = &self.tabs[index];
+        for id in std::iter::once(tab.root).chain(tab.direct_id.filter(|id| *id != tab.root)) {
+            for (&(_, request), prompt) in self.rejected_session_prompts.range((id, 0)..=(id, u64::MAX)) {
+                submitted.insert(request, (prompt.clone(), RED));
             }
         }
         let empty = self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none()
@@ -2799,20 +2811,16 @@ impl App {
             });
             let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
-            let failed_prompt = outcome.as_ref().filter(|outcome| outcome.factory_failure)
-                .and_then(|_| submitted.last_key_value())
-                .filter(|(_, (_, status, _))| *status == crate::tr!("Fehlgeschlagen"))
-                .map(|(id, _)| *id);
-            for (id, (prompt, status, color)) in submitted {
+            for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                let response = prompt.show(ui, if Some(id) == failed_prompt { "" } else { status }, color);
+                let response = prompt.show(ui, color);
                 if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
             }
-            for (command, entry) in restored {
+            for (prompt, color) in restored {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                conversation::message(ui, self, command, &entry, false);
+                prompt.show(ui, color);
             }
             if let Some(outcome) = outcome {
                 outcome.show(ui, self);
@@ -2950,7 +2958,7 @@ impl App {
             .map(|ticket| ticket.id)
     }
 
-    pub(crate) fn queued_session_entries(&self, index: usize) -> Vec<(CommandId, std::sync::Arc<ArchivedMessage>)> {
+    pub(crate) fn queued_session_entries(&self, index: usize) -> Vec<(conversation::SubmittedPrompt, egui::Color32)> {
         let tab = &self.tabs[index];
         let root = tab.root;
         let archived: std::collections::BTreeSet<_> = tab.archives.values().flatten()
@@ -2965,8 +2973,10 @@ impl App {
             if !archived.contains(id.as_str()) {
                 let names = ticket.images.iter().map(|image| image.name.as_str())
                     .chain(ticket.files.iter().map(|file| file.name.as_str()));
-                rows.insert(request, queued_prompt_row(ticket.execution_command.unwrap_or(root),
-                    id, ticket.created_unix_ms, ticket.prompt.as_deref().unwrap_or_default(), names));
+                let failed = ticket.status == TicketState::Cancelled || ticket.execution_command.is_some_and(|id|
+                    self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c| c.id == id && c.state == CommandState::Failed)));
+                rows.insert(request, (conversation::SubmittedPrompt::new(ticket.prompt.as_deref().unwrap_or_default(), names),
+                    if failed { RED } else { conversation::PENDING_PROMPT_MARKER }));
             }
         };
         if let Some(snapshot) = &self.snapshot {
@@ -2984,11 +2994,9 @@ impl App {
             if pending.server != self.server || pending.path != path { continue; }
             let Ok(request) = serde_json::from_value::<RequestId>(pending.body["request_id"].clone()) else { continue; };
             if seen.insert(request) {
-                let names = ["images", "files"].into_iter().flat_map(|key| {
-                    pending.body[key].as_array().into_iter().flatten().filter_map(|v| v["name"].as_str())
-                });
-                rows.insert(request, queued_prompt_row(root, format!("queued/{request}"),
-                    u64::MAX, pending.body["prompt"].as_str().unwrap_or_default(), names));
+                if let Some(prompt) = conversation::SubmittedPrompt::from_request(&pending.body) {
+                    rows.insert(request, (prompt, conversation::PENDING_PROMPT_MARKER));
+                }
             }
         }
         let mut result = rows.into_values().collect::<Vec<_>>();
@@ -2998,8 +3006,7 @@ impl App {
                 let Some(spec) = cmd.agent_spec.as_ref().filter(|spec| spec.manual_turn) else { continue; };
                 let id = agent_message_id(cmd.id);
                 if !archived.contains(id.as_str()) {
-                    result.push(queued_prompt_row(cmd.id, id, cmd.created_unix_ms, &spec.prompt,
-                        spec.images.iter().map(|i| i.name.as_str()).chain(spec.files.iter().map(|f| f.name.as_str()))));
+                    result.push((conversation::SubmittedPrompt::from_agent(spec), conversation::PENDING_PROMPT_MARKER));
                 }
             }
         }

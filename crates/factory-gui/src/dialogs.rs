@@ -982,9 +982,6 @@ impl TaskDialog {
         if let Some(error) = &self.error {
             ui.colored_label(RED, error);
         }
-        if self.request.is_some() {
-            ui.label(crate::tr!("Die App gleicht die Zustellung automatisch ab."));
-        }
         if self.dirty {
             self.persist(app);
             self.dirty = false;

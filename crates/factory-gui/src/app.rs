@@ -18,6 +18,20 @@ pub const BLUE: Color32 = Color32::from_rgb(54, 139, 231);
 pub const GREEN: Color32 = Color32::from_rgb(93, 203, 137);
 pub const RED: Color32 = Color32::from_rgb(248, 116, 107);
 pub const MUTED: Color32 = Color32::from_rgb(173, 180, 192);
+
+fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
+    if request.method != "POST" { return None; }
+    let (path, direct) = if let Some(path) = request.path.strip_prefix("/v1/commands/") {
+        (path, false)
+    } else {
+        (request.path.strip_prefix("/v1/directs/")?, true)
+    };
+    let (id, action) = path.split_once('/')?;
+    if action != "prompt" && (direct || !matches!(action, "queued-prompt" | "manual-prompt")) {
+        return None;
+    }
+    Some((id.parse().ok()?, direct))
+}
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +123,7 @@ pub struct App {
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
+    pub(crate) rejected_session_prompts: BTreeMap<(CommandId, u64), crate::conversation::SubmittedPrompt>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub local_runners_busy: bool,
@@ -239,6 +254,7 @@ impl App {
             local_runners: vec![],
             session_prompts: BTreeMap::new(),
             queued_session_prompts: BTreeMap::new(),
+            rejected_session_prompts: BTreeMap::new(),
             confirmed_session_prompts: BTreeMap::new(),
             local_runners_busy: false,
             restarting_runner: None,
@@ -420,6 +436,7 @@ impl App {
         self.event_cursor = 0;
         self.tabs.clear();
         self.queued_session_prompts.clear();
+        self.rejected_session_prompts.clear();
         for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
         self.active_tab = 0;
         self.detail = None;
@@ -656,23 +673,22 @@ impl App {
         }
     }
 
-    pub(crate) fn submitted_session_prompts(&mut self, index: usize) -> BTreeMap<u64, (crate::conversation::SubmittedPrompt, &'static str, Color32)> {
+    pub(crate) fn submitted_session_prompts(&mut self, index: usize) -> BTreeMap<u64, (crate::conversation::SubmittedPrompt, Color32)> {
         let tab = &self.tabs[index];
         let mut prompts = BTreeMap::new();
 
-        let path = format!("/v1/commands/{}/prompt", tab.root);
-        let manual_path = format!("/v1/commands/{}/manual-prompt", tab.root);
-        let queue_path = format!("/v1/commands/{}/queued-prompt", tab.root);
-        let direct_path = tab.direct_id.map(|id| format!("/v1/directs/{id}/prompt"));
-        for request in self.settings.pending.iter().filter(|r| r.server == self.server && r.method == "POST"
-            && (r.path == path || r.path == manual_path || r.path == queue_path || direct_path.as_deref() == Some(r.path.as_str()))) {
-            if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
-                let (status, color) = if self.in_flight.contains(&request.id) {
-                    (crate::tr!("Wird gesendet …"), BLUE)
-                } else {
-                    (crate::tr!("Die App gleicht die Zustellung automatisch ab."), AMBER)
-                };
-                prompts.insert(request.id, (prompt, status, color));
+        for request in self.settings.pending.iter().filter(|r| r.server == self.server
+            && session_prompt_target(r).is_some_and(|(target, direct)| {
+                if direct { tab.direct_id == Some(target) } else { tab.root == target }
+            })) {
+            if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                if request.path.ends_with("/queued-prompt") {
+                    prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
+                        .ok().map(queued_prompt_message_id);
+                }
+                if !prompt.native_message_id.as_ref().is_some_and(|id| tab.message_positions.contains_key(id)) {
+                    prompts.insert(request.id, (prompt, crate::conversation::PENDING_PROMPT_MARKER));
+                }
             }
         }
         let mut archived = Vec::new();
@@ -689,19 +705,15 @@ impl App {
                 archived.push(key);
                 continue;
             }
-            let (status, color) = if ticket.is_some_and(|t| t.status == TicketState::Cancelled) {
-                (crate::tr!("Abgebrochen"), AMBER)
-            } else if preparing_direct.is_some_and(|d| d.preparation_failed)
+            let color = if ticket.is_some_and(|t| t.status == TicketState::Cancelled)
+                || preparing_direct.is_some_and(|d| d.preparation_failed)
                 || command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
                 s.commands.iter().chain(&s.deferred_manual_turns).any(|c| c.id == id && c.state == CommandState::Failed))) {
-                (crate::tr!("Fehlgeschlagen"), RED)
-            } else if command.is_some_and(|id| self.snapshot.as_ref().is_some_and(|s|
-                s.deferred_manual_turns.iter().any(|c| c.id == id))) {
-                (crate::tr!("Eingereiht – wartet auf den laufenden Turn"), AMBER)
+                RED
             } else {
-                (crate::tr!("Eingereiht"), GREEN)
+                crate::conversation::PENDING_PROMPT_MARKER
             };
-            prompts.insert(key.1, (prompt.clone(), status, color));
+            prompts.insert(key.1, (prompt.clone(), color));
         }
         for key in archived { self.queued_session_prompts.remove(&key); }
         if let Some(deferred) = self.snapshot.as_ref().and_then(|s| s.deferred_manual_turns.iter()
@@ -709,9 +721,9 @@ impl App {
                 .range((tab.root, 0)..=(tab.root, u64::MAX)).any(|(_, (_, execution, _))| *execution == Some(c.id)))
         {
             if let Some(spec) = &deferred.agent_spec {
-                let (status, color) = if deferred.state == CommandState::Failed { (crate::tr!("Fehlgeschlagen"), RED) }
-                    else { (crate::tr!("Eingereiht – wartet auf den laufenden Turn"), AMBER) };
-                prompts.insert(u64::MAX, (crate::conversation::SubmittedPrompt::from_agent(spec), status, color));
+                let color = if deferred.state == CommandState::Failed { RED }
+                    else { crate::conversation::PENDING_PROMPT_MARKER };
+                prompts.insert(u64::MAX, (crate::conversation::SubmittedPrompt::from_agent(spec), color));
             }
         }
         prompts
@@ -1618,7 +1630,9 @@ impl App {
                     }
                     let reconnected = !self.online && (self.updated.is_some() || self.error.is_some());
                     let direct_preparation_failed = self.snapshot.as_ref().is_some_and(|old|
-                        s.directs.iter().any(|direct| direct.preparation_failed && old.directs.iter().any(|previous|
+                        s.directs.iter().any(|direct| direct.preparation_failed
+                            && !self.queued_session_prompts.range((direct.id, 0)..=(direct.id, u64::MAX)).any(|(_, (_, execution, _))| execution.is_none())
+                            && old.directs.iter().any(|previous|
                             previous.id == direct.id && !previous.preparation_failed))
                     );
                     if self
@@ -2174,20 +2188,9 @@ impl App {
                                         }
                                     }
                                     self.settings.session_prompts.retain(|saved| saved.draft.server != request.server || saved.id != receipt.request_id);
-                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
                                 }
                                 _ => result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true }),
                             }
-                        }
-                        if let Err(error) = &result {
-                            self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                crate::tr!("Prompt-Auftrag gespeichert. Die App gleicht ihn mit der Factory ab.")
-                            } else if error.message.contains("Use the discussion handoff") {
-                                crate::tr!("Diskussionsaktion abgelehnt. Prüfe, ob die laufende Antwort abgeschlossen ist.")
-                            } else {
-                                crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.")
-                            });
-                            self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
@@ -2230,7 +2233,6 @@ impl App {
                                             else { s.commands.push(cmd); }
                                         }
                                     }
-                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
                                 } else {
                                     result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true });
                                 }
@@ -2243,19 +2245,12 @@ impl App {
                             }
                         }
                         if let Err(error) = &result {
-                            self.project_notice(ToastKind::Error, toast_project, if is_prompt {
-                                if error.uncertain {
-                                     crate::tr!("Prompt-Auftrag gespeichert. Die App gleicht ihn mit der Factory ab.")
-                                } else if error.message.contains(DISCUSSION_ARCHIVE_PENDING) {
-                                    crate::tr!("Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.")
-                                } else {
-                                    crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.")
-                                }
-                            } else {
+                            if !is_prompt {
+                                self.project_notice(ToastKind::Error, toast_project,
                                 if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
-                                else { crate::tr!("Die Session-Steuerung konnte nicht gewechselt werden.") }
-                            });
-                            self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                                else { crate::tr!("Die Session-Steuerung konnte nicht gewechselt werden.") });
+                                self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                            }
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
@@ -2317,11 +2312,12 @@ impl App {
                                     }
                                 }
                             }
-                            Err(error) => {
+                            Err(error) if session_prompt_target(&request).is_none() => {
                                 self.notice(if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
                                     else { crate::tr!("Die Aktion für die manuelle Session wurde abgelehnt.") });
                                 self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
                             }
+                            Err(_) => {}
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id &&
@@ -2350,15 +2346,19 @@ impl App {
                                             tab.next_poll = Instant::now();
                                         }
                                     }
-                                    task_notice = Some(crate::tr!("Prompt in die Session eingereiht.").into());
                                 }
                                 _ => result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true }),
                             }
                         }
-                        if let Err(error) = &result {
-                             self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
-                                 crate::tr!("Prompt-Auftrag gespeichert. Die App gleicht ihn mit der Factory ab.")
-                            } else { crate::tr!("Prompt konnte nicht eingereiht werden. Der Entwurf bleibt erhalten.") });
+                    }
+                    if let Err(error) = &result {
+                        if let Some((request, target)) = self.settings.pending.iter().find(|r| r.id == id)
+                            .and_then(|r| session_prompt_target(r).map(|(target, _)| (r, target))) {
+                            if !error.uncertain && request.server == self.server {
+                                if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                                    self.rejected_session_prompts.insert((target, id), prompt);
+                                }
+                            }
                             self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({} · {}): {}", request.server, request.path, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
                         }
