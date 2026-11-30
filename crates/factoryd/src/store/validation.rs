@@ -73,7 +73,7 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
 pub(super) fn defer_publication(tx: &Transaction<'_>, command: &mut RunnerCommand) -> Result<()> {
     if command.kind == CommandKind::RunAgent && !command.requires_target_git() && command.workspace_spec.as_ref()
         .and_then(|w| w.setup.as_ref()).is_some_and(|setup| setup.repository_path.is_empty()
-            && (setup.repository_source == "factory:managed" || super::work::absolute_runner_path(&setup.repository_source)))
+            && (managed_repository(&setup.repository_source) || super::work::absolute_runner_path(&setup.repository_source)))
     {
         command.agent_spec.as_mut().ok_or(StoreError::Internal)?.defer_publication = true;
         super::work::save_command(tx, command, "pending")?;

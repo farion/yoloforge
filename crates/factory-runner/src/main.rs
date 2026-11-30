@@ -26,6 +26,7 @@ mod repo_skills;
 mod factory_skills;
 mod presence;
 mod publication;
+mod project_sync;
 mod questions;
 mod recovery;
 mod releases;
@@ -516,7 +517,7 @@ async fn commands(
                         publication::publish_with_summary(journal, &record, args, &progress.summary)
                     });
                     let managed = record.command.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
-                        .is_some_and(|setup| setup.repository_source == "factory:managed");
+                        .is_some_and(|setup| managed_repository(&setup.repository_source));
                     let outcome = match &publication {
                         Ok(Some(_)) if review_first => PublicationOutcome::NotPublished,
                         Ok(Some(_)) if managed => PublicationOutcome::Managed,
@@ -902,6 +903,10 @@ async fn run(mut args: Args) -> Result<()> {
     let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
     let mut release_listener = releases::Listener::default();
+    let mut project_sync_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut external_sync_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut next_project_sync = std::time::Instant::now();
+    let mut next_external_sync = std::time::Instant::now();
     loop {
         if let Some(child) = &mut managed_child {
             anyhow::ensure!(child.try_wait()?.is_none(), "Verwaltetes OpenCode wurde beendet");
@@ -1009,6 +1014,20 @@ async fn run(mut args: Args) -> Result<()> {
         let delay;
         match result {
             Ok(current) => {
+                if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
+                    let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
+                    project_sync_job = Some(tokio::spawn(async move {
+                        let _ = project_sync::step(&client, &args, reg).await;
+                    }));
+                    next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
+                }
+                if std::time::Instant::now() >= next_external_sync && external_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
+                    let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
+                    external_sync_job = Some(tokio::spawn(async move {
+                        let _ = project_sync::step_external(&client, &args, reg).await;
+                    }));
+                    next_external_sync = std::time::Instant::now() + Duration::from_secs(5);
+                }
                 waiting_for_registration = false;
                 if !was_connected {
                     println!("Runner {} connected; boot {}", args.id, current.boot_id);

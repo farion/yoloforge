@@ -23,7 +23,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
     Ok(())
 }
 
-fn queue_fresh_worktree(tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str) -> Result<()> {
+pub(super) fn queue_fresh_worktree(tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str) -> Result<()> {
     tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [ticket.id.to_string()])?;
     tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [ticket.id.to_string()])?;
     ticket.execution_command = None;
@@ -171,9 +171,9 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
             || w.base_branch != project.base_branch
             || w.setup.as_ref().is_none_or(|setup| setup.runner_id != runner
                 || !setup.repository_path.is_empty()
-                || setup.repository_source != project.repository
+                || (setup.repository_source != project.repository && sync_commit(&setup.repository_source).is_none())
                 || !(super::work::absolute_runner_path(&setup.repository_source)
-                    || (review_snapshot && setup.repository_source == "factory:managed"))))
+                    || (review_snapshot && managed_repository(&setup.repository_source)))))
         || !matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.phase == AgentPhase::Succeeded
                 && publication_was_blocked(&agent.summary)

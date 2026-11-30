@@ -21,7 +21,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 58;
+pub const SCHEMA_VERSION: u32 = 59;
 impl From<rusqlite::Error> for StoreError {
     fn from(_: rusqlite::Error) -> Self {
         Self::Internal
@@ -34,9 +34,10 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>);
+pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
+    pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
     pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
     pub intent_routing_commands: std::collections::BTreeMap<TicketId, CommandId>,
     pub manual_sessions: Vec<CommandId>,
@@ -277,10 +278,13 @@ impl Store {
         if version < 56 {
             tx.execute_batch(include_str!("../migrations/056_oauth_completion.sql"))?;
         }
-        if version < SCHEMA_VERSION {
+        if version < 58 {
             // Version 57 existed on both parents with different tables.
             tx.execute_batch(include_str!("../migrations/057_deferred_manual_turns.sql"))?;
             tx.execute_batch(include_str!("../migrations/058_session_prompt_queue.sql"))?;
+        }
+        if version < 59 {
+            tx.execute_batch(include_str!("../migrations/059_project_sync.sql"))?;
         }
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
@@ -292,9 +296,13 @@ impl Store {
         db.execute_batch("CREATE TEMP TABLE live_automatic_runners(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL, local_source INTEGER NOT NULL, checkpoint INTEGER NOT NULL, server_runner INTEGER NOT NULL);")?;
         db.execute_batch("CREATE TEMP TABLE automatic_runner_contacts(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL);")?;
         db.execute_batch("CREATE TEMP TABLE native_runner_boots(runner_id TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
+        db.execute_batch("CREATE TEMP TABLE project_sync_ready(project_id TEXT, runner_id TEXT, oid TEXT, seen_ms INTEGER,
+                PRIMARY KEY(project_id,runner_id));")?;
         let mut push_path = path.as_os_str().to_os_string();
         push_path.push(".android-push.json");
-        Ok(Self(Arc::new(Mutex::new(db)), Arc::new(tokio::sync::Notify::new()), Arc::new(push_path.into())))
+        let mut sync_path = path.as_os_str().to_os_string();
+        sync_path.push(".project-sync");
+        Ok(Self(Arc::new(Mutex::new(db)), Arc::new(tokio::sync::Notify::new()), Arc::new(push_path.into()), Arc::new(sync_path.into())))
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(
@@ -760,8 +768,10 @@ impl Store {
         let manual_sessions = manual_sessions::list(&tx)?;
         let deferred_manual_turns = manual_sessions::deferred_turns(&tx)?;
         let release_failures = releases::failure_notices(&tx)?;
+        let project_sync = project_sync::states(&tx)?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            project_sync,
             release_failures,
             intent_routing_commands,
             manual_sessions,
@@ -849,6 +859,8 @@ mod reviews;
 mod routing;
 mod runner_restart;
 mod scheduler;
+#[path = "store/project_sync.rs"]
+pub(crate) mod project_sync;
 mod validation;
 mod sessions;
 mod directs;
@@ -876,7 +888,7 @@ fn records<T: DeserializeOwned>(tx: &Transaction<'_>, sql: &str) -> Result<Vec<T
     }
     Ok(result)
 }
-fn append_event(tx: &Transaction<'_>, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {
+fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {
     tx.execute(
         "INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES(?1,?2,?3,?4)",
         params![kind, id, super::unix_ms(), serde_json::to_string(payload)?],

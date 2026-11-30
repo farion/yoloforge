@@ -289,6 +289,8 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default)]
+    pub project_sync: std::collections::BTreeMap<ProjectId, project_sync::State>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub release_failures: Vec<releases::FailureNotice>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -894,3 +896,4 @@ pub struct ApiError {
 
 #[cfg(feature = "client")]
 pub mod client;
+pub mod project_sync;

@@ -12,7 +12,8 @@ factory-core.workspace = true
 factory-opencode.workspace = true
 factory-platform.workspace = true
 factory-protocol.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["process", "fs", "io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
 sha2 = "0.10"
 subtle = "2"
 serde.workspace = true

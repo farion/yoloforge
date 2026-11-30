@@ -41,6 +41,7 @@ mod skill_routes;
 mod supervisor_routes;
 mod termination_routes;
 mod work_routes;
+mod project_sync_routes;
 use access::*;
 use live::*;
 use work_routes::*;
@@ -145,6 +146,10 @@ pub fn router_with_shutdown(
             "/v1/model-settings/accesses/{access}/{provider}/oauth/cancel",
             post(model_gateway::cancel),
         )
+        .route("/v1/runners/{id}/project-sync", get(project_sync_routes::list))
+        .route("/v1/runners/{id}/project-sync/{project}", axum::routing::get(project_sync_routes::download)
+            .put(project_sync_routes::offer).post(project_sync_routes::ack))
+        .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
         .route(
             "/v1/projects/{id}/models",
             get(model_routes::project).put(model_routes::set_project),
@@ -930,6 +935,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
     };
     let registry = app.registry.read().await;
     Json(Snapshot {
+        project_sync: durable.project_sync,
         release_failures: durable.release_failures,
         intent_routing_commands: durable.intent_routing_commands,
         manual_sessions: durable.manual_sessions,

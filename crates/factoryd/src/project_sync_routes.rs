@@ -1,0 +1,68 @@
+use super::*;
+use axum::body::Body;
+use factory_protocol::project_sync as wire;
+use futures_util::StreamExt;
+use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
+
+pub(super) async fn list(State(app): State<App>, Path(id): Path<RunnerId>, headers: HeaderMap) -> Response {
+    if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
+    db_call(RequestId::new(), move || app.store.sync_projects(id)).await
+}
+
+pub(super) async fn offer(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,
+    headers: HeaderMap, Query(input): Query<wire::Input>, body: Body) -> Response {
+    if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
+    let request = RequestId::new();
+    let mut stream = body.into_data_stream();
+    let mut staged = None;
+    loop {
+        match tokio::time::timeout(std::time::Duration::from_secs(60), stream.next()).await {
+            Ok(Some(Ok(chunk))) if chunk.is_empty() => continue,
+            Ok(Some(Ok(chunk))) => {
+                if staged.is_none() {
+                    let Ok(file) = tempfile::NamedTempFile::new() else { return db_error(StoreError::Internal, request); };
+                    let (file, path) = file.into_parts();
+                    staged = Some((tokio::fs::File::from_std(file), path));
+                }
+                if staged.as_mut().unwrap().0.write_all(&chunk).await.is_err() {
+                    return db_error(StoreError::Internal, request);
+                }
+            }
+            Ok(None) => break,
+            _ => return db_error(StoreError::Invalid("Unvollständiger Git-Bundle-Upload"), request),
+        }
+    }
+    let bundle = if let Some((mut file, path)) = staged {
+        if file.flush().await.is_err() { return db_error(StoreError::Internal, request); }
+        drop(file);
+        Some(path)
+    } else { None };
+    // A large upload may outlive the registration that started it.
+    if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
+    db_call(request, move || app.store.sync_offer(id, project, input, bundle.as_deref())).await
+}
+
+pub(super) async fn download(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,
+    headers: HeaderMap, Query(input): Query<wire::Download>) -> Response {
+    if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
+    match tokio::task::spawn_blocking(move || app.store.sync_download(project, &input.oid, input.from.as_deref())).await {
+        Ok(Ok((dir, file, len))) => {
+            let stream = ReaderStream::with_capacity(tokio::fs::File::from_std(file), 64 * 1024)
+                .map(move |chunk| { let _keep_alive = &dir; chunk });
+            ([(axum::http::header::CONTENT_LENGTH, len.to_string())], Body::from_stream(stream)).into_response()
+        }
+        Ok(Err(e)) => db_error(e, RequestId::new()),
+        Err(_) => db_error(StoreError::Internal, RequestId::new()),
+    }
+}
+
+pub(super) async fn ack(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,
+    headers: HeaderMap, Json(input): Json<wire::Input>) -> Response {
+    if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
+    db_call(RequestId::new(), move || app.store.sync_ack(id, project, &input.oid)).await
+}
+
+pub(super) async fn resolve(State(app): State<App>, Path(id): Path<ProjectId>, Json(input): Json<wire::Resolve>) -> Response {
+    db_call(RequestId::new(), move || app.store.resolve_sync(id, input)).await
+}

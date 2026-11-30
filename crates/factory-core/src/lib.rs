@@ -472,7 +472,7 @@ pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
     is_implementer(command) && !command.requires_target_git()
         && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && (spec.defer_publication
             || command.workspace_spec.as_ref().and_then(|w| w.setup.as_ref()).is_some_and(|setup|
-                setup.repository_path.is_empty() && (setup.repository_source == "factory:managed"
+                setup.repository_path.is_empty() && (managed_repository(&setup.repository_source)
                     || setup.repository_source.starts_with('/') || setup.repository_source.starts_with("\\\\")
                     || (setup.repository_source.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
                         && matches!(setup.repository_source.as_bytes().get(1..3), Some(b":\\" | b":/")))))))
@@ -1054,6 +1054,16 @@ impl ProjectSetup {
     }
 }
 pub const PROJECT_SETUP_CAPABILITY: &str = "project-setup-v2";
+pub const SYNC_REPOSITORY_PREFIX: &str = "factory:sync:";
+pub fn sync_commit(source: &str) -> Option<&str> {
+    source.strip_prefix(SYNC_REPOSITORY_PREFIX).filter(|oid| valid_git_oid(oid))
+}
+pub fn valid_git_oid(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+pub fn managed_repository(source: &str) -> bool {
+    source == "factory:managed" || sync_commit(source).is_some()
+}
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct ProjectLocation {
     pub repository_path: String,

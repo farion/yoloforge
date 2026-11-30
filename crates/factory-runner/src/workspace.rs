@@ -63,6 +63,19 @@ pub(crate) fn git_network(repository: &Path, args: &[&str]) -> Result<String> {
     git_with_timeout(repository, args, &[], Duration::from_secs(60))
 }
 
+pub(crate) fn git_bulk(repository: &Path, args: &[&str]) -> Result<String> {
+    // Full packs and checkouts can be far slower than ordinary Git ref operations.
+    git_with_timeout(repository, args, &[], Duration::from_secs(15 * 60))
+}
+
+pub(crate) fn git_input(repository: &Path, args: &[&str], input: &[u8]) -> Result<String> {
+    use std::io::{Seek, Write};
+    let mut file = tempfile::tempfile()?;
+    file.write_all(input)?;
+    file.rewind()?;
+    Ok(git_status_with_input(repository, args, &[], Duration::from_secs(5), false, file.into())?.1)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GitNetworkFailure { Connection, Denied, Rejected, Unknown }
 
@@ -169,6 +182,13 @@ fn git_status(
     timeout: Duration,
     allow_conflict: bool,
 ) -> Result<(bool, String)> {
+    git_status_with_input(repository, args, env, timeout, allow_conflict, Stdio::null())
+}
+
+fn git_status_with_input(
+    repository: &Path, args: &[&str], env: &[(&str, &str)], timeout: Duration,
+    allow_conflict: bool, input: Stdio,
+) -> Result<(bool, String)> {
     let out = tempfile::tempfile()?;
     let err = tempfile::tempfile()?;
     let network = timeout == Duration::from_secs(60);
@@ -227,7 +247,7 @@ fn git_status(
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .envs(env.iter().copied())
-        .stdin(Stdio::null())
+        .stdin(input)
         .stdout(out.try_clone()?);
     if network || cfg!(test) { command.stderr(err.try_clone()?); }
     else { command.stderr(Stdio::null()); }
@@ -457,6 +477,8 @@ fn prepare_inner(
         let commit = if let Some(import) = &spec.checkpoint {
             crate::checkpoint::import_objects(&repository, &root, import)
                 .context("Cannot import checkpoint into the workspace repository")?
+        } else if let Some(oid) = spec.setup.as_ref().and_then(|setup| sync_commit(&setup.repository_source)) {
+            oid.to_owned()
         } else {
             git(
                 &repository,
@@ -545,7 +567,12 @@ fn prepare_inner(
                 "Planned branch changed; refusing to reset it"
             );
         }
-        git(
+        let checkout = if spec.setup.as_ref().is_some_and(|s| sync_commit(&s.repository_source).is_some()) {
+            git_bulk
+        } else {
+            git
+        };
+        checkout(
             &repository,
             &[
                 "worktree",

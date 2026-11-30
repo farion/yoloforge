@@ -1062,6 +1062,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -1075,6 +1076,7 @@ dependencies = [
  "factory-opencode",
  "factory-platform",
  "factory-protocol",
+ "factoryd",
  "fs2",
  "libc",
  "reqwest",
@@ -1112,6 +1114,7 @@ dependencies = [
  "tempfile",
  "tiktoken-rs",
  "tokio",
+ "tokio-util",
  "url",
 ]
 

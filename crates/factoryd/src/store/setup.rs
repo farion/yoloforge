@@ -88,7 +88,7 @@ impl Store {
             super::numbering::reserve_key(tx,project.id,&project.key)?;
             event(tx,"project.setup",project.id.to_string(),&project)?;
             let stream=Self::create_stream_in(tx,&CreateStream {request_id:b.request_id,project_id:project.id,runner_id:b.setup.runner_id,goal:"Projekt einrichten und OpenCode pruefen".into(),ticket_ids:vec![]})?;
-            let command=Self::enqueue_in(tx,stream.id,&EnqueueCommand {request_id:b.request_id,expected_revision:stream.revision,kind:CommandKind::PrepareWorkspace,prompt:None},None,false)?;
+            let command=Self::enqueue_project_setup(tx,&stream,&project,b.request_id)?;
             Ok(ProjectSetupResult {project,stream:super::work::stream(tx,stream.id)?,command})
         })
     }
