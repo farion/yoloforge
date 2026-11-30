@@ -594,6 +594,128 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void openCodeQuestionIsModalAndChoiceAppearsAsPrompt() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            JSONObject question=questionToolFixture();
+            sample.put("questions",new org.json.JSONArray().put(question));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            String window="GET /v1/commands/run/archive/window?conversation=true";
+            factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray()
+                .put(conversationEntry("tool",1,1,"Ich brauche eine Auswahl."))).toString());
+            click("Anmelden");click("Navigation öffnen");click("Inbox");click("Questions");
+            Button option=(Button)windowControl("Zeitnah umsetzen",false,true);
+            View custom=windowControl("Selbst Antworten",false,true);
+            View close=windowControl("Rückfrage schließen",false,true);
+            instrument.runOnMainSync(()->{
+                View decor=activity.getWindow().getDecorView(), modal=option.getRootView();
+                assertNotSame(decor,modal);assertFalse(decor.hasWindowFocus());
+                assertNull(find(modal,"OpenCode-Prompt",true));
+                var transform=option.getTransformationMethod();
+                assertEquals("Zeitnah umsetzen",(transform==null?option.getText():transform.getTransformation(option.getText(),option)).toString());
+                assertEquals(FactoryStyle.TEXT,option.getCurrentTextColor());
+                assertEquals(option.getWidth(),custom.getWidth());
+                assertFalse(option.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()));
+                assertTrue(modal.getWidth()<=decor.getWidth()-FactoryStyle.dp(activity,32));
+                assertTrue(modal.getHeight()<decor.getHeight()/2);
+                assertTrue(close.isShown());
+            });
+            tap(center(close));waitLabel("Wie soll es weitergehen?");click("Rückfrage öffnen");
+            try(var answer=factory.hold("POST /v1/questions/tool-question/answer",200,"{}")){
+                tap(center(windowControl("Zeitnah umsetzen",false,true)));answer.await();
+                assertEquals("yes",new JSONObject(answer.body).getJSONObject("answer").getString("q0"));
+                waitLabel("\nZeitnah umsetzen\n");
+                question.put("state","answered").put("revision",2).put("answer",new JSONObject().put("q0","yes"));
+                factory.reply(SNAPSHOT,200,sample.toString());
+                factory.reply(window,200,new JSONObject().put("latest_sequence",2).put("entries",new org.json.JSONArray()
+                    .put(conversationEntry("tool",1,1,"Ich brauche eine Auswahl."))
+                    .put(conversationEntry("result",2,2,"Ich setze es um."))).toString());
+            }
+            waitLabel("Ich setze es um.");
+            instrument.runOnMainSync(()->{
+                View decor=activity.getWindow().getDecorView();
+                assertTrue(labelPosition(decor,"Wie soll es weitergehen?")<labelPosition(decor,"\nZeitnah umsetzen\n"));
+                assertTrue(labelPosition(decor,"\nZeitnah umsetzen\n")<labelPosition(decor,"Ich setze es um."));
+            });
+            assertEquals(0,factory.count("POST /v1/commands/run/manual-prompt"));
+        });
+    }
+
+    @Test public void openCodeQuestionUsesThePromptForFreeTextAndKeepsLongDialogActionsVisible() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false)),question=questionToolFixture();
+            sample.put("manual_sessions",new org.json.JSONArray().put("run"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            openDemoSessions(factory,vault);click("Testsession");
+            EditText normalPrompt=(EditText)windowControl("OpenCode-Prompt",true);
+            tap(center(normalPrompt));fill("OpenCode-Prompt","Mein bisheriger Entwurf");
+            JSONObject payload=question.getJSONObject("external").getJSONObject("payload");
+            JSONObject field=payload.getJSONArray("fields").getJSONObject(0);
+            for(int i=0;i<35;i++)field.getJSONArray("options").put(new JSONObject().put("value","extra"+i).put("label","Weitere Option "+i));
+            sample.put("questions",new org.json.JSONArray().put(question));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            View custom=windowControl("Selbst Antworten",false,true),close=windowControl("Rückfrage schließen",false,true);
+            center(custom);center(close);
+            instrument.runOnMainSync(()->{
+                View modal=custom.getRootView(),decor=activity.getWindow().getDecorView();
+                assertTrue(modal.findViewById(R.id.question_scroll).canScrollVertically(1));
+                assertTrue(modal.getHeight()<=decor.getHeight()-FactoryStyle.dp(activity,32));
+                assertFalse(custom.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()));
+            });
+            tap(center(custom));waitForDetach(custom);waitLabel("Wie soll es weitergehen?");
+            assertNotSame(normalPrompt,windowControl("OpenCode-Prompt",true));
+            fill("OpenCode-Prompt","Bitte später umsetzen.");
+            click("OpenCode-Aktionen");tap(center(windowControl("Antwortoptionen anzeigen",false,true)));
+            tap(center(windowControl("Selbst Antworten",false,true)));
+            EditText replyPrompt=(EditText)windowControl("OpenCode-Prompt",true);
+            instrument.runOnMainSync(()->assertEquals("Bitte später umsetzen.",replyPrompt.getText().toString()));
+            try(var answer=factory.hold("POST /v1/questions/tool-question/answer",200,"{}")){
+                click("Prompt senden");answer.await();
+                assertEquals("Bitte später umsetzen.",new JSONObject(answer.body).getJSONObject("answer").getString("q0"));
+                waitLabel("\nBitte später umsetzen.\n");
+            }
+            assertSame(normalPrompt,windowControl("OpenCode-Prompt",true));
+            instrument.runOnMainSync(()->assertEquals("Mein bisheriger Entwurf",normalPrompt.getText().toString()));
+        });
+    }
+
+    @Test public void openCodeQuestionCollectsMultipleFieldsBeforeSending() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false)),question=questionToolFixture();
+            var fields=question.getJSONObject("external").getJSONObject("payload").getJSONArray("fields");
+            fields.getJSONObject(0).put("type","multiselect");
+            fields.put(new JSONObject("""
+                {"key":"q1","type":"string","description":"In welcher Umgebung?",
+                  "options":[{"value":"staging","label":"In Staging"}]}
+                """));
+            sample.put("questions",new org.json.JSONArray().put(question));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            click("Anmelden");click("Navigation öffnen");click("Inbox");click("Questions");
+            View next=windowControl("Weiter",false,true);
+            instrument.runOnMainSync(()->assertFalse(next.isEnabled()));
+            tap(center(windowControl("Zeitnah umsetzen",false,true)));
+            tap(center(windowControl("Nicht umsetzen",false,true)));
+            tap(center(next));
+            String path="POST /v1/questions/tool-question/answer";
+            assertEquals(0,factory.count(path));
+            try(var answer=factory.hold(path,200,"{}")){
+                tap(center(windowControl("In Staging",false,true)));answer.await();
+                JSONObject body=new JSONObject(answer.body).getJSONObject("answer");
+                assertEquals("[\"yes\",\"no\"]",body.getJSONArray("q0").toString());
+                assertEquals("staging",body.getString("q1"));
+            }
+        });
+    }
+
+    private static JSONObject questionToolFixture()throws Exception{
+        return new JSONObject("""
+            {"id":"tool-question","command_id":"run","state":"pending","revision":1,"external":{"kind":"form",
+              "payload":{"title":"Questions","metadata":{"kind":"question","tool":{"messageID":"tool","id":"call"}},
+                "fields":[{"key":"q0","type":"string","description":"Wie soll es weitergehen?","custom":true,
+                  "options":[{"value":"yes","label":"Zeitnah umsetzen"},{"value":"no","label":"Nicht umsetzen"}]}]}}}
+            """);
+    }
+
     private void assertIntentPills(String title,String reference,String status) throws Exception {
         ViewGroup card=(ViewGroup)windowControl(title,false);
         instrument.runOnMainSync(()->{
