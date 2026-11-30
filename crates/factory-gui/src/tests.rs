@@ -1876,7 +1876,7 @@ fn task_history_is_colored_and_rendered_below_the_prompt() {
 }
 
 #[test]
-fn draft_editor_hides_history_and_compares_revisions_only_on_submit() {
+fn draft_editor_hides_history_and_reports_revision_conflicts_without_a_comparison() {
     for size in [egui::vec2(938.0, 470.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
         app.online = true;
@@ -1905,7 +1905,7 @@ fn draft_editor_hides_history_and_compares_revisions_only_on_submit() {
         };
         let loading = crate::tr!("Verlauf wird geladen …");
         let history = crate::tr!("Verlauf");
-        let compare = crate::tr!("Serverstand vergleichen");
+        let compare = "Serverstand vergleichen";
         for _ in 0..4 {
             let text = draw(&mut dialog, &mut app, vec![]);
             assert!(!text.iter().any(|t| t == history || t == loading || t == compare));
@@ -1938,8 +1938,10 @@ fn draft_editor_hides_history_and_compares_revisions_only_on_submit() {
         )).unwrap();
         draw(&mut dialog, &mut app, click_events(submit.center()));
         let text = draw(&mut dialog, &mut app, vec![]);
-        assert!(text.iter().any(|t| t == compare));
-        assert!(app.notices.is_empty(), "The comparison in the dialog needs no toast");
+        assert!(!text.iter().any(|t| t == compare || t == "Compare server state"));
+        assert_eq!(app.notices.last().unwrap().0, crate::tr!(
+            "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent."
+        ));
         assert!(app.settings.pending.is_empty(), "Do not overwrite a different revision");
         let Dialog::Task(task) = &dialog else { unreachable!() };
         assert_eq!(task.draft.prompt, "Mein ungespeicherter Entwurf");
@@ -5884,7 +5886,8 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
 fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
     use crate::backend::{Event, Failure};
 
-    for success in [false, true] {
+    for (success, scenario) in [(false, "reservation"), (true, "reservation"),
+        (true, "server-only"), (true, "local-only"), (true, "same-legacy"), (true, "conflict")] {
         let mut app = fixture();
         app.set_page(Page::Tasks);
         app.task_filter = TaskBucket::Draft.index();
@@ -5899,6 +5902,30 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         draft.execution_command = None;
         draft.prompt = Some("Einzureihender Testentwurf".into());
         let mut draft = draft.clone();
+        let file = PromptFile::from_bytes("test.txt".into(), b"Anhang").unwrap();
+        let local_prompt = "Lokal fortgesetzter Entwurf";
+        let token = RequestId::new();
+        let Dialog::Task(mut saved) = Dialog::task(app.server.clone(), draft.project_id, Some(&draft)) else { unreachable!() };
+        saved.draft.edit_token = Some(token);
+        saved.draft.files.push(file.clone());
+        saved.draft.local_mcps = Some(vec![]);
+        saved.draft.base = Some(crate::persistence::TaskDraftBase {
+            content: saved.draft.content_digest(), model_known: false, implementer: None,
+        });
+        if scenario != "server-only" { saved.draft.prompt = local_prompt.into(); }
+        if scenario == "same-legacy" { saved.draft.base = None; }
+        if scenario != "reservation" {
+            draft.revision.0 += 1;
+            match scenario {
+                "local-only" => {},
+                "same-legacy" => draft.prompt = Some(local_prompt.into()),
+                _ => draft.prompt = Some("Neu auf dem Server".into()),
+            }
+            if scenario != "server-only" {
+                Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = draft.revision;
+            }
+        }
+        saved.persist(&mut app);
         let ctx = app.backend.context().clone();
         let input = |events| egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 800.0))),
@@ -5919,20 +5946,69 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         assert!(draft_list_is_empty(&mut app), "Hide the draft before the server responds");
         assert!(app.snapshot.as_ref().unwrap().tickets[0].draft);
 
-        let token = serde_json::from_value(app.settings.pending[0].body["request_id"].clone()).unwrap();
+        let request = if scenario == "server-only" {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].revision = draft.revision;
+            app.backend.emit_for_test(Event::Request(request, Err(Failure {
+                message: "Aggregate changed; reload before editing".into(), uncertain: false,
+            })));
+            app.receive();
+            let Some(Dialog::TaskEditing { request, enqueue: true, .. }) = app.dialog else {
+                panic!("The same click must retry admission when a newer draft is known");
+            };
+            assert_eq!(app.settings.pending[0].body["expected_revision"], json!(draft.revision));
+            request
+        } else { request };
+
+        // Reacquiring an expired reservation increments the revision without touching
+        // the draft content. A previously saved edit token must not block enqueueing.
+        assert_eq!(app.settings.pending[0].body["edit_token"], json!(token));
         draft.revision.0 += 1;
-        draft.files.push(PromptFile::from_bytes("test.txt".into(), b"Anhang").unwrap());
+        draft.files.push(file.clone());
         app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskEdit {
             ticket: draft.clone(), edit_token: token, local_mcps: vec![],
         }))));
         app.receive();
         assert!(draft_list_is_empty(&mut app), "Keep it hidden between reservation and submission");
         let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
-        let Some(Dialog::Task(task)) = &app.dialog else { panic!("Expected submitting task"); };
+        if scenario == "conflict" {
+            assert!(app.dialog.is_none());
+            assert!(app.settings.pending.is_empty(), "A newer server revision must not be overwritten");
+            assert!(!draft_list_is_empty(&mut app));
+            assert_eq!(app.settings.task_drafts[0].prompt, local_prompt);
+            assert_eq!(app.notices.last().unwrap().0, crate::tr!(
+                "Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“."
+            ));
+            let separate: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-separate", draft.id)))).unwrap();
+            let _ = draw(&mut app, click_events(separate.center()));
+            assert!(app.dialog.is_none());
+            let copy = app.settings.offline_tasks[0].edit.as_ref().unwrap();
+            assert_eq!(copy.prompt, local_prompt);
+            assert_eq!(copy.files, [file.clone()]);
+            assert!(copy.ticket.is_none());
+            let _ = draw(&mut app, vec![]);
+            let queue: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-task-row-queue", draft.id)))).unwrap();
+            let _ = draw(&mut app, click_events(queue.center()));
+            let Some(Dialog::TaskEditing { request, enqueue: true, .. }) = app.dialog else {
+                panic!("Retry must reserve the server draft without opening the editor");
+            };
+            app.backend.emit_for_test(Event::Request(request, Ok(json!(TaskEdit {
+                ticket: draft.clone(), edit_token: token, local_mcps: vec![],
+            }))));
+            app.receive();
+            let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
+        }
+        let Some(Dialog::TaskQueue(task)) = &app.dialog else { panic!("Queue action must not open the editor"); };
         let submit = task.request.expect("Queue action must submit automatically");
+        let write = app.settings.pending.iter().find(|write| write.id == submit).unwrap();
+        let (submission, _, _) = crate::model_settings::submitted(&write.path, &write.body).unwrap();
+        let expected_prompt = if matches!(scenario, "server-only" | "conflict") { "Neu auf dem Server" } else { local_prompt };
+        assert_eq!(submission.task.prompt, expected_prompt);
+        assert_eq!(submission.task.expected_revision, draft.revision);
+        assert_eq!(submission.files, [file]);
         assert!(draft_list_is_empty(&mut app));
         let stale = app.snapshot.as_ref().unwrap().as_ref().clone();
         let mut queued = draft.clone();
+        queued.prompt = Some(expected_prompt.into());
         queued.draft = false;
         queued.revision.0 += 1;
         app.backend.emit_for_test(Event::Request(submit, if success {
@@ -5941,6 +6017,8 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
             Err(Failure { message: "Revision conflict".into(), uncertain: false })
         }));
         app.receive();
+        let _ = ctx.run(input(vec![]), |ctx| app.draw_dialog(ctx));
+        assert!(app.dialog.is_none(), "Queue completion must not open the editor");
         assert_eq!(draft_list_is_empty(&mut app), success);
         let snapshot = app.snapshot.as_ref().unwrap();
         let ticket = &snapshot.tickets[0];
@@ -5948,6 +6026,8 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         assert_eq!(ticket.draft, !success);
         assert!(ticket.files[0].data.is_empty());
         if success {
+            assert!(app.settings.task_drafts.is_empty());
+            if scenario == "conflict" { assert_eq!(app.settings.offline_tasks[0].draft.prompt, local_prompt); }
             assert_eq!(task_bucket(snapshot, ticket), TaskBucket::Current);
             app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
             app.receive();
@@ -5958,7 +6038,10 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
             app.receive();
             assert!(!draft_list_is_empty(&mut app), "A newer server draft remains visible");
         } else {
-            assert_eq!(app.settings.task_drafts[0].files, draft.files);
+            assert_eq!(app.settings.task_drafts[0].prompt, local_prompt);
+            assert_eq!(app.notices.last().unwrap().0, crate::tr!(
+                "Intent konnte nicht eingereiht werden. Der Entwurf bleibt erhalten. Details stehen im Log."
+            ));
         }
     }
 }

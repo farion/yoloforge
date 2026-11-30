@@ -1268,14 +1268,21 @@
     "{} · vollständige Anhangdaten noch nicht verfügbar",
     "{} · full attachment data not available yet"
   ],
-  "Serverstand vergleichen": [
-    "Serverstand vergleichen",
-    "Compare server state"
+  "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent.": [
+    "Der Intent wurde inzwischen geändert. Dein Entwurf bleibt erhalten. Übernimm deine Änderungen bei Bedarf in einen neuen Intent.",
+    "The Intent has changed. Your draft is preserved. Copy your changes to a new Intent if needed."
   ],
-  "Verglichenen Stand als Basis übernehmen": [
-    "Verglichenen Stand als Basis übernehmen",
-    "Use compared state as baseline"
-  ],
+  "Der Intent wird eingereiht.": ["Der Intent wird eingereiht.", "The Intent is being queued."],
+  "Lokale Änderungen separat sichern": ["Lokale Änderungen separat sichern", "Save local changes separately"],
+  "Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“.": ["Serverentwurf und lokale Änderungen lassen sich nicht sicher zusammenführen. Wähle „Lokale Änderungen separat sichern“ und danach erneut „Einreihen“.", "The server draft and local changes cannot be combined safely. Select ‘Save local changes separately’, then ‘Queue’ again."],
+  "Lokale Änderungen sind unter „{section}“ gesichert. Klicke beim ursprünglichen Entwurf erneut auf „Einreihen“.": ["Lokale Änderungen sind unter „{section}“ gesichert. Klicke beim ursprünglichen Entwurf erneut auf „Einreihen“.", "Your changes are saved under ‘{section}’. Select ‘Queue’ again on the original draft."],
+  "Zum Einreihen zuerst mit der Factory verbinden und erneut versuchen.": ["Zum Einreihen zuerst mit der Factory verbinden und erneut versuchen.", "Connect to the Factory and try queuing again."],
+  "Der Entwurf wird noch gespeichert. Bitte danach erneut einreihen.": ["Der Entwurf wird noch gespeichert. Bitte danach erneut einreihen.", "The draft is still being saved. Try queuing again after it is saved."],
+  "Der Entwurf wird noch abgeglichen. Bitte danach erneut einreihen.": ["Der Entwurf wird noch abgeglichen. Bitte danach erneut einreihen.", "The draft is still syncing. Try queuing again after it is synced."],
+  "Intent konnte nicht eingereiht werden. Warte auf die Aktualisierung der Entwurfsliste und klicke erneut auf „Einreihen“.": ["Intent konnte nicht eingereiht werden. Warte auf die Aktualisierung der Entwurfsliste und klicke erneut auf „Einreihen“.", "Could not queue the Intent. Wait for the draft list to refresh, then select ‘Queue’ again."],
+  "Intent konnte nicht eingereiht werden. Der Entwurf bleibt erhalten. Details stehen im Log.": ["Intent konnte nicht eingereiht werden. Der Entwurf bleibt erhalten. Details stehen im Log.", "Could not queue the Intent. The draft is preserved. See the log for details."],
+  "Anfrage zum Einreihen gespeichert. Die App gleicht sie automatisch ab.": ["Anfrage zum Einreihen gespeichert. Die App gleicht sie automatisch ab.", "The queue request has been saved. The app will reconcile it automatically."],
+  "Gespeicherte Modellauswahl konnte nicht geladen werden. Bitte erneut einreihen.": ["Gespeicherte Modellauswahl konnte nicht geladen werden. Bitte erneut einreihen.", "Could not load the saved model selection. Try queuing again."],
   "Entwurf korrigieren": [
     "Entwurf korrigieren",
     "Correct draft"

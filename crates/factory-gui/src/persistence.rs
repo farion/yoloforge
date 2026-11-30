@@ -128,6 +128,10 @@ pub struct PendingWrite {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TaskDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<TaskDraftBase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_resolution: Option<DraftQueueResolution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_token: Option<RequestId>,
     pub server: String,
     pub project: ProjectId,
@@ -143,6 +147,29 @@ pub struct TaskDraft {
     pub local_mcps: Option<Vec<String>>,
     #[serde(default)]
     pub model_loaded: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TaskDraftBase {
+    pub content: String,
+    pub model_known: bool,
+    pub implementer: Option<factory_protocol::models::ModelSelection>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftQueueResolution {
+    Conflict,
+    LocalCopySaved,
+}
+
+impl TaskDraft {
+    pub fn content_digest(&self) -> String {
+        let mut hash = Sha256::new();
+        serde_json::to_writer(&mut hash, &(
+            &self.prompt, &self.images, &self.files, self.requested_session, &self.local_mcps,
+        )).expect("draft content is serializable");
+        format!("{:x}", hash.finalize())
+    }
 }
 
 pub fn data_dir() -> Result<PathBuf> {

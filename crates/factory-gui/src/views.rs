@@ -853,12 +853,14 @@ impl App {
         let queuing = match &self.dialog {
             Some(Dialog::TaskEditing { id, request, enqueue: true })
                 if self.in_flight.contains(request) => Some(*id),
+            Some(Dialog::TaskQueue(task)) if task.draft.server == self.server =>
+                task.draft.ticket.filter(|_| task.request.is_none_or(|id| self.in_flight.contains(&id))),
             Some(Dialog::Task(task)) if task.draft.server == self.server => {
                 let submitting = task.request.is_some_and(|id| self.in_flight.contains(&id)
                     && self.settings.pending.iter().any(|r| r.id == id
                         && crate::model_settings::pending_task(&r.path, &r.body).is_some()
                         && r.body.get("submission").unwrap_or(&r.body)["draft"].as_bool() == Some(false)));
-                task.draft.ticket.filter(|_| task.enqueue_on_open || submitting)
+                task.draft.ticket.filter(|_| submitting)
             }
             _ => None,
         };
@@ -1033,8 +1035,16 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                          }
-                                         if t.draft {
-                                             let queue = design::button(ui, egui::Button::new(crate::tr!("Einreihen")), design::offline(self.online));
+                                          if t.draft {
+                                              if self.settings.task_drafts.iter().any(|d| d.server == self.server
+                                                  && d.ticket == Some(t.id) && d.queue_resolution == Some(crate::persistence::DraftQueueResolution::Conflict))
+                                              {
+                                                  let separate = design::button(ui, egui::Button::new(crate::tr!("Lokale Änderungen separat sichern")), None);
+                                                  #[cfg(test)]
+                                                  ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-separate", t.id)), separate.rect));
+                                                  if separate.clicked() { self.separate_conflicting_draft(t.id); }
+                                              }
+                                              let queue = design::button(ui, egui::Button::new(crate::tr!("Einreihen")), design::offline(self.online));
                                              #[cfg(test)]
                                              ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-queue", t.id)), queue.rect));
                                              if queue.clicked() {
