@@ -117,6 +117,26 @@ final class FactoryStyle {
         return button;
     }
 
+    static Button filterTab(Context context,String title,int count) {
+        Button tab=button(context,title+" ("+count+")",false);
+        tab.setPaddingRelative(dp(context,6),0,dp(context,6),0);
+        return tab;
+    }
+
+    static void selectFilterTab(Button tab,boolean active) {
+        Context context=tab.getContext();
+        tab.setSelected(active);
+        tab.setTextColor(active?TEXT:MUTED);
+        tab.setBackground(interactive(context,active?SELECTED:0,2));
+        LayerDrawable stripe=null;
+        if(active){
+            stripe=new LayerDrawable(new Drawable[]{fill(context,BLUE,0)});
+            stripe.setLayerHeight(0,dp(context,3));
+            stripe.setLayerGravity(0,Gravity.BOTTOM|Gravity.FILL_HORIZONTAL);
+        }
+        tab.setForeground(stripe);
+    }
+
     static void input(EditText field,String hint) {
         Context context=field.getContext();
         inputText(field,hint,15);

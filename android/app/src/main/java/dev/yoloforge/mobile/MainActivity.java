@@ -924,21 +924,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);page.addView(list);
         String[] titles={"Queue","Entwurf","Archiv"};
         IntentFlow flow=new IntentFlow(snapshot);
-        Runnable render=()->{
-        list.removeAllViews();
-        for(int i=0;i<tabs.getChildCount();i++)tabs.getChildAt(i).setBackground(interactive(this,i==intentBucket?SELECTED:0,4));
-        String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
-        JSONArray tasks=array("tickets");for(int i=0;i<tasks.length();i++){JSONObject t=tasks.optJSONObject(i);if(t==null || !t.optString("project_id").equals(projectId))continue;
-            JSONObject c=flow.command(t);
-            if(flow.bucket(t)!=intentBucket || !matchesQuery(query,t.optString("key"),taskLabel(t,c),intentPrompt(t)))continue;
-            intentCard(list,flow,t,taskLabel(t,c),false);
+        List<List<JSONObject>> buckets=Arrays.asList(new ArrayList<>(),new ArrayList<>(),new ArrayList<>());
+        for(JSONObject ticket:records(array("tickets"))){
+            if(projectId.equals(ticket.optString("project_id")))buckets.get(flow.bucket(ticket)).add(ticket);
         }
-        if(list.getChildCount()==0)emptyList(list,query.isEmpty()?"Keine Intents in dieser Ansicht.":"Keine passenden Intents.");
+        Runnable render=()->{
+            list.removeAllViews();
+            String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for(JSONObject ticket:buckets.get(intentBucket)){
+                String title=taskLabel(ticket,flow.command(ticket));
+                if(matchesQuery(query,ticket.optString("key"),title,intentPrompt(ticket)))intentCard(list,flow,ticket,title,false);
+            }
+            if(list.getChildCount()==0)emptyList(list,query.isEmpty()?"Keine Intents in dieser Ansicht.":"Keine passenden Intents.");
         };
         for(int i=0;i<titles.length;i++){
-            int index=i;Button tab=FactoryStyle.button(this,titles[i],false);
-            tabs.addView(tab,new LinearLayout.LayoutParams(0,-2,1));
-            tab.setOnClickListener(v->{intentBucket=index;render.run();});
+            int index=i;
+            addFilterTab(tabs,titles[i],buckets.get(i).size(),i==intentBucket,()->{
+                FactoryStyle.selectFilterTab((Button)tabs.getChildAt(intentBucket),false);
+                intentBucket=index;
+                FactoryStyle.selectFilterTab((Button)tabs.getChildAt(intentBucket),true);
+                render.run();
+            });
         }
         onSearchChanged(search,render);render.run();
     }
@@ -1221,11 +1227,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout tabs=new LinearLayout(this);addTabs(tabs,0);
         for(int i=0;i<2;i++){
             boolean archive=i==1;
-            Button tab=FactoryStyle.button(this,(archive?"Geschlossen ("+closed:"Offen ("+(sessions.size()+directs.size()-closed))+")",false);
-            tab.setSelected(sessionArchive==archive);
-            tab.setBackground(interactive(this,sessionArchive==archive?SELECTED:0,4));
-            tabs.addView(tab,new LinearLayout.LayoutParams(0,dp(44),1));
-            tab.setOnClickListener(v->{sessionArchive=archive;sessionList(activity);});
+            addFilterTab(tabs,archive?"Geschlossen":"Offen",archive?closed:sessions.size()+directs.size()-closed,
+                sessionArchive==archive,()->{sessionArchive=archive;sessionList(activity);});
         }
         LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);page.addView(list);
         Runnable render=()->{
@@ -2475,19 +2478,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         for(int i=0;i<2;i++){
             final int selected=i;
             boolean archive=i==1;
-            String title=archive?"Archiv":"Offen";
-            Button tab=FactoryStyle.button(this,title+" ("+inboxCount(archive,inboxFilter)+")",false);
-            boolean active=inboxTab==i;
-            tab.setSelected(active);tab.setTextColor(active?TEXT:MUTED);
-            tab.setBackground(interactive(this,active?SELECTED:0x00000000,2));
-            if(active){
-                var stripe=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{fill(this,BLUE,0)});
-                stripe.setLayerHeight(0,dp(3));stripe.setLayerGravity(0,Gravity.BOTTOM|Gravity.FILL_HORIZONTAL);
-                tab.setForeground(stripe);
-            }
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(44),1);
-            if(i==0)params.setMarginEnd(dp(6));tabs.addView(tab,params);
-            tab.setOnClickListener(v->{inboxTab=selected;renderInbox(tabs,entries);});
+            addFilterTab(tabs,archive?"Archiv":"Offen",inboxCount(archive,inboxFilter),inboxTab==i,
+                ()->{inboxTab=selected;renderInbox(tabs,entries);});
         }
         boolean archive=inboxTab==1;
         String query=inboxQuery.trim().toLowerCase(Locale.ROOT);
@@ -2526,6 +2518,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
     }
     private static final int TAB_LIST_GAP=12;
+    private void addFilterTab(LinearLayout tabs,String title,int count,boolean active,Runnable action){
+        Button tab=FactoryStyle.filterTab(this,title,count);
+        FactoryStyle.selectFilterTab(tab,active);
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(44),1);
+        if(tabs.getChildCount()>0)params.setMarginStart(dp(6));
+        tabs.addView(tab,params);
+        tab.setOnClickListener(v->action.run());
+    }
     private void addTabs(LinearLayout tabs,int topMargin){
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
         params.topMargin=dp(topMargin);

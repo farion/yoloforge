@@ -381,6 +381,62 @@ public final class AppFlowTest {
         waitView("Projekt pausieren",false);
     }
 
+    @Test public void projectListsShareInboxTabsAndIntentsShowProjectCounts() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("tickets")
+                .put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Testentwurf\"}"))
+                .put(new JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\"}"))
+                .put(new JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"prompt\":\"Anderes Projekt\"}"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            click("Anmelden");click("Navigation öffnen");
+            instrument.runOnMainSync(windowControl("Projekt auswählen",false)::performClick);
+            instrument.runOnMainSync(windowControl("Testprojekt",false)::performClick);
+            click("Inbox");
+            assertFilterTabs(0,"Offen (0)","Archiv (0)");
+            click("Navigation öffnen");click("Intents");
+            assertFilterTabs(0,"Queue (1)","Entwurf (1)","Archiv (1)");
+            assertLabel("Testintent");
+            click("Entwurf (1)");
+            assertFilterTabs(1,"Queue (1)","Entwurf (1)","Archiv (1)");
+            assertLabel("Testentwurf");
+            click("Archiv (1)");assertLabel("Testarchiv");
+            fill("Intents durchsuchen …","ohne Treffer");
+            assertLabel("Keine passenden Intents.");
+            assertFilterTabs(2,"Queue (1)","Entwurf (1)","Archiv (1)");
+            click("Navigation öffnen");click("Sessions");
+            assertFilterTabs(0,"Offen (1)","Geschlossen (0)");
+            click("Geschlossen (0)");assertFilterTabs(1,"Offen (1)","Geschlossen (0)");
+            click("Offen (1)");
+            click("Navigation öffnen");click("Projektaktivität");
+            assertFilterTabs(0,"Offen (0)","Geschlossen (0)");
+        });
+    }
+
+    private void assertFilterTabs(int active,String... labels) throws Exception {
+        Button[] tabs=new Button[labels.length];
+        for(int i=0;i<labels.length;i++)tabs[i]=(Button)windowControl(labels[i],false);
+        instrument.runOnMainSync(()->{
+            int height=FactoryStyle.dp(activity,44),gap=FactoryStyle.dp(activity,6);
+            for(int i=0;i<tabs.length;i++){
+                Button tab=tabs[i];
+                assertEquals(labels[i],tab.getText().toString());
+                assertEquals(1,tab.getLineCount());
+                assertEquals(height,tab.getHeight());
+                assertTrue(Math.abs(tab.getWidth()-tabs[0].getWidth())<=1);
+                assertEquals(labels[i]+" selection",i==active,tab.isSelected());
+                assertEquals(i==active?FactoryStyle.TEXT:FactoryStyle.MUTED,tab.getCurrentTextColor());
+                if(i==active){
+                    var stripe=(android.graphics.drawable.LayerDrawable)tab.getForeground();
+                    assertNotNull(stripe);
+                    assertEquals(FactoryStyle.dp(activity,3),stripe.getLayerHeight(0));
+                    assertEquals(FactoryStyle.BLUE,((android.graphics.drawable.GradientDrawable)stripe.getDrawable(0)).getColor().getDefaultColor());
+                }else assertNull(tab.getForeground());
+                if(i>0)assertEquals(gap,tab.getLeft()-tabs[i-1].getRight());
+            }
+        });
+    }
+
     @Test public void intentComposerUsesOpenCodeLayoutAndOneConfigurableSubmitAction() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
