@@ -56,7 +56,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Map<String,List<String>> projectDrafts=new HashMap<>();
     private Runnable saveProjectDraft;
     private String screenTitle;
-    private enum Section { OVERVIEW, INTENTS, INBOX, SESSIONS, ACTIVITY, RELEASES, NOTIFICATIONS, INFRASTRUCTURE, DIAGNOSE }
+    private enum Section { OVERVIEW, INTENTS, INBOX, SESSIONS, ACTIVITY, RELEASES, NOTIFICATIONS, INFRASTRUCTURE, LOG }
     private Section section=Section.OVERVIEW;
     private boolean sessionArchive;
     private int activityRole;
@@ -91,12 +91,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
     private LinearLayout connectionMenuRow;
-    private String connectionEndpoint;
-    private TextView connectionDetailStatus, connectionVersion, connectionPending, connectionAccess;
-    private ImageView connectionDetailServer, connectionDetailRoute;
-    private View connectionDetailLink;
+    private ConnectionDetailsView connectionView;
     private InfrastructureView infrastructureView;
     private final Infrastructure.Observations infrastructureObservations=new Infrastructure.Observations();
+    private volatile ComponentLog componentLog=new ComponentLog();
+    private ComponentLogView logView;
+    private boolean logLoading;
     private final android.os.Handler connectionHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean deliveryInFlight;
     private String deliveryAuthNotice;
@@ -154,7 +154,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             state.putString("factory",api().base);
             state.putString("project",projectId);
             state.putString("section",section.name());state.putBoolean("sessionArchive",sessionArchive);
-            state.putBoolean("connectionDetails",connectionEndpoint!=null);
+            state.putBoolean("connectionDetails",connectionView!=null);
             state.putInt("activityRole",activityRole);state.putBoolean("overviewOnlyProject",overviewOnlyProject);
             state.putString("openTicket",openTicket);state.putString("openRun",openRun);
             state.putString("openDirect",openDirect);state.putString("releaseDetail",releaseDetail);
@@ -180,7 +180,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(saved!=null){restoreBase=saved.getString("factory");projectId=saved.getString("project");restoreCompose=saved.getBoolean("compose");archiveCommand=saved.getString("archive");archiveAfter=saved.getLong("archiveAfter");if(saved.containsKey("archiveRevision"))archiveRevision=saved.getLong("archiveRevision");inboxTab=saved.getInt("inboxTab");inboxFilter=saved.getInt("inboxFilter");inboxQuery=saved.getString("inboxQuery","");showQuestions|=saved.getBoolean("inbox");}
         if(saved!=null&&(saved.getString("answer")!=null||saved.getString("inboxProblem")!=null))
             inboxEntry=new InboxEntry(saved.getString("answer"),saved.getString("inboxProblem"));
-        if(saved!=null){section=Section.valueOf(saved.getString("section",Section.OVERVIEW.name()));sessionArchive=saved.getBoolean("sessionArchive");activityRole=saved.getInt("activityRole");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
+        if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section="DIAGNOSE".equals(previous)?Section.LOG:Section.valueOf(previous);sessionArchive=saved.getBoolean("sessionArchive");activityRole=saved.getInt("activityRole");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
         if(saved!=null){openTicket=saved.getString("openTicket");openRun=saved.getString("openRun");overviewPreview=saved.getBoolean("overviewPreview");restoreEdit=saved.getString("editIntent");}
         if(saved!=null){
             overviewSession=saved.getBoolean("overviewSession");overviewStage=saved.getInt("overviewStage");
@@ -233,14 +233,22 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(notificationSnapshot!=null&&!"Anmeldung".equals(screenTitle))try{
                     if(endpoint.equals(api().base))showReleaseFailures(endpoint,notificationSnapshot);
                 }catch(Exception ignored){}
-                boolean changed=result!=online;
                 boolean reconciling=result&&reconcileDelivery(endpoint,!online);
+                if(started==generation&&topologyOpen)
+                    infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
+                boolean changed=result!=online;
                 internetRoute=viaInternet;setOnline(result);
-                if(changed)toast(result?"Wieder mit Factory verbunden.":"Factory nicht erreichbar.");
-                if(changed&&liveConversation!=null)liveConversation.connectionChanged();
-                if(changed&&result&&snapshot!=null&&connectionEndpoint!=null)loadConnectionAccess();
+                if(changed){
+                    String notice=result?"Wieder mit Factory verbunden.":"Factory nicht erreichbar.";
+                    recordGuiLog(componentLog,notice);toast(notice);
+                    if(liveConversation!=null)liveConversation.connectionChanged();
+                    if(result&&snapshot!=null&&connectionView!=null)loadConnectionAccess();
+                }
                 if(started==generation){
-                    if(topologyOpen){infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);renderInfrastructure();}
+                    if(result&&logView!=null){
+                        if(componentLog.observeRunners(notificationSnapshot))logView.show(componentLog,online,logLoading);
+                        loadLog(0,false);
+                    }
                     if(result&&snapshot==null){refresh();}
                     else if(result&&!reconciling&&changed&&flyout==null&&!composing&&inlineDrafts.isEmpty()
                         &&Arrays.asList("Overview","Sessions","Intents","Infrastructure","Releases").contains(screenTitle))refresh();
@@ -277,20 +285,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             TextView caption=(TextView)connectionMenuRow.getChildAt(2);
             caption.setText(status);caption.setTextColor(connectionColor());
         }
-        if(connectionEndpoint!=null){
-            connectionDetailStatus.setText(connectionStatus());
-            connectionDetailStatus.setTextColor(connectionColor());
-            connectionDetailServer.setColorFilter(connectionColor());
-            connectionDetailLink.setBackgroundColor(online||connecting?connectionColor():LINE);
-            connectionDetailRoute.setVisibility(viaInternet()?View.VISIBLE:View.GONE);
-            String version=IntentFlow.field(snapshot,"server_version");
-            connectionVersion.setText(version.isEmpty()?"Unbekannt":version);
-            try {
-                JSONObject pending=vault.get("pending");
-                connectionPending.setText(pending!=null&&connectionEndpoint.equals(pending.optString("base"))?"1":"0");
-            } catch(Exception failure){connectionPending.setText("Unbekannt");}
-        }
+        if(connectionView!=null)connectionView.render(connectionStatus(),connectionColor(),online||connecting,viaInternet(),snapshot,vault);
         renderInfrastructure();
+        if(logView!=null)logView.availability(componentLog,online,logLoading);
         if(flyout!=null){
             View pause=flyout.findViewWithTag("project-pause");
             if(pause!=null)updatePauseAvailability(pause);
@@ -314,9 +311,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!"Verbinden".equals(title)){openTicket=null;openRun=null;openDirect=null;releaseDetail=null;inboxEntry=null;}
         overviewTargets.clear();
         infrastructureView=null;
-        connectionEndpoint=null;
-        connectionDetailStatus=null;connectionVersion=null;connectionPending=null;connectionAccess=null;
-        connectionDetailServer=null;connectionDetailRoute=null;connectionDetailLink=null;
+        connectionView=null;
+        logView=null;logLoading=false;
         inlineDrafts.forEach(Runnable::run);inlineDrafts.clear();
         sessionAttachment=null;
         if(saveProjectDraft!=null){saveProjectDraft.run();saveProjectDraft=null;}
@@ -362,7 +358,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ImageButton menu=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
             menu.setOnClickListener(v->showNotificationActions(menu));
         }else if("Inbox".equals(title)) iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",()->{showQuestions=true;refresh();});
-        else if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Infrastructure","Diagnose").contains(title))
+        else if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Infrastructure").contains(title))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
         divider(surface);
         loading=null;
@@ -444,7 +440,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         overviewIndicator(flow,overviewRow);
         navigationRow(rows,R.drawable.ic_bell,"Benachrichtigungen",section==Section.NOTIFICATIONS,(int)Math.min(Integer.MAX_VALUE,unreadNotifications),this::factoryNotifications);
         navigationRow(rows,R.drawable.ic_hard_drives,"Infrastructure",section==Section.INFRASTRUCTURE,0,this::infrastructure);
-        navigationRow(rows,R.drawable.ic_chart_line,"Diagnose",section==Section.DIAGNOSE,0,this::diagnostics);
+        navigationRow(rows,R.drawable.ic_chart_line,"Log",section==Section.LOG,0,this::showLog);
         View appSpace=new View(this);rows.addView(appSpace,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"APP");
         navigationRow(rows,R.drawable.ic_gear,"App-Einstellungen",false,0,this::appSettings);
@@ -745,7 +741,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private interface Work { void run() throws Exception; }
     private void background(Work work) { int started=generation;worker.execute(()->{try {work.run();} catch(Exception e) {ui(()->{if(generation==started)message(e.getMessage());});}}); }
     private void ui(Runnable action) { runOnUiThread(()->{if(!isDestroyed()) action.run();}); }
-    private Api api() throws Exception { JSONObject c = vault.get("credentials"); if(c==null) throw new Exception("Bitte anmelden"); return new Api(c.getString("base"),c.getString("token")); }
+    private Api api() throws Exception {
+        ComponentLog log=componentLog;
+        JSONObject c=vault.get("credentials");if(c==null)throw new Exception("Bitte anmelden");
+        return new Api(c.getString("base"),c.getString("token"),line->ui(()->recordGuiLog(log,line)));
+    }
+    private void recordGuiLog(ComponentLog log,String line){
+        if(componentLog!=log)return;
+        log.gui(line);
+        if(logView!=null)logView.show(log,online,logLoading);
+    }
     private JSONArray array(String key) { return snapshot == null ? new JSONArray() : snapshot.optJSONArray(key) == null ? new JSONArray() : snapshot.optJSONArray(key); }
     private JSONObject find(String key,String id) { JSONArray values=array(key); for(int i=0;i<values.length();i++){JSONObject v=values.optJSONObject(i);if(v!=null && v.optString("id").equals(id))return v;} return null; }
     private void login(){login("");}
@@ -754,6 +759,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         connectionHandler.removeCallbacks(connectionProbe);
         if(foreground)connectionHandler.postDelayed(connectionProbe,10000);
         infrastructureObservations.clear();
+        componentLog=new ComponentLog();
         screen("Anmeldung");
         EditText endpoint=input("Factory-Adresse (HTTPS)",previousEndpoint,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         EditText key=input("Zugangsschlüssel","",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -812,7 +818,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(failure instanceof Api.HttpFailure e && (e.status==401||e.status==403)){
                         login();toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
                     }
-                    if(connectionEndpoint!=null){message("");return;}
+                    if(connectionView!=null){loading(false);return;}
                     if(restoreCompose&&restoreEdit==null&&projectId!=null&&snapshot!=null){restoreCompose=false;compose();}
                     else if(snapshot==null){message("");toast("Factory nicht erreichbar. Bitte Verbindung prüfen.");}
                     else if(showQuestions){showQuestions=false;questions();}else showSection();
@@ -824,6 +830,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             JSONObject previousRun=openRun==null?null:previousFlow.find("commands",openRun);
             boolean following=previousRun!=null&&openRun.equals(IntentFlow.field(previousFlow.latestRun(IntentFlow.root(previousRun)),"id"));
             overviewText.clear();snapshot=fresh;internetRoute=viaInternet;setOnline(true);
+            componentLog.observeRunners(fresh);
             showReleaseFailures(endpoint,fresh);
             if(projectId!=null && find("projects",projectId)==null)projectId=null;
             if(projectId==null)try{
@@ -836,7 +843,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             try{if(restoreBase!=null && !restoreBase.equals(api().base)){projectId=null;restoreCompose=false;restoreEdit=null;archiveCommand=null;inboxEntry=null;openTicket=null;openRun=null;openDirect=null;releaseDetail=null;}}catch(Exception e){return;}restoreBase=null;
             if(deepQuestion!=null){JSONObject q=find("questions",deepQuestion);deepQuestion=null;if(q!=null && questionOpen(q)){String target=questionProject(q);projectId=target.isEmpty()?null:target;inboxTab=0;answer(q);}else questions();return;}
             if(deepProblem!=null){JSONObject p=activeProblem(deepProblem);deepProblem=null;if(p!=null){JSONObject t=find("tickets",p.optString("ticket_id"));projectId=t==null?null:t.optString("project_id");inboxTab=0;problem(p);}else questions();return;}
-            if(connectionEndpoint!=null){loading(false);loadConnectionAccess();return;}
+            if(connectionView!=null){loading(false);loadConnectionAccess();return;}
             if(inboxEntry!=null){
                 if(inboxEntry.question()!=null){
                     JSONObject q=find("questions",inboxEntry.question());
@@ -886,7 +893,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case RELEASES -> releases();
             case NOTIFICATIONS -> factoryNotifications();
             case INFRASTRUCTURE -> infrastructure();
-            case DIAGNOSE -> diagnostics();
+            case LOG -> showLog();
             case OVERVIEW -> overview();
         }
     }
@@ -894,68 +901,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String endpoint;
         try{endpoint=api().base;}catch(Exception failure){login();return;}
         screen("Factory-Verbindung",()->{if(snapshot==null)screen("Verbinden");else showSection();},null);
-
-        LinearLayout graph=new LinearLayout(this);graph.setPadding(0,dp(10),0,dp(16));
-        page.addView(graph,new LinearLayout.LayoutParams(-1,-2));
-        LinearLayout device=connectionNode(graph);
-        device.addView(icon(R.drawable.ic_device_mobile,BLUE),new LinearLayout.LayoutParams(dp(42),dp(42)));
-        connectionNodeLabel(device,"Dieses Gerät",TEXT);
-        connectionNodeLabel(device,"Bereit",BLUE);
-
-        FrameLayout link=new FrameLayout(this);
-        graph.addView(link,new LinearLayout.LayoutParams(dp(48),dp(42)));
-        connectionDetailLink=new View(this);
-        link.addView(connectionDetailLink,new FrameLayout.LayoutParams(-1,dp(2),Gravity.CENTER));
-        connectionDetailRoute=icon(R.drawable.ic_globe,BLUE);
-        connectionDetailRoute.setContentDescription("Verbindung übers Internet");
-        connectionDetailRoute.setBackgroundColor(PANEL);
-        link.addView(connectionDetailRoute,new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER));
-
-        LinearLayout server=connectionNode(graph);
-        connectionDetailServer=icon(R.drawable.ic_hard_drives,connectionColor());
-        server.addView(connectionDetailServer,new LinearLayout.LayoutParams(dp(42),dp(42)));
-        connectionNodeLabel(server,"Factory-Server",TEXT);
-        connectionDetailStatus=connectionNodeLabel(server,connectionStatus(),connectionColor());
-
-        divider(page);
-        connectionField("Server",endpoint);
-        connectionVersion=connectionField("Serverversion","");
-        connectionPending=connectionField("Offene Zustellungen","");
-        connectionAccess=connectionField("Zugriff","");
-        ((View)connectionAccess.getParent()).setVisibility(View.GONE);
+        connectionView=new ConnectionDetailsView(page,endpoint);
         button("Trennen",()->disconnect(endpoint));
-        connectionEndpoint=endpoint;
         renderConnectionState();
         if(online)loadConnectionAccess();
     }
-    private LinearLayout connectionNode(LinearLayout graph){
-        LinearLayout node=new LinearLayout(this);node.setOrientation(LinearLayout.VERTICAL);node.setGravity(Gravity.CENTER_HORIZONTAL);
-        graph.addView(node,new LinearLayout.LayoutParams(0,-2,1));
-        return node;
-    }
-    private TextView connectionNodeLabel(LinearLayout node,String caption,int color){
-        TextView view=label(this,caption,14,color);view.setGravity(Gravity.CENTER);
-        view.setPadding(0,dp(4),0,0);node.addView(view,new LinearLayout.LayoutParams(-1,-2));
-        return view;
-    }
-    private TextView connectionField(String caption,String value){
-        LinearLayout field=new LinearLayout(this);field.setOrientation(LinearLayout.VERTICAL);
-        field.setPadding(0,dp(8),0,dp(8));page.addView(field,new LinearLayout.LayoutParams(-1,-2));
-        field.addView(label(this,caption,12,MUTED));
-        TextView detail=label(this,value,15,TEXT);detail.setTextIsSelectable(true);field.addView(detail);
-        return detail;
-    }
     private void loadConnectionAccess(){
-        int started=generation;
+        ConnectionDetailsView view=connectionView;
         Api client;
         try{client=api();}catch(Exception failure){return;}
         worker.execute(()->{
             try{
                 String role=IntentFlow.field(client.request("GET","/v1/me",null),"role");
                 ui(()->{
-                    if(generation!=started||role.isEmpty())return;
-                    connectionAccess.setText(role);
-                    ((View)connectionAccess.getParent()).setVisibility(View.VISIBLE);
+                    if(connectionView==view&&!role.isEmpty())view.showRole(role);
                 });
             }catch(Exception failure){android.util.Log.d("YoloForge","Factory access details unavailable",failure);}
         });
@@ -1929,27 +1888,45 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private void openInfrastructureNode(Infrastructure.Node node){
-        if(node.kind()==Infrastructure.Kind.SERVER){diagnostics();return;}
+        if(node.kind()==Infrastructure.Kind.SERVER){showLog();return;}
         if(node.kind()==Infrastructure.Kind.THIS_DEVICE){appSettings();return;}
         screen(node.kind()==Infrastructure.Kind.RUNNER?"Runner":"Client",this::infrastructure);
         sectionLabel(page,node.title());text(node.status());
         for(String fact:node.facts())if(!fact.isBlank())text(fact);
         if(node.observed()>0)text("Letzter Kontakt: "+date(node.observed()));
     }
-    private void diagnostics(){
-        section=Section.DIAGNOSE;screen("Diagnose");
-        sectionLabel(page,"FACTORY-EREIGNISSE");eventPage(0);
+    private void showLog(){
+        section=Section.LOG;
+        LinearLayout header=screen("Log",false,null,null);
+        iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",()->loadLog(0,true));
+        logView=new ComponentLogView(this,componentLog,()->loadLog(componentLog.before(),true));
+        page.addView(logView.root,new LinearLayout.LayoutParams(-1,-1));
+        componentLog.observeRunners(snapshot);logView.show(componentLog,online,false);
+        if(online)loadLog(0,true);
     }
-    private void eventPage(long before){
-        loadPage("/v1/events/history"+(before==0?"":"?before="+before),"Diagnose",result->{
-            List<JSONObject> events=records(result.optJSONArray("events"));if(events.isEmpty())emptyList(page,"Keine Ereignisse.");
-            for(JSONObject event:events){
-                String kind=event.optString("kind");
-                inboxEntry(page,R.drawable.ic_chart_line,"",kind,date(event.optLong("created_unix_ms")),
-                    "Details",MUTED,()->{screen("Ereignisdetails",this::diagnostics);
-                        loadPage("/v1/events/"+event.optLong("sequence"),"Ereignisdetails",payload->text(payload.toString()));});
+    private void loadLog(long before,boolean feedback){
+        if(logView==null||logLoading)return;
+        if(!online){if(feedback)toast("Keine Verbindung zur Factory.");return;}
+        ComponentLog log=componentLog;
+        String path=before==0?log.latestPath():"/v1/events/history?before="+before;
+        boolean history=path.startsWith("/v1/events/history");
+        int started=generation;logLoading=true;logView.availability(log,online,true);
+        worker.execute(()->{
+            try{
+                JSONObject result=api().request("GET",path,null);
+                ui(()->{
+                    if(generation!=started)return;
+                    logLoading=false;
+                    if(log.accept(result,history))logView.show(log,online,false);
+                    else logView.availability(log,online,false);
+                });
+            }catch(Exception failure){
+                ui(()->{
+                    if(generation!=started)return;
+                    logLoading=false;logView.availability(log,online,false);
+                    if(feedback)toast("Logeinträge konnten nicht geladen werden.");
+                });
             }
-            older(result.optLong("next_before"),this::eventPage);
         });
     }
     private void older(long before,java.util.function.LongConsumer load){
@@ -3016,8 +2993,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     }else if(task.isNull("id"))section=Section.INTENTS;
                     refresh();
                 }else if(generation==started){
-                    if(!composing&&inlineDrafts.isEmpty())refresh();
-                    else if(reason!=null)loading(false);
+                    if(!composing&&inlineDrafts.isEmpty()){
+                        refresh();
+                    }else if(reason!=null){
+                        loading(false);
+                    }
                 }
             }catch(Exception failure){
                 if(generation==started)loading(false);
@@ -3100,7 +3080,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             refresh();
             if(projectMutation&&!path.endsWith("/pause"))toast(create?"Projekt hinzugefügt.":"DELETE".equals(method)?"Projekt gelöscht.":"Projekt gespeichert.");
         });
-        }finally{ui(()->{deliveryInFlight=false;if(connectionEndpoint!=null)renderConnectionState();});}});
+        }finally{ui(()->{deliveryInFlight=false;if(connectionView!=null)renderConnectionState();});}});
     }
     private static boolean releaseMutationPath(String path){return path.contains("/releases")||path.endsWith("/release-agent");}
     private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.endsWith(QUEUED_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}

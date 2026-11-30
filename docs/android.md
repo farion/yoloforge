@@ -13,12 +13,14 @@ Neben der Projektauswahl lässt sich das ausgewählte Projekt direkt pausieren
 oder fortsetzen. Projekte lassen sich auch in Android anlegen, bearbeiten und löschen.
 Unter der Auswahl stehen Projektlogo und **+ Intent**, gefolgt von Intents, Inbox,
 Sessions, Projektaktivität und (bei unterstütztem Server) Releases. Der Factory-Block enthält Overview, den
-Benachrichtigungsverlauf, Infrastructure und Diagnose. Die App-Einstellungen
-enthalten die lokalen Android-Push-Einstellungen. Der letzte Menüpunkt zeigt
-den Verbindungsstatus: **Verbunden**, **Verbinde...** oder **Nicht verbunden**.
-Antippen öffnet die Factory-Verbindung mit Serveradresse, Serverversion,
-offenen Zustellungen und, falls verfügbar, der Zugriffsrolle. **Trennen** meldet
-die App von der Factory ab; lokale Entwürfe und offene Zustellungen bleiben erhalten.
+Benachrichtigungsverlauf, Infrastructure und Log.
+
+Im App-Block stehen die App-Einstellungen mit den lokalen Android-Push-
+Einstellungen. Der letzte Menüpunkt zeigt **Verbunden**, **Verbinde...** oder
+**Nicht verbunden**. Antippen öffnet die Factory-Verbindung mit Serveradresse,
+Serverversion, offenen Zustellungen und, falls verfügbar, der Zugriffsrolle.
+**Trennen** meldet die App ab. Die Serveradresse bleibt vorausgefüllt; lokale
+Entwürfe und offene Zustellungen bleiben erhalten.
 
 Der Kopf zeigt den Titel der Ansicht und das Logo des Projekts, alternativ
 sein Kürzel. Dialoge und Detailansichten haben links einen Zurück-Pfeil statt
@@ -46,6 +48,11 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   vertikalen Liste mit Adressen, Versionen, Status und verfügbaren Betriebsdaten.
   Das rechte Drittel zeigt die Verbindungen zum Server; Rundbögen markieren
   Kreuzungen ohne Verbindung. Bekannte Daten bleiben auch offline sichtbar.
+- **Log:** Wie am Desktop stehen die neuesten Einträge oben. Die Auswahl zeigt
+  alle Komponenten, Meldungen der Android-GUI, Factory-Ereignisse oder die
+  Ereignisse eines einzelnen Runners. Neue Einträge werden bei geöffneter Ansicht
+  automatisch geladen; ältere können separat nachgeladen werden. Bei einer
+  unterbrochenen Verbindung bleiben bereits geladene Einträge sichtbar.
 
 Ein bereits gültiger Zugangsschlüssel funktioniert auch auf Android. Für einen
 separat widerrufbaren Zugang empfiehlt sich ein eigener
