@@ -256,7 +256,7 @@ fn activity_summary(items: &[Activity<'_>]) -> String {
 
 pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Response {
     let first = &items[0];
-    // Virtual rows are indexed and can move when older pages are loaded.
+    // Virtual row indices can change when the transcript changes.
     let id = egui::Id::new(("session-activity", first.command, first.entry.message["id"].as_str(), first.part));
     let open = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or_default();
     let marker = if open { "-" } else { "+" };

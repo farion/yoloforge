@@ -4,9 +4,11 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -117,15 +119,36 @@ final class FactoryStyle {
 
     static void input(EditText field,String hint) {
         Context context=field.getContext();
-        SpannableString placeholder=new SpannableString(hint);
-        placeholder.setSpan(new StyleSpan(Typeface.ITALIC),0,hint.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        field.setHint(placeholder);field.setHintTextColor(HINT);field.setTextColor(TEXT);field.setTextSize(15);
+        inputText(field,hint,15);
         android.graphics.drawable.StateListDrawable background=new android.graphics.drawable.StateListDrawable();
         background.addState(new int[]{android.R.attr.state_focused},fieldShape(context,BLUE));
         background.addState(new int[]{},fieldShape(context,LINE));
         field.setBackground(background);
         field.setPaddingRelative(dp(context,13),dp(context,11),dp(context,13),dp(context,11));
         field.setMinHeight(dp(context,44));
+    }
+
+    static EditText openCodePrompt(Context context,String hint,String value,int minLines,int maxLines) {
+        EditText field=new EditText(context);
+        field.setContentDescription(hint);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        field.setTypeface(Typeface.MONOSPACE);
+        field.setGravity(Gravity.TOP|Gravity.START);
+        field.setIncludeFontPadding(false);
+        field.setMinLines(minLines);field.setMaxLines(maxLines);
+        inputText(field,hint,14);
+        LayerDrawable background=new LayerDrawable(new Drawable[]{new ColorDrawable(CELL),new ColorDrawable(BLUE)});
+        background.setLayerWidth(1,dp(context,6));background.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
+        field.setBackground(background);field.setBackgroundTintList(null);
+        field.setPadding(dp(context,18),dp(context,11),dp(context,12),dp(context,11));
+        field.setText(value);
+        return field;
+    }
+
+    private static void inputText(EditText field,String hint,int size) {
+        SpannableString placeholder=new SpannableString(hint);
+        placeholder.setSpan(new StyleSpan(Typeface.ITALIC),0,hint.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        field.setHint(placeholder);field.setHintTextColor(HINT);field.setTextColor(TEXT);field.setTextSize(size);
     }
 
     private static Drawable fieldShape(Context context,int stroke) {

@@ -381,6 +381,96 @@ public final class AppFlowTest {
         waitView("Projekt pausieren",false);
     }
 
+    @Test public void intentComposerUsesOpenCodeLayoutAndOneConfigurableSubmitAction() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("commands").getJSONObject(0).put("agent_spec",new JSONObject().put("role","implementer"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            click("Anmelden");click("Navigation öffnen");click("Projekt auswählen");click("Testprojekt");click("Neuer Intent");
+            EditText first=(EditText)windowControl("Was soll bearbeitet werden?",true);
+            View more=windowControl("Anhänge und Session-Zuordnung",false);
+            View mode=windowControl("Einreichmodus wählen",false);
+            instrument.runOnMainSync(()->{
+                var row=(ViewGroup)mode.getParent();
+                assertSame(row,more.getParent());
+                assertEquals(1,java.util.stream.IntStream.range(0,row.getChildCount()).filter(i->row.getChildAt(i) instanceof Button).count());
+                assertTrue(more.getRight()<mode.getLeft());
+                assertEquals(mode.getRight(),row.getChildAt(row.getChildCount()-1).getLeft());
+                assertEquals(android.view.Gravity.TOP,first.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);
+                assertEquals(first.getPaddingTop(),first.getTotalPaddingTop());
+                assertEquals(first.getPaddingTop(),first.getPaddingBottom());
+                var background=(android.graphics.drawable.LayerDrawable)first.getBackground();
+                var marker=(android.graphics.drawable.ColorDrawable)background.getDrawable(1);
+                assertEquals(FactoryStyle.BLUE,marker.getColor());
+                assertEquals(0,marker.getBounds().left);
+                assertEquals(FactoryStyle.dp(activity,6),marker.getBounds().width());
+                assertEquals(background.getBounds().height(),marker.getBounds().height());
+                assertNull(spinner(activity.getWindow().getDecorView()));
+            });
+            click("Anhänge und Session-Zuordnung");
+            dialogNode("Anhang auswählen");
+            clickMenuItem("Session-Zuordnung");clickMenuItem("Testsession");
+
+            String route="POST /v1/tasks/submit";
+            for(String choice:new String[]{"Entwurf & neu","Einreihen & neu","Entwurf","Einreihen"}){
+                EditText current=(EditText)windowControl("Was soll bearbeitet werden?",true);
+                fill("Was soll bearbeitet werden?",choice+" testen");
+                selectIntentMode(choice);
+                Button submit=(Button)waitView(choice,false);
+                instrument.runOnMainSync(()->assertEquals(choice,submit.getText().toString()));
+                try(var gate=factory.hold(route,200,"{}")){
+                    instrument.runOnMainSync(submit::performClick);gate.await();
+                    JSONObject submitted=new JSONObject(gate.body);
+                    assertEquals(choice.startsWith("Entwurf"),submitted.getBoolean("draft"));
+                    assertFalse(submitted.has("next_intent"));
+                    assertEquals(choice+" testen",submitted.getJSONObject("task").getString("prompt"));
+                    assertEquals(choice.equals("Entwurf & neu")?"run":"",IntentFlow.field(submitted.getJSONObject("task"),"requested_session"));
+                    instrument.runOnMainSync(()->assertTrue(current.isAttachedToWindow()));
+                }
+                if(choice.endsWith("& neu")){
+                    waitForDetach(current);
+                    EditText next=(EditText)windowControl("Was soll bearbeitet werden?",true);
+                    instrument.runOnMainSync(()->assertEquals("",next.getText().toString()));
+                }else{
+                    waitLabel("Testprojekt  ›  Intents");
+                    if(choice.equals("Entwurf")){click("Navigation öffnen");click("Neuer Intent");}
+                }
+            }
+            assertEquals(4,factory.count(route));
+        });
+    }
+
+    private void waitForDetach(View view)throws Exception{
+        long deadline=SystemClock.uptimeMillis()+5000;
+        boolean[] detached={false};
+        do{instrument.runOnMainSync(()->detached[0]=!view.isAttachedToWindow());if(!detached[0])Thread.sleep(25);}
+        while(!detached[0]&&SystemClock.uptimeMillis()<deadline);
+        assertTrue("Previous composer stayed attached after confirmation",detached[0]);
+    }
+
+    private void selectIntentMode(String label)throws Exception{
+        click("Einreichmodus wählen");clickMenuItem(label);
+    }
+
+    private void clickMenuItem(String label)throws Exception{
+        dialogNode(label);
+        instrument.runOnMainSync(()->assertTrue("Missing popup menu item: "+label,
+            WindowInspector.getGlobalWindowViews().stream().anyMatch(window->clickMenuItem(window,label))));
+    }
+
+    private boolean clickMenuItem(View view,String label){
+        if(view instanceof android.widget.ListView list&&list.hasWindowFocus()&&list.isShown()){
+            for(int i=0;i<list.getChildCount();i++){
+                int position=list.getFirstVisiblePosition()+i;
+                if(list.getItemAtPosition(position) instanceof android.view.MenuItem item&&label.contentEquals(item.getTitle()))
+                    return list.performItemClick(list.getChildAt(i),position,list.getItemIdAtPosition(position));
+            }
+        }
+        if(view instanceof ViewGroup group)
+            for(int i=0;i<group.getChildCount();i++)if(clickMenuItem(group.getChildAt(i),label))return true;
+        return false;
+    }
+
     @Test public void delayedProjectActionsExplainTheirOverlaysWithoutSendingTwice() throws Exception {
         withDelayedFactory((factory,vault)->{
             selectDemo();
@@ -618,6 +708,8 @@ public final class AppFlowTest {
             run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
             assertSame(draft,waitView("OpenCode-Prompt",true));
+            click("Anhänge verwalten");dialogNode("Anhang auswählen");
+            instrument.getUiAutomation().performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK);
             instrument.runOnMainSync(()->{
                 assertEquals("Mein Entwurf",draft.getText().toString());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet …"));
@@ -797,7 +889,9 @@ public final class AppFlowTest {
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
             click("Navigation öffnen");click("Projekt auswählen");click("Android acceptance");
             click("Navigation öffnen");click("Releases");waitLabel("Noch keine Releases.");
-            click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Android draft parity");click("Als Entwurf speichern");
+            click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Android draft parity");
+            View composer=waitView("Was soll bearbeitet werden?",true);
+            selectIntentMode("Entwurf");click("Entwurf");waitForDetach(composer);
             click("Entwurf");click("Android draft parity");click("Entwurf bearbeiten");
             EditText edited=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{
