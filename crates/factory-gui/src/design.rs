@@ -100,6 +100,12 @@ pub fn routing_note_spacing(ui: &mut egui::Ui) {
 pub const SECTION_TAB_WIDTH: f32 = 112.0;
 pub const SECTION_TAB_HEIGHT: f32 = 36.0;
 
+pub const QUESTION_START_PADDING: i8 = 10;
+pub const QUESTION_SECTION_GAP: f32 = 20.0;
+pub const QUESTION_HEADING_GAP: f32 = 10.0;
+pub const QUESTION_OPTION_GAP: f32 = 14.0;
+pub const QUESTION_OPTION_DESCRIPTION_GAP: f32 = 4.0;
+
 pub fn question_heading(ui: &mut egui::Ui, text: &str) {
     ui.label(RichText::new(text).font(egui::FontId::new(
         16.0,

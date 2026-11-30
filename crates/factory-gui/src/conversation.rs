@@ -403,7 +403,8 @@ fn matching_question_header(form: &Value, input: &Value) -> bool {
 
 pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
     let width = ui.available_width();
-    egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
+    let margin = egui::Margin { top: design::QUESTION_START_PADDING, ..egui::Margin::symmetric(22, 0) };
+    egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_min_width((width - 44.0).max(1.0));
         transcript_style(ui);
         let payload = &question.external.payload;
@@ -412,6 +413,7 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
             && !crate::model::generic_question_title(title));
         let description = payload["description"].as_str().filter(|text| !text.trim().is_empty()
             && Some(*text) != title);
+        let editing = app.is_some() && crate::model::needs_answer(question);
 
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
@@ -431,10 +433,12 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
             };
             design::compact_status_pill(ui, status, color, ui.available_width());
         });
-        ui.add_space(6.0);
+        if !editing || title.is_some() || description.is_some() || permission {
+            ui.add_space(design::QUESTION_SECTION_GAP);
+        }
         if let Some(title) = title {
             question_title(ui, title);
-            if description.is_some() { ui.add_space(4.0); }
+            if description.is_some() { ui.add_space(design::QUESTION_HEADING_GAP); }
         }
         if let Some(description) = description {
             ui.push_id("question-description", |ui| read_text(ui, description, true));
@@ -454,8 +458,8 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
                 ui.push_id("metadata-command", |ui| read_text(ui, &crate::tr!("Befehl: {command}", command = command), true));
             }
         }
-        if let Some(app) = app.filter(|_| crate::model::needs_answer(question)) {
-            ui.add_space(9.0);
+        if let Some(app) = app.filter(|_| editing) {
+            ui.add_space(design::QUESTION_SECTION_GAP);
             crate::dialogs::inline_question_answer(ui, app, question);
             return;
         }
@@ -469,11 +473,11 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
                 let detail = field["description"].as_str().filter(|text| !text.trim().is_empty()
                     && Some(*text) != description && Some(*text) != label);
                 if (index > 0 || title.is_some() || description.is_some()) && (label.is_some() || detail.is_some()) {
-                    ui.add_space(10.0);
+                    ui.add_space(design::QUESTION_SECTION_GAP);
                 }
                 if let Some(label) = label {
                     question_title(ui, label);
-                    if detail.is_some() { ui.add_space(4.0); }
+                    if detail.is_some() { ui.add_space(design::QUESTION_HEADING_GAP); }
                 }
                 if let Some(detail) = detail {
                     ui.push_id("field-description", |ui| read_text(ui, detail, true));

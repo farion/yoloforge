@@ -2013,7 +2013,9 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
             permission_options(ui, &mut entry.decision);
         } else if let Some(schema) = visible.get(selected) {
             if let Some(key) = schema["key"].as_str() {
-                ui.add_space(8.0);
+                if visible.len() > 1 {
+                    ui.add_space(design::QUESTION_SECTION_GAP);
+                }
                 submit_from_editor = ui.push_id(key, |ui| question_field(
                     ui, schema, None, entry.values.entry(key.to_owned()).or_insert(Value::Null),
                 )).inner;
@@ -2025,12 +2027,14 @@ pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question:
         ui.data_mut(|data| data.remove::<String>(error_id));
     }
 
-    ui.add_space(8.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.add_space(design::QUESTION_SECTION_GAP);
+    let button_padding = 8.0;
+    let row_height = ui.spacing().interact_size.y + 2.0 * button_padding;
+    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), row_height), egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let blocked = design::offline(app.online).or(design::pending(pending.is_some()));
         let label = if visible.len() > 1 { crate::tr!("Alle Antworten abschicken") } else { crate::tr!("Antwort abgeben") };
         // The transcript uses zero vertical button padding for compact rows.
-        ui.spacing_mut().button_padding.y = 8.0;
+        ui.spacing_mut().button_padding.y = button_padding;
         let submit = design::accent_button(
             ui, egui::Button::new(label),
             blocked, BLUE.gamma_multiply(0.7),
@@ -3194,7 +3198,7 @@ fn permission_options(ui: &mut egui::Ui, decision: &mut String) {
 }
 
 fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool, label: &str, description: Option<&str>) -> bool {
-    ui.add_space(6.0);
+    ui.add_space(design::QUESTION_OPTION_GAP);
     let width = ui.available_width();
     let row = ui.vertical(|ui| {
         ui.set_min_width(width);
@@ -3208,8 +3212,11 @@ fn question_option(ui: &mut egui::Ui, selected: bool, multiple: bool, label: &st
                 .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
         };
         let description_clicked = description.filter(|text| !text.trim().is_empty()).is_some_and(|text| {
+            ui.add_space(design::QUESTION_OPTION_DESCRIPTION_GAP);
+            let indent = ui.spacing().icon_width + ui.spacing().icon_spacing;
             ui.horizontal(|ui| {
-                ui.add_space(20.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(indent);
                 design::action_widget(ui, egui::Label::new(egui::RichText::new(text).color(MUTED)).wrap().sense(egui::Sense::click()), None)
                     .on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
             }).inner
@@ -3231,6 +3238,7 @@ fn question_field(ui: &mut egui::Ui, schema: &Value, fallback_description: Optio
         if schema["required"] == true { " *" } else { "" }
     ));
     if let Some(description) = schema["description"].as_str().or(fallback_description) {
+        ui.add_space(design::QUESTION_HEADING_GAP);
         ui.label(description);
     }
     if schema["type"] == "external" {

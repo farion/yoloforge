@@ -7901,6 +7901,73 @@ fn opencode_prompt_only_question_leaves_a_blank_line_before_the_editor() {
 }
 
 #[test]
+fn opencode_question_layout_separates_headings_options_and_followup_questions() {
+    fn text_rects(shape: &egui::Shape, text: &str, rects: &mut Vec<egui::Rect>) {
+        match shape {
+            egui::Shape::Text(shape) if shape.galley.job.text == text => {
+                rects.push(egui::Rect::from_min_size(shape.pos, shape.galley.size()));
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    text_rects(shape, text, rects);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut app = fixture();
+    let mut question = app.snapshot.as_ref().unwrap().questions[0].clone();
+    let detail = "Fetch the published project state in the background even if there is no queued task yet.";
+    question.external.payload = json!({"fields":[{
+        "key":"sync", "title":"Sync timing", "type":"string", "description":"When should the runner sync?",
+        "options":[{"value":"now", "label":"Sync now", "description":detail},
+                   {"value":"later", "label":"Sync later"}]
+    }]});
+    let mut followup = question.clone();
+    followup.external.payload = json!({"fields":[{"key":"note", "title":"Follow-up details", "type":"string"}]});
+    let ctx = app.backend.context().clone();
+    for size in [egui::vec2(420.0, 480.0), egui::vec2(900.0, 760.0)] {
+        let mut followup_start = 0.0;
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                crate::conversation::transcript_style(ui);
+                ui.push_id("first question", |ui| crate::conversation::question(ui, &question, Some(&mut app)));
+                followup_start = ui.next_widget_position().y;
+                ui.push_id("next question", |ui| crate::conversation::question(ui, &followup, Some(&mut app)));
+            });
+        });
+        let rects = |text| {
+            let mut rects = vec![];
+            for shape in &output.shapes {
+                text_rects(&shape.shape, text, &mut rects);
+            }
+            rects
+        };
+        let rect = |text| rects(text)[0];
+        let title = rect("Sync timing");
+        let description = rect("When should the runner sync?");
+        let first = rect("Sync now");
+        let detail = rect(detail);
+        let second = rect("Sync later");
+        let captions = rects(crate::tr!("Frage"));
+        let [first_caption, second_caption] = captions.as_slice() else {
+            panic!("Expected two question captions at {size:?}, first found at {captions:?}, follow-up starts at {followup_start}");
+        };
+        assert!(title.top() - first_caption.bottom() >= 19.0);
+        assert!(description.top() - title.bottom() >= 9.0);
+        assert!(first.top() - description.bottom() >= 13.0);
+        assert!(detail.top() - first.bottom() >= 3.0);
+        assert!((detail.left() - first.left()).abs() < 1.0);
+        assert!(second.top() - detail.bottom() >= 13.0);
+        assert!(second_caption.top() - followup_start >= 9.0);
+    }
+}
+
+#[test]
 fn opencode_custom_answer_enter_submits_and_shift_enter_inserts_a_line() {
     fn answer_enter(modifiers: egui::Modifiers) -> Vec<egui::Event> {
         [true, false].into_iter().map(|pressed| egui::Event::Key {
