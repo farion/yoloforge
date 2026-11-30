@@ -39,7 +39,10 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
 - **OpenCode:** Historische Läufe bleiben lesbar. Unterstützte Arbeitssessions
   lassen sich übernehmen und nach abgeschlossenem Prompt an Factory übergeben.
   Diskussionssitzungen lassen sich fortsetzen, abschließen oder zur Umsetzung
-  freigeben. Neue Android-Oberflächen verwenden Ansichten statt Desktop-Fenstertabs.
+  freigeben. Wenn nach einem abgeschlossenen Turn die nächste Nutzereingabe ansteht,
+  zeigt die Status-Pill „Diskussion: Antwort benötigt“. Der Verlauf reicht bis
+  zur Promptleiste; das Promptfeld wächst bis zu fünf Zeilen und scrollt danach.
+  Der Sendepfeil sitzt rechts am Feld, die Anhangsauswahl im Kopfmenü.
 - **Releases:** Release-Verlauf, Logs, Release-Agent und Start mit den vom
   Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)
   zur Verfügung. Ein Start muss bestätigt werden. Der Code läuft auf dem Runner,

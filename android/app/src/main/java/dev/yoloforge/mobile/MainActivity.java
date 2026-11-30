@@ -1754,8 +1754,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     private Spinner spinner(String title,List<String> items){
+        return spinner(page,title,items);
+    }
+    private Spinner spinner(LinearLayout target,String title,List<String> items){
         Spinner spinner=new Spinner(this);spinner.setContentDescription(title);
-        spinner.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,items));addControl(page,spinner,true);return spinner;
+        spinner.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,items));addControl(target,spinner,true);return spinner;
     }
     private void releaseDetail(String id){
         releaseDetail(id,null);
@@ -1801,11 +1804,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String id=direct.optString("id");boolean agent=direct.optBoolean("release_agent");
         screen(agent?"Release-Agent":"Direct",this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
         LinearLayout header=(LinearLayout)surface.getChildAt(0);
-        iconButton(header,R.drawable.ic_arrow_clockwise,"OpenCode aktualisieren",this::refresh);
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
-        LinearLayout transcript=transcript();addControl(page,transcript,true);
+        LinearLayout transcript=conversationTranscript();
         LiveConversation live=new LiveConversation(null,id,this::showSection,transcript,true);
+        bindSessionMenu(header,live);
         liveConversation=live;live.update(flow,run,null,direct);live.request(false);
         String state=direct.optString("state");
         if(!online||!"open".equals(state)||!direct.isNull("selection"))return;
@@ -1825,7 +1828,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });else directRunnerPicker(projectId,path,runners,preferred);
     }
     private void directRunnerPicker(String project,String path,List<JSONObject> choices,String preferred){
-        if(choices.isEmpty()){text("Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.");return;}
+        if(choices.isEmpty()){addControl(conversationControls(),label(this,"Kein geeigneter Runner verfügbar. Projektbindung und OpenCode des Runners prüfen.",14,TEXT),true);return;}
         int started=generation;loading("Die Optionen für die Session werden gerade geladen.");
         background(()->{
             try{
@@ -1834,25 +1837,27 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }catch(Exception e){
                 android.util.Log.w("YoloForge","Direct options failed",e);
                 ui(()->{if(generation==started){loading(false);toast("Session-Optionen konnten nicht geladen werden.");
-                    Button retry=FactoryStyle.button(this,"Optionen erneut laden",false);addControl(page,retry,false);
-                    retry.setOnClickListener(v->{page.removeView(retry);directRunnerPicker(project,path,choices,preferred);});}});
+                    LinearLayout actions=conversationControls();
+                    Button retry=FactoryStyle.button(this,"Optionen erneut laden",false);addControl(actions,retry,false);
+                    retry.setOnClickListener(v->{page.removeView(actions);directRunnerPicker(project,path,choices,preferred);});}});
             }
         });
     }
     private void renderDirectOptions(String path,List<JSONObject> choices,String preferred,DirectOptions options){
-        sectionLabel(page,"Runner für diese Session");
-        Spinner select=spinner("Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
+        LinearLayout optionsPanel=conversationControls();
+        sectionLabel(optionsPanel,"Runner für diese Session");
+        Spinner select=spinner(optionsPanel,"Runner",choices.stream().map(r->r.optString("name","Runner")).collect(java.util.stream.Collectors.toList()));
         for(int i=0;i<choices.size();i++)if(preferred.equals(choices.get(i).optString("id")))select.setSelection(i);
-        sectionLabel(page,"Modell für diese Session");
-        Spinner model=spinner("Modell",options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
+        sectionLabel(optionsPanel,"Modell für diese Session");
+        Spinner model=spinner(optionsPanel,"Modell",options.models.stream().map(DirectOptions.Model::label).collect(java.util.stream.Collectors.toList()));
         Set<String> checked=new LinkedHashSet<>();
-        if(!options.mcps.isEmpty())sectionLabel(page,"MCPs für diese Session");
+        if(!options.mcps.isEmpty())sectionLabel(optionsPanel,"MCPs für diese Session");
         for(DirectOptions.Mcp m:options.mcps){
             CheckBox box=new CheckBox(this);box.setText(m.name()+(m.required()?" · erforderlich":""));
             box.setCompoundDrawablePadding(dp(12));box.setChecked(true);
             actionAvailability(box,m.required()?"Dieses MCP ist für das Projekt erforderlich.":null,null);
             if(!m.required())checked.add(m.id());
-            box.setOnCheckedChangeListener((v,on)->{if(on)checked.add(m.id());else checked.remove(m.id());});addControl(page,box,true);
+            box.setOnCheckedChangeListener((v,on)->{if(on)checked.add(m.id());else checked.remove(m.id());});addControl(optionsPanel,box,true);
         }
         liveConversation.editor=sessionComposer(path,path,
             ()->options.selection(choices.get(select.getSelectedItemPosition()).getString("id"),model.getSelectedItemPosition(),checked),null);
@@ -2120,17 +2125,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         openRun=latest==null?null:id;openTicket=ticket==null?null:ticket.optString("id");
         IntentFlow flow=new IntentFlow(snapshot);
         LinearLayout header=(LinearLayout)surface.getChildAt(0);
-        ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
-        LinearLayout info=column(),transcript=transcript();
-        page.addView(info);addControl(page,transcript,true);
+        LinearLayout info=conversationControls(),transcript=conversationTranscript();
+        info.setPadding(dp(14),dp(14),dp(14),dp(8));info.setBackgroundColor(PANEL);
         LiveConversation live=new LiveConversation(id,null,back,transcript,
             (entry==null||entry.question()==null)&&id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
         live.info=info;liveConversation=live;
-        actions.setOnClickListener(v->showSessionMenu(actions,live));
+        bindSessionMenu(header,live);
         live.update(flow,latest,ticket,null);
         live.request(false);
     }
     private LinearLayout column(){LinearLayout view=new LinearLayout(this);view.setOrientation(LinearLayout.VERTICAL);return view;}
+    private LinearLayout conversationControls(){
+        LinearLayout controls=column();controls.setPadding(dp(14),0,dp(14),0);page.addView(controls);return controls;
+    }
+    private LinearLayout conversationTranscript(){
+        ViewGroup.LayoutParams width=surface.getLayoutParams();width.width=ViewGroup.LayoutParams.MATCH_PARENT;
+        surface.setLayoutParams(width);
+        page.setPadding(0,0,0,0);page.setBackgroundColor(android.graphics.Color.BLACK);
+        LinearLayout transcript=transcript();page.addView(transcript,new LinearLayout.LayoutParams(-1,-2));return transcript;
+    }
     private LinearLayout transcript(){
         LinearLayout transcript=column();
         transcript.setBackgroundColor(android.graphics.Color.BLACK);transcript.setPadding(dp(10),dp(8),dp(10),dp(16));
@@ -2166,15 +2179,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             blocked,discussionOpen?ticket:null,discussionBlocked,resume?ticket:null,
             canTakeOver&&!chat&&flow.supports("manual-session-v1"),manual&&!discussionOpen,handoffBlocked);
     }
-    private void showSessionMenu(View anchor,LiveConversation live){
-        OverflowMenu.open(anchor,menu->{
+    private void bindSessionMenu(LinearLayout header,LiveConversation live){
+        ImageButton actions=iconButton(header,R.drawable.ic_dots_three,"OpenCode-Aktionen",null);
+        OverflowMenu.bind(actions,menu->{
             menu.action("Aktualisieren",()->live.request(true));
+            SessionEditor editor=live.editor;
+            if(editor!=null&&editor.container.getVisibility()==View.VISIBLE)
+                addAttachmentActions(menu,14,editor.images,editor.files,()->{editor.update.run();editor.persist.run();});
             if((overviewSession||live.entry!=null)&&live.ticket!=null)
                 menu.action("Intent-Details",()->{
                     if(live.entry!=null)projectId=live.ticket.optString("project_id");
                     intentDetails(live.ticket);
                 });
-            if(live.run!=null)
+            if(live.directId==null&&live.run!=null)
                 menu.action("Archiv und Anhänge",()->{
                     JSONObject run=live.run,ticket=live.ticket;
                     archive(run.optString("id"),0,null,()->session(run,ticket,live.back,live.entry));
@@ -2193,7 +2210,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final InboxEntry entry=inboxEntry;
         private boolean follow;
         private final LinearLayout transcript;
-        private final LinearLayout messages=column(),questions=column(),extra=column(),thinking=new LinearLayout(MainActivity.this);
+        private final LinearLayout messages=column(),questions,extra,thinking=new LinearLayout(MainActivity.this);
         private final ScrollView scroll=(ScrollView)page.getParent();
         private final ConversationHistory.Reader history=new ConversationHistory.Reader();
         private final Runnable poll=()->request(false);
@@ -2214,7 +2231,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LiveConversation(String selected,String directId,Runnable back,LinearLayout transcript,boolean follow){
             this.selected=selected;this.directId=directId;this.back=back;this.follow=follow;
             this.transcript=transcript;
-            transcript.addView(messages);transcript.addView(thinking);page.addView(questions);page.addView(extra);
+            transcript.addView(messages);transcript.addView(thinking);questions=conversationControls();extra=conversationControls();
             thinking.setGravity(Gravity.CENTER_VERTICAL);thinking.setPadding(0,dp(8),0,0);
             ProgressBar spinner=new ProgressBar(MainActivity.this);
             spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(BLUE));
@@ -2299,7 +2316,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             run=latest;ticket=currentTicket;direct=currentDirect;
             if(directId==null){
                 transcript.setVisibility(run==null?View.GONE:View.VISIBLE);
-                String status=ticket==null?flow.sessionStatus(run):flow.status(ticket);
+                String status=flow.conversationStatus(run,ticket);
                 String title=run!=null?sessionTitle(run):ticket!=null?intentPrompt(ticket):"OpenCode";
                 List<IntentFlow.RunChoice> choices=ticket==null||run==null?List.of():flow.runChoices(ticket);
                 InboxRecovery recovery=entry==null?null:InboxRecovery.resolve(flow,ticket,entry.problem(),online,MainActivity.this::problemOpen);
@@ -2349,7 +2366,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void updateDirect(IntentFlow flow){
             boolean open="open".equals(direct.optString("state"));
             if(direct.optBoolean("preparation_failed")&&(info==null||info.getVisibility()!=View.VISIBLE)){
-                if(info==null){info=column();page.addView(info,0);info.addView(label(MainActivity.this,
+                if(info==null){info=column();info.setPadding(dp(14),dp(14),dp(14),dp(8));page.addView(info,0);info.addView(label(MainActivity.this,
                     "Die Vorbereitung ist fehlgeschlagen. Sende den Prompt erneut, um sie zu wiederholen.",14,MUTED));}
                 info.setVisibility(View.VISIBLE);
             }else if(!direct.optBoolean("preparation_failed")&&info!=null)info.setVisibility(View.GONE);
@@ -2370,7 +2387,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(path!=null&&editor==null)editor=sessionComposer(draftPath,path,null,blocked);
             if(editor==null)return;
             editor.container.setVisibility(path==null?View.GONE:View.VISIBLE);
-            if(path!=null){editor.path=path;actionAvailability(editor.send,blocked,null);}
+            if(path!=null){editor.path=path;actionAvailability(editor.send,blocked,editor.send.getContentDescription());}
         }
         private void extraAction(String title,String blocked,Runnable action){
             if(extraAction==null){extraAction=FactoryStyle.button(MainActivity.this,title,false);addControl(extra,extraAction,false);}
@@ -2443,12 +2460,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static final class SessionEditor {
         final LinearLayout container;
         final EditText input;
-        final Button send;
+        final ImageButton send;
         final String key;
         final List<JSONObject> images,files;
         final Runnable update,persist;
         String path;
-        SessionEditor(LinearLayout container,EditText input,Button send,String key,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
+        SessionEditor(LinearLayout container,EditText input,ImageButton send,String key,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
             this.container=container;this.input=input;this.send=send;this.key=key;this.path=path;this.images=images;this.files=files;this.update=update;this.persist=persist;
         }
         void delivered(String draftKey,JSONObject sent){
@@ -2469,20 +2486,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             LinearLayout editor=new LinearLayout(this);editor.setOrientation(LinearLayout.VERTICAL);
             editor.setBackgroundColor(android.graphics.Color.BLACK);editor.setPadding(dp(10),dp(8),dp(10),dp(8));
             surface.addView(editor,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
-            EditText input=openCodePrompt(this,"OpenCode-Prompt",IntentFlow.field(saved,"prompt"),1,3);
-            editor.addView(input,new LinearLayout.LayoutParams(-1,-2));
-            LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);editor.addView(actions);
-            TextView count=label(this,"",13,MUTED);truncate(count);actions.addView(count,new LinearLayout.LayoutParams(0,-2,1));
+            TextView count=label(this,"",13,MUTED);truncate(count);count.setPadding(0,0,0,dp(6));editor.addView(count);
+            LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.BOTTOM);row.setBaselineAligned(false);editor.addView(row);
+            EditText input=openCodePrompt(this,"OpenCode-Prompt",IntentFlow.field(saved,"prompt"),1,5);
+            input.setMinimumHeight(dp(46));
+            row.addView(input,new LinearLayout.LayoutParams(0,-2,1));
             Runnable persist=()->saveSessionDraft(key,input,attachments,files);
             inlineDrafts.add(persist);
             Runnable update=()->updateAttachmentLabel(count,attachments,files);
-            ImageButton more=iconButton(actions,R.drawable.ic_dots_three,"Anhänge verwalten",null);
-            OverflowMenu.bind(more,menu->
-                addAttachmentActions(menu,14,attachments,files,()->{update.run();persist.run();}));
             update.run();
             sessionAttachment=uri->{try{appendAttachment(uri,attachments,files);update.run();persist.run();input.requestFocus();}catch(Exception e){toast("Datei konnte nicht angehängt werden.");}};
-            Button send=FactoryStyle.button(this,"Prompten",true);actions.addView(send);
-            actionAvailability(send,blocked,null);
+            ImageButton send=iconButton(row,R.drawable.ic_arrow_right,"Prompt senden",null);
+            ((LinearLayout.LayoutParams)send.getLayoutParams()).setMarginStart(dp(6));
+            send.setBackground(interactive(this,PRIMARY,4));
+            actionAvailability(send,blocked,send.getContentDescription());
             SessionEditor state=new SessionEditor(editor,input,send,key,path,attachments,files,update,persist);
             send.setOnClickListener(v->{
                 String value=input.getText().toString();
@@ -2515,7 +2532,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String current=runs.stream().filter(run->run.matches(latest)).findFirst()
             .map(IntentFlow.RunChoice::selectedLabel).orElse(IntentFlow.runRole(latest));
         if(runs.size()==1){
-            if(!current.equals(IntentFlow.runRole(latest)))sectionLabel(target,current);
+            if(!IntentFlow.discussion(latest)&&!current.equals(IntentFlow.runRole(latest)))sectionLabel(target,current);
             return;
         }
         Button picker=FactoryStyle.button(this,current+" · Lauf wechseln",false);

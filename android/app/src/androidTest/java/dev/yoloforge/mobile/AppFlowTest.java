@@ -1129,10 +1129,45 @@ public final class AppFlowTest {
             String window="GET /v1/commands/run/archive/window?conversation=true";
             factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray().put(conversationEntry("answer",1,1,"Erste Antwort"))).toString());
             openDemoSessions(factory,vault);click("Testsession");waitLabel("OpenCode arbeitet …");waitLabel("Erste Antwort");
-            EditText draft=(EditText)waitView("OpenCode-Prompt",true);fill("OpenCode-Prompt","Mein Entwurf");
-            assertTrue(waitView("Prompten",false).isEnabled());
+            EditText draft=(EditText)waitView("OpenCode-Prompt",true);
+            View send=waitView("Prompt senden",false);
+            ViewGroup row=(ViewGroup)draft.getParent(),composer=(ViewGroup)row.getParent(),surface=(ViewGroup)composer.getParent();
+            android.widget.ScrollView scroll=(android.widget.ScrollView)surface.getChildAt(2);
+            int[] heights=new int[2];
+            fill("OpenCode-Prompt","Zeile 1");instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                assertTrue(send instanceof android.widget.ImageButton);
+                assertSame(row,send.getParent());assertEquals(2,row.getChildCount());
+                assertEquals(row.getBottom()+composer.getPaddingBottom(),composer.getHeight());
+                assertTrue(send.getLeft()>=draft.getRight());
+                assertEquals(draft.getBottom(),send.getBottom());
+                assertEquals("Prompt senden",send.getTooltipText());
+                assertEquals(scroll.getBottom(),composer.getTop());
+                View frame=(View)surface.getParent();
+                assertEquals(frame.getWidth()-frame.getPaddingLeft()-frame.getPaddingRight(),scroll.getWidth());
+                ViewGroup page=(ViewGroup)scroll.getChildAt(0);
+                View transcript=page.getChildAt(1);
+                assertEquals(0,transcript.getLeft());assertEquals(scroll.getWidth(),transcript.getRight());
+                assertEquals(android.graphics.Color.BLACK,((android.graphics.drawable.ColorDrawable)page.getBackground()).getColor());
+                assertEquals(android.graphics.Color.BLACK,((android.graphics.drawable.ColorDrawable)composer.getBackground()).getColor());
+                heights[0]=draft.getHeight();
+            });
+            fill("OpenCode-Prompt","1\n2\n3\n4\n5");instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                heights[1]=draft.getHeight();assertTrue(heights[1]>heights[0]);
+                assertFalse(draft.canScrollVertically(1)||draft.canScrollVertically(-1));
+                assertEquals(draft.getBottom(),send.getBottom());
+            });
+            fill("OpenCode-Prompt","1\n2\n3\n4\n5\n6");instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                assertEquals(heights[1],draft.getHeight());
+                assertTrue(draft.canScrollVertically(1)||draft.canScrollVertically(-1));
+                assertEquals(draft.getBottom(),send.getBottom());
+            });
+            fill("OpenCode-Prompt","Mein Entwurf");
+            assertTrue(send.isEnabled());
             try(var gate=factory.hold("POST /v1/commands/run/queued-prompt",409,"{}")){
-                click("Prompten");gate.await();
+                click("Prompt senden");gate.await();
                 assertEquals("Mein Entwurf",new JSONObject(gate.body).getString("prompt"));
                 waitLabel("\nMein Entwurf\n");
             }
@@ -1144,24 +1179,27 @@ public final class AppFlowTest {
             assertSame(draft,waitView("OpenCode-Prompt",true));
 
             org.json.JSONArray entries=new org.json.JSONArray().put(conversationEntry("answer",2,1,"Überarbeitete Antwort"));
-            for(int i=0;i<30;i++)entries.put(conversationEntry("row-"+i,3+i,2+i,"Zeile "+i));
-            entries.put(conversationEntry("tail",33,40,"Aktuellster Eintrag"));
-            factory.reply(window,200,new JSONObject().put("latest_sequence",33).put("entries",entries).toString());
+            int rows=100;
+            for(int i=0;i<rows;i++)entries.put(conversationEntry("row-"+i,3+i,2+i,"Zeile "+i));
+            entries.put(conversationEntry("tail",rows+3,rows+2,"Aktuellster Eintrag"));
+            String history=new JSONObject().put("latest_sequence",rows+3).put("entries",entries).toString();
+            factory.reply(window,200,history);
             run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
+            View badge=waitLabel("Diskussion: Antwort benötigt");
             assertSame(draft,waitView("OpenCode-Prompt",true));
-            click("Anhänge verwalten");windowControl("Anhang auswählen",false,true);
+            click("OpenCode-Aktionen");windowControl("Anhang auswählen",false,true);
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             instrument.runOnMainSync(()->{
                 assertEquals("Mein Entwurf",draft.getText().toString());
+                assertEquals(FactoryStyle.AMBER,((TextView)badge).getCurrentTextColor());
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"Diskussion"));
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet …"));
             });
             click("OpenCode-Aktionen");assertTrue(windowControl("Umsetzung einreihen",false).isEnabled());
             View refresh=windowControl("Aktualisieren",false);
-            ViewGroup composer=(ViewGroup)draft.getParent(), surface=(ViewGroup)composer.getParent();
-            android.widget.ScrollView scroll=(android.widget.ScrollView)surface.getChildAt(2);
             instrument.runOnMainSync(()->{scroll.scrollTo(0,0);assertTrue(scroll.canScrollVertically(1));});
-            try(var gate=factory.hold(window,200,new JSONObject().put("latest_sequence",33).put("entries",entries).toString())){
+            try(var gate=factory.hold(window,200,history)){
                 instrument.runOnMainSync(refresh::performClick);gate.await();
             }
             long deadline=SystemClock.uptimeMillis()+5000;
