@@ -347,15 +347,17 @@ fn is_empty_directory(path: &Path) -> std::io::Result<bool> {
 
 // Publish only a complete repository, without replacing an entry created by another process.
 fn initialize_local(source: &str, branch: &str, project: ProjectId) -> Result<()> {
-    let target = Path::new(source);
-    let mut replace_empty = false;
-    if fs::symlink_metadata(target).is_ok() {
+    // Strip trailing separators and `.` so symlink_metadata checks the actual entry.
+    let target: PathBuf = Path::new(source).components().collect();
+    let target = target.as_path();
+    let mut existing_empty = false;
+    if let Ok(metadata) = fs::symlink_metadata(target) {
         ensure!(
-            !fs::symlink_metadata(target)?.file_type().is_symlink(),
+            !metadata.file_type().is_symlink(),
             "Project folder was replaced by a symlink"
         );
-        replace_empty = target.is_dir() && is_empty_directory(target)?;
-        if !replace_empty {
+        existing_empty = metadata.is_dir() && is_empty_directory(target)?;
+        if !existing_empty {
             let project_id = project.to_string();
             ensure!(
                 target.join(".git").is_dir()
@@ -367,20 +369,55 @@ fn initialize_local(source: &str, branch: &str, project: ProjectId) -> Result<()
             return Ok(());
         }
     }
-    let parent = target.parent().context("Project folder has no parent")?;
-    fs::create_dir_all(parent).map_err(|error| {
-        // The workspace result only includes the outer error. Keep the OS
-        // reason before the path so it survives the result's length limit.
-        anyhow::anyhow!("Cannot create project parent folder on the runner: {error}; path: {}", parent.display())
-    })?;
+    // For an existing folder, stage inside it and publish only .git. This
+    // preserves the folder and does not require write access to its parent.
+    let staging_parent = if existing_empty {
+        target
+    } else {
+        let parent = target.parent().context("Project folder has no parent")?;
+        fs::create_dir_all(parent).map_err(|error| {
+            // The workspace result only includes the outer error. Keep the OS
+            // reason before the path so it survives the result's length limit.
+            anyhow::anyhow!("Cannot create project parent folder on the runner: {error}; path: {}", parent.display())
+        })?;
+        parent
+    };
     let attempt = tempfile::Builder::new()
         .prefix(".yoloforge-create-")
-        .tempdir_in(parent)
-        .with_context(|| format!("Cannot stage repository in project parent folder on the runner: {}", parent.display()))?
+        .tempdir_in(staging_parent)
+        .map_err(|error| anyhow::anyhow!(
+            "Cannot stage repository on the runner; check folder permissions: {error}; path: {}",
+            staging_parent.display()
+        ))?
         .keep();
-    git(&attempt, &["init", "--initial-branch", branch])?;
+    let publish = || -> Result<()> {
+        prepare_local_repository(&attempt, branch, project)?;
+        if existing_empty {
+            ensure!(fs::symlink_metadata(target)?.is_dir(), "Project folder was replaced");
+            for entry in fs::read_dir(target)? {
+                ensure!(entry?.path() == attempt, "Project folder is no longer empty");
+            }
+            factory_platform::rename_noreplace(&attempt.join(".git"), &target.join(".git"))?;
+            // Only remove the empty staging directory, never any files that may
+            // have appeared there in the meantime.
+            let _ = fs::remove_dir(&attempt);
+        } else {
+            factory_platform::rename_noreplace(&attempt, target)?;
+        }
+        Ok(())
+    };
+    publish().map_err(|error| anyhow::anyhow!(
+        "Cannot initialize project folder: {error}; inspect and move staging folder {} before retrying",
+        attempt.display()
+    ))?;
+    factory_platform::sync_dir(staging_parent)?;
+    Ok(())
+}
+
+fn prepare_local_repository(attempt: &Path, branch: &str, project: ProjectId) -> Result<()> {
+    git(attempt, &["init", "--initial-branch", branch])?;
     git(
-        &attempt,
+        attempt,
         &[
             "config",
             "--local",
@@ -389,7 +426,7 @@ fn initialize_local(source: &str, branch: &str, project: ProjectId) -> Result<()
         ],
     )?;
     crate::workspace::git_env(
-        &attempt,
+        attempt,
         &[
             "commit",
             "--allow-empty",
@@ -403,14 +440,6 @@ fn initialize_local(source: &str, branch: &str, project: ProjectId) -> Result<()
             ("GIT_COMMITTER_EMAIL", "factory@yoloforge.invalid"),
         ],
     )?;
-    if replace_empty {
-        // Never recursively remove anything. If another process added a file,
-        // removal fails; if it recreated the path, the no-replace move fails.
-        fs::remove_dir(target).context("Project folder is no longer empty; existing files preserved")?;
-    }
-    factory_platform::rename_noreplace(&attempt, target)
-    .context("Project folder occupied during creation; prepared repository retained")?;
-    factory_platform::sync_dir(parent)?;
     Ok(())
 }
 #[cfg(test)]
@@ -580,6 +609,35 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn existing_empty_folder_gets_initial_commit_and_workspace() {
         exercise(false, true, true).await;
+    }
+    #[cfg(unix)]
+    #[test]
+    fn local_initialization_keeps_the_existing_empty_directory() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("existing");
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        let original = fs::File::open(&path).unwrap().metadata().unwrap();
+        let parent_permissions = fs::metadata(dir.path()).unwrap().permissions();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o500)).unwrap();
+
+        let result = initialize_local(path.to_str().unwrap(), "main", ProjectId::new());
+        fs::set_permissions(dir.path(), parent_permissions).unwrap();
+        result.unwrap();
+
+        let current = fs::metadata(&path).unwrap();
+        assert_eq!(
+            (current.dev(), current.ino()),
+            (original.dev(), original.ino())
+        );
+        assert_eq!(current.mode(), original.mode());
+        let entries: Vec<_> = fs::read_dir(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, [std::ffi::OsString::from(".git")]);
     }
     #[test]
     fn local_initialization_reconciles_its_own_folder_and_never_adopts_occupied_paths() {

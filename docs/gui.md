@@ -405,7 +405,9 @@ Projektkürzel und Projektquelle. Zur Auswahl stehen:
 - **Git-Repository** mit Repository-URL und Basisbranch.
 
 Bei einem vorhandenen lokalen Git-Repository wird der ausgecheckte Branch
-übernommen. Bestehende lokale Ordner ohne Git-Repository werden nicht verändert.
+übernommen. Einen vorhandenen leeren Ordner initialisiert der Runner bei der
+ersten Arbeitsbereichsvorbereitung als Git-Repository, ohne den Ordner zu
+ersetzen. Nicht leere Ordner ohne Git-Repository werden nicht verändert.
 Runner-Pfade werden nicht auf dem GUI-Gerät geöffnet oder geprüft. Git-Zugänge
 müssen auf dem ausführenden Runner vorhanden sein; Zugangsdaten gehören nicht
 in die Repository-URL.
