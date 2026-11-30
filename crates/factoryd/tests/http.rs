@@ -243,6 +243,30 @@ async fn client_observations_are_authenticated_distinct_and_ephemeral() {
 }
 
 #[tokio::test]
+async fn android_presence_reports_internet_without_a_public_source_address() {
+    let srv = server().await;
+    let http = Client::new();
+    let id = RequestId::new().to_string();
+    let android = || {
+        request(&http, &srv, reqwest::Method::GET, "/v1/desktop/clients")
+            .header("x-factory-client-id", &id)
+            .header("x-factory-client-kind", "android")
+    };
+    for (header, expected) in [(Some("true"), true), (None, false), (Some("invalid"), false)] {
+        let mut request = android();
+        if let Some(value) = header {
+            request = request.header("x-factory-client-internet", value);
+        }
+        let clients = request.send().await.unwrap().error_for_status().unwrap()
+            .json::<Vec<ClientPresence>>().await.unwrap();
+        assert_eq!(clients.len(), 1);
+        assert_eq!(clients[0].name, "Android");
+        assert_eq!(clients[0].ip, None);
+        assert_eq!(clients[0].reported_internet, expected);
+    }
+}
+
+#[tokio::test]
 async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
     let srv = server_with_proxy(Some(factoryd::TrustedClientProxy(
         "127.0.0.1".parse().unwrap(),

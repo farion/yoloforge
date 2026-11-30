@@ -165,6 +165,9 @@ Die Infrastruktur zeigt OpenCode direkt in der Runner-Kachel, ohne separate
 Server-/Projektkacheln. Desktop- und Runner-Kacheln zeigen die von der Factory
 beobachtete IP; hinter Proxies oder Tunneln kann dies deren IP sein. Bei älteren
 Servern ohne IP-Angabe steht „IP unbekannt“. Desktop-IDs stehen nur in den Details.
+Bei Android zeigt die Verbindungslinie auch dann eine Weltkugel, wenn nur
+Android selbst den Internetweg meldet und die öffentliche Quell-IP unbekannt ist.
+Die Meldung gilt nur bei aktuellem Kontakt und ersetzt keine IP-Angabe.
 - Die Desktop-Präsenz verwendet eine dauerhafte lokale ID in `desktop-client-id`
   neben `desktop.json`. Neustarts, Neuverbindungen und lokale Verbindungsprüfungen
   verwenden dieselbe ID, auch bei gleichzeitig gestarteten GUI-Fenstern. Die ID

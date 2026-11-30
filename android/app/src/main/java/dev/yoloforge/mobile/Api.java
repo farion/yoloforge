@@ -34,6 +34,7 @@ final class Api {
         connection.setRequestProperty("x-factory-client-id",CLIENT_ID);
         connection.setRequestProperty("x-factory-client-kind","android");
         connection.setRequestProperty("x-factory-client-version",BuildConfig.VERSION_NAME);
+        if (FactoryRoute.internet(base)) connection.setRequestProperty("x-factory-client-internet", "true");
         if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
         return connection;
     }
