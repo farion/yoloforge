@@ -413,6 +413,57 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void inboxOpensOpenCodeWithInlineAnswerAndProblemRecovery() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("commands").put(new JSONObject("{\"id\":\"prep\",\"stream_id\":\"stream\",\"kind\":\"prepare_workspace\",\"state\":\"failed\"}"));
+            sample.getJSONArray("tickets").getJSONObject(0).put("status","blocked").put("execution_command","prep").put("revision",1);
+            JSONObject question=new JSONObject("""
+                {"id":"question","command_id":"run","state":"pending","revision":1,"external":{"kind":"form",
+                  "payload":{"title":"Name eingeben","fields":[{"key":"name","type":"string","required":true}]}}}
+                """);
+            sample.put("questions",new org.json.JSONArray().put(question));
+            sample.put("intent_problems",new org.json.JSONArray().put(new JSONObject("""
+                {"ticket_id":"intent","command_id":"prep","reason":"Worktree fehlgeschlagen","solution":"retry_workspace"}
+                """)));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            click("Anmelden");click("Navigation öffnen");click("Inbox");
+            fill("Inbox durchsuchen …","Name");click("Name eingeben");
+            waitLabel("Factory  ›  OpenCode");waitLabel("Testsession");
+            fill("name","Unsent answer");click("OpenCode schließen");
+            waitLabel("Factory  ›  Inbox");
+            EditText search=(EditText)waitView("Inbox durchsuchen …",true);
+            instrument.runOnMainSync(()->assertEquals("Name",search.getText().toString()));
+            click("Name eingeben");
+            EditText draft=(EditText)waitView("name",true);
+            instrument.runOnMainSync(()->assertEquals("Unsent answer",draft.getText().toString()));
+            try(var answer=factory.hold("POST /v1/questions/question/answer",200,"{}")){
+                click("Antwort senden");answer.await();
+                assertEquals("Unsent answer",new JSONObject(answer.body).getJSONObject("answer").getString("name"));
+                question.put("state","answered").put("revision",2);
+                factory.reply(SNAPSHOT,200,sample.toString());
+            }
+            waitLabel("Diese Frage wurde bereits beantwortet oder geschlossen.");
+            click("OpenCode schließen");click("Archiv (1)");click("Name eingeben");
+            waitLabel("Factory  ›  OpenCode");waitLabel("Diese Frage wurde bereits beantwortet oder geschlossen.");
+            assertFalse(controlExists("Antwort senden"));
+            instrument.runOnMainSync(()->((MainActivity)activity).getOnBackPressedDispatcher().onBackPressed());
+            assertFilterTabs(1,"Offen (1)","Archiv (1)");
+            click("Offen (1)");fill("Inbox durchsuchen …","");click("Testintent");
+            waitLabel("Factory  ›  OpenCode");waitLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
+            waitLabel("Worktree fehlgeschlagen");
+            try(var recovery=factory.hold("POST /v1/tasks/intent/accept-solution",200,"{}")){
+                click("Lösung annehmen");instrument.runOnMainSync(windowControl("Annehmen",false)::performClick);
+                recovery.await();
+                assertEquals("prep",new JSONObject(recovery.body).getString("previous_command"));
+                sample.getJSONArray("tickets").getJSONObject(0).put("status","backlog").put("execution_command",JSONObject.NULL).put("revision",2);
+                factory.reply(SNAPSHOT,200,sample.toString());
+            }
+            waitLabel("Factory  ›  OpenCode");
+            click("OpenCode schließen");waitLabel("Factory  ›  Inbox");
+        });
+    }
+
     private void assertFilterTabs(int active,String... labels) throws Exception {
         Button[] tabs=new Button[labels.length];
         for(int i=0;i<labels.length;i++)tabs[i]=(Button)windowControl(labels[i],false);
@@ -1201,7 +1252,9 @@ public final class AppFlowTest {
             assertTrue("SSE service must publish the pending question from its initial snapshot",questionNotice);
             click("Navigation öffnen");click("Inbox");assertLabel("Android acceptance  ›  Inbox");
             click("Archiv (0)");click("Offen (1)");
-            fill("Inbox durchsuchen …","Name");click("Name eingeben");fill("name","Android UI proof");click("Antwort senden");
+            fill("Inbox durchsuchen …","Name");click("Name eingeben");waitLabel("Factory  ›  OpenCode");
+            fill("name","Android UI proof");click("Antwort senden");
+            waitLabel("Antwort gespeichert – wartet auf OpenCode");click("OpenCode schließen");
             waitLabel("Android acceptance  ›  Inbox");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
             instrument.runOnMainSync(()->spinner(activity.getWindow().getDecorView()).setSelection(1));
