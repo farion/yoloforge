@@ -851,7 +851,7 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
 }
 
 #[test]
-fn discussion_status_requires_an_open_inbox_question_for_the_current_turn() {
+fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.truncate(1);
@@ -865,7 +865,7 @@ fn discussion_status_requires_an_open_inbox_question_for_the_current_turn() {
         assert_eq!(crate::overview::intent_status_label(s, &s.tickets[0]), label);
         assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     };
-    let input = crate::tr!("Diskussion: Input nötig");
+    let input = crate::tr!("Diskussion: Antwort benötigt");
     let running = crate::tr!("In Bearbeitung");
     assert_eq!(crate::views::status_color(input), crate::views::status_color(crate::tr!("Braucht Antwort")));
     assert_eq!(visible_routing_note(&s.tickets[0]), None);
@@ -894,7 +894,7 @@ fn discussion_status_requires_an_open_inbox_question_for_the_current_turn() {
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    assert_status(s, crate::tr!("Fertig")); // A completed reply is not an Inbox question.
+    assert_status(s, input); // After a normal model reply, the user can continue in the composer.
 
     previous_question.state = QuestionState::Pending;
     s.questions.push(previous_question);
@@ -908,6 +908,9 @@ fn discussion_status_requires_an_open_inbox_question_for_the_current_turn() {
     s.tickets[0].execution_command = None;
     s.tickets[0].status = TicketState::Backlog;
     assert_status(s, crate::tr!("Eingereiht"));
+    s.tickets[0].execution_command = Some(s.commands[0].id);
+    s.tickets[0].status = TicketState::Done;
+    assert_eq!(task_display_status(s, &s.tickets[0]), crate::tr!("Abgeschlossen"));
 }
 
 #[test]
@@ -1091,7 +1094,11 @@ fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible()
 
 #[test]
 fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_exit() {
-    for (dialog, main, action) in [(false, true, "implement"), (true, false, "close")] {
+    for (dialog, main, action, size) in [
+        (false, true, "implement", egui::vec2(1360.0, 900.0)),
+        (true, false, "close", egui::vec2(820.0, 560.0)),
+        (true, true, "implement", egui::vec2(1360.0, 900.0)),
+    ] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
@@ -1107,7 +1114,6 @@ fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_
         let ticket = ticket.id;
         if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
         let ctx = app.backend.context().clone();
-        let size = if dialog { egui::vec2(820.0, 560.0) } else { egui::vec2(1360.0, 900.0) };
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             ..Default::default()
@@ -1117,7 +1123,14 @@ fn discussion_footer_keeps_both_actions_below_the_composer_and_sends_the_chosen_
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
-        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        for _ in 0..2 { let _ = draw(&mut app, vec![]); }
+        let completed_turn = draw(&mut app, vec![]);
+        if dialog {
+            let mut text = Vec::new();
+            for shape in &completed_turn.shapes { shape_text(&shape.shape, &mut text); }
+            assert_eq!(text.iter().filter(|label| *label == crate::tr!("Diskussion: Antwort benötigt")).count(), 2,
+                "The dialog header and Intent sidebar must both show that it's the user's turn");
+        }
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let bounds = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(if dialog {
             "test-intent-preview-bounds"
@@ -5261,14 +5274,26 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
         assert!(question_task_groups(s, project, false).is_empty());
         assert!(question_task_groups(s, project, true).is_empty());
     };
+    let questions = std::mem::take(&mut s.questions);
+    assert!(inbox_discussions(s, project).is_empty());
+    s.commands[0].state = CommandState::Succeeded;
+    assert_entry(s, true, root); // A discussion reply needs no structured question to appear.
+    s.tickets[0].status = TicketState::Done;
+    assert!(inbox_discussions(s, project).is_empty());
+    s.tickets[0].status = TicketState::InProgress;
+    s.commands[0].state = CommandState::Accepted;
+    s.questions = questions;
     assert_entry(s, true, root); // Multiple questions, one row.
     for q in &mut s.questions { q.state = QuestionState::AnswerQueued; }
     assert_entry(s, false, root); // Delivery is not new input.
     s.questions[0].state = QuestionState::Rejected;
     assert_entry(s, true, root);
     s.commands[0].state = CommandState::Succeeded;
+    s.questions[0].state = QuestionState::AnswerQueued;
     s.questions[1].state = QuestionState::Answered;
     assert_entry(s, false, root);
+    s.questions[0].state = QuestionState::Answered;
+    assert_entry(s, true, root);
 
     let mut followup = s.commands[0].clone();
     let turn = CommandId::new();
@@ -5289,6 +5314,9 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     s.tickets[0].status = TicketState::Cancelled;
     assert_entry(s, false, turn);
     s.tickets[0].status = TicketState::InProgress;
+    s.commands[1].state = CommandState::Succeeded;
+    s.questions.clear();
+    assert_entry(s, true, turn);
 
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(egui::RawInput {
