@@ -1050,6 +1050,7 @@ fn run_discussion_handoff(from_chat: bool) {
     assert!(spec.discussion && spec.read_only && !spec.defer_publication);
     assert!(spec.prompt.starts_with(DISCUSSION_INSTRUCTIONS));
     assert!(spec.prompt.contains("native OpenCode `question` tool"));
+    assert!(spec.prompt.contains("ask it with the `question` tool in the same run"));
     assert!(spec.user_prompt.is_some());
     let action = |action| store.set_discussion(ticket.id, SetDiscussion { request_id: RequestId::new(), action });
     assert!(action(DiscussionAction::Close).is_err());
@@ -1074,11 +1075,32 @@ fn run_discussion_handoff(from_chat: bool) {
         request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
         answer_request: queued.answer_request.unwrap(), state: QuestionState::Answered,
     }).unwrap();
+    // The next tool question belongs to the same run, without another chat prompt.
+    let questions = store.sync_questions(runner, first.id, QuestionSnapshot {
+        ownership_epoch: first.ownership_epoch,
+        questions: vec![ExternalQuestion {
+            kind: QuestionKind::Form, external_id: "request_encoding".into(),
+            payload: serde_json::json!({"id":"request_encoding","sessionID":first.session_id(),"title":"Which encoding?",
+                "fields":[{"key":"encoding","type":"string","required":true}]}),
+        }],
+    }).unwrap();
+    assert!(questions.iter().any(|q| q.id == queued.id && q.state == QuestionState::Answered));
+    let followup_question = questions.iter().find(|q| q.external.external_id == "request_encoding").unwrap();
+    assert_eq!(followup_question.state, QuestionState::Pending);
+    assert_eq!(followup_question.session_id, first.session_id());
+    assert!(followup_question.orchestration_note.is_empty());
+    let followup_answer = store.answer_question(followup_question.id, AnswerQuestion {
+        request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"encoding":"UTF-8"}),
+    }).unwrap();
+    store.answer_delivery(runner, followup_answer.id, AnswerDelivery {
+        request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
+        answer_request: followup_answer.answer_request.unwrap(), state: QuestionState::Answered,
+    }).unwrap();
     store.complete(runner, first.id, CommandResult {
         request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
         result: CommandOutput::Agent { agent: AgentProgress {
             session_id: first.session_id(), message_id: agent_message_id(first.id),
-            phase: AgentPhase::Succeeded, summary: "JSON fits.".into(),
+            phase: AgentPhase::Succeeded, summary: "JSON with UTF-8 fits.".into(),
         } },
     }).unwrap();
     final_archive(&store, &first);
@@ -1099,6 +1121,7 @@ fn run_discussion_handoff(from_chat: bool) {
     let spec = followup.agent_spec.as_ref().unwrap();
     assert_eq!(spec.user_prompt.as_deref(), Some("We decided on JSON only"));
     assert!(spec.prompt.contains("native OpenCode `question` tool"));
+    assert!(spec.prompt.contains("ask it with the `question` tool in the same run"));
     let early_reply = format!("The outcome is JSON import. Please implement it now. {} Keep the legacy import alias.", "context ".repeat(350));
     agent_reply(&store, &followup, &early_reply);
     let next = store.prompt_manual_session(first.id, PromptSession {
