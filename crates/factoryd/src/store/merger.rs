@@ -37,6 +37,59 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
     Ok(raw.map(|raw| serde_json::from_str(&raw).map(|s| (approval, s))).transpose()?)
 }
 
+fn failed_merger_attempts(tx: &Connection, stream: StreamId, source: CommandId) -> Result<u32> {
+    let prefix = format!("{DIRECT_MERGE_PREFIX}{source}");
+    Ok(tx.query_row(
+        "SELECT COUNT(*) FROM commands m JOIN commands approval ON approval.stream_id=m.stream_id
+         WHERE m.stream_id=?1 AND m.state IN ('succeeded','failed')
+           AND m.rowid > COALESCE((
+             SELECT MAX(start.rowid) FROM events e JOIN commands start
+               ON start.id=json_extract(e.payload,'$.command_id')
+             WHERE e.kind='publication.manually_approved' AND start.stream_id=?1
+               AND json_extract(e.payload,'$.source_command_id')=?6
+               AND json_type(e.payload,'$.retry_of') IS NULL
+           ),0)
+           AND json_extract(m.data,'$.agent_spec.role')=?2
+           AND json_extract(approval.data,'$.agent_spec.prompt')=?3
+           AND instr(json_extract(m.data,'$.agent_spec.prompt'),?4 || approval.id || char(10))=1
+           AND COALESCE(instr(json_extract(m.data,'$.result.agent.summary'),?5),0)<>1",
+        params![stream.to_string(), MERGER_ROLE, prefix, MERGE_PARENT_PREFIX, PUBLICATION_CONFIRMED_PREFIX, source.to_string()],
+        |r| r.get(0),
+    )?)
+}
+
+#[test]
+fn counts_failed_agent_merges_not_direct_integration_or_confirmed_merges() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE commands(id TEXT, stream_id TEXT, state TEXT, data TEXT);
+        CREATE TABLE events(kind TEXT, payload TEXT)").unwrap();
+    let stream = StreamId::new();
+    let source = CommandId::new();
+    let approval = CommandId::new();
+    let insert = |id: CommandId, state, prompt: String, summary: &str| {
+        db.execute("INSERT INTO commands VALUES (?1,?2,?3,?4)", params![id.to_string(),
+            stream.to_string(), state, serde_json::json!({
+                "agent_spec": {"role": MERGER_ROLE, "prompt": prompt},
+                "result": {"agent": {"summary": summary}}
+            }).to_string()]).unwrap();
+    };
+    insert(approval, "succeeded", format!("{DIRECT_MERGE_PREFIX}{source}"), PUBLICATION_CONFLICT_PREFIX);
+    let prompt = format!("{MERGE_PARENT_PREFIX}{approval}\nResolve conflict");
+    insert(CommandId::new(), "succeeded", prompt.clone(), PUBLICATION_BLOCKED_PREFIX);
+    insert(CommandId::new(), "pending", prompt.clone(), "");
+    insert(CommandId::new(), "succeeded", prompt.clone(), PUBLICATION_CONFIRMED_PREFIX);
+    assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 1);
+    insert(CommandId::new(), "failed", prompt, "Git operation failed");
+    assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 2);
+    let retry = CommandId::new();
+    insert(retry, "succeeded", format!("{DIRECT_MERGE_PREFIX}{source}"), PUBLICATION_CONFLICT_PREFIX);
+    db.execute("INSERT INTO events VALUES ('publication.manually_approved',?1)",
+        [serde_json::json!({"command_id": retry, "source_command_id": source}).to_string()]).unwrap();
+    assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 0);
+    insert(CommandId::new(), "failed", format!("{MERGE_PARENT_PREFIX}{retry}\nResolve conflict"), "Git operation failed");
+    assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 1);
+}
+
 fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
     let rows = {
         let mut stmt = tx.prepare("SELECT t.data,c.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
@@ -53,6 +106,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
     };
     for (ticket, latest) in rows {
         let mut ticket: Ticket = serde_json::from_str(&ticket)?;
+        if ticket.routing_note == MERGER_ATTEMPTS_EXHAUSTED_NOTE { continue; }
         let latest: RunnerCommand = serde_json::from_str(&latest)?;
         let summary = match &latest.result { Some(CommandOutput::Agent { agent }) => agent.summary.as_str(), _ => "" };
         if is_implementer(&latest)
@@ -78,6 +132,15 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         if publication_was_confirmed(summary) && latest.state == CommandState::Succeeded {
             super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;
             super::delivery::clear(tx, ticket.id, "integration")?;
+            continue;
+        }
+        if failed_merger_attempts(tx, latest.stream_id, source.id)? >= 2 {
+            ticket.status = TicketState::Blocked;
+            ticket.routing_note = MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            super::delivery::clear(tx, ticket.id, "integration")?;
+            super::desktop::require_intent_attention(tx, &ticket,
+                "Merge zweimal fehlgeschlagen. Git-Fehler im Runner-Log prüfen und beheben; danach die Übernahme manuell prüfen oder den Intent erneut einreihen.")?;
             continue;
         }
         let checkout_overlap = summary.contains(LOCAL_PUBLICATION_OVERLAP);

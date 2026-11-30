@@ -453,6 +453,8 @@ pub fn direct_merge_source(command: &RunnerCommand) -> Option<CommandId> {
 }
 pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut gesichert.";
 pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
+pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =
+    "Merge fehlgeschlagen: Zwei Merger-Versuche ohne bestätigte Übernahme. Der Arbeitsstand bleibt erhalten.";
 pub fn delivery_retry_pending(ticket: &Ticket) -> bool {
     ticket.status == TicketState::InProgress
         && matches!(ticket.routing_note.as_str(), SNAPSHOT_RETRY_NOTE | INTEGRATION_RETRY_NOTE)
@@ -479,6 +481,11 @@ pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
 }
 pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
 pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
+pub const WORKSPACE_SCRATCH_WRITE_FAILURE: &str =
+    "Prepared workspace identity could not be verified\nrunner-scratch-write-failed";
+pub fn workspace_identity_failure(summary: &str) -> bool {
+    matches!(summary, WORKSPACE_IDENTITY_FAILURE | WORKSPACE_SCRATCH_WRITE_FAILURE)
+}
 pub const DISCUSSION_ARCHIVE_PENDING: &str = "Der Runner speichert noch die letzte Antwort. Danach kannst du weiterprompten.";
 pub const LOCAL_PUBLICATION_OVERLAP: &str = "Lokale Änderungen überschneiden sich mit dem Ergebnis";
 pub const LOCAL_PUBLICATION_CLEAN_PREVIEW: &str = "[yoloforge:local-layers-clean]";

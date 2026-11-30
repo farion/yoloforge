@@ -487,6 +487,7 @@ pub struct ManualPromptReceipt {
 }
 pub const DISCUSSION_CAPABILITY: &str = "intent-discussion-v1";
 pub const DISCUSSION_OPEN_NOTE: &str = "Diskussion offen";
+pub const IMPLEMENT_DISCUSSION: &str = "Umsetzung aus Diskussion angefordert";
 pub const DISCUSSION_CLOSED_NOTE: &str = "Diskussion abgeschlossen";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

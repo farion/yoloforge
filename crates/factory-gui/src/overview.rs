@@ -347,11 +347,9 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     let stage = if ticket.draft {
         Stage::Routing
     } else if command.is_some_and(|c| crate::model::is_merger(c) || is_approved_publication(c))
-        || (delivery_retry && ticket.routing_note == INTEGRATION_RETRY_NOTE)
+        || delivery_retry
     {
         Stage::Validation
-    } else if delivery_retry && ticket.routing_note == SNAPSHOT_RETRY_NOTE {
-        Stage::Execution
     } else if ticket.status == TicketState::Validating || crate::model::validation_blocked(ticket)
     {
         Stage::Validation
@@ -374,7 +372,9 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     {
         Stage::Result
     } else if let Some(c) = command {
-        if c.kind == CommandKind::PrepareWorkspace || c.state == CommandState::Pending {
+        if ticket.routing_note == factory_protocol::IMPLEMENT_DISCUSSION {
+            Stage::Execution
+        } else if c.kind == CommandKind::PrepareWorkspace || c.state == CommandState::Pending {
             Stage::Routing
         } else {
             Stage::Execution
@@ -446,14 +446,14 @@ impl Card<'_> {
         }
     }
     fn motion(&self) -> CardMotion {
-        if self.ticket.draft {
-            CardMotion::Sleep
-        } else if self.stage == Stage::Result {
-            CardMotion::Sway
-        } else if self.stage == Stage::Execution && !self.waiting && !self.failed {
-            CardMotion::Buzz
+        if self.waiting {
+            CardMotion::Attention
+        } else if self.failed {
+            CardMotion::Error
+        } else if self.agent_running {
+            CardMotion::Working
         } else {
-            CardMotion::Hop
+            CardMotion::Still
         }
     }
 
@@ -564,10 +564,10 @@ pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static,
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CardMotion {
-    Hop,
-    Sleep,
-    Buzz,
-    Sway,
+    Still,
+    Attention,
+    Error,
+    Working,
 }
 
 impl CardMotion {
@@ -578,12 +578,21 @@ impl CardMotion {
             if p < 1.0 { (p * std::f32::consts::PI).sin().powi(2) } else { 0.0 }
         };
         match self {
-            Self::Hop => {
-                let lift = pulse(2000, 0.32);
-                base.translate(egui::vec2(2.0 * lift * (phase(2000) * 18.0).sin(), -5.0 * lift))
+            Self::Still => base,
+            Self::Working => {
+                let angle = phase(2800) * std::f32::consts::TAU;
+                base.translate(egui::vec2(1.4 * angle.sin(), 0.0))
             }
-            Self::Sleep => base.shrink2(egui::vec2(0.0, 3.0 * pulse(6200, 0.69))),
-            Self::Buzz => {
+            Self::Attention => {
+                // Unevenly spaced hops, without randomness between frames.
+                let elapsed = (clock % 6700 + seed % 6700) % 6700;
+                let lift = [0, 1150, 3900].into_iter().find_map(|start| {
+                    let p = elapsed.checked_sub(start)? as f32 / 490.0;
+                    (p < 1.0).then_some((p * std::f32::consts::PI).sin().powi(2))
+                }).unwrap_or(0.0);
+                base.translate(egui::vec2(2.0 * lift * (elapsed as f32 * 0.03).sin(), -4.0 * lift))
+            }
+            Self::Error => {
                 let p = phase(2900);
                 let strength = pulse(2900, 0.21);
                 base.translate(egui::vec2(
@@ -591,7 +600,6 @@ impl CardMotion {
                     0.8 * strength * (p * 121.0).sin(),
                 ))
             }
-            Self::Sway => base.translate(egui::vec2(4.0 * (phase(2400) * std::f32::consts::TAU).sin(), 0.0)),
         }
     }
 }
@@ -705,6 +713,7 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
     for lane in &mut result {
         lane.cards.sort_by_key(|c| {
             (
+                !(c.agent_running || c.waiting),
                 if c.waiting {
                     0
                 } else if c.failed {
@@ -1536,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn approved_publication_and_integration_retry_stay_in_validation_but_not_snapshot_retry() {
+    fn publication_and_snapshot_recovery_stay_in_validation() {
         let mut snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
         snapshot.tickets[0].status = TicketState::InProgress;
         snapshot.tickets[0].execution_command = Some(snapshot.commands[0].id);
@@ -1565,8 +1574,9 @@ mod tests {
 
         snapshot.tickets[0].routing_note = SNAPSHOT_RETRY_NOTE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
-        assert_eq!(tile.stage, Stage::Execution);
+        assert_eq!(tile.stage, Stage::Validation);
         assert!(!tile.failed);
+        assert!(!tile.agent_running);
         assert_eq!(tile.status(&snapshot), crate::tr!("Review"));
         snapshot.tickets[0].status = TicketState::Blocked;
         assert_eq!(card(&snapshot, &snapshot.tickets[0]).stage, Stage::Execution);
@@ -1583,6 +1593,28 @@ mod tests {
         s.commands[0].state = CommandState::Succeeded;
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
         s.tickets[0].status = TicketState::Done;
+    }
+
+    #[test]
+    fn discussion_handoff_stays_in_implementation_during_startup() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        s.tickets[0].status = TicketState::InProgress;
+        s.tickets[0].routing_note = factory_protocol::IMPLEMENT_DISCUSSION.into();
+        s.tickets[0].execution_command = Some(s.commands[0].id);
+        for (kind, state, label) in [
+            (CommandKind::PrepareWorkspace, CommandState::Pending, "Wird vorbereitet"),
+            (CommandKind::PrepareWorkspace, CommandState::Succeeded, "Wird vorbereitet"),
+            (CommandKind::RunAgent, CommandState::Pending, "Wartet auf Start"),
+            (CommandKind::RunAgent, CommandState::Accepted, "Implementieren"),
+        ] {
+            s.commands[0].kind = kind;
+            s.commands[0].state = state;
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.stage, Stage::Execution);
+            assert_eq!(tile.status(&s), label);
+        }
     }
 
     #[test]
@@ -2115,6 +2147,8 @@ mod tests {
         let execution: Vec<_> = lanes.iter().filter(|lane| lane.key == "implementation").collect();
         assert_eq!(execution.len(), 1);
         assert_eq!(execution[0].key, "implementation");
+        assert!(execution[0].cards[0].waiting);
+        assert!(execution[0].cards[1..].iter().all(|card| card.agent_running));
         assert_eq!(
             execution[0].cards.iter().map(|c| c.ticket.id).collect::<BTreeSet<_>>(),
             BTreeSet::from([ticket, second_ticket, third_ticket])
@@ -2576,20 +2610,31 @@ mod tests {
     }
 
     #[test]
-    fn tile_motion_distinguishes_waiting_draft_running_and_finished() {
+    fn only_working_attention_and_error_tiles_move() {
         let base = Rect::from_min_size(Pos2::ZERO, design::FLOW_CARD_SIZE);
-        let hop = CardMotion::Hop.rect(base, 320, 0);
+        let snapshot = crate::tests::fixture().snapshot.unwrap();
+        let mut tile = card(&snapshot, &snapshot.tickets[0]);
+        tile.agent_running = false;
+        tile.waiting = false;
+        tile.failed = false;
+        for stage in [Stage::Routing, Stage::Execution, Stage::Validation, Stage::Result] {
+            tile.stage = stage;
+            assert_eq!(tile.motion().rect(base, 320, 0), base);
+        }
+        tile.agent_running = true;
+        tile.stage = Stage::Validation;
+        assert_eq!(tile.motion(), CardMotion::Working);
+        assert_eq!(tile.motion().rect(base, 700, 0).top(), base.top());
+        tile.waiting = true;
+        assert_eq!(tile.motion(), CardMotion::Attention);
+        let hop = tile.motion().rect(base, 320, 0);
         assert!(hop.top() < base.top() && hop.size() == base.size());
-        let sleep = CardMotion::Sleep.rect(base, 2100, 0);
-        assert!(sleep.height() < base.height() && sleep.center() == base.center());
-        assert_eq!(CardMotion::Sleep.rect(base, 5000, 0), base);
-        let buzz = CardMotion::Buzz.rect(base, 300, 0);
+        tile.waiting = false;
+        tile.failed = true;
+        assert_eq!(tile.motion(), CardMotion::Error);
+        let buzz = tile.motion().rect(base, 300, 0);
         assert_ne!(buzz.center(), base.center());
         assert!((buzz.center() - base.center()).length() < 3.0);
-        assert_eq!(CardMotion::Buzz.rect(base, 1200, 0), base);
-        let right = CardMotion::Sway.rect(base, 600, 0);
-        let left = CardMotion::Sway.rect(base, 1800, 0);
-        assert!(left.left() < base.left() && right.left() > base.left());
-        assert_eq!(left.top(), right.top());
+        assert_eq!(tile.motion().rect(base, 1200, 0), base);
     }
 }

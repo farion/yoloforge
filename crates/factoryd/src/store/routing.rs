@@ -195,7 +195,7 @@ pub(super) fn route(
         return Ok(Route::Discussion);
     }
     if explicit.as_deref() == Some("discussion.implement") {
-        note(tx, t, super::manual_sessions::IMPLEMENT_DISCUSSION)?;
+        note(tx, t, IMPLEMENT_DISCUSSION)?;
         return Ok(Route::New);
     }
     if let Some(root) = t.requested_session {
@@ -318,6 +318,7 @@ pub(super) fn route(
         close_clarification(tx, t.id)?;
         previous = None;
     }
+    let mut failed_workspace = None;
     if let Some(e) = &mut previous {
         let data: String = tx.query_row(
             "SELECT data FROM commands WHERE id=?1",
@@ -325,6 +326,8 @@ pub(super) fn route(
             |r| r.get(0),
         )?;
         let c: RunnerCommand = serde_json::from_str(&data)?;
+        failed_workspace = matches!(&c.result, Some(CommandOutput::Agent { agent })
+            if workspace_identity_failure(&agent.summary)).then_some(c.stream_id);
         if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
             return Ok(Route::Pending);
         }
@@ -335,7 +338,7 @@ pub(super) fn route(
                 }
             }
             e.resolved = true;
-            e.after_ms = now + 30_000;
+            e.after_ms = now + 15_000;
             save(tx, t.id, e)?;
             event(
                 tx,
@@ -429,10 +432,17 @@ pub(super) fn route(
                 return Ok(Route::TargetGit { worktree_prompt: worktree_prompt.clone(), git: git.clone() });
             }
             _ => {
-                note(tx,t,"Orchestrator: Lauf fehlgeschlagen oder ungueltige Entscheidung; siehe Diagnose")?;
+                let reason = if failed_workspace.is_some() {
+                    "Orchestrator: Arbeitsbereich konnte nicht geprüft werden. Neuer Arbeitsbereich wird vorbereitet."
+                } else if c.state == CommandState::Failed {
+                    "Orchestrator: Lauf fehlgeschlagen; wird erneut versucht. Details im Runner-Log."
+                } else {
+                    "Orchestrator: Ungültige Entscheidung; wird erneut angefragt."
+                };
+                note(tx, t, reason)?;
             }
         }
-        if e.attempts >= 3 || now < e.after_ms {
+        if now < e.after_ms {
             return Ok(Route::Pending);
         }
     }
@@ -446,8 +456,18 @@ pub(super) fn route(
     let controller = controller
         .map(|id| super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?))
         .transpose()?;
+    if let Some(owner) = controller.as_ref().filter(|owner| Some(owner.id) == failed_workspace) {
+        let busy: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",
+            [owner.id.to_string()], |row| row.get(0),
+        )?;
+        if busy {
+            return Ok(Route::Pending);
+        }
+    }
     let owner = if let Some(owner) = controller.filter(|owner|
         p.runner_ids.contains(&owner.runner_id) && owner.checkpoint.as_ref() == seed
+        && Some(owner.id) != failed_workspace
     ) {
         owner
     } else {
@@ -494,7 +514,7 @@ pub(super) fn route(
         let path_denied = last.as_ref().is_some_and(|(state, _, error)| state == "failed"
             && error.as_deref().is_some_and(project_path_access_denied));
         let retry = last.as_ref().is_none_or(|(state, finished, _)| {
-            let delay = if path_denied { 900_000 } else { 60_000 };
+            let delay = 15_000;
             state == "failed" && now >= finished.saturating_add(delay)
         });
         if retry {

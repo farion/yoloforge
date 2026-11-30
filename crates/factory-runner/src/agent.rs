@@ -148,13 +148,16 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
         let workspace = match existing {
             Ok(workspace) => workspace,
             Err(error) => {
+                eprintln!("Workspace verification for {} failed: {error:#}", command.id);
                 if command.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE) {
                     return Ok(progress(&command, AgentPhase::Failed, &format!("Merger konnte nicht starten: {error}")));
                 }
                 return Ok(progress(
                     &command,
                     AgentPhase::Failed,
-                    WORKSPACE_IDENTITY_FAILURE,
+                    if error.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>())
+                        .any(|cause| matches!(cause.kind(), std::io::ErrorKind::QuotaExceeded | std::io::ErrorKind::StorageFull))
+                    { WORKSPACE_SCRATCH_WRITE_FAILURE } else { WORKSPACE_IDENTITY_FAILURE },
                 ))
             }
         };

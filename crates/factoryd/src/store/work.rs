@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) fn unsent_discussion_reply(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Failed
+        && command.agent_spec.as_ref().is_some_and(|s| s.discussion && s.manual_turn && s.continuation.is_some())
+        && matches!(&command.result, Some(CommandOutput::Agent { agent }) if workspace_identity_failure(&agent.summary))
+}
+
 pub(super) fn published_worktree(tx: &Connection, stream: StreamId) -> Result<bool> {
     let mut stmt = tx.prepare("SELECT data FROM commands WHERE stream_id=?1 AND state='succeeded'
         AND json_extract(data,'$.agent_spec.role')=?2")?;
@@ -715,12 +721,13 @@ impl Store {
                 if parent.id != previous {
                     return Err(StoreError::WorkConflict);
                 }
-                // A Release Agent turn rejected before submission never
-                // changed the native session and has no archive to wait for.
+                // A turn rejected before submission never changed the native
+                // session and has no archive to wait for.
                 let mut parent = parent;
-                while release_agent && parent.state == CommandState::Failed
+                while (release_agent && parent.state == CommandState::Failed
                     && matches!(&parent.result, Some(CommandOutput::Agent { agent }) if
-                        agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT)
+                        agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT))
+                    || (manual_turn && unsent_discussion_reply(&parent))
                 {
                     let Some(prior) = parent.agent_spec.as_ref().and_then(|s| s.continuation.as_ref()) else {
                         break;
@@ -1132,7 +1139,7 @@ impl Store {
                 let mut owner = stream(tx, value.stream_id)?;
                 let manually_held = super::manual_sessions::held(tx, value.stream_id)?;
                 if !ok && !manually_held && is_implementer(&value) && !value.requires_target_git()
-                    && matches!(&value.result, Some(CommandOutput::Agent { agent }) if agent.summary == WORKSPACE_IDENTITY_FAILURE)
+                    && matches!(&value.result, Some(CommandOutput::Agent { agent }) if workspace_identity_failure(&agent.summary))
                 {
                     super::tasks::recover_missing_worktree(tx, &owner, &value)?;
                 }

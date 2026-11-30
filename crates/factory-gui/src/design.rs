@@ -1357,6 +1357,8 @@ pub(crate) fn server_compatibility_tooltip(response: egui::Response, incompatibl
 
 /// Paint on the dialog's layer without affecting its size or position.
 pub fn dialog_loading_overlay(dialog: &egui::Response, corner_radius: egui::CornerRadius) {
+    #[cfg(test)]
+    dialog.ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-dialog-loading-overlay"), dialog.rect));
     paint_loading_overlay(&dialog.ctx, dialog.id, dialog.layer_id, dialog.rect, corner_radius);
 }
 

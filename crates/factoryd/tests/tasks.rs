@@ -335,10 +335,10 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let db = rusqlite::Connection::open(&path).unwrap();
         db.execute("UPDATE events SET created_unix_ms=?1 WHERE aggregate_id=?2 AND kind='command.updated'",
-            rusqlite::params![now - 120_000, first.id.to_string()]).unwrap();
+            rusqlite::params![now - 5_000, first.id.to_string()]).unwrap();
         drop(db);
         s.scheduler_tick().unwrap();
-        assert!(s.pending(runner).unwrap().is_empty(), "Do not retry a permission error every minute");
+        assert!(s.pending(runner).unwrap().is_empty(), "Do not retry before the short cooldown");
     } else {
         assert!(history.entries.iter().any(|entry| {
             entry.level == TaskHistoryLevel::Error
@@ -1079,6 +1079,20 @@ fn run_discussion_handoff(from_chat: bool) {
     final_archive(&store, &followup);
     agent_reply(&store, &next, "Agreed.");
     final_archive(&store, &next);
+    let unsent = store.prompt_manual_session(first.id, PromptSession {
+        request_id: RequestId::new(), prompt: "A follow-up".into(), files: vec![], images: vec![],
+    }).unwrap();
+    complete(&store, &unsent, CommandOutput::Agent { agent: AgentProgress {
+        session_id: unsent.session_id(), message_id: agent_message_id(unsent.id),
+        phase: AgentPhase::Failed, summary: WORKSPACE_IDENTITY_FAILURE.into(),
+    }});
+    let retried = store.prompt_manual_session(first.id, PromptSession {
+        request_id: RequestId::new(), prompt: "A follow-up".into(), files: vec![], images: vec![],
+    }).unwrap();
+    assert_eq!(retried.session_id(), first.session_id());
+    assert_eq!(retried.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, next.id);
+    agent_reply(&store, &retried, "Agreed.");
+    final_archive(&store, &retried);
     let mut decisions = Vec::new();
     for point in 1..=25 {
         let decision = format!("Agreed requirement #{point}: preserve field {point}.");
@@ -2439,8 +2453,7 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
         decide(&s, &c, answer);
         s.scheduler_tick().unwrap();
         let db = rusqlite::Connection::open(&path).unwrap();
-        // Simulate the old retry timer expiring, also for malformed replies
-        // after they have reached the bounded attempt limit.
+        // Malformed replies must remain retryable past the former attempt limit.
         let terminal = ["\"wait\"", "\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
         if !terminal {
             let count: u32 = db.query_row("SELECT json_extract(data,'$.attempts') FROM task_routing WHERE ticket_id=?1",
@@ -2455,7 +2468,7 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
             s.scheduler_tick().unwrap();
         }
         let snap = s.snapshot().unwrap();
-        assert_eq!(snap.commands.len(), 2);
+        assert_eq!(snap.commands.len(), if terminal { 2 } else { 3 });
         assert!(!snap
             .streams
             .iter()

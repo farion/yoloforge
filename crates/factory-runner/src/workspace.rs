@@ -229,9 +229,7 @@ fn git_status(
         .envs(env.iter().copied())
         .stdin(Stdio::null())
         .stdout(out.try_clone()?);
-    if network || cfg!(test) { command.stderr(err.try_clone()?); }
-    else { command.stderr(Stdio::null()); }
-    if network { command.env("LC_ALL", "C"); }
+    command.stderr(err.try_clone()?).env("LC_ALL", "C");
     // `git init <path>` loads command configuration before creating the target,
     // unlike both CreateProcess.current_dir and Git's startup-level -C option.
     #[cfg(windows)]
@@ -251,6 +249,15 @@ fn git_status(
                 if network {
                     return Err(if diagnostic.len() > 8192 { GitNetworkFailure::Unknown }
                         else { classify_git_failure(&String::from_utf8_lossy(&diagnostic)) }.into());
+                }
+                let diagnostic_text = String::from_utf8_lossy(&diagnostic);
+                for (text, kind) in [
+                    ("Disk quota exceeded", std::io::ErrorKind::QuotaExceeded),
+                    ("No space left on device", std::io::ErrorKind::StorageFull),
+                ] {
+                    if diagnostic_text.contains(text) {
+                        return Err(std::io::Error::new(kind, text).into());
+                    }
                 }
                 #[cfg(test)]
                 {

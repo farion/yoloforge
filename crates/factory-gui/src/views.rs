@@ -2464,7 +2464,12 @@ impl App {
                         IntentAction::Validate => crate::tr!("Der Reviewer prüft den gespeicherten Arbeitsstand erneut. Ein früheres Review wird dafür nicht übernommen."),
                         IntentAction::Merge => crate::tr!("Deine Bestätigung ersetzt die Reviewer-Freigabe für diesen Git-Snapshot. Der Merger übernimmt ihn in den Zielbranch, sobald die Git-Prüfungen erfolgreich sind."),
                     };
-                    let mut confirmation = Dialog::form(intent_action_label(action),
+                    let title = if action != IntentAction::Merge || ticket.key.is_empty() {
+                        intent_action_label(action).to_owned()
+                    } else {
+                        format!("{} · {}", intent_action_label(action), ticket.key)
+                    };
+                    let mut confirmation = Dialog::form(&title,
                         &format!("{}\n{help}", design::elide(&task_intent_text(ticket).split_whitespace().collect::<Vec<_>>().join(" "), 80)),
                         "POST", path.clone(), json!(RunIntentAction {
                             request_id: RequestId::new(), expected_revision: ticket.revision, action,
@@ -2526,6 +2531,9 @@ impl App {
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
         let current = execution.map(|command| command.id);
+        let failed_followup = execution.filter(|c| c.state == CommandState::Failed)
+            .and_then(|c| c.agent_spec.as_ref().filter(|spec| spec.continuation.is_some())
+                .map(|spec| (agent_message_id(c.id), conversation::SubmittedPrompt::from_agent(spec))));
         let outcome = execution.and_then(|command| {
             let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
                 .filter_map(|t| t.execution_command)
@@ -2592,7 +2600,8 @@ impl App {
             let ticket = s.tickets.iter().find(|t| t.execution_command == Some(command.id)
                 || tab.intent == Some(t.id))?;
             Some((command, ticket))
-        }).filter(|(c, _)| c.state == CommandState::Failed) {
+        }).filter(|(c, _)| c.state == CommandState::Failed
+            && c.agent_spec.as_ref().is_none_or(|spec| spec.continuation.is_none())) {
             let id = agent_message_id(command.id);
             if !entries.iter().any(|(cmd, entry)| *cmd == command.id
                 && (entry.message["id"] == id || entry.message["type"] == "user" || entry.message["role"] == "user"))
@@ -2620,12 +2629,19 @@ impl App {
         if let Some(direct) = direct.as_ref() {
             new_prompt = crate::directs::tab_controls(ui, self, index, direct, prompt_blocked).or(new_prompt);
         }
-        let submitted = self.submitted_session_prompts(index);
+        let mut submitted = self.submitted_session_prompts(index);
         let restored = if submitted.is_empty() {
             self.queued_session_entries(index)
         } else {
             vec![]
         };
+        if submitted.is_empty() && restored.is_empty() {
+            if let Some((id, prompt)) = failed_followup {
+                if !self.tabs[index].archives.values().flatten().any(|entry| entry.message["id"] == id) {
+                    submitted.insert(u64::MAX, (prompt, crate::tr!("Fehlgeschlagen"), RED));
+                }
+            }
+        }
         let mut load_older = false;
         if self.online && (older_loading || archive_loading || has_older) {
             ui.horizontal(|ui| {
@@ -2687,19 +2703,24 @@ impl App {
                 1
             });
             let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
-            if let Some(outcome) = outcome.filter(|_| !working && !prompt_blocked) {
-                 outcome.show(ui, self);
-            }
+            let outcome = outcome.filter(|_| !working && !prompt_blocked);
+            let failed_prompt = outcome.as_ref().filter(|outcome| outcome.factory_failure)
+                .and_then(|_| submitted.last_key_value())
+                .filter(|(_, (_, status, _))| *status == crate::tr!("Fehlgeschlagen"))
+                .map(|(id, _)| *id);
             for (id, (prompt, status, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                let response = prompt.show(ui, status, color);
+                let response = prompt.show(ui, if Some(id) == failed_prompt { "" } else { status }, color);
                 if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
             }
             for (command, entry) in restored {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 conversation::message(ui, self, command, &entry, false);
+            }
+            if let Some(outcome) = outcome {
+                outcome.show(ui, self);
             }
             for question in &active_questions {
                 let height = conversation::line_height(ui);

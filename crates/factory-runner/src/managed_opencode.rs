@@ -308,7 +308,8 @@ async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Val
     let client = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(3))
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(15))
         .build()?;
     let accesses: Vec<ModelAccess> = client
         .get(format!("{base}/catalog"))

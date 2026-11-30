@@ -786,6 +786,15 @@ async fn run(mut args: Args) -> Result<()> {
         return hosting::publish(&args, &client, id).await;
     }
     let journal = Journal::open(&path, &args.server, args.id)?;
+    // A shared temp filesystem can reject writes despite free space on the
+    // journal volume. Keep the runner's scratch files on the latter.
+    let journal_path = path.canonicalize()?;
+    let scratch = anyhow::Context::context(tempfile::Builder::new()
+        .prefix(".runner-tmp-")
+        .tempdir_in(journal_path.parent().expect("journal has a parent")),
+        "Cannot create runner scratch directory beside its journal")?;
+    tempfile::env::override_temp_dir(scratch.path())
+        .map_err(|_| anyhow::anyhow!("Runner scratch directory already configured"))?;
     if let Some(id) = args.rescan_archive_files {
         let mut record = journal
             .record(id)?
@@ -1195,12 +1204,16 @@ async fn run(mut args: Args) -> Result<()> {
                 delay = Duration::from_millis(100);
             }
             Err(ClientError::Http { status, code: None, .. })
-                if registration.is_some() && status.as_u16() == 404 =>
+                if status.as_u16() == 404 =>
             {
                 // A proxy or older Factory can lose the registration without
                 // returning the structured NotFound error. Discard the lease,
                 // not the process or its journal.
-                eprintln!("Factory heartbeat returned an unstructured 404; renewing runner registration");
+                if registration.is_some() {
+                    eprintln!("Factory heartbeat returned an unstructured 404; renewing runner registration");
+                } else {
+                    eprintln!("Factory registration returned an unstructured 404; retrying without starting work");
+                }
                 registration = None;
                 was_connected = false;
                 delay = Duration::from_secs(3);
