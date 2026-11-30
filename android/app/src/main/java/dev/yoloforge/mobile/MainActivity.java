@@ -54,8 +54,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout surface;
     private FrameLayout flyout;
     private boolean flyoutClosing;
-    private FrameLayout projectOverlay;
-    private Runnable restoreProjectChooser;
     private final Map<String,List<String>> projectDrafts=new HashMap<>();
     private Runnable saveProjectDraft;
     private String screenTitle;
@@ -108,7 +106,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String inboxQuery="";
     private final androidx.activity.OnBackPressedCallback drawerBack = new androidx.activity.OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
-            if(projectOverlay!=null)closeProjectDropdown();else dismissFlyout();
+            dismissFlyout();
         }
     };
     private final androidx.activity.OnBackPressedCallback detailNavigation=new androidx.activity.OnBackPressedCallback(false){
@@ -419,10 +417,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout rows=new LinearLayout(this);rows.setOrientation(LinearLayout.VERTICAL);rows.setPadding(dp(16),dp(14),dp(16),dp(14));scroll.addView(rows);
         sectionLabel(rows,"PROJEKT");
         JSONObject project=find("projects",projectId);
-        Button chooser=FactoryStyle.button(this,project==null?"Projekt auswählen":projectLabel(project),false);
-        chooser.setTooltipText("Projekt auswählen");
-        chooser.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_caret_down,0);
-        chooser.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);truncate(chooser);
+        Spinner chooser=projectChooser(project,scroll);
         LinearLayout controls=new LinearLayout(this);controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.addView(chooser,new LinearLayout.LayoutParams(0,-2,1));
         if(project!=null){
@@ -433,8 +428,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             updatePauseAvailability(pause);
         }
         addControl(rows,controls,true);
-        actionAvailability(chooser,array("projects").length()>0?null:"Es sind keine Projekte vorhanden.","Projekt auswählen");
-        chooser.setOnClickListener(v->openProjectDropdown(scroll,chooser));
         intentShortcut(rows,project);
         navigationRow(rows,R.drawable.ic_list_checks,"Intents",section==Section.INTENTS,0,this::project);
         navigationRow(rows,R.drawable.ic_tray,"Inbox",section==Section.INBOX,inboxCount(false,0),this::questions);
@@ -459,79 +452,64 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String key=project.optString("key");
         return key.isEmpty()?project.optString("name"):key+" · "+project.optString("name");
     }
-    private void openProjectDropdown(ScrollView navigation,Button chooser){
-        if(projectOverlay!=null || flyoutClosing)return;
-        JSONArray projects=array("projects");
-        LinearLayout options=projectOptions();
-        TextView focusOption=null;
-        for(int i=0;i<projects.length();i++){
-            JSONObject p=projects.optJSONObject(i);if(p==null)continue;
-            String id=p.optString("id");
-            boolean selected=id.equals(projectId);
-            TextView option=row(options,projectLabel(p),selected,()->{
-                closeProjectDropdown();
-                if(id.equals(projectId))return;
-                projectId=id;
-                try{vault.put("project-choice:"+api().base,new JSONObject().put("id",id));}
-                catch(Exception ignored){toast("Projektauswahl konnte nicht gespeichert werden.");}
-                if(Arrays.asList(Section.INTENTS,Section.INBOX,Section.SESSIONS,Section.ACTIVITY,Section.RELEASES).contains(section)
-                    || section==Section.OVERVIEW&&overviewOnlyProject){
-                    Section current=section;
-                    closeFlyout();showSection();
-                    frame.post(()->{if(section==current)openFlyout();});
-                }else{
-                    // Global pages stay visible; update their project identity and the flyout.
-                    updateHeaderProject(p);
-                    closeFlyout();openFlyout();
-                }
-            });
-            option.setContentDescription(p.optString("name"));
-            option.setSelected(selected);
-            if(focusOption==null || selected)focusOption=option;
-        }
-        if(focusOption!=null)showProjectOverlay(navigation,chooser,chooser,options,focusOption);
-    }
-    private LinearLayout projectOptions(){
-        LinearLayout options=new LinearLayout(this);options.setOrientation(LinearLayout.VERTICAL);
-        options.setPadding(dp(4),dp(4),dp(4),0);
-        return options;
-    }
-    private void showProjectOverlay(ScrollView navigation,View anchorView,View trigger,LinearLayout options,View focusOption){
-        if(projectOverlay!=null || flyoutClosing)return;
-        navigation.animate().cancel();navigation.setTranslationX(0);
-        int[] anchor=new int[2], drawer=new int[2];
-        anchorView.getLocationInWindow(anchor);flyout.getLocationInWindow(drawer);
-        int top=anchor[1]-drawer[1], width=anchorView.getWidth();
-        int gap=dp(2), below=flyout.getHeight()-top-anchorView.getHeight()-gap, above=top-gap;
-        int available=Math.max(above,below);
-        if(width<=0 || available<=0)return;
-        ScrollView dropdown=new ScrollView(this);
-        dropdown.setBackground(fill(this,INPUT,4));dropdown.setElevation(dp(8));dropdown.setClickable(true);
-        dropdown.addView(options);
-        dropdown.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(Math.min(dp(216),available),View.MeasureSpec.AT_MOST));
-        int height=dropdown.getMeasuredHeight();
-        FrameLayout.LayoutParams region=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
-        region.leftMargin=anchor[0]-drawer[0];
-        region.topMargin=height<=below?top+anchorView.getHeight()+gap:top-gap-height;
-        projectOverlay=new FrameLayout(this);
-        projectOverlay.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        projectOverlay.setOnClickListener(v->closeProjectDropdown());
-        projectOverlay.addView(dropdown,region);
-        flyout.addView(projectOverlay,new FrameLayout.LayoutParams(-1,-1));
-        trigger.setSelected(true);
-        navigation.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        restoreProjectChooser=()->{
-            navigation.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            trigger.setSelected(false);
-            if(!trigger.isInTouchMode())trigger.requestFocus();
+    private Spinner projectChooser(JSONObject current,ScrollView navigation){
+        String prompt="Projekt auswählen";
+        Spinner chooser=new Spinner(this,Spinner.MODE_DROPDOWN){
+            @Override public boolean performClick(){
+                if(!isEnabled()||flyoutClosing)return false;
+                // The platform popup anchors to the spinner's current screen position.
+                navigation.animate().cancel();navigation.setTranslationX(0);
+                return super.performClick();
+            }
         };
-        if(!trigger.isInTouchMode())focusOption.requestFocus();
+        chooser.setMinimumHeight(dp(48));
+        chooser.setDropDownWidth(ViewGroup.LayoutParams.MATCH_PARENT);
+        chooser.setContentDescription(current==null?prompt:projectLabel(current));
+
+        List<JSONObject> options=new ArrayList<>();
+        List<String> labels=new ArrayList<>();
+        boolean hasPlaceholder=current==null;
+        if(hasPlaceholder){options.add(null);labels.add(prompt);}
+        JSONArray projects=array("projects");
+        int selected=0;
+        for(int i=0;i<projects.length();i++){
+            JSONObject project=projects.optJSONObject(i);if(project==null)continue;
+            if(project.optString("id").equals(projectId))selected=options.size();
+            options.add(project);labels.add(projectLabel(project));
+        }
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels){
+            @Override public boolean areAllItemsEnabled(){return !hasPlaceholder;}
+            @Override public boolean isEnabled(int position){return options.get(position)!=null;}
+        };
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        chooser.setAdapter(adapter);
+        chooser.setSelection(selected);
+        actionAvailability(chooser,options.size()>(hasPlaceholder?1:0)?null:"Es sind keine Projekte vorhanden.",prompt);
+        chooser.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int position,long id){
+                JSONObject project=options.get(position);
+                if(chooser.isAttachedToWindow()&&!flyoutClosing&&project!=null)selectProject(project);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
+        return chooser;
     }
-    private void closeProjectDropdown(){
-        if(projectOverlay==null)return;
-        flyout.removeView(projectOverlay);projectOverlay=null;
-        restoreProjectChooser.run();restoreProjectChooser=null;
+    private void selectProject(JSONObject project){
+        String id=project.optString("id");
+        if(id.equals(projectId))return;
+        projectId=id;
+        try{vault.put("project-choice:"+api().base,new JSONObject().put("id",id));}
+        catch(Exception ignored){toast("Projektauswahl konnte nicht gespeichert werden.");}
+        if(Arrays.asList(Section.INTENTS,Section.INBOX,Section.SESSIONS,Section.ACTIVITY,Section.RELEASES).contains(section)
+            || section==Section.OVERVIEW&&overviewOnlyProject){
+            Section current=section;
+            closeFlyout();showSection();
+            frame.post(()->{if(section==current)openFlyout();});
+        }else{
+            // Global pages stay visible; update their project identity and the flyout.
+            updateHeaderProject(project);
+            closeFlyout();openFlyout();
+        }
     }
     private static String projectPath(JSONObject project){return "/v1/projects/"+project.optString("id");}
     private void returnToProjectMenu(){
@@ -581,7 +559,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });
     }
     android.app.Dialog confirmProjectDeletion(JSONObject project){
-        closeProjectDropdown();
         String name=project.optString("name");
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(0,dp(8),0,dp(8));
@@ -692,7 +669,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void closeFlyout(){
         if(flyout==null)return;
-        closeProjectDropdown();
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
         frame.removeView(flyout);flyout=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -2810,7 +2786,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(vault.get("pending")!=null){deliveryNotice();return;}
         new Outbox(vault).prepare(api(),method,path,body,draftPath);
         if(path.equals("/v1/projects")||path.startsWith("/v1/projects/")){
-            closeProjectDropdown();
             String reason=path.equals("/v1/projects")?"Das Projekt wird gerade angelegt."
                 :path.endsWith("/pause")?body.optBoolean("paused")?"Das Projekt wird gerade pausiert.":"Das Projekt wird gerade fortgesetzt."
                 :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
