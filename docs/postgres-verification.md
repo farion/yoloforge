@@ -66,8 +66,9 @@ bisherige `/data/factory.sqlite3`-Hilfsdateipräfix bleiben erhalten.
 
 ## Produktionswechsel
 
-Release **0.2.0** wird auf dem eigenen Release-Branch vorbereitet. Der bisherige
-produktive Stand ist **0.1.68**. Dessen fachliche Fixes sind enthalten; zusätzlich
+Release **0.2.0** wurde auf dem eigenen Release-Branch vorbereitet und am
+2026-12-01 erfolgreich auf `rs9tm` ausgerollt. Der vorherige produktive Stand
+war **0.1.68**. Dessen fachliche Fixes sind enthalten; zusätzlich
 wurden Heartbeat-Entkopplung und -Timeouts, kompakte Android-Snapshots und
 Laufzeitdiagnosen für den PostgreSQL-Pool übernommen. Der Hauptbranch wird durch
 die Release-Vorbereitung nicht verändert.
@@ -81,8 +82,32 @@ der gesicherten Compose-Datei/des alten Images auf die unveränderte SQLite-Date
 zurückgegangen werden. Nach neuen PostgreSQL-Schreibzugriffen ist die SQLite-Datei
 kein aktueller Rückfallstand mehr.
 
-Native Laufzeittests für macOS, Windows und ARM64 sowie der tatsächliche
-Produktions-Cutover sind damit nicht nachgewiesen.
+Native Laufzeittests für macOS, Windows und ARM64 sind damit nicht nachgewiesen.
+
+### Ergebnis des produktiven Cutovers
+
+- Lokaler Tag `v0.2.0`: Commit `e825d0a3c64c83eac32490eb506d2b39fd582a1c`.
+- Verifizierte Server-/Runner-Pakete:
+  `/opt/localbox/yoloforgeincoming/local-build-v0.2.0-sP1ZHj2Z`.
+- Factory-Image: `local/yoloforge-server:0.2.0-x86_64-746be918b33a`.
+- Ansible: `ok=69`, `changed=18`, `unreachable=0`, `failed=0`.
+- Factory `0.2.0` healthy; Runner `0.2.0` online und OpenCode ready.
+- PostgreSQL 17.10, Factory-Schema 61, externe `DATABASE_URL`;
+  keine eingebettete Parallel-Datenbank angelegt.
+- 4 Projekte, 129 Tickets und 139 Streams vor/nach dem Wechsel identisch.
+  Event-Cursor und PostgreSQL-Zähler nach Wiederanlauf: 41983.
+- Public TLS-Health und Ablehnung unauthentifizierter API-Anfragen geprüft.
+- Finales, konsistentes SQLite-Backup:
+  `/opt/localbox/yoloforge/data/postgres-migration-zj0sk4ov/factory.db`.
+- Erster PostgreSQL-Dump (Custom-Format, öffentliches Factory-Schema, ca. 955 MiB):
+  `/opt/localbox/yoloforge/backups/factory-v0.2.0-initial.dump`.
+  Inhaltsverzeichnis mit `pg_restore --list` erfolgreich gelesen.
+- Geschütztes Ansible-Protokoll: `/tmp/factory-v020-rollout.log` auf `rs9tm`.
+
+Die produktiven PostgreSQL-Schreibzugriffe haben begonnen. Ein Zurückschalten
+auf die alte SQLite-Datei würde die seit dem Wechsel entstandenen Daten nicht
+enthalten. Hauptbranch und öffentliche GitHub-Releases wurden nicht verändert;
+der lokale Release-Tag ist die Quelle der auf `rs9tm` installierten Pakete.
 
 ## Wiederholbare Prüfungen
 
