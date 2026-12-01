@@ -947,7 +947,7 @@ impl App {
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                 let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    badge(ui, status, status_color(status));
+                                    badge(ui, status, intent_pill_color(status));
                                     design::token_pill(ui, tokens);
                                 });
                                 #[cfg(test)]
@@ -1131,7 +1131,7 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             let status = task_display_status(&s, t);
-            badge(ui, status, status_color(status));
+            badge(ui, status, intent_pill_color(status));
             design::token_pill(ui, task_tokens(&s, t));
             if (t.draft || s.editable_tasks.contains_key(&t.id)) && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
             if !t.draft && s.editable_tasks.contains_key(&t.id)
@@ -1772,6 +1772,7 @@ impl App {
                             ui.spacing_mut().item_spacing.y=4.0;
                             ui.horizontal_top(|ui| {
                                 let (status, color) = session_list_pill(&s, page, &c);
+                                let color = if self.sessions_closed { MUTED } else { color };
                                 let tokens=s.token_totals.by_session.get(&c.session_root()).copied();
                                  let role = (page == Page::Sessions).then(|| intent_run_role(c));
                                  let badges_width=design::badge_width(ui,status)+design::badge_width(ui,&design::token_label(tokens))
@@ -2118,8 +2119,17 @@ impl App {
     fn session_activities(&mut self, ui: &mut egui::Ui, index: usize) {
         let tab = &self.tabs[index];
         let (root, project) = (tab.root, tab.project);
-                 let Some(snapshot) = self.snapshot.clone() else { return };
-                let activities = session_activity(&snapshot, root);
+        let Some(snapshot) = self.snapshot.clone() else { return };
+        let activities = session_activity(&snapshot, root);
+        // Questions needing an answer come first, then answers awaiting delivery.
+        // Use the sidebar order to break ties and highlight only one entry.
+        let active_question = activities.iter().filter_map(|activity| match activity {
+            SessionActivity::Question(q) if question_blocks_prompt(q) => Some(*q),
+            _ => None,
+        }).min_by_key(|q| !needs_answer(q)).map(|q| q.id);
+        let active_intent = viewed_execution(&snapshot, root, None)
+            .filter(|command| !session_closed(&snapshot, command))
+            .and_then(|command| session_last_task(&snapshot, command)).map(|ticket| ticket.id);
                 ui.strong(crate::tr!("Aufgaben und Fragen"));
                 ui.add_space(10.0);
                 egui::ScrollArea::vertical().id_salt(("session-activities", root))
@@ -2149,6 +2159,11 @@ impl App {
                                     crate::tr!("OpenCode anzeigen"),
                                 ),
                             };
+                            let color = match activity {
+                                SessionActivity::Question(q) if active_question == Some(q.id) => status_color(status),
+                                SessionActivity::Task(t) if active_question.is_none() && active_intent == Some(t.id) => intent_pill_color(status),
+                                _ => MUTED,
+                            };
                             ui.push_id(&id, |ui| {
                                 let ticket_key=match activity {
                                     SessionActivity::Task(task)=>task.key.as_str(),
@@ -2162,12 +2177,12 @@ impl App {
                                         let _kind = ui.small(&kind);
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                                             let _pill = design::compact_status_pill(
-                                                ui, status, status_color(status), ui.available_width(),
+                                                 ui, status, color, ui.available_width(),
                                             );
                                             #[cfg(test)]
                                             ui.ctx().data_mut(|d| d.insert_temp(
                                                 egui::Id::new(("test-session-activity-pill", &id)),
-                                                (_pill.rect, _kind.rect, status.to_string(), status_color(status)),
+                                                 (_pill.rect, _kind.rect, status.to_string(), color),
                                             ));
                                         });
                                     });
@@ -2249,7 +2264,7 @@ impl App {
             Some((s, s.tickets.iter().find(|ticket| ticket.id == id)?))
         });
         let status = intent.map(|(s, ticket)| (
-            crate::overview::intent_status_label(s, ticket), status_color(task_display_status(s, ticket)),
+            crate::overview::intent_status_label(s, ticket), intent_pill_color(task_display_status(s, ticket)),
         ));
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
         let sidebar_action = if tab.sidebar_visible {
@@ -2509,13 +2524,14 @@ impl App {
                 });
                 let title = result.map_or_else(|| task_intent_text(ticket), |text| design::elide_first_line(text, 80));
                 let status = task_display_status(&snapshot, ticket);
+                let color = if is_selected { intent_pill_color(status) } else { MUTED };
                 let row = ui.push_id(id, |ui| {
                     design::selectable_list_row(ui, is_selected, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal_top(|ui| {
                             ui.small(crate::tr!("Intent"));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                design::compact_status_pill(ui, status, status_color(status), ui.available_width());
+                                design::compact_status_pill(ui, status, color, ui.available_width());
                             });
                         });
                         design::ticket_title(ui, design::ListEntryKind::Intent, &ticket.key, &title,
@@ -2526,7 +2542,10 @@ impl App {
                 row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel,
                     ui.is_enabled(), is_selected, format!("{} {title} – {status}", ticket.key)));
                 #[cfg(test)]
-                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-intent-preview-row", id)), row.rect));
+                ui.data_mut(|data| {
+                    data.insert_temp(egui::Id::new(("test-intent-preview-row", id)), row.rect);
+                    data.insert_temp(egui::Id::new(("test-intent-preview-pill-color", id)), color);
+                });
                 if row.clicked() && !is_selected {
                     let execution = task_session_command(&snapshot, ticket)
                         .filter(|command| command.session_root() == root).map(|command| command.id);
@@ -3264,7 +3283,7 @@ fn question_group_progress(group: &QuestionTaskGroup<'_>) -> (usize, usize) {
 }
 
 fn question_group_pill(total: usize, answered: usize) -> (&'static str, egui::Color32) {
-    if answered == total { (crate::tr!("Beantwortet"), GREEN) }
+    if answered == total { (crate::tr!("Beantwortet"), MUTED) }
     else if answered > 0 { (crate::tr!("Teilweise beantwortet"), BLUE) }
     else { (crate::tr!("Unbeantwortet"), AMBER) }
 }
@@ -3274,7 +3293,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
     if page == Page::Sessions && !session_closed(s, c) {
         if let Some(ticket) = session_last_task(s, c) {
             let status = task_display_status(s, ticket);
-            return (status, status_color(status));
+            return (status, intent_pill_color(status));
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
@@ -3297,6 +3316,11 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static s
     (status, color)
 }
 
+fn intent_pill_color(status: &str) -> egui::Color32 {
+    if [crate::tr!("Abgeschlossen"), crate::tr!("Abgebrochen")].contains(&status) { MUTED }
+    else { status_color(status) }
+}
+
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
     if [crate::tr!("Fehlgeschlagen"), crate::tr!("Git Merge fehlgeschlagen"), crate::tr!("Abgebrochen"), crate::tr!("Übernahme blockiert")].contains(&status) { RED }
     else if [
@@ -3314,7 +3338,7 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
     ].contains(&status) { AMBER }
     else if [
         crate::tr!("In Bearbeitung"), crate::tr!("Wird gestartet"), crate::tr!("Abgeschlossen"),
-        crate::tr!("Fertig"), crate::tr!("Beantwortet"),
+        crate::tr!("Fertig"),
         crate::tr!("Wartend"), crate::tr!("Wartet auf Runner"), crate::tr!("Wartet auf Session"),
         crate::tr!("Wartet auf Start"), crate::tr!("Merger wartet auf Runner"), crate::tr!("Git Merge wartet auf Runner"), crate::tr!("Warten auf Session"),
     ].contains(&status) { GREEN }

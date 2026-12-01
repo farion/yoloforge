@@ -1050,7 +1050,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             page.addView(pill(this,reference,MUTED),number);
         }
         String status=flow.status(ticket);
-        page.addView(pill(this,status,IntentFlow.color(status)),new LinearLayout.LayoutParams(-2,-2));
+        page.addView(pill(this,status,IntentFlow.pillColor(status)),new LinearLayout.LayoutParams(-2,-2));
         sectionLabel(page,"Prompt");
         String original=intentPrompt(ticket);
         TextView promptView=label(this,original.trim().isEmpty()?"Kein Prompt hinterlegt.":original,15,original.trim().isEmpty()?MUTED:TEXT);
@@ -1335,7 +1335,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(sessionArchive!=sessionClosed(command))continue;
             String role=role(command);
             String badge=sessionArchive?"Geschlossen":flow.sessionStatus(command);
-            int color=IntentFlow.color(badge);
+            int color=IntentFlow.pillColor(badge);
             String title=sessionTitle(command);
             if(!(title+" "+role).toLowerCase(Locale.ROOT).contains(query))continue;
             empty=false;
@@ -1347,7 +1347,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(sessionArchive!="archived".equals(direct.optString("state")))continue;
             JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
             String status=sessionArchive?"Geschlossen":run==null?"Bereit für Prompt":flow.sessionStatus(run);
-            inboxEntry(list,R.drawable.ic_terminal_window,"",run==null?"Neue manuelle Session":sessionTitle(run),"Direct",status,IntentFlow.color(status),()->directSession(direct));
+            inboxEntry(list,R.drawable.ic_terminal_window,"",run==null?"Neue manuelle Session":sessionTitle(run),"Direct",status,IntentFlow.pillColor(status),()->directSession(direct));
             empty=false;
         }
         if(empty)emptyList(list,activity?"Keine Einträge zur Projektaktivität.":"Keine Sessions in dieser Ansicht.");
@@ -1502,7 +1502,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             header.addView(referenceSlot,referenceLayout);
             referenceSlot.addView(pill(this,reference,MUTED),new FrameLayout.LayoutParams(-2,-2,Gravity.START));
         }
-        TextView badge=pill(this,status,statusColor);
+        TextView badge=pill(this,status,IntentFlow.pillColor(status));
         if(flow.working(assigned)){
             var gear=getDrawable(overview?R.drawable.ic_gear_six:R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(statusColor);gear.setBounds(0,0,dp(14),dp(14));}
             badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
@@ -2451,7 +2451,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(!key.equals(infoKey)){
                     infoKey=key;info.removeAllViews();
                     TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
-                    TextView badge=pill(MainActivity.this,status,IntentFlow.color(status));
+                    TextView badge=pill(MainActivity.this,status,IntentFlow.pillColor(status));
                     LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
                     badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
                     if(run==null)addControl(info,label(MainActivity.this,"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
@@ -2691,6 +2691,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject saved=q.row().optJSONObject("answer"),pending=submittedAnswers.get(q.version());
                 String state=q.row().optString("state");
                 String status=pending!=null?"Antwort wird übermittelt …":switch(state){
+                    case "answered" -> "Beantwortet";
                     case "answer_queued" -> "Antwort gespeichert – wartet auf OpenCode";
                     case "unknown" -> "Zustellung ungeklärt";
                     case "rejected" -> "Antwort nicht angenommen – beantworte die Frage erneut.";
@@ -2988,7 +2989,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 inboxEntry(entries,permission?R.drawable.ic_warning_circle:R.drawable.ic_chat_circle_text,"",title,
                     projectName.isEmpty()?kind:kind+" · "+projectName,
                     archive?("answered".equals(q.optString("state"))?"Beantwortet":"Archiv"):"Offen",
-                    archive?("answered".equals(q.optString("state"))?GREEN:MUTED):AMBER,()->answer(q));
+                     archive?MUTED:AMBER,()->answer(q));
             }
         }
         if(entries.getChildCount()==0){

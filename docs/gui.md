@@ -367,6 +367,8 @@ jeweiligen Session, einschließlich Folgeausführungen: älteste Ausführung zue
 zugeordneten Aufgaben vor den daraus entstandenen Fragen. Aktualisierte Antworten
 verändern diese Reihenfolge nicht. Noch nicht ausgeführte Folgeaufgaben erscheinen
 nicht vorzeitig in der Sessionhistorie.
+In der Sidebar trägt nur der aktuelle Intent oder die vorrangige offene Frage
+eine Statusfarbe. Andere Status-Pills und **Beantwortet** im Verlauf sind grau.
 Die ganze Box ist mit Hover und Zeigercursor anklickbar, ohne separaten Button.
 Ein Klick zeigt Aufgaben schreibgeschützt beziehungsweise Fragen mit ihrer
 Antwort an. Bei offenen oder abgelehnten Fragen öffnet er direkt den
