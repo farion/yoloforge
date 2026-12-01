@@ -302,7 +302,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         } else if r.connection == ConnectionState::Unreachable || age >= 60_000 {
             (crate::tr!("Nicht erreichbar"), RED)
         } else {
-            (crate::tr!("Unbekannt"), AMBER)
+            (crate::tr!("unbekannt"), AMBER)
         };
         let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
