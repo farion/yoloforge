@@ -1908,7 +1908,7 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
             agent_reply(&s, &merger, PUBLICATION_CONFIRMED_PREFIX);
             assert_eq!(current().status, TicketState::Done);
         } else {
-            agent_reply(&s, &reviewer, r#"{"action":"uncertain","reason":"No implementation was delivered.","next_step":"Restore access to the Overview source and retry the review."}"#);
+            agent_reply(&s, &reviewer, r#"{"action":"rework","problem":"The requested four-column Overview was not implemented.","evidence":"The Implementer explicitly reports that nothing was changed and only proposes the reduction.","followup":"Implement the requested four-column Overview instead of only describing a proposal."}"#);
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             assert!(matches!(current().status, TicketState::ReworkQueued | TicketState::InProgress));
@@ -1979,10 +1979,13 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert!(spec.prompt.contains("Implement all three steps"));
     assert!(spec.prompt.contains("I implemented step one."));
     assert!(spec.prompt.contains("return rework even if the same test already failed on the baseline"));
+    assert!(spec.prompt.contains("Review policy: evidenced-defects-v1"));
+    assert!(spec.prompt.contains("a request only to inspect, verify, test"));
+    assert!(spec.prompt.contains("A missing or truncated diff is NEVER evidence"));
     assert!(spec.prompt.contains(&format!("\"runner_reports_unchanged_git_tree\":{}", !interrupted)));
     assert!(spec.prompt.contains(&format!("\"implementer_stopped_without_final_response\":{interrupted}")));
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
-    agent_reply(&s, &review, r#"{"action":"rework","followup":"Implement steps two and three."}"#);
+    agent_reply(&s, &review, r#"{"action":"rework","problem":"Steps two and three are missing.","evidence":"The Implementer reports only step one complete.","followup":"Implement steps two and three."}"#);
     sample(&s, &review, 1, "Review in progress");
     assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review in progress");
     sample(&s, &review, 2, "Review update");
@@ -2022,11 +2025,11 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     let reviewer = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     let prompt = &reviewer.agent_spec.as_ref().unwrap().prompt;
     assert!(prompt.contains("I implemented step one.") && prompt.contains("I implemented steps two and three."));
-    agent_reply(&s, &reviewer, "Not a valid verdict");
+    agent_reply(&s, &reviewer, r#"{"action":"rework","followup":"The visible diff is incomplete. Check the draft preview call sites and repeat the UI tests."}"#);
     s.scheduler_tick().unwrap();
     let retried = current(&s, intent.id);
     assert_eq!(retried.status, TicketState::Validating);
-    assert_eq!(retried.execution_command, Some(rework.id), "Retry only the Reviewer, not the Implementer");
+    assert_eq!(retried.execution_command, Some(rework.id), "A request merely to check/test must retry only the Reviewer, not the Implementer");
     factoryd::database::Connection::open_test(&path).unwrap().execute(
         "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1 AND step='review'", [intent.id.to_string()]).unwrap();
     s.scheduler_tick().unwrap();
