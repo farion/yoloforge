@@ -1,0 +1,293 @@
+use factory_core::{RunnerId, HEARTBEAT_INTERVAL};
+use factory_protocol::{
+    client::{ClientError, FactoryClient},
+    Heartbeat, Registration,
+};
+use std::{path::PathBuf, time::Duration};
+use tokio::{
+    sync::watch,
+    task::JoinHandle,
+    time::{sleep_until, Instant},
+};
+
+const RETRY_DELAY: Duration = Duration::from_secs(3);
+
+/// Keeps one server registration alive independently of command processing.
+/// The work loop owns the lease: dropping it stops heartbeats for that registration.
+pub(crate) struct Lease {
+    ready: watch::Receiver<Option<Registration>>,
+    task: JoinHandle<ClientError>,
+}
+
+impl Lease {
+    pub(crate) fn start(
+        client: FactoryClient,
+        runner: RunnerId,
+        opencode_path: Option<PathBuf>,
+        registration: Registration,
+    ) -> Self {
+        Self::spawn(
+            client,
+            runner,
+            opencode_path,
+            registration,
+            HEARTBEAT_INTERVAL,
+            RETRY_DELAY,
+        )
+    }
+
+    fn spawn(
+        client: FactoryClient,
+        runner: RunnerId,
+        opencode_path: Option<PathBuf>,
+        mut registration: Registration,
+        interval: Duration,
+        retry_delay: Duration,
+    ) -> Self {
+        let (status, ready) = watch::channel(Some(registration.clone()));
+        let mut next = Instant::now() + interval;
+        let task = tokio::spawn(async move {
+            let mut retrying = false;
+            loop {
+                sleep_until(next).await;
+                let started = Instant::now();
+                // OpenCode's status request has its own three-second timeout.
+                let opencode = super::opencode_status(&opencode_path).await;
+                match client
+                    .heartbeat(
+                        runner,
+                        &Heartbeat {
+                            registration_id: registration.registration_id,
+                            opencode,
+                        },
+                    )
+                    .await
+                {
+                    Ok(current) => {
+                        registration = current;
+                        if retrying {
+                            println!(
+                                "Runner {runner} heartbeat recovered; boot {}",
+                                registration.boot_id
+                            );
+                            retrying = false;
+                        }
+                        status.send_replace(Some(registration.clone()));
+                        next = started + interval;
+                    }
+                    Err(error) if retryable(&error) => {
+                        if !retrying {
+                            eprintln!("Runner {runner} heartbeat failed; retrying: {error}");
+                            status.send_replace(None);
+                            retrying = true;
+                        }
+                        next = Instant::now() + retry_delay;
+                    }
+                    Err(error) => {
+                        // Stop advertising the lease before closing the channel.
+                        // The caller handles registration loss and permanent errors.
+                        status.send_replace(None);
+                        return error;
+                    }
+                }
+            }
+        });
+        Self { ready, task }
+    }
+
+    /// Called only at work-loop boundaries, so losing a lease does not cancel
+    /// an in-progress command or its local journal updates.
+    pub(crate) async fn ready(&mut self) -> Result<Registration, ClientError> {
+        if self.ready.has_changed().is_ok() {
+            if let Ok(status) = self.ready.wait_for(Option::is_some).await {
+                return Ok(status.as_ref().expect("ready lease").clone());
+            }
+        }
+        Err((&mut self.task)
+            .await
+            .unwrap_or(ClientError::InvalidResponse))
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn retryable(error: &ClientError) -> bool {
+    match error {
+        ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
+        ClientError::Http { status, .. } => status.is_server_error(),
+        ClientError::InvalidResponse => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+    use factory_core::{BootId, OpenCodeStatus, RegistrationId};
+    use tokio::{
+        net::TcpListener,
+        sync::{mpsc, oneshot},
+        time::timeout,
+    };
+
+    const TEST_TIMEOUT: Duration = Duration::from_secs(5);
+    const TEST_INTERVAL: Duration = Duration::from_millis(20);
+    type Reply = Result<Registration, StatusCode>;
+    type Request = (Heartbeat, oneshot::Sender<Reply>);
+
+    struct Server {
+        task: JoinHandle<()>,
+        requests: mpsc::UnboundedReceiver<Request>,
+        client: FactoryClient,
+    }
+
+    impl Server {
+        async fn start() -> Self {
+            let (send, requests) = mpsc::unbounded_channel::<Request>();
+            let app = Router::new().route(
+                "/v1/runners/{runner}/heartbeat",
+                post(move |Json(body): Json<Heartbeat>| {
+                    let send = send.clone();
+                    async move {
+                        let (reply, result) = oneshot::channel();
+                        send.send((body, reply)).unwrap();
+                        match result.await.unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE)) {
+                            Ok(registration) => Json(registration).into_response(),
+                            Err(status) => status.into_response(),
+                        }
+                    }
+                }),
+            );
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = FactoryClient::new(
+                &format!("http://{}", listener.local_addr().unwrap()),
+                "test-only-factory-token-0123456789abcdef",
+            )
+            .unwrap();
+            let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            Self {
+                task,
+                requests,
+                client,
+            }
+        }
+
+        fn lease(&self, registration: &Registration) -> Lease {
+            Lease::spawn(
+                self.client.clone(),
+                RunnerId::new(),
+                None,
+                registration.clone(),
+                TEST_INTERVAL,
+                TEST_INTERVAL,
+            )
+        }
+
+        async fn next(&mut self, registration: &Registration) -> oneshot::Sender<Reply> {
+            let (body, reply) = timeout(TEST_TIMEOUT, self.requests.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(body.registration_id, registration.registration_id);
+            assert!(matches!(body.opencode, OpenCodeStatus::NotConfigured));
+            reply
+        }
+    }
+
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    fn registration() -> Registration {
+        Registration {
+            registration_id: RegistrationId::new(),
+            boot_id: BootId::new(),
+            heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),
+        }
+    }
+
+    #[tokio::test]
+    async fn heartbeats_continue_while_the_work_loop_is_waiting() {
+        let mut server = Server::start().await;
+        let registration = registration();
+        let mut lease = server.lease(&registration);
+        let (unblock, blocked_work) = oneshot::channel();
+        let (started, work_started) = oneshot::channel();
+        let work = tokio::spawn(async move {
+            let current = lease.ready().await.unwrap();
+            started.send(current.registration_id).unwrap();
+            blocked_work.await.unwrap();
+            // Like the real work loop, this task still owns the lease during work.
+            lease.ready().await.unwrap().registration_id
+        });
+        assert_eq!(
+            timeout(TEST_TIMEOUT, work_started).await.unwrap().unwrap(),
+            registration.registration_id
+        );
+
+        for _ in 0..3 {
+            server
+                .next(&registration)
+                .await
+                .send(Ok(registration.clone()))
+                .unwrap();
+            assert!(!work.is_finished());
+        }
+        unblock.send(()).unwrap();
+        assert_eq!(
+            timeout(TEST_TIMEOUT, work).await.unwrap().unwrap(),
+            registration.registration_id
+        );
+    }
+
+    #[tokio::test]
+    async fn transient_failure_pauses_new_work_until_the_same_lease_recovers() {
+        let mut server = Server::start().await;
+        let registration = registration();
+        let mut lease = server.lease(&registration);
+        server
+            .next(&registration)
+            .await
+            .send(Err(StatusCode::SERVICE_UNAVAILABLE))
+            .unwrap();
+
+        let retry = server.next(&registration).await;
+        assert!(timeout(TEST_INTERVAL, lease.ready()).await.is_err());
+        retry.send(Ok(registration.clone())).unwrap();
+        let current = timeout(TEST_TIMEOUT, lease.ready()).await.unwrap().unwrap();
+        assert_eq!(current.registration_id, registration.registration_id);
+    }
+
+    #[tokio::test]
+    async fn missing_registration_is_returned_to_the_work_loop() {
+        let mut server = Server::start().await;
+        let registration = registration();
+        let mut lease = server.lease(&registration);
+        server
+            .next(&registration)
+            .await
+            .send(Err(StatusCode::NOT_FOUND))
+            .unwrap();
+        timeout(TEST_TIMEOUT, lease.ready.wait_for(Option::is_none))
+            .await
+            .unwrap()
+            .unwrap();
+        let error = timeout(TEST_TIMEOUT, lease.ready())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            ClientError::Http {
+                status: StatusCode::NOT_FOUND,
+                ..
+            }
+        ));
+    }
+}
