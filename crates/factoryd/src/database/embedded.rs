@@ -59,6 +59,10 @@ impl Server {
         )))?;
         let install = install(&root)?;
         let log = root.join("postgres.log");
+        // pg_ctl opens the server log itself. Redirecting a control command to
+        // that same file keeps a competing handle open and prevents Windows'
+        // launcher from opening it. Keep all control output in a separate file.
+        let control_log = root.join("postgres-control.log");
         let data = root.join("data");
         let password_path = root.join("password");
         let password = if password_path.exists() {
@@ -104,7 +108,7 @@ impl Server {
                 .arg("--auth-local=scram-sha-256")
                 .arg("--pwfile")
                 .arg(&password_path);
-            run(&mut init, &log, START_TIMEOUT)?;
+            run(&mut init, &control_log, START_TIMEOUT)?;
             fs::rename(staged_data, &data).map_err(io)?;
         }
         let major = fs::read_to_string(data.join("PG_VERSION")).map_err(io)?;
@@ -117,14 +121,14 @@ impl Server {
         // tool to stop that cluster, never delete PID files or signal guessed PIDs.
         let mut status = command(&install, "pg_ctl")?;
         status.arg("status").arg("-D").arg(&data);
-        let status = run_status(&mut status, &log, Duration::from_secs(10))?;
+        let status = run_status(&mut status, &control_log, Duration::from_secs(10))?;
         match status.code() {
             Some(0) => stop(&install, &data, &log)?,
             Some(3) => {}
             _ => {
                 return Err(fail(format!(
                     "Cannot inspect local PostgreSQL; see {}",
-                    log.display()
+                    control_log.display()
                 )))
             }
         }
@@ -164,7 +168,7 @@ impl Server {
                 .arg("-o").arg(format!("-h 127.0.0.1 -p {port} -c unix_socket_directories= -c fsync=on -c full_page_writes=on -c synchronous_commit=on"))
                 .arg("-w").arg("-t").arg("60").arg("start");
             drop(listener);
-            if let Err(error) = run(&mut start, &log, START_TIMEOUT + Duration::from_secs(5)) {
+            if let Err(error) = run(&mut start, &control_log, START_TIMEOUT + Duration::from_secs(5)) {
                 // A readiness timeout may still have left our exact cluster
                 // running. Do not leave it behind after releasing the lease.
                 let _ = stop(&install, &data, &log);
@@ -368,7 +372,7 @@ fn stop(install: &Path, data: &Path, log: &Path) -> Result<()> {
         .arg("-w")
         .arg("-t")
         .arg("30");
-    run(&mut command, log, Duration::from_secs(35))
+    run(&mut command, &log.with_file_name("postgres-control.log"), Duration::from_secs(35))
 }
 
 #[cfg(test)]
@@ -402,11 +406,14 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let prefix = directory.path().join("factory");
         let start = || Server::start(&prefix).unwrap_or_else(|error| {
-            let log = fs::read_to_string(directory.path().join("factory.postgres/postgres.log"))
-                .unwrap_or_default();
-            panic!("{error}\nIsolated PostgreSQL startup log:\n{log}");
+            let root = directory.path().join("factory.postgres");
+            let log = fs::read_to_string(root.join("postgres.log")).unwrap_or_default();
+            let control_log = fs::read_to_string(root.join("postgres-control.log")).unwrap_or_default();
+            panic!("{error}\nIsolated PostgreSQL control log:\n{control_log}\nServer log:\n{log}");
         });
         let (url, server) = start();
+        assert!(directory.path().join("factory.postgres/postgres.log").exists());
+        assert!(directory.path().join("factory.postgres/postgres-control.log").exists());
         #[cfg(windows)]
         assert!(server.child.is_none(), "Windows must use pg_ctl's restricted-process launcher");
         assert!(Server::start(&prefix).is_err());
