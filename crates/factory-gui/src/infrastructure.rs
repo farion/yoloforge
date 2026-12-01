@@ -72,18 +72,48 @@ struct Activity {
     queued: usize,
 }
 impl Activity {
+    fn current(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
+        if command.kind == CommandKind::CheckOpenCode
+            || crate::model::session_closed(snapshot, command)
+            || snapshot.runtime_terminations.iter().any(|entry| entry.command_id == command.id)
+        {
+            return false;
+        }
+        let current_intent = snapshot.tickets.iter().any(|ticket| {
+            !ticket.draft && !matches!(ticket.status, TicketState::Done | TicketState::Cancelled)
+                && (ticket.execution_command == Some(command.id)
+                    || snapshot.intent_routing_commands.get(&ticket.id) == Some(&command.id)
+                    || command.agent_spec.as_ref().is_some_and(|spec|
+                        spec.review_of == Some(ticket.id)
+                            && spec.review_source.is_some()
+                            && spec.review_source == ticket.execution_command))
+        });
+        current_intent
+            || snapshot.directs.iter().any(|direct|
+                direct.state == factory_protocol::directs::DirectState::Open
+                    && direct.current_command_id == Some(command.id))
+            || snapshot.manual_sessions.contains(&command.session_root())
+    }
+
     fn from_commands<'a>(
         snapshot: &Snapshot,
         commands: impl Iterator<Item = &'a RunnerCommand>,
     ) -> Self {
         let mut result = Self::default();
         for c in commands {
+            if !Self::current(snapshot, c) {
+                continue;
+            }
             match c.state {
                 CommandState::Pending => result.queued += 1,
                 CommandState::Accepted => {
-                    if crate::model::command_waits_for_answer(snapshot, c) {
+                    if crate::model::command_waits_for_answer(snapshot, c)
+                        || c.agent_progress.as_ref().is_some_and(|progress| progress.phase == AgentPhase::WaitingInput)
+                    {
                         result.waiting += 1;
-                    } else {
+                    } else if c.agent_progress.as_ref().is_none_or(|progress|
+                        matches!(progress.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing))
+                    {
                         result.running += 1;
                     }
                 }
@@ -93,7 +123,12 @@ impl Activity {
         result
     }
     fn text(&self) -> String {
-        crate::tr!("{} aktiv · {} warten · {} eingereiht", self.running, self.waiting, self.queued)
+        let mut parts = Vec::new();
+        if self.running > 0 { parts.push(crate::tr!("{} aktiv", self.running)); }
+        if self.waiting == 1 { parts.push(crate::tr!("1 wartet auf Antwort").into()); }
+        else if self.waiting > 1 { parts.push(crate::tr!("{} warten auf Antwort", self.waiting)); }
+        if self.queued > 0 { parts.push(crate::tr!("{} eingereiht", self.queued)); }
+        if parts.is_empty() { crate::tr!("Leerlauf").into() } else { parts.join(" · ") }
     }
     fn color(&self) -> Color32 {
         if self.waiting > 0 {
@@ -115,6 +150,10 @@ fn ping_text(ping_ms: Option<u64>) -> String {
     ping_ms.map_or_else(|| crate::tr!("Ping unbekannt").into(),
         |ping| crate::tr!("Ping {} ms", ping))
 }
+fn address_with_ping(ip: Option<std::net::IpAddr>, ping_ms: Option<u64>) -> String {
+    let address = ip.map_or_else(|| crate::tr!("IP unbekannt").into(), |ip| ip.to_string());
+    format!("{address} · {}", ping_text(ping_ms))
+}
 fn runner_is_online(runner: &factory_protocol::RunnerView, _now: u64) -> bool {
     // The server evaluates the heartbeat lease. Re-aging a cached timestamp
     // against the desktop clock manufactured outages between refreshes.
@@ -127,7 +166,8 @@ fn activity_details(snapshot: &Snapshot, commands: &[&RunnerCommand]) -> String 
     let mut detail = String::new();
     for command in commands
         .iter()
-        .filter(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending))
+        .filter(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending)
+            && Activity::current(snapshot, c))
         .take(8)
     {
         let project = command_project(snapshot, command)
@@ -167,13 +207,13 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         let fresh=app.online && now.saturating_sub(client.observed_unix_ms)<30_000;
         Node {version:version_text(client.version.as_deref(),client.protocol_version),
             compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,fresh)),
-            service:None,address:Some(client.ip.map_or_else(||crate::tr!("IP unbekannt").into(),|ip|ip.to_string())),id:format!("client:{}",client.id),icon:match client.name.as_str() {
+            service:None,address:Some(address_with_ping(client.ip,client.ping_ms.filter(|_| fresh))),id:format!("client:{}",client.id),icon:match client.name.as_str() {
                 "Desktop"=>icons::DESKTOP,
                 "Android"=>icons::DEVICE_MOBILE,
                 _=>icons::TERMINAL_WINDOW,
             },
             title:client.name.clone(),status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
-            activity:ping_text(client.ping_ms.filter(|_| fresh)),
+            activity:String::new(),
             detail:crate::tr!("Client: {}\nGerät: {}\nLetzter authentifizierter Kontakt: {}\nKeine dauerhafte Verbindungsgarantie. Clients ohne Präsenzheader sind nicht einzeln erkennbar.", client.id,client.device_id.map_or_else(||crate::tr!("Gemeinsamer Serverzugang").into(),|id|id.to_string()),timestamp(client.observed_unix_ms)),
             color:if fresh {GREEN} else {MUTED}}
     }).collect::<Vec<_>>();
@@ -321,7 +361,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let version = opencode_version(&r.opencode).map_or(version.clone(), |runtime|
             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
         runners.push(Node {version,compatibility:Some(compatibility::runner(s,r,healthy)),
-            service:Some(service),address:Some(r.ip.map_or_else(||crate::tr!("IP unbekannt").into(),|ip|ip.to_string())),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:format!("{} · {}",ping_text(r.ping_ms.filter(|_| healthy)),a.text()),
+            service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
             detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
             let commands = instance
@@ -1120,10 +1160,10 @@ mod tests {
         let runner = runner_key(s.runners[0].id);
         let graph = infrastructure(&app, now_ms());
         assert_eq!(graph.columns[0].1[0].title, "Desktop");
-        assert_eq!(graph.columns[0].1[0].address.as_deref(), Some("192.0.2.10"));
+        assert_eq!(graph.columns[0].1[0].address.as_deref(), Some("192.0.2.10 · Ping unbekannt"));
         assert!(graph.columns[0].1[0].detail.contains("client-test"));
         let worker = workers(&app, None, false, now_ms());
-        assert_eq!(worker.columns[0].1[0].address.as_deref(), Some("2001:db8::42"));
+        assert_eq!(worker.columns[0].1[0].address.as_deref(), Some("2001:db8::42 · Ping unbekannt"));
         let ctx = app.backend.context().clone();
         for _ in 0..3 {
             let _ = ctx.run(egui::RawInput {
@@ -1447,7 +1487,7 @@ mod tests {
             graph.edges[0].1,
             instance_key(s.runners[0].id, "instance-one")
         );
-        assert!(graph.columns[0].1[0].activity.contains("1 warten"));
+        assert_eq!(graph.columns[0].1[0].activity, "1 wartet auf Antwort");
         assert_eq!(graph.columns[0].1[0].color, GREEN, "Connectivity stays green; work and compatibility have separate indicators");
         assert!(graph.columns[1].1[0].detail.contains("Projekt 界"));
         assert!(graph.columns[1].1[0].detail.contains("Test-Runner"));
@@ -1471,6 +1511,12 @@ mod tests {
         command.stream_id = stream.id;
         command.state = CommandState::Pending;
         command.agent_progress = None;
+        let mut ticket = s.tickets[0].clone();
+        ticket.id = TicketId::new();
+        ticket.project_id = second;
+        ticket.execution_command = Some(command.id);
+        stream.ticket_ids = vec![ticket.id];
+        s.tickets.push(ticket);
         app.instances[0].commands.push(command.id);
         s.streams.push(stream);
         s.commands.push(command);
@@ -1484,10 +1530,10 @@ mod tests {
         let two = workers(&app, Some(second), false, now_ms());
         assert!(one.columns[1].1[0]
             .activity
-            .contains("1 warten · 0 eingereiht"));
+            .contains("1 wartet auf Antwort"));
         assert!(two.columns[1].1[0]
             .activity
-            .contains("0 warten · 1 eingereiht"));
+            .contains("1 eingereiht"));
         assert_eq!(one.columns[1].1.len(), 1);
         assert_eq!(two.columns[1].1.len(), 1);
         let unassigned = workers(&app, None, true, now_ms());

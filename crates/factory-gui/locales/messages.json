@@ -1,4 +1,9 @@
 {
+  "{} aktiv": ["{} aktiv", "{} active"],
+  "1 wartet auf Antwort": ["1 wartet auf Antwort", "1 awaiting answer"],
+  "{} warten auf Antwort": ["{} warten auf Antwort", "{} awaiting answer"],
+  "{} eingereiht": ["{} eingereiht", "{} queued"],
+  "Leerlauf": ["Leerlauf", "Idle"],
   "Ping unbekannt": ["Ping unbekannt", "Ping unknown"],
   "Ping {} ms": ["Ping {} ms", "Ping {} ms"],
   "Git-Projektkonflikt": ["Git-Projektkonflikt", "Project Git conflict"],
