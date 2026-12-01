@@ -205,6 +205,7 @@ impl ListEntryKind {
     }
 }
 
+/// The caller supplies the full-text tooltip; `text` may already be a summary.
 pub fn ticket_title(
     ui: &mut egui::Ui,
     kind: impl Into<Option<ListEntryKind>>,
@@ -232,7 +233,7 @@ pub fn ticket_title(
                 ui.available_width().max(1.0),
                 1,
             ));
-            ui.add(egui::Label::new(galley))
+            ui.add(egui::Label::new(galley).show_tooltip_when_elided(false))
         },
     )
     .inner

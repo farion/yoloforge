@@ -4428,6 +4428,48 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
 }
 
 #[test]
+fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
+    let mut app = fixture();
+    app.online = true;
+    let title = "Ein langer Titel für die Intentliste. ".repeat(12);
+    let prompt = "Ein langer Prompt mit normalem Text. ".repeat(20);
+    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    ticket.title = title.clone();
+    ticket.prompt = Some(prompt.clone());
+
+    let ctx = app.backend.context().clone();
+    ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let mut draw = |events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = draw(vec![]);
+    let output = draw(vec![]);
+    let elided_label_center = |text| output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(shape) if shape.galley.text() == text && shape.galley.elided => {
+            Some(shape.visual_bounding_rect().center())
+        }
+        _ => None,
+    }).expect("Expected an elided label in the list");
+
+    for pos in [elided_label_center(title.as_str()), elided_label_center(prompt.as_str())] {
+        let _ = draw(vec![egui::Event::PointerMoved(pos)]);
+        let mut output = draw(vec![]);
+        for _ in 0..7 {
+            output = draw(vec![]);
+        }
+        let mut text = vec![];
+        for shape in output.shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        // The labels themselves still paint once. Only the full prompt is added on hover.
+        assert_eq!(text.iter().filter(|s| *s == &title).count(), 1);
+        assert_eq!(text.iter().filter(|s| *s == &prompt).count(), 2);
+    }
+}
+
+#[test]
 fn task_list_shows_full_width_prompt_and_a_shared_metadata_and_actions_row() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         check_task_list_layout(size);
