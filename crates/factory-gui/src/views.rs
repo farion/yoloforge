@@ -2220,14 +2220,22 @@ impl App {
         }
     }
 
-    pub(crate) fn session_view(&mut self, ui: &mut egui::Ui, index: usize, height: f32, dialog: bool) -> bool {
+    pub(crate) fn session_dialog(&mut self, ui: &mut egui::Ui, index: usize, height: f32) -> bool {
         let header_top = ui.cursor().top();
-        if self.session_header(ui, index, dialog) {
-            return dialog;
+        let item_spacing = ui.spacing().item_spacing.y;
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let header = egui::Frame::new().inner_margin(egui::Margin {
+            bottom: 12, ..egui::Margin::same(design::DIALOG_PADDING)
+        }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = item_spacing;
+            self.session_header(ui, index, true)
+        });
+        ui.spacing_mut().item_spacing.y = item_spacing;
+        if header.inner {
+            return true;
         }
-        ui.separator();
         let body_height = (height - (ui.cursor().top() - header_top)).max(0.0);
-        self.session_body(ui, index, body_height, dialog);
+        self.session_body(ui, index, body_height, true);
         false
     }
 
@@ -2473,8 +2481,7 @@ impl App {
         let session_bounds = if sidebar_visible {
             let sidebar_width = (width * 0.34).min(360.0);
             let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
-            let sidebar_rect = if dialog { left.with_max_x(left.right() - 12.0) }
-                else { left.shrink2(egui::vec2(12.0, 0.0)) };
+            let sidebar_rect = left.shrink2(egui::vec2(12.0, 0.0));
             let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("intent-preview-list")
                 .max_rect(sidebar_rect));
             sidebar.shrink_clip_rect(left);

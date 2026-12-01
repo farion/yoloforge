@@ -283,7 +283,15 @@ impl Dialog {
         }
         let mut close = false;
         let viewport = ctx.content_rect();
-        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+        let window_frame = egui::Frame::window(&ctx.style());
+        let frame = if matches!(self, Self::IntentView(_)) {
+            // Only the header and sidebar have padding. The session fills the lower edge.
+            window_frame.inner_margin(0).stroke(egui::Stroke::NONE).corner_radius(egui::CornerRadius {
+                sw: 0, se: 0, ..window_frame.corner_radius
+            })
+        } else {
+            window_frame.inner_margin(design::DIALOG_PADDING)
+        };
         let mut content_size = design::dialog_content_size(viewport.size());
         if matches!(self, Self::IntentView(_)) {
             content_size = (viewport.size() - egui::Vec2::splat(2.0 * design::DIALOG_OUTER_GAP)
@@ -383,7 +391,7 @@ impl Dialog {
                 let header_top = ui.cursor().top();
                    if let Self::IntentView(root) = self {
                        close = app.tabs.iter().position(|tab| tab.root == *root)
-                           .is_none_or(|index| app.session_view(ui, index, content_size.y, true));
+                           .is_none_or(|index| app.session_dialog(ui, index, content_size.y));
                       return;
                   }
                   header_close = design::dialog_header(ui, &title).clicked();

@@ -4734,7 +4734,7 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
 }
 
 #[test]
-fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar() {
+fn opencode_dialog_has_a_borderless_session_surface_and_can_hide_its_sidebar() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
@@ -4754,6 +4754,15 @@ fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar()
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
         text.iter().any(|text| text == "TEST-42")
     };
+    let session_surface = |output: &egui::FullOutput, transcript: egui::Rect| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
+                && rect.rect.expand(1.0).contains_rect(transcript)
+                && (rect.rect.left() - transcript.left()).abs() <= 1.0 =>
+                    Some(rect.rect.intersect(shape.clip_rect)),
+            _ => None,
+        }).expect("OpenCode should paint a black session surface")
+    };
 
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1920.0, 1080.0), egui::vec2(820.0, 560.0)] {
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
@@ -4770,14 +4779,30 @@ fn opencode_dialog_fills_the_window_with_even_margins_and_can_hide_its_sidebar()
         let (transcript_id, visible) = transcript();
         let toggle = rect("test-intent-sidebar-toggle");
         assert!(toggle.right() < rect("test-intent-promote").left());
+        let surface = session_surface(&output, visible);
+        assert!((surface.right() - bounds.right()).abs() <= 1.0);
+        assert!((surface.bottom() - bounds.bottom()).abs() <= 1.0);
+        assert!(surface.top() >= toggle.bottom());
+        let sidebar_row = ctx.data(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-intent-preview-row", ticket)),
+        )).unwrap();
+        assert!((surface.top() - sidebar_row.top()).abs() <= 1.0);
+        assert!(sidebar_row.right() <= surface.left());
+        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::LineSegment { points: [left, right], .. }
+                if left.y == right.y && left.y >= toggle.top() && left.y <= surface.top()
+                    && (right.x - left.x).abs() >= bounds.width() * 0.8
+        )), "There should be no horizontal divider between the header and the session");
 
         let output = draw(&mut app, click_events(toggle.center()));
         assert!(!sidebar_is_drawn(&output));
         let (expanded_id, expanded) = transcript();
         assert_eq!(expanded_id, transcript_id);
         assert!(expanded.left() < visible.left() - 100.0);
-        assert!((expanded.left() - (bounds.left() + crate::design::DIALOG_PADDING as f32)).abs() <= 1.0);
-        assert!((expanded.right() - visible.right()).abs() <= 1.0);
+        let expanded_surface = session_surface(&output, expanded);
+        assert!((expanded_surface.left() - bounds.left()).abs() <= 1.0);
+        assert_eq!(expanded_surface.right_top(), surface.right_top());
+        assert_eq!(expanded_surface.bottom(), surface.bottom());
         assert_eq!(rect("test-intent-sidebar-toggle"), toggle);
 
         let output = draw(&mut app, click_events(toggle.center()));
