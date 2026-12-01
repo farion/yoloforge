@@ -2941,7 +2941,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject command=discussion.command(),ticket=discussion.ticket();
                 String title=ticket==null?sessionTitle(command):taskLabel(ticket,command);
                 String key=IntentFlow.field(ticket,"key");
-                if(!matchesQuery(query,title,key,sessionTitle(command),"Diskussion"))continue;
+                if(!matchesQuery(query,title,key,"Diskussion")&&!matchesQuery(query,sessionTitle(command)))continue;
                 inboxEntry(entries,R.drawable.ic_chat_circle_text,key,title,"Diskussion",
                     archive?"Archiv":"Input nötig",archive?MUTED:AMBER,()->session(command,ticket,this::questions));
             }
@@ -2949,13 +2949,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             for(int i=0;i<questions.length();i++){
                 JSONObject q=questions.optJSONObject(i);if(!inboxQuestionVisible(q,archive))continue;
                 JSONObject ext=q.optJSONObject("external"),payload=ext==null?null:ext.optJSONObject("payload");
-                String title=payload==null?"Rückfrage":payload.optString("title",payload.optString("action","Rückfrage"));
+                String title=questionTitle(payload);
                 String project=questionProject(q);
                 JSONObject record=find("projects",project);
                 String projectName=record==null?"":record.optString("name");
                 boolean permission=ext!=null&&"permission".equals(ext.optString("kind"));
                 String kind=permission?"Berechtigungsanfrage":"Rückfrage";
-                if(!matchesQuery(query,title,projectName,kind,payload==null?"":payload.toString()))continue;
+                // Only serialize the payload when a search could not match the visible fields.
+                if(!matchesQuery(query,title,projectName,kind)
+                    &&(payload==null||!matchesQuery(query,payload.toString())))continue;
                 inboxEntry(entries,permission?R.drawable.ic_warning_circle:R.drawable.ic_chat_circle_text,"",title,
                     projectName.isEmpty()?kind:kind+" · "+projectName,
                     archive?("answered".equals(q.optString("state"))?"Beantwortet":"Archiv"):"Offen",
@@ -2988,29 +2990,44 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         list.addView(empty,new LinearLayout.LayoutParams(-1,-2));
     }
     private TextView inboxEntry(LinearLayout list,int glyph,String key,String title,String details,String status,int color,Runnable action){
+        String titlePreview=inboxPreview(title);
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setPaddingRelative(dp(14),dp(12),dp(14),dp(12));card.setBackground(interactive(this,CELL,2));
         LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);card.addView(top);
         ImageView symbol=icon(glyph,color);
         LinearLayout.LayoutParams symbolParams=new LinearLayout.LayoutParams(dp(19),dp(19));symbolParams.setMarginEnd(dp(9));top.addView(symbol,symbolParams);
         if(!key.isEmpty()){
-            TextView id=pill(this,key,MUTED);id.setMaxWidth(dp(95));
+            TextView id=pill(this,inboxPreview(key),MUTED);id.setMaxWidth(dp(95));
             LinearLayout.LayoutParams idParams=new LinearLayout.LayoutParams(-2,-2);idParams.setMarginEnd(dp(6));top.addView(id,idParams);
         }
-        TextView titleView=label(this,title,16,TEXT);truncate(titleView);
+        TextView titleView=label(this,titlePreview,16,TEXT);truncate(titleView);
         top.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
         LinearLayout.LayoutParams pillParams=new LinearLayout.LayoutParams(-2,-2);pillParams.setMarginStart(dp(6));
         TextView badge=pill(this,status,color);badge.setMaxWidth(dp(115));top.addView(badge,pillParams);
         if(!details.isEmpty()){
-            TextView metadata=label(this,details,13,MUTED);
+            TextView metadata=label(this,inboxPreview(details),13,MUTED);
             truncate(metadata);metadata.setPaddingRelative(dp(28),dp(5),0,0);card.addView(metadata);
         }
-        card.setContentDescription(title);card.setFocusable(true);card.setOnClickListener(v->action.run());addControl(list,card,true);
+        card.setContentDescription(titlePreview);card.setFocusable(true);card.setOnClickListener(v->action.run());addControl(list,card,true);
         return badge;
+    }
+    private static String inboxPreview(String text){
+        // Ellipsizing a TextView does not bound the input passed to layout or accessibility.
+        int end=512;
+        if(text.length()<=end)return text;
+        if(Character.isSurrogatePair(text.charAt(end-1),text.charAt(end)))end--;
+        return text.substring(0,end)+"…";
+    }
+    private static String questionTitle(JSONObject payload){
+        if(payload!=null){
+            if(payload.opt("title") instanceof String title&&!title.isEmpty())return title;
+            if(payload.opt("action") instanceof String action&&!action.isEmpty())return action;
+        }
+        return "Rückfrage";
     }
     private static boolean matchesQuery(String search,String... values){
         if(search.isEmpty())return true;
-        for(String v:values)if(v.toLowerCase(Locale.ROOT).contains(search))return true;
+        for(String v:values)if(v!=null&&v.toLowerCase(Locale.ROOT).contains(search))return true;
         return false;
     }
     private int inboxCount(boolean archive,int filter){

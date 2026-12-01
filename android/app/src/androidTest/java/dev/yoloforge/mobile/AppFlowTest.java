@@ -538,6 +538,64 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void inboxArchiveOpensWithAllFilters() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("streams").put(new JSONObject("""
+                {"id":"discussion-stream","project_id":"demo","goal":"Archivierte Diskussion"}
+                """));
+            sample.getJSONArray("commands").put(new JSONObject("""
+                {"id":"discussion","stream_id":"discussion-stream","kind":"run_agent","state":"succeeded",
+                 "agent_spec":{"discussion":true,"read_only":true}}
+                """));
+            sample.put("intent_problems",new org.json.JSONArray("""
+                [{"ticket_id":"intent","command_id":"previous","reason":"Archiviertes Problem"}]
+                """));
+            var questions=new org.json.JSONArray("""
+                [{"id":"open","command_id":"run","state":"pending","external":{"payload":{"title":"Offene Rückfrage"}}},
+                 {"id":"discussion-answer","command_id":"discussion","state":"answered",
+                  "external":{"payload":{"title":"Nicht separat gelistete Diskussionsfrage"}}},
+                 {"id":"archived","command_id":"run","state":"answered",
+                  "external":{"payload":{"title":"Archivierte Rückfrage","fields":[{"prompt":"Suchwort im Formular"}]}}}]
+                """);
+            String prefix="Lange Rückfrage " + String.join("",java.util.Collections.nCopies(495,"x"));
+            String preview=prefix+"…";
+            questions.put(new JSONObject().put("id","long").put("command_id","run").put("state","answered")
+                .put("external",new JSONObject().put("payload",new JSONObject().put("title",
+                    prefix+"🛠"+String.join("",java.util.Collections.nCopies(65_536,"x"))+"Titelende"))));
+            for(int i=0;i<34;i++)questions.put(new JSONObject().put("id","archived-"+i)
+                .put("command_id","run").put("state","answered"));
+            sample.put("questions",questions);
+            factory.reply(SNAPSHOT,200,sample.toString());
+
+            click("Anmelden");click("Navigation öffnen");click("Inbox");
+            String[] filters={"Alle","Fragen","Probleme"};
+            String[] archives={"Archiv (38)","Archiv (37)","Archiv (1)"};
+            for(int i=0;i<filters.length;i++){
+                click("Inbox filtern");
+                assertTrue(dialogNode(filters[i]).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+                String open=i==2?"Offen (0)":"Offen (1)";
+                assertFilterTabs(0,open,archives[i]);
+                if(i!=2)assertLabel("Offene Rückfrage");
+                click(archives[i]);assertFilterTabs(1,open,archives[i]);
+                assertFalse(controlExists("Offene Rückfrage"));
+                assertFalse(controlExists("Nicht separat gelistete Diskussionsfrage"));
+                assertEquals(i!=2,controlExists("Archivierte Rückfrage"));
+                assertEquals(i!=2,controlExists("Archivierte Diskussion"));
+                assertEquals(i!=1,controlExists("Testintent"));
+                if(i!=2)assertLabel(preview);
+                if(i==1){
+                    fill("Inbox durchsuchen …","Suchwort im Formular");
+                    assertLabel("Archivierte Rückfrage");assertFalse(controlExists("Archivierte Diskussion"));
+                    fill("Inbox durchsuchen …","Titelende");
+                    assertLabel(preview);assertFalse(controlExists("Archivierte Rückfrage"));
+                    fill("Inbox durchsuchen …","");
+                }
+                click(open);
+            }
+        });
+    }
+
     @Test public void inboxUsesNativeOpenCodeDetailForQuestionsAndRecovery() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
