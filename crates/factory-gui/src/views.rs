@@ -2339,9 +2339,9 @@ impl App {
             if menu.is_some_and(|menu| menu.inner) { return true; }
         }
         let tab = &self.tabs[index];
-        if let Some((s, ticket)) = intent.filter(|_| dialog) {
-            if let Some(run) = self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution, false) {
-                self.show_intent_run(ticket.id, Some(run), false);
+        if let Some((s, ticket)) = intent {
+            if let Some(run) = self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution) {
+                self.show_intent_run(ticket.id, Some(run), !dialog);
                 return true;
             }
         }
@@ -2349,7 +2349,7 @@ impl App {
     }
 
     fn session_run_controls(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
-        root: CommandId, selected: Option<CommandId>, in_menu: bool,
+        root: CommandId, selected: Option<CommandId>,
     ) -> Option<CommandId> {
         let runs = intent_runs(snapshot, ticket);
         if runs.iter().all(|run| intent_run_stage(run) == "Discussion" && run.session_root() == root) {
@@ -2358,9 +2358,8 @@ impl App {
         if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger")) {
             return None;
         }
-        if in_menu { ui.separator(); }
         let mut choice = None;
-        let render = |ui: &mut egui::Ui| {
+        ui.horizontal_wrapped(|ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
                 let Some(latest) = group.last() else { continue; };
@@ -2393,25 +2392,6 @@ impl App {
                     "Merger" => crate::tr!("Merger Versuch {}", index + 1),
                     _ => crate::tr!("Versuch {}", index + 1),
                 };
-                if in_menu {
-                    for (index, run) in attempts.iter().enumerate() {
-                        let title = match role {
-                            "Git Merge" => format!("{} · {}", label(index), timestamp(run.created_unix_ms)),
-                            "Orchestrator" => format!("{role} · {}", label(index)),
-                            _ => label(index),
-                        };
-                        let item = ui.add(egui::Button::selectable(active && Some(key(run)) == selected_key, title)
-                            .min_size(egui::vec2(ui.available_width(), 24.0)))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        #[cfg(test)]
-                        ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), item.rect));
-                        if item.clicked() {
-                            ui.close();
-                            choice = Some(run.id);
-                        }
-                    }
-                    continue;
-                }
                 let run = attempts[index];
                 let title = match role {
                     "Discussion" => crate::tr!("Diskussion").into(),
@@ -2453,8 +2433,7 @@ impl App {
                     }
                 }
             }
-        };
-        if in_menu { ui.scope(render); } else { ui.horizontal_wrapped(render); }
+        });
         choice
     }
 
@@ -2634,12 +2613,6 @@ impl App {
             self.manual_session_action(ui, root, manual);
         } else if intent.is_none() {
             ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
-        }
-        if let Some((s, ticket)) = intent.filter(|_| !dialog) {
-            if let Some(run) = self.session_run_controls(ui, s, ticket, root, self.tabs[index].selected_execution, true) {
-                self.show_intent_run(ticket.id, Some(run), true);
-                return true;
-            }
         }
         false
     }
