@@ -28,7 +28,7 @@ pub(super) struct Server {
     install: PathBuf,
     data: PathBuf,
     log: PathBuf,
-    child: Child,
+    child: Option<Child>,
     // Held until the owned server is stopped, including on startup errors.
     _lock: File,
 }
@@ -131,25 +131,47 @@ impl Server {
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(io)?;
         let port = listener.local_addr().map_err(io)?.port();
-        let mut postgres = command(&install, "postgres")?;
-        postgres
-            .arg("-D")
-            .arg(&data)
-            .arg("-p")
-            .arg(port.to_string())
-            .arg("-h")
-            .arg("127.0.0.1")
-            .arg("-c")
-            .arg("unix_socket_directories=")
-            .arg("-c")
-            .arg("fsync=on")
-            .arg("-c")
-            .arg("full_page_writes=on")
-            .arg("-c")
-            .arg("synchronous_commit=on");
-        redirect(&mut postgres, &log)?;
-        drop(listener);
-        let child = postgres.spawn().map_err(io)?;
+        #[cfg(not(windows))]
+        let child = {
+            let mut postgres = command(&install, "postgres")?;
+            postgres
+                .arg("-D")
+                .arg(&data)
+                .arg("-p")
+                .arg(port.to_string())
+                .arg("-h")
+                .arg("127.0.0.1")
+                .arg("-c")
+                .arg("unix_socket_directories=")
+                .arg("-c")
+                .arg("fsync=on")
+                .arg("-c")
+                .arg("full_page_writes=on")
+                .arg("-c")
+                .arg("synchronous_commit=on");
+            redirect(&mut postgres, &log)?;
+            drop(listener);
+            Some(postgres.spawn().map_err(io)?)
+        };
+        #[cfg(windows)]
+        let child = {
+            // pg_ctl uses PostgreSQL's restricted-process launcher on Windows.
+            // Spawning postgres.exe directly inherits the Administrator token
+            // of hosted runners/elevated desktops, which PostgreSQL rejects.
+            let mut start = command(&install, "pg_ctl")?;
+            start.arg("-D").arg(&data)
+                .arg("-l").arg(&log)
+                .arg("-o").arg(format!("-h 127.0.0.1 -p {port} -c unix_socket_directories= -c fsync=on -c full_page_writes=on -c synchronous_commit=on"))
+                .arg("-w").arg("-t").arg("60").arg("start");
+            drop(listener);
+            if let Err(error) = run(&mut start, &log, START_TIMEOUT + Duration::from_secs(5)) {
+                // A readiness timeout may still have left our exact cluster
+                // running. Do not leave it behind after releasing the lease.
+                let _ = stop(&install, &data, &log);
+                return Err(error);
+            }
+            None
+        };
         let mut server = Self {
             install,
             data,
@@ -160,7 +182,7 @@ impl Server {
         let url = format!("postgresql://postgres:{password}@127.0.0.1:{port}/postgres?sslmode=disable&connect_timeout=2");
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
-            if server.child.try_wait().map_err(io)?.is_some() {
+            if server.child.as_mut().map(|child| child.try_wait()).transpose().map_err(io)?.flatten().is_some() {
                 return Err(fail(format!(
                     "Local PostgreSQL exited during startup; see {}",
                     server.log.display()
@@ -203,13 +225,17 @@ fn postgres_windows_directory(path: &Path) -> Result<PathBuf> {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_some() {
+        if self.child.as_mut().and_then(|child| child.try_wait().ok().flatten()).is_some() {
             return;
         }
         if stop(&self.install, &self.data, &self.log).is_err() {
-            let _ = self.child.kill();
+            if let Some(child) = self.child.as_mut() {
+                let _ = child.kill();
+            }
         }
-        let _ = self.child.wait();
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.wait();
+        }
     }
 }
 
@@ -375,7 +401,14 @@ mod tests {
     fn bundled_cluster_keeps_data_and_rejects_a_second_owner() {
         let directory = tempfile::tempdir().unwrap();
         let prefix = directory.path().join("factory");
-        let (url, server) = Server::start(&prefix).unwrap();
+        let start = || Server::start(&prefix).unwrap_or_else(|error| {
+            let log = fs::read_to_string(directory.path().join("factory.postgres/postgres.log"))
+                .unwrap_or_default();
+            panic!("{error}\nIsolated PostgreSQL startup log:\n{log}");
+        });
+        let (url, server) = start();
+        #[cfg(windows)]
+        assert!(server.child.is_none(), "Windows must use pg_ctl's restricted-process launcher");
         assert!(Server::start(&prefix).is_err());
         let connection = Connection::connect(url).unwrap();
         connection
@@ -383,7 +416,7 @@ mod tests {
             .unwrap();
         drop(connection);
         drop(server);
-        let (url, server) = Server::start(&prefix).unwrap();
+        let (url, server) = start();
         let connection = Connection::connect(url).unwrap();
         let value: i64 = connection
             .query_row("SELECT value FROM retained", [], |row| row.get(0))
