@@ -103,6 +103,117 @@ mod tests {
         store.sync_ack(b, project.id, &left).unwrap();
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().len(), 2);
     }
+
+    #[test]
+    fn sync_changes_preserve_pending_delivery_and_continuations_but_fence_fresh_work() {
+        for role in ["merger", "continuation", "manual", "fresh"] {
+            for runner_changed in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let store = Store::open_test(&dir.path().join("state.db")).unwrap();
+                let runner = RunnerId::new();
+                let project = store.create_project(CreateProject {
+                    request_id: RequestId::new(), name: "Sync recovery".into(), key: None, logo: None,
+                    repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+                }).unwrap();
+                store.update_profile(project.id, UpdateProfile {
+                    request_id: RequestId::new(), expected_revision: project.revision,
+                    profile: ExecutionProfile { provider_id: "test".into(), model_id: "test".into(), ..Default::default() },
+                }).unwrap();
+                let ticket = store.save_task(SaveTask {
+                    request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+                    project_id: project.id, requested_session: None, prompt: "Keep my work".into(), images: vec![],
+                }).unwrap();
+                let owner = store.create_stream(CreateStream {
+                    request_id: RequestId::new(), project_id: project.id, runner_id: runner,
+                    goal: ticket.title.clone(), ticket_ids: vec![ticket.id],
+                }).unwrap();
+                let prepare = store.enqueue(owner.id, EnqueueCommand {
+                    request_id: RequestId::new(), expected_revision: owner.revision,
+                    kind: CommandKind::PrepareWorkspace, prompt: None,
+                }).unwrap();
+                store.acknowledge(runner, prepare.id, AckCommand {
+                    request_id: RequestId::new(), ownership_epoch: prepare.ownership_epoch,
+                }).unwrap();
+                store.complete(runner, prepare.id, CommandResult {
+                    request_id: RequestId::new(), ownership_epoch: prepare.ownership_epoch,
+                    result: CommandOutput::Workspace { workspace: Workspace {
+                        path: "/test/worktree".into(), branch: owner.branch.clone(), base_commit: "a".repeat(40),
+                    }},
+                }).unwrap();
+                let revision = store.snapshot().unwrap().streams.into_iter().find(|s| s.id == owner.id).unwrap().revision;
+                let mut command = store.enqueue(owner.id, EnqueueCommand {
+                    request_id: RequestId::new(), expected_revision: revision,
+                    kind: CommandKind::RunAgent, prompt: Some("Existing work".into()),
+                }).unwrap();
+                let spec = command.agent_spec.as_mut().unwrap();
+                spec.role = if role == "merger" { MERGER_ROLE } else { "" }.into();
+                spec.profile.provider_id = "test".into();
+                spec.profile.model_id = "test".into();
+                if role == "continuation" {
+                    spec.continuation = Some(SessionContinuation {
+                        root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
+                    });
+                }
+                spec.manual_turn = role == "manual";
+                command.workspace_spec.as_mut().unwrap().setup = Some(ProjectSetup {
+                    repository_source: format!("factory:sync:{}", "a".repeat(40)),
+                    runner_id: runner, repository_path: String::new(), service_registration: String::new(), harness: None,
+                });
+                {
+                    let mut db = store.0.get().unwrap();
+                    let tx = db.transaction().unwrap();
+                    super::super::work::save_command(&tx, &command, "pending").unwrap();
+                    let mut ticket = ticket.clone();
+                    ticket.status = TicketState::InProgress;
+                    ticket.execution_command = Some(command.id);
+                    super::super::scheduler::save_ticket(&tx, &mut ticket).unwrap();
+                    tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,agent_id,prompt)
+                        VALUES($1,$2,$3,$3,$4)", params![ticket.id.to_string(), owner.id.to_string(),
+                            command.id.to_string(), "Keep my work"]).unwrap();
+                    save(&tx, project.id, &wire::State {
+                        head: Some(if runner_changed { "a" } else { "b" }.repeat(40)),
+                        ..Default::default()
+                    }).unwrap();
+                    tx.commit().unwrap();
+                }
+                store.set_scheduler(project.id, SetScheduler {
+                    request_id: RequestId::new(), expected_revision: Revision(0),
+                    enabled: true, runner_ids: vec![runner], max_parallel: 1,
+                }).unwrap();
+                if runner_changed {
+                    let other = RunnerId::new();
+                    store.observe_automatic_runner_location(other, true, false, false, false).unwrap();
+                    store.sync_ack(other, project.id, &"a".repeat(40)).unwrap();
+                }
+                let ack = || AckCommand { request_id: RequestId::new(), ownership_epoch: command.ownership_epoch };
+                if role == "fresh" && !runner_changed {
+                    assert!(store.acknowledge(runner, command.id, ack()).is_err(),
+                        "A fresh turn must not start on an obsolete base");
+                }
+                store.scheduler_tick().unwrap();
+                let snapshot = store.snapshot().unwrap();
+                let actual = snapshot.commands.iter().find(|c| c.id == command.id).unwrap();
+                let ticket = snapshot.tickets.iter().find(|t| t.id == ticket.id).unwrap();
+                if role == "fresh" {
+                    assert_eq!(actual.state, CommandState::Failed);
+                    assert!(matches!(&actual.result, Some(CommandOutput::Agent { agent })
+                        if agent.phase == AgentPhase::Interrupted && agent.summary.contains("Auftrag vor dem Start ersetzt")));
+                    assert!(store.events(0, 500).unwrap().events.iter().any(|event|
+                        event.kind == "task.workspace_requeued"
+                            && event.payload["previous_command"] == command.id.to_string()
+                            && event.payload["reason"].as_str().is_some_and(|reason| reason.contains("Auftrag vor dem Start ersetzt"))),
+                        "The replacement reason must survive later routing-status updates");
+                } else {
+                    assert_eq!(actual.state, CommandState::Pending, "{role}, runner changed: {runner_changed}");
+                    assert_eq!(ticket.execution_command, Some(command.id));
+                    assert_eq!(ticket.status, TicketState::InProgress);
+                    assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
+                        "An existing worktree must remain claimable after sync advances: {role}");
+                    assert_eq!(snapshot.commands.len(), 2, "Do not replace an approved or continuing job");
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn states(db: &Connection) -> Result<BTreeMap<ProjectId, wire::State>> {

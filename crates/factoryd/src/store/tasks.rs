@@ -24,15 +24,24 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
 }
 
 pub(super) fn queue_fresh_worktree(tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str) -> Result<()> {
+    queue_fresh_worktree_with_reason(tx, ticket, failed, prompt,
+        "Der Prompt wurde nicht an OpenCode gesendet. Factory startet den Intent in einer neuen Session.")
+}
+
+pub(super) fn queue_fresh_worktree_with_reason(
+    tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str, reason: &str,
+) -> Result<()> {
     tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [ticket.id.to_string()])?;
     tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [ticket.id.to_string()])?;
     ticket.execution_command = None;
     ticket.requested_session = None;
     ticket.session_prompt_request = None;
     ticket.status = TicketState::Backlog;
-    ticket.routing_note = "Der Prompt wurde nicht an OpenCode gesendet. Factory startet den Intent in einer neuen Session.".into();
+    ticket.routing_note = reason.into();
     super::scheduler::save_ticket(tx, ticket)?;
-    event(tx, "task.workspace_requeued", ticket.id.to_string(), &serde_json::json!({"previous_command":failed, "prompt":prompt}))
+    event(tx, "task.workspace_requeued", ticket.id.to_string(), &serde_json::json!({
+        "previous_command":failed, "prompt":prompt, "reason":reason
+    }))
 }
 use factory_protocol::models::{ModelSelection, SubmitTaskWithModel};
 

@@ -113,7 +113,8 @@ fn progress(
 }
 
 pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
-    record.question_snapshot = None;
+    // Keep the last confirmed question snapshot across polls and restarts.
+    // An empty native projection is not evidence that the user answered.
     let command = record.command.clone();
     let Some(path) = args.opencode_registration.as_ref() else {
         return Ok(progress(
@@ -782,6 +783,8 @@ async fn advance(
             });
         }
     }
+    crate::questions::retain_waiting_questions(record, client, &mut questions).await?;
+    let waiting = questions.len();
     record.question_snapshot = Some(questions);
     if admitted {
         if let Some((factory, registration)) = factory {
@@ -796,7 +799,6 @@ async fn advance(
             }
         }
     }
-    let waiting = forms.as_array().unwrap().len() + permissions.as_array().unwrap().len();
     if waiting > 0 {
         record_idle_observation(journal, record, false)?;
         return Ok(progress(
@@ -1113,6 +1115,13 @@ mod tests {
             }
             json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
                 "model":{"providerID":spec.profile.provider_id,"id":spec.profile.model_id},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}})
+        } else if path.ends_with("/form") && mode == 9 {
+            json!({"data":[{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}]}]})
+        } else if path.ends_with("/form/frm_waiting") && mode == 10 {
+            json!({"data":{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}],
+                "state":{"status":"answered","answer":{"q0":"Yes"}}}})
+        } else if path.ends_with("/form/frm_waiting") {
+            return axum::http::StatusCode::NOT_FOUND.into_response();
         } else if path.ends_with("/inbox") && mode == 7 {
             json!({"data":[{"id":"msg_pending"}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
@@ -1283,6 +1292,25 @@ mod tests {
             assert_eq!(stopped.phase, AgentPhase::Failed);
             assert!(stopped.summary.contains("worktree retained"));
             assert_eq!(posts.load(Ordering::SeqCst), 0);
+
+            mode.store(9, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase, AgentPhase::WaitingInput);
+            assert_eq!(record.question_snapshot.as_ref().unwrap().len(), 1);
+            journal.save(&record).unwrap();
+            let mut restored = journal.receive(record.command.clone()).unwrap();
+            mode.store(4, Ordering::SeqCst); // OpenCode restarted; its native form waiter is gone.
+            for _ in 0..3 {
+                restored.agent.as_mut().unwrap().idle_without_result_since_ms = Some(1);
+                assert_eq!(step(&journal, &mut restored, &args, None).await.unwrap().phase, AgentPhase::WaitingInput,
+                    "A durable question never expires into a failed/stopped turn");
+                assert_eq!(restored.question_snapshot.as_ref().unwrap().len(), 1);
+                assert!(restored.agent.as_ref().unwrap().idle_without_result_since_ms.is_none());
+            }
+            assert_eq!(posts.load(Ordering::SeqCst), 0, "Waiting must not invent an answer or repost a prompt");
+            mode.store(10, Ordering::SeqCst); // Explicit native answer settles the durable question.
+            assert_eq!(step(&journal, &mut restored, &args, None).await.unwrap().phase, AgentPhase::Succeeded);
+            assert!(restored.question_snapshot.as_ref().unwrap().is_empty());
+            record = restored;
         }
         mode.store(2, Ordering::SeqCst);
         let result = step(&journal, &mut record, &args, None).await.unwrap();

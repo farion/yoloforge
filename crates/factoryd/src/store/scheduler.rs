@@ -1437,15 +1437,31 @@ impl Store {
                 for (ticket, command, prompt) in rows {
                     let mut ticket: Ticket = serde_json::from_str(&ticket)?;
                     let mut command: RunnerCommand = serde_json::from_str(&command)?;
+                    if !super::work::sync_first_turn(&command) { continue; }
                     let spec = command.workspace_spec.as_ref().ok_or(StoreError::Internal)?;
                     let pinned = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source));
                     let runner_lost = !p.runner_ids.is_empty() && !p.runner_ids.contains(&command.runner_id);
                     if (pinned == sync.head.as_deref() && !runner_lost) || ticket.status != TicketState::InProgress { continue; }
+                    let reason = if pinned != sync.head.as_deref() {
+                        "Auftrag vor dem Start ersetzt: Der Projektstand wurde aktualisiert. Factory bereitet einen neuen Arbeitsbereich vor."
+                    } else {
+                        "Auftrag vor dem Start ersetzt: Der bisherige Runner hat den aktuellen Projektstand nicht bestätigt. Factory ordnet den Intent einem bereiten Runner zu."
+                    };
+                    command.result = Some(if command.kind == CommandKind::RunAgent {
+                        let progress = AgentProgress {
+                            session_id: command.session_id(), message_id: agent_message_id(command.id),
+                            phase: AgentPhase::Interrupted, summary: reason.into(),
+                        };
+                        command.agent_progress = Some(progress.clone());
+                        CommandOutput::Agent { agent: progress }
+                    } else {
+                        CommandOutput::WorkspaceError { workspace_error: reason.into() }
+                    });
                     command.state = CommandState::Failed;
                     super::work::save_command(&tx, &command, "failed")?;
                     let mut owner = super::work::stream(&tx, command.stream_id)?;
                     super::work::save_stream(&tx, &mut owner, StreamState::Blocked)?;
-                    super::tasks::queue_fresh_worktree(&tx, &mut ticket, command.id, &prompt)?;
+                    super::tasks::queue_fresh_worktree_with_reason(&tx, &mut ticket, command.id, &prompt, reason)?;
                 }
             }
             super::tasks::recover_stopped(&tx, p.project_id)?;

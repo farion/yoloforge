@@ -1,5 +1,19 @@
 use super::*;
 
+/// Only an unstarted, fresh workspace/implementation can follow a newer sync
+/// head by starting over. Continuations and delivery jobs own an existing
+/// worktree (and possibly a reviewed snapshot), not the latest project checkout.
+pub(super) fn sync_first_turn(command: &RunnerCommand) -> bool {
+    if command.requires_target_git()
+        || command.workspace_spec.as_ref().is_some_and(|spec| spec.checkpoint.is_some())
+    {
+        return false;
+    }
+    command.kind == CommandKind::PrepareWorkspace
+        || is_implementer(command) && command.agent_spec.as_ref().is_some_and(|spec|
+            spec.continuation.is_none() && !spec.manual_turn)
+}
+
 pub(super) fn unsent_discussion_reply(command: &RunnerCommand) -> bool {
     command.state == CommandState::Failed
         && command.agent_spec.as_ref().is_some_and(|s| s.discussion && s.manual_turn && s.continuation.is_some())
@@ -946,7 +960,7 @@ impl Store {
                 let mut value = command(tx, id, runner, body.ownership_epoch)?;
                 if value.state == CommandState::Pending {
                     super::tasks::require_no_publication_recovery(tx, stream(tx, value.stream_id)?.project_id)?;
-                    if let Some(spec) = &value.workspace_spec {
+                    if let Some(spec) = value.workspace_spec.as_ref().filter(|_| sync_first_turn(&value)) {
                         if let Some(pinned) = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)) {
                             let scheduled_first: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE COALESCE(agent_id,prepare_id)=$1)",
                                 [value.id.to_string()], |row| row.get(0))?;
