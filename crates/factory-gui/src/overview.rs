@@ -59,13 +59,16 @@ pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<Facto
         } else if card.failed {
             return Some(FactoryAttention::Blocked);
         } else {
-            let needs_discussion_reply = card.status(s) == crate::tr!("Diskussion: Antwort benötigt");
+            let needs_discussion_reply = [
+                crate::tr!("Diskussion: Antwort benötigt"),
+                crate::tr!("Diskussion: Umsetzung einreihen"),
+            ].contains(&card.status(s));
             discussion_needs_reply |= needs_discussion_reply;
             questions |= card.waiting || needs_discussion_reply;
             waiting |= !card.waiting && !needs_discussion_reply;
         }
     }
-    // A reply in the discussion composer must not be hidden by a queued Intent.
+    // A discussion reply or explicit handoff must not be hidden by a queued Intent.
     if waiting && !discussion_needs_reply {
         Some(FactoryAttention::Waiting)
     } else if (questions || completed)

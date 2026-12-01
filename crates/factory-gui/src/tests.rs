@@ -2397,8 +2397,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
-    // A finished discussion turn needs a reply in the composer, even without
-    // an explicit OpenCode question.
+    // A finished discussion without an open question needs an explicit
+    // handoff, rather than claiming that another answer is missing.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
@@ -2414,7 +2414,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut labels);
     }
-    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+    assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
     assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
