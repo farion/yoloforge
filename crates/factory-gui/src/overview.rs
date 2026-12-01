@@ -58,8 +58,10 @@ pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<Facto
         } else if card.failed {
             return Some(FactoryAttention::Blocked);
         } else {
-            questions |= card.waiting;
-            waiting |= !card.waiting;
+            let needs_reply = card.waiting
+                || card.status(s) == crate::tr!("Diskussion: Antwort benötigt");
+            questions |= needs_reply;
+            waiting |= !needs_reply;
         }
     }
     if waiting {

@@ -2232,6 +2232,23 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         question.state = QuestionState::Answered;
     }
     assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+
+    // A finished discussion turn needs a reply in the composer, even without
+    // an explicit OpenCode question.
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.questions.clear();
+    s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+    let spec = s.commands[0].agent_spec.as_mut().unwrap();
+    spec.discussion = true;
+    spec.read_only = true;
+    s.commands[0].state = CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+
+    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    command.state = CommandState::Pending;
+    command.agent_progress = None;
+    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
 }
 
 #[test]
