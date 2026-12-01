@@ -152,6 +152,25 @@ a later 12-second Docker sample averaged 72.5%, peaking at 153.16%, while the
 old GUI remained active. Database load is reduced but not eliminated; reassess
 after clients have switched to the event-driven build.
 
+## Idle scheduler load 0.2.4
+
+The GUI's new event mode was active (one desktop snapshot in a minute), but
+unchanged Git offers and repeated readiness acknowledgements still woke the
+entire scheduler. Readiness timestamps now continue to refresh without waking
+orchestration unless the acknowledged commit changes or readiness has expired.
+New Git observations still wake it. A regression test covers these cases.
+Schema 65 adds a partial memory-candidate index; production queries fell from
+115–125 ms to 23–25 ms without changing their predicates.
+
+Release `v0.2.4` (`eae3ef1`) deployed to `rs9tm`, Ansible
+`ok=63 changed=11 failed=0`; schema 65, health ready, both runners online with
+OpenCode ready. Tests: 64 library, 10 persistence, one scheduler passed.
+A 45-second database sample recorded 41 CPU-active backend observations out of
+225 sampling instants (multiple backends can contribute per instant).
+A subsequent 25-second Docker sample averaged 14.0% PostgreSQL CPU, peak 42.09%,
+and 3.5% Factory CPU. Periodic five-second orchestration checks remain enabled;
+this is reduced idle load, not a promise of zero CPU.
+
 ## Wiederholbare Prüfungen
 
 ### Snapshot-Optimierung 0.2.2
