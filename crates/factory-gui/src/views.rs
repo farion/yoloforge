@@ -2593,14 +2593,13 @@ impl App {
             }
         }
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
-        let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
-        let resume_discussion = !manual && self.discussion_ticket(root, false).is_some();
+        let discussion = manual.then(|| self.discussion_ticket(root)).flatten();
         let legacy = !self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY));
         let takeover = legacy && !manual && self.snapshot.as_ref().is_some_and(|s| can_take_over_session(s, project, root));
         if let Some(ticket) = discussion {
             if intent.is_some() { ui.separator(); }
             self.discussion_menu_actions(ui, root, ticket);
-        } else if takeover || manual || resume_discussion {
+        } else if takeover || manual {
             if intent.is_some() { ui.separator(); }
             self.manual_session_action(ui, root, manual);
         } else if intent.is_none() {
@@ -2613,14 +2612,22 @@ impl App {
         let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
         let chat = self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY)
             && (manual || can_take_over_session(s, project, root)));
-        let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
+        let discussion = manual.then(|| self.discussion_ticket(root)).flatten();
+        let reopen = self.closed_discussion_ticket(root);
+        let reopening = self.tabs.iter().any(|tab| tab.root == root && tab.discussion_after.is_some());
         let native_queue = manual && self.native_prompt_queue(root);
         let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
-        let show_composer = chat || manual && !prompt_blocked && !finishing_factory_turn;
-        let send_blocked = if prompt_blocked {
+        let show_composer = reopen.is_some() || reopening || chat || manual && !prompt_blocked && !finishing_factory_turn;
+        let send_blocked = if reopening {
+            Some(crate::tr!("Warte, bis die Diskussion gestartet ist."))
+        } else if prompt_blocked {
             Some(crate::tr!("Beantworte zuerst die offene Frage in dieser Session."))
+        } else if let Some(ticket) = reopen {
+            design::incompatible(!self.snapshot.as_ref().is_some_and(|s| server_supports(s, DISCUSSION_PROMPT_CAPABILITY)))
+                .or(design::pending(self.settings.pending.iter().any(|r| r.server == self.server
+                    && r.path == format!("/v1/tasks/{ticket}/discussion-prompt"))))
         } else if native_queue || chat && discussion.is_none() {
             self.session_chat_blocker(root)
         } else {
@@ -2648,7 +2655,7 @@ impl App {
         if finishing_factory_turn && radio_answer.is_none() {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
-        if self.tabs[index].awaiting_session {
+        if self.tabs[index].awaiting_session && !show_composer {
             ui.colored_label(MUTED, if self.tabs[index].implementation_after.is_some() {
                 crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
             } else {
@@ -2943,18 +2950,6 @@ impl App {
     }
 
     fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
-        if let Some(ticket) = (!manual).then(|| self.discussion_ticket(root, false)).flatten() {
-            let path = format!("/v1/tasks/{}/discussion", ticket);
-            let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
-            let label = crate::tr!("Diskussion fortsetzen");
-            if session_menu_item(ui, label, design::offline(self.online).or(design::pending(pending))).clicked() {
-                if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
-                    tab.intent = Some(ticket);
-                }
-                self.write(label, "POST", path, json!(SetDiscussion { request_id: RequestId::new(), action: DiscussionAction::Resume }));
-            }
-            return;
-        }
         let path = format!("/v1/commands/{root}/manual");
         let supported = self.snapshot.as_ref().is_some_and(|s| server_supports(s, MANUAL_SESSION_CAPABILITY));
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
@@ -2976,14 +2971,21 @@ impl App {
         }
     }
 
-    fn discussion_ticket(&self, root: CommandId, manual: bool) -> Option<TicketId> {
+    fn discussion_ticket(&self, root: CommandId) -> Option<TicketId> {
         let s = self.snapshot.as_ref()?;
         if !server_supports(s, DISCUSSION_CAPABILITY) { return None; }
-        s.tickets.iter().filter(|ticket| if manual {
-            ticket.routing_note == DISCUSSION_OPEN_NOTE
-        } else {
-            ticket.status == TicketState::Done
-        }).find(|ticket| task_session_command(s, ticket).is_some_and(|c| c.session_root() == root))
+        s.tickets.iter().filter(|ticket| ticket.routing_note == DISCUSSION_OPEN_NOTE)
+            .find(|ticket| ticket.execution_command.is_some_and(|id| s.commands.iter().any(|c|
+                c.id == id && c.session_root() == root && c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))))
+            .map(|ticket| ticket.id)
+    }
+
+    pub(crate) fn closed_discussion_ticket(&self, root: CommandId) -> Option<TicketId> {
+        let s = self.snapshot.as_ref()?;
+        let intent = self.tabs.iter().find(|tab| tab.root == root).and_then(|tab| tab.intent);
+        s.tickets.iter().find(|ticket| !ticket.draft && ticket.status == TicketState::Done
+            && (intent == Some(ticket.id) || (intent.is_none()
+                && task_session_command(s, ticket).is_some_and(|c| c.session_root() == root))))
             .map(|ticket| ticket.id)
     }
 

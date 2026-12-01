@@ -1111,11 +1111,21 @@ fn run_discussion_handoff(from_chat: bool) {
     assert!(store.pending(runner).unwrap().is_empty());
     assert_eq!(action(DiscussionAction::Close).unwrap().status, TicketState::Done);
     assert!(store.snapshot().unwrap().manual_sessions.is_empty());
-    assert_eq!(action(DiscussionAction::Resume).unwrap().status, TicketState::InProgress);
-
-    let followup = store.prompt_manual_session(first.id, PromptSession {
+    let reopen = PromptSession {
         request_id: RequestId::new(), prompt: "We decided on JSON only".into(), files: vec![], images: vec![],
-    }).unwrap();
+    };
+    assert!(store.reopen_discussion_with_prompt(ticket.id, PromptSession {
+        request_id: RequestId::new(), prompt: "  ".into(), files: vec![], images: vec![],
+    }).is_err());
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::Done);
+    let reopened = store.reopen_discussion_with_prompt(ticket.id, reopen.clone()).unwrap();
+    assert_eq!(reopened.status, TicketState::InProgress);
+    assert_eq!(reopened.routing_note, DISCUSSION_OPEN_NOTE);
+    assert_eq!(store.reopen_discussion_with_prompt(ticket.id, reopen).unwrap().execution_command, reopened.execution_command);
+    let pending = store.pending(runner).unwrap();
+    assert_eq!(pending.len(), 1);
+    let followup = pending.into_iter().next().unwrap();
+    assert_eq!(Some(followup.id), reopened.execution_command);
     assert_eq!(followup.session_root(), first.id);
     assert!(followup.agent_spec.as_ref().unwrap().discussion);
     let spec = followup.agent_spec.as_ref().unwrap();
@@ -1345,9 +1355,10 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             let merger = s.pending(runner).unwrap().into_iter().find(is_merger_recovery).unwrap();
             assert_ne!(merger.id, retry.id);
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
-            let reopened = s.set_discussion(intent.id, SetDiscussion {
-                request_id: RequestId::new(), action: DiscussionAction::Resume,
-            }).unwrap();
+            let file = PromptFile::from_bytes("notes.txt".into(), b"Prior format options").unwrap();
+            let prompt = PromptSession { request_id: RequestId::new(), prompt: "Could we also support TSV?".into(),
+                files: vec![file.clone()], images: vec![] };
+            let reopened = s.reopen_discussion_with_prompt(intent.id, prompt.clone()).unwrap();
             assert_eq!(reopened.routing_note, DISCUSSION_OPEN_NOTE);
             assert_eq!(reopened.status, TicketState::Backlog);
             s.scheduler_tick().unwrap();
@@ -1358,7 +1369,12 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.scheduler_tick().unwrap();
             let discussion = s.pending(runner).unwrap().into_iter()
                 .find(|c| c.agent_spec.as_ref().is_some_and(|spec| spec.discussion)).unwrap();
-            assert!(discussion.agent_spec.unwrap().prompt.contains("Revised goal: only decide the format"));
+            let spec = discussion.agent_spec.unwrap();
+            assert!(spec.discussion && spec.read_only && !spec.defer_publication);
+            assert!(spec.prompt.contains("Revised goal: only decide the format"));
+            assert!(spec.prompt.ends_with(&prompt.prompt));
+            assert_eq!(spec.user_prompt.as_deref(), Some(prompt.prompt.as_str()));
+            assert_eq!(spec.files, vec![file]);
             assert_eq!(s.snapshot().unwrap().tickets.len(), 1);
         } else {
             assert!(!s.pending(runner).unwrap().iter().any(|cmd| cmd.agent_spec.as_ref()

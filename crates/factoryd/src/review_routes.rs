@@ -8,6 +8,15 @@ pub(super) async fn set_discussion(
     };
     db_call(body.request_id, move || app.store.set_discussion(id, body)).await
 }
+pub(super) async fn reopen_discussion_with_prompt(
+    State(app): State<App>, Path(id): Path<TicketId>,
+    body: Result<Json<PromptSession>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid discussion prompt");
+    };
+    db_call(body.request_id, move || app.store.reopen_discussion_with_prompt(id, body)).await
+}
 pub(super) async fn set_session_manual(
     State(app): State<App>, Path(root): Path<CommandId>,
     body: Result<Json<SetSessionManual>, JsonRejection>,

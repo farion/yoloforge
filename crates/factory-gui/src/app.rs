@@ -34,6 +34,10 @@ fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
     }
     Some((id.parse().ok()?, direct))
 }
+
+fn discussion_prompt_ticket(request: &PendingWrite) -> Option<TicketId> {
+    request.path.strip_prefix("/v1/tasks/")?.strip_suffix("/discussion-prompt")?.parse().ok()
+}
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +69,7 @@ pub struct SessionTab {
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
+    pub(crate) discussion_after: Option<Revision>,
     pub direct_id: Option<CommandId>,
     pub direct_options: crate::directs::Options,
     pub(crate) scroll_to_end: bool,
@@ -719,9 +724,9 @@ impl App {
         let mut prompts = BTreeMap::new();
 
         for request in self.settings.pending.iter().filter(|r| r.server == self.server
-            && session_prompt_target(r).is_some_and(|(target, direct)| {
+            && (session_prompt_target(r).is_some_and(|(target, direct)| {
                 if direct { tab.direct_id == Some(target) } else { tab.root == target }
-            })) {
+            }) || discussion_prompt_ticket(r).is_some_and(|id| tab.intent == Some(id)))) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                 if request.path.ends_with("/queued-prompt") {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
@@ -820,12 +825,18 @@ impl App {
         }
     }
     fn push_session_tab(&mut self, project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) {
-        self.tabs.push(SessionTab {
+        self.tabs.push(Self::new_session_tab(project, root, title, direct_id));
+        self.active_tab = self.tabs.len();
+    }
+
+    fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
+        SessionTab {
             intent: None,
             preview: false,
             sidebar_visible: true,
             awaiting_session: false,
             implementation_after: None,
+            discussion_after: None,
             direct_id,
             direct_options: Default::default(),
             scroll_to_end: false,
@@ -846,8 +857,7 @@ impl App {
             show_versions: false,
             next_poll: Instant::now(),
             archive_poll_offset: 0,
-        });
-        self.active_tab = self.tabs.len();
+        }
     }
     pub fn write(&mut self, label: &str, method: &str, path: String, body: Value) -> u64 {
         let saved_body = if crate::backend::oauth_completion_path(method, &path) {
@@ -1283,10 +1293,12 @@ impl App {
         let index = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
             .position(|tab| tab.project == project && tab.root == *root))
             .or_else(|| self.tabs.iter().position(|tab| tab.project == project
-                && tab.awaiting_session && tab.implementation_after.is_none() && tab.intent == Some(id)));
+                && tab.awaiting_session && tab.implementation_after.is_none() && tab.discussion_after.is_none()
+                && tab.intent == Some(id)));
         let index = index.unwrap_or_else(|| {
             let (root, title) = session.as_ref().map(|(root, _, title)| (*root, title.clone()))
-                .unwrap_or_else(|| (CommandId::new(), title));
+                // An Intent without a session still needs a stable key for its prompt draft.
+                .unwrap_or_else(|| (CommandId(id.0), title));
             self.push_session_tab(project, root, title, None);
             let tab = self.tabs.last_mut().unwrap();
              tab.preview = !as_tab;
@@ -1335,22 +1347,31 @@ impl App {
         self.discard_intent_previews();
     }
 
-    fn resolve_implementation_view(&mut self, index: usize) -> usize {
+    fn resolve_discussion_transition(&mut self, index: usize) -> usize {
         let tab = &self.tabs[index];
-        let Some((revision, intent)) = tab.implementation_after.zip(tab.intent) else { return index; };
+        let discussion = tab.discussion_after.is_some();
+        let Some((revision, intent)) = tab.implementation_after.or(tab.discussion_after).zip(tab.intent) else { return index; };
+        if discussion && self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
+            t.id == intent && t.revision.0 >= revision.0 && t.status == TicketState::Cancelled))
+        {
+            self.tabs[index].discussion_after = None;
+            return index;
+        }
         let Some((root, execution, title)) = self.snapshot.as_ref().and_then(|s| {
             // Until the scheduler assigns a RunAgent, the ticket can still point
-            // at workspace preparation. Never use the discussion as a fallback.
+            // at workspace preparation. Wait for the requested phase.
             let ticket = s.tickets.iter().find(|t| t.id == intent && t.revision.0 >= revision.0)?;
             let execution = ticket.execution_command?;
             let command = s.commands.iter().find(|c| c.id == execution && c.kind == CommandKind::RunAgent
-                && c.state != CommandState::Pending && intent_run_stage(c) == "Implementer")?;
+                && if discussion { c.agent_spec.as_ref().is_some_and(|spec| spec.discussion) }
+                    else { c.state != CommandState::Pending && intent_run_stage(c) == "Implementer" })?;
             Some((command.session_root(), execution, session_title(s, command)))
         }) else { return index; };
         let placeholder = tab.root;
         let in_dialog = matches!(self.dialog, Some(Dialog::IntentView(current)) if current == placeholder);
         let active = self.active_tab == index + 1;
-        let index = if let Some(existing) = self.tabs.iter().position(|tab| tab.root == root) {
+        let index = if let Some(existing) = self.tabs.iter().enumerate()
+            .find_map(|(i, tab)| (i != index && tab.root == root).then_some(i)) {
             let promoted = !tab.preview;
             self.tabs.remove(index);
             if self.active_tab > index + 1 { self.active_tab -= 1; }
@@ -1359,14 +1380,30 @@ impl App {
             if active { self.active_tab = existing + 1; }
             existing
         } else {
+            if discussion && root != placeholder {
+                let mut replacement = Self::new_session_tab(tab.project, root, title.clone(), None);
+                replacement.preview = tab.preview;
+                self.tabs[index] = replacement;
+            }
             index
         };
+        if discussion && root != placeholder {
+            let queued: Vec<_> = self.queued_session_prompts.range((placeholder, 0)..=(placeholder, u64::MAX))
+                .filter_map(|(&key, (ticket, _, _))| (*ticket == Some(intent)).then_some(key)).collect();
+            for key in queued {
+                if let Some(prompt) = self.queued_session_prompts.remove(&key) {
+                    self.queued_session_prompts.insert((root, key.1), prompt);
+                }
+            }
+        }
         let tab = &mut self.tabs[index];
         tab.root = root;
         tab.title = title;
         tab.awaiting_session = false;
         tab.implementation_after = None;
-        tab.select_intent(intent, Some(execution));
+        tab.discussion_after = None;
+        tab.select_intent(intent, (!discussion).then_some(execution));
+        tab.next_poll = Instant::now();
         if in_dialog { self.dialog = Some(Dialog::IntentView(root)); }
         index
     }
@@ -1785,6 +1822,7 @@ impl App {
                             tab.statuses.clear();
                             tab.loading.clear();
                             tab.archive_errors.clear();
+                            tab.discussion_after = None;
                         }
                         self.notice(crate::tr!("Serverstand zurückgesetzt. Verlaufsdaten werden neu abgeglichen; offene Anfragen bleiben zur Prüfung erhalten."));
                     }
@@ -1808,10 +1846,12 @@ impl App {
                                 *question = (**newer).clone();
                             }
                         }
-                        // A poll started before the queue receipt must not bring back an older draft.
+                        // A poll in flight must not undo an accepted queue or discussion prompt.
                         let queued: std::collections::HashMap<_, _> = old.tickets.iter()
                             .filter(|t| !t.draft).map(|t| (t.id, t)).collect();
-                        for ticket in s.tickets.iter_mut().filter(|t| t.draft) {
+                        let reopening: BTreeSet<_> = self.tabs.iter()
+                            .filter_map(|tab| tab.discussion_after.and(tab.intent)).collect();
+                        for ticket in s.tickets.iter_mut().filter(|t| t.draft || reopening.contains(&t.id)) {
                             if let Some(newer) = queued.get(&ticket.id)
                                 .filter(|newer| newer.revision.0 > ticket.revision.0)
                             {
@@ -1829,7 +1869,8 @@ impl App {
                     self.snapshot = Some(std::sync::Arc::new(s));
                     let assigned_intent = match &self.dialog {
                         Some(Dialog::IntentView(root)) => self.tabs.iter()
-                            .find(|tab| tab.root == *root && tab.awaiting_session && tab.implementation_after.is_none())
+                            .find(|tab| tab.root == *root && tab.awaiting_session
+                                && tab.implementation_after.is_none() && tab.discussion_after.is_none())
                             .and_then(|tab| tab.intent)
                             .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
                                 .find(|ticket| ticket.id == *id)
@@ -2270,6 +2311,52 @@ impl App {
                                 && ticket.images == task.draft.images && ticket.files == task.draft.files);
                         if !confirmed {
                             result = Err(Failure { message: crate::tr!("Offline-Übertragung nicht eindeutig als Server-Entwurf bestätigt.").into(), uncertain: true });
+                        }
+                    }
+                    if let Some((request, intent)) = self.settings.pending.iter().find(|r| r.id == id)
+                        .and_then(|r| discussion_prompt_ticket(r).map(|intent| (r.clone(), intent)))
+                    {
+                        if let Ok(value) = &result {
+                            if let Some(mut ticket) = serde_json::from_value::<Ticket>(value.clone()).ok()
+                                .filter(|t| t.id == intent && t.routing_note == DISCUSSION_OPEN_NOTE
+                                    && matches!(t.status, TicketState::Backlog | TicketState::InProgress))
+                            {
+                                let saved_root = self.settings.session_prompts.iter().find(|saved|
+                                    saved.draft.server == request.server && serde_json::json!(saved.id) == request.body["request_id"])
+                                    .and_then(|saved| saved.draft.requested_session);
+                                self.settings.session_prompts.retain(|saved| saved.draft.server != request.server
+                                    || serde_json::json!(saved.id) != request.body["request_id"]);
+                                if request.server == self.server {
+                                    if let Some(tab) = self.tabs.iter_mut().find(|tab| Some(tab.root) == saved_root) {
+                                        tab.intent = Some(intent);
+                                        tab.discussion_after = Some(ticket.revision);
+                                        if let Some(prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
+                                            self.queued_session_prompts.insert((tab.root, id), (Some(intent), ticket.execution_command, prompt));
+                                        }
+                                    }
+                                    if let Some(snapshot) = &mut self.snapshot {
+                                        if let Some(current) = std::sync::Arc::make_mut(snapshot).tickets.iter_mut()
+                                            .find(|t| t.id == intent && t.revision.0 < ticket.revision.0)
+                                        {
+                                            for image in &mut ticket.images { image.data.clear(); }
+                                            for file in &mut ticket.files { file.data.clear(); }
+                                            *current = ticket;
+                                        }
+                                    }
+                                    task_notice = Some(crate::tr!("Diskussionsprompt eingereiht.").into());
+                                }
+                            } else {
+                                result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true });
+                            }
+                        }
+                        if let Err(error) = &result {
+                            if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
+                                self.project_notice(ToastKind::Error, toast_project,
+                                    if error.uncertain { crate::tr!("Die App gleicht die Zustellung automatisch ab.") }
+                                    else { crate::tr!("Diskussionsprompt konnte nicht gesendet werden. Der Entwurf bleibt erhalten.") });
+                                self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                                if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            }
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
@@ -2951,7 +3038,7 @@ impl App {
             _ => self.active_tab.checked_sub(1),
         };
         let index = index.filter(|&index| index < self.tabs.len())
-            .map(|index| self.resolve_implementation_view(index));
+            .map(|index| self.resolve_discussion_transition(index));
         let Some(snapshot) = &self.snapshot else {
             return;
         };

@@ -88,6 +88,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Map<String,JSONObject> preparingDirectPrompts=new HashMap<>(); // keyed by Direct ID
     private java.util.function.Consumer<android.net.Uri> sessionAttachment;
     private static final String MANUAL_PROMPT="/manual-prompt";
+    private static final String DISCUSSION_PROMPT="/discussion-prompt";
     private static final String QUEUED_PROMPT="/queued-prompt";
     private boolean online, connecting, internetRoute;
     private final ReleaseFailureNotices releaseNotices=new ReleaseFailureNotices();
@@ -1105,10 +1106,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String status=ticket.optString("status");
             if(flow.supports("cancel-intent-v1")&&!draft&&!Arrays.asList("done","cancelled").contains(status))
                 actions.put("Intent abbrechen",()->showIntentStateConfirmation(ticket,false));
-            if(flow.supports("intent-discussion-v1")&&run!=null&&"done".equals(status))
-                actions.put("Diskussion fortsetzen",()->discussion(ticket,"resume"));
         }
-        if(run!=null)actions.put("OpenCode anzeigen",()->session(run,ticket,()->intentDetails(ticket)));
+        if(run!=null||"done".equals(IntentFlow.field(ticket,"status")))
+            actions.put("OpenCode anzeigen",()->session(run,ticket,()->intentDetails(ticket)));
         if(actions.isEmpty())return;
         ImageButton more=iconButton(header,R.drawable.ic_dots_three,"Weitere Intent-Aktionen",null);
         more.setOnClickListener(v->{
@@ -2156,20 +2156,29 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return transcript;
     }
     private record SessionControls(String path,String blocked,JSONObject discussion,String discussionBlocked,
-                                   JSONObject resume,boolean takeOver,boolean handoff,String handoffBlocked){}
+                                    boolean takeOver,boolean handoff,String handoffBlocked){}
+    private static String discussionPromptPath(JSONObject ticket){
+        return "/v1/tasks/"+IntentFlow.field(ticket,"id")+DISCUSSION_PROMPT;
+    }
+    private String discussionPromptBlocker(IntentFlow flow){
+        if(!online)return "Keine Verbindung zur Factory.";
+        return flow.supports("intent-discussion-prompt-v1")?null:"Die Factory-Version unterstützt diese Aktion noch nicht.";
+    }
     private SessionControls sessionControls(IntentFlow flow,JSONObject shown,JSONObject ticket){
         String root=IntentFlow.root(shown);
+        if(ticket==null)ticket=flow.sessionIntent(root);
+        if("done".equals(IntentFlow.field(ticket,"status")))
+            return new SessionControls(discussionPromptPath(ticket),discussionPromptBlocker(flow),null,null,false,false,null);
         JSONObject latest=flow.latestRun(root);
         if(latest==null||!IntentFlow.field(shown,"id").equals(IntentFlow.field(latest,"id"))||sessionClosed(latest))
-            return new SessionControls(null,null,null,null,null,false,false,null);
+            return new SessionControls(null,null,null,null,false,false,null);
         if(ticket==null||!root.equals(IntentFlow.root(flow.command(ticket))))ticket=flow.sessionIntent(root);
         boolean manual=flow.manual(root),chat=flow.supports("session-chat-v1");
         JSONObject deferred=flow.deferredManualTurn(root);
         boolean waiting="pending".equals(IntentFlow.field(deferred,"state"));
         boolean discussionOpen=manual&&flow.supports("intent-discussion-v1")
                 &&IntentFlow.DISCUSSION_OPEN_NOTE.equals(IntentFlow.field(ticket,"routing_note"));
-        boolean resume=!manual&&flow.supports("intent-discussion-v1")&&"done".equals(IntentFlow.field(ticket,"status"));
-        boolean canTakeOver=!resume&&!manual&&flow.canTakeOver(ticket,latest);
+        boolean canTakeOver=!manual&&flow.canTakeOver(ticket,latest);
         boolean queued=manual&&deferred==null&&flow.nativePromptQueue(latest);
         String offline=online?null:"Keine Verbindung zur Factory.";
         String blocked=offline!=null?offline
@@ -2182,7 +2191,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         String handoffBlocked=offline!=null?offline:waiting||!flow.idle(root)?"In dieser Session läuft noch ein Auftrag."
             :!IntentFlow.hasReviewSnapshot(latest)?"Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.":null;
         return new SessionControls(manual||canTakeOver&&chat?(queued?queuedPromptPath(root):"/v1/commands/"+root+MANUAL_PROMPT):null,
-            blocked,discussionOpen?ticket:null,discussionBlocked,resume?ticket:null,
+            blocked,discussionOpen?ticket:null,discussionBlocked,
             canTakeOver&&!chat&&flow.supports("manual-session-v1"),manual&&!discussionOpen,handoffBlocked);
     }
     private void bindSessionMenu(LinearLayout header,LiveConversation live){
@@ -2237,6 +2246,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private LinearLayout info;
         private JSONObject run,ticket,direct;
         private SessionControls controls;
+        private long reopeningRevision;
+        private JSONObject reopeningPrompt;
         private SessionEditor editor;
         private Button extraAction;
         private String infoKey,questionKey,provisionalKey,renderedQuestions,reopenKey="";
@@ -2285,6 +2296,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
             boolean followSelected=follow;
+            long discussionRevision=reopeningRevision;
             pendingRead=conversationWorker.submit(()->{
                 try{
                     Api client=api();JSONObject fresh=loadSnapshot(client);
@@ -2295,6 +2307,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     JSONObject observed=waitingForRun?(currentTicket==null?null:flow.currentRun(currentTicket)):
                         flow.find("commands",directId==null?selectedId:IntentFlow.field(observedDirect,"current_command_id"));
                     if(followSelected&&directId==null&&observed!=null)observed=flow.latestRun(IntentFlow.root(observed));
+                    JSONObject discussionRun=discussionRevision>0&&currentTicket!=null&&currentTicket.optLong("revision")>=discussionRevision
+                        ?flow.find("commands",IntentFlow.field(currentTicket,"execution_command")):null;
+                    boolean discussionStarted=IntentFlow.discussion(discussionRun);
+                    if(discussionStarted)observed=discussionRun;
                     JSONObject latest=observed;
                     ConversationHistory.Page rows=null;
                     try{rows=history.read(client,ConversationHistory.sources(flow,latest).stream()
@@ -2311,7 +2327,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                             directSession(observedDirect);finish();return;
                         }
                         boolean bottom=!loadingOlder&&(manual||stickToEnd||atEnd()||initialHistory&&loaded!=null);
-                        if(waitingForRun&&latest!=null){
+                        if(discussionStarted&&reopeningRevision==discussionRevision){
+                            if(reopeningPrompt!=null&&editor!=null)rememberSentPrompt(latest.optString("id"),editor.key,reopeningPrompt,false);
+                            reopeningRevision=0;reopeningPrompt=null;
+                        }
+                        if((waitingForRun||discussionStarted)&&latest!=null){
                             selected=latest.optString("id");
                             follow=selected.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id"));
                         }
@@ -2420,7 +2440,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         void update(IntentFlow flow,JSONObject latest,JSONObject currentTicket,JSONObject currentDirect){
             run=latest;ticket=currentTicket;direct=currentDirect;
             if(directId==null){
-                transcript.setVisibility(run==null?View.GONE:View.VISIBLE);
+                transcript.setVisibility(run==null&&reopeningPrompt==null&&!"done".equals(IntentFlow.field(ticket,"status"))?View.GONE:View.VISIBLE);
                 String status=flow.conversationStatus(run,ticket);
                 String title=run!=null?sessionTitle(run):ticket!=null?intentPrompt(ticket):"OpenCode";
                 List<IntentFlow.RunChoice> choices=ticket==null||run==null?List.of():flow.runChoices(ticket);
@@ -2439,16 +2459,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(recovery!=null)renderInboxRecovery(info,recovery,ticket);
                 }
                 if(run==null){
-                    controls=null;updateEditor(null,null,null);
+                    controls=null;
+                    String path="done".equals(IntentFlow.field(ticket,"status"))||reopeningRevision>0?discussionPromptPath(ticket):null;
+                    updateEditor(path,path,reopeningRevision>0?"Warte, bis die Diskussion gestartet ist.":discussionPromptBlocker(flow));
                     if(extraAction!=null)extraAction.setVisibility(View.GONE);
                     questions.setVisibility(View.GONE);updateQuestionTool(flow,List.of());return;
                 }
                 questions.setVisibility(View.VISIBLE);
                 openRun=run.optString("id");controls=sessionControls(flow,run,ticket);
                 String root=IntentFlow.root(run), blocked=controls.blocked();
-                updateEditor("/v1/commands/"+root+MANUAL_PROMPT,controls.path(),blocked);
-                if(controls.resume()!=null)extraAction("Diskussion fortsetzen",online?null:"Keine Verbindung zur Factory.",()->discussion(controls.resume(),"resume"));
-                else if(controls.takeOver())extraAction("Session übernehmen",online?null:"Keine Verbindung zur Factory.",()->setManual(root,true));
+                String path=reopeningRevision>0&&editor!=null?editor.path:controls.path();
+                String draftPath=path!=null&&path.endsWith(DISCUSSION_PROMPT)?path:"/v1/commands/"+root+MANUAL_PROMPT;
+                updateEditor(draftPath,path,reopeningRevision>0?"Warte, bis die Diskussion gestartet ist.":blocked);
+                if(controls.takeOver())extraAction("Session übernehmen",online?null:"Keine Verbindung zur Factory.",()->setManual(root,true));
                 else if(controls.handoff())extraAction("An Factory übergeben",controls.handoffBlocked(),()->setManual(root,false));
                 else if(extraAction!=null)extraAction.setVisibility(View.GONE);
             }else if(directId!=null&&direct!=null)updateDirect(flow);
@@ -2592,6 +2615,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             else if(extraAction!=null)extraAction.setVisibility(View.GONE);
         }
         private void updateEditor(String draftPath,String path,String blocked){
+            if(path!=null&&editor!=null&&!editor.draftPath.equals(draftPath)){
+                editor.persist.run();inlineDrafts.remove(editor.persist);surface.removeView(editor.container);editor=null;
+            }
             if(path!=null&&editor==null)editor=sessionComposer(draftPath,path,null,blocked);
             showNormalEditor=path!=null;
             if(editor==null)return;
@@ -2622,6 +2648,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(input!=null&&!archived.contains(id))provisional.add(input);
             }
             JSONObject preparing=preparingDirectPrompts.get(directId);
+            if(reopeningPrompt!=null)provisional.add(reopeningPrompt);
             if(preparing!=null){
                 String root=IntentFlow.field(direct,"root_command_id");
                 if(root.isEmpty())provisional.add(preparing);
@@ -2689,12 +2716,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         final LinearLayout container;
         final EditText input;
         final ImageButton send;
-        final String key;
+        final String key,draftPath;
         final List<JSONObject> images,files;
         final Runnable update,persist;
         String path;
-        SessionEditor(LinearLayout container,EditText input,ImageButton send,String key,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
-            this.container=container;this.input=input;this.send=send;this.key=key;this.path=path;this.images=images;this.files=files;this.update=update;this.persist=persist;
+        SessionEditor(LinearLayout container,EditText input,ImageButton send,String key,String draftPath,String path,List<JSONObject> images,List<JSONObject> files,Runnable update,Runnable persist){
+            this.container=container;this.input=input;this.send=send;this.key=key;this.draftPath=draftPath;this.path=path;this.images=images;this.files=files;this.update=update;this.persist=persist;
         }
         void delivered(String draftKey,JSONObject sent){
             if(!key.equals(draftKey))return;
@@ -2731,7 +2758,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ((LinearLayout.LayoutParams)send.getLayoutParams()).setMarginStart(dp(6));
             send.setBackground(interactive(this,PRIMARY,4));
             actionAvailability(send,blocked,send.getContentDescription());
-            SessionEditor state=new SessionEditor(editor,input,send,key,path,attachments,files,update,persist);
+            SessionEditor state=new SessionEditor(editor,input,send,key,draftPath,path,attachments,files,update,persist);
             send.setOnClickListener(v->{
                 String value=input.getText().toString();
                 if(value.trim().isEmpty()&&attachments.isEmpty()&&files.isEmpty()){input.setError(answer==null?"Text oder Anhang erforderlich":"Antwort eingeben");return;}
@@ -3284,13 +3311,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         if(sessionPromptPath(path)&&result!=null){
             boolean queued=path.endsWith(QUEUED_PROMPT);
+            boolean reopen=path.endsWith(DISCUSSION_PROMPT);
+            if(reopen&&(!path.equals(discussionPromptPath(result))||!IntentFlow.DISCUSSION_OPEN_NOTE.equals(result.optString("routing_note"))))
+                throw new IllegalStateException("Unexpected discussion prompt reply");
             JSONObject manualCommand=result.optJSONObject("command");
-            String command=queued?result.getString("command_id"):path.endsWith(MANUAL_PROMPT)
+            String command=reopen?"":queued?result.getString("command_id"):path.endsWith(MANUAL_PROMPT)
                 ?(manualCommand==null?result:manualCommand).getString("id"):IntentFlow.field(result,"current_command_id");
             JSONObject sent=pending.getJSONObject("body");
             String key=sessionDraftKey(client.base,pending.optString("draft_path",path));
             clearSentDraft(key,sent,sent,"prompt");
             ui(()->{
+                if(reopen&&liveConversation!=null&&liveConversation.editor!=null&&key.equals(liveConversation.editor.key)){
+                    LiveConversation live=liveConversation;
+                    openTicket=result.optString("id");
+                    live.reopeningRevision=result.optLong("revision");live.reopeningPrompt=sent;
+                    live.editor.delivered(key,sent);
+                    actionAvailability(live.editor.send,"Warte, bis die Diskussion gestartet ist.",live.editor.send.getContentDescription());
+                    live.renderMessages();live.request(true);return;
+                }
                 if(path.startsWith("/v1/directs/")&&result.isNull("root_command_id"))preparingDirectPrompts.put(result.optString("id"),sent);
                 else if(!command.isEmpty())rememberSentPrompt(command,key,sent,queued);
                 if(liveConversation!=null&&liveConversation.editor!=null){
@@ -3360,5 +3398,5 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }finally{ui(()->{deliveryInFlight=false;if(connectionView!=null)renderConnectionState();});}});
     }
     private static boolean releaseMutationPath(String path){return path.contains("/releases")||path.endsWith("/release-agent");}
-    private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.endsWith(QUEUED_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}
+    private static boolean sessionPromptPath(String path){return path.endsWith(MANUAL_PROMPT)||path.endsWith(QUEUED_PROMPT)||path.endsWith(DISCUSSION_PROMPT)||path.startsWith("/v1/directs/")&&path.endsWith("/prompt");}
 }

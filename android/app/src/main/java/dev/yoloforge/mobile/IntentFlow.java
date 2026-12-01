@@ -332,6 +332,7 @@ final class IntentFlow {
         if(ticket.optBoolean("draft"))return -1;
         JSONObject c=command(ticket);
         String state=field(ticket,"status"), note=field(ticket,"routing_note"), kind=field(c,"kind");
+        if(DISCUSSION_OPEN_NOTE.equals(note))return EXECUTION;
         if(Arrays.asList("merger","approved-publication","reviewer").contains(role(c))||"review_checkpoint".equals(kind)
             ||"validating".equals(state)||"Reviewer: Validierung blockiert".equals(note)||INTEGRATION_RETRY.equals(note))return VALIDATION;
         if(SNAPSHOT_RETRY.equals(note))return EXECUTION;

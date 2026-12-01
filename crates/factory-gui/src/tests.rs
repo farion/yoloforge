@@ -1806,6 +1806,95 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
 }
 
 #[test]
+fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
+    use crate::backend::Event;
+
+    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into()]);
+        let mut question = snapshot.questions[0].clone();
+        question.external.payload = json!({"fields":[{
+            "key":"response", "title":"Choose an answer", "type":"string", "required":true,
+            "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
+        }]});
+        snapshot.questions.clear();
+        snapshot.tickets[0].status = TicketState::Done;
+        snapshot.commands[0].state = CommandState::Succeeded;
+        let root = snapshot.commands[0].id;
+        let snapshot = snapshot.clone();
+        let mut receipt = snapshot.tickets[0].clone();
+        let intent = receipt.id;
+        app.show_intent_run(intent, None, !dialog);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let output = ctx.run(egui::RawInput {
+                events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| app.update(ctx));
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        assert!(app.settings.pending.is_empty());
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
+        let menu = draw(&mut app, vec![]);
+        assert!(!menu.iter().any(|text| text == "Diskussion fortsetzen" || text == "Resume discussion"));
+        let _ = draw(&mut app, click_events(more.center()));
+
+        let prompt = "Können wir auch TSV besprechen?";
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.push(question);
+        let text = draw(&mut app, vec![]);
+        assert!(text.iter().any(|text| text == "First answer"), "{text:?}");
+        assert!(!text.iter().any(|text| text == prompt), "The radio controls take priority over the reopening prompt");
+        assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
+        assert!(app.settings.pending.is_empty());
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+        let _ = draw(&mut app, vec![]);
+        let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let text = draw(&mut app, click_events(submit.center()));
+        assert!(text.iter().any(|text| text == prompt), "{text:?}");
+        assert_eq!(app.settings.pending.len(), 1);
+        let request = &app.settings.pending[0];
+        assert_eq!(request.path, format!("/v1/tasks/{intent}/discussion-prompt"));
+        assert_eq!(request.body["prompt"], prompt);
+
+        receipt.revision.0 += 1;
+        receipt.status = TicketState::Backlog;
+        receipt.execution_command = None;
+        receipt.routing_note = DISCUSSION_OPEN_NOTE.into();
+        app.backend.emit_for_test(Event::Request(request.id, Ok(json!(receipt))));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].routing_note, DISCUSSION_OPEN_NOTE);
+        assert_eq!(app.tabs[0].root, root);
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false));
+
+        let mut updated = snapshot;
+        let mut discussion = updated.commands[0].clone();
+        discussion.id = CommandId::new();
+        discussion.state = CommandState::Pending;
+        discussion.agent_spec.as_mut().unwrap().discussion = true;
+        let new_root = discussion.id;
+        updated.commands.push(discussion);
+        updated.manual_sessions.push(new_root);
+        updated.tickets[0] = receipt;
+        updated.tickets[0].revision.0 += 1;
+        updated.tickets[0].status = TicketState::InProgress;
+        updated.tickets[0].execution_command = Some(new_root);
+        app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
+        let _ = draw(&mut app, vec![]);
+        let text = draw(&mut app, vec![]);
+        assert_eq!(app.tabs[0].root, new_root);
+        assert_eq!(app.tabs[0].intent, Some(intent));
+        assert_eq!(app.tabs[0].preview, dialog);
+        assert!(text.iter().any(|text| text == prompt), "{text:?}");
+    }
+}
+
+#[test]
 fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
     for read_only in [true, false] {
         let mut app = fixture();
@@ -9391,7 +9480,7 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 }
 
 #[test]
-fn published_intent_opens_the_implementer_session_read_only_and_can_page_back() {
+fn published_intent_opens_the_implementer_history_and_can_page_back() {
     use crate::backend::{ArchiveRead, Event};
     let mut app = fixture();
     let project = app.settings.project.unwrap();
@@ -9491,7 +9580,9 @@ fn published_intent_opens_the_implementer_session_read_only_and_can_page_back() 
     }
     assert!(text.iter().any(|s| s.starts_with("gpt-test · 4.2s · ") && s.ends_with(" · Worktree integriert")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
-    assert!(!app.session_prompts.contains_key(&root));
+    assert!(app.session_prompts.contains_key(&root));
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false),
+        "A server without discussion-prompt support cannot accept a prompt from the archive");
     assert!(app.settings.pending.is_empty());
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
