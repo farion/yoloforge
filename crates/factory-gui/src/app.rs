@@ -1881,7 +1881,7 @@ impl App {
                 }
                 Event::Presence(presence) => {
                     if let Some(snapshot) = self.snapshot.as_mut() {
-                        Arc::make_mut(snapshot).runners = presence.runners;
+                        std::sync::Arc::make_mut(snapshot).runners = presence.runners;
                     }
                     self.instances = presence.instances;
                     self.clients = presence.clients;
