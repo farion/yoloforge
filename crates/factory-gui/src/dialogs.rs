@@ -89,10 +89,43 @@ pub enum Dialog {
         request: u64,
         path: String,
     },
-    Image {
-        image: PromptImage,
-        key: RequestId,
-    },
+}
+
+pub(crate) struct ImagePreview {
+    image: PromptImage,
+    key: RequestId,
+}
+
+impl ImagePreview {
+    pub(crate) fn new(image: PromptImage) -> Self {
+        Self { image, key: RequestId::new() }
+    }
+
+    pub(crate) fn show(&self, ctx: &egui::Context, app: &mut App) -> bool {
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+        let size = design::dialog_content_size(ctx.content_rect().size());
+        let modal = egui::Modal::new(egui::Id::new("factory-image-preview")).frame(frame);
+        let response = modal.show(ctx, |ui| {
+            ui.set_width(size.x);
+            let top = ui.cursor().top();
+            let close = design::dialog_header(ui, &self.image.name);
+            ui.separator();
+            let height = (size.y - (ui.cursor().top() - top) - 160.0).max(80.0);
+            app.preview_image_surface(ui, format!("full/{}", self.key), &self.image,
+                egui::vec2(size.x, height), true);
+            ui.small(crate::tr!("Vorschau an die maximale Texturgröße des Geräts angepasst. Originalbytes bleiben unverändert."));
+            if ui.button(crate::tr!("Originalbild speichern …")).clicked() {
+                app.backend.save_input_file(self.image.name.clone(), self.image.data.clone());
+            }
+            let close_button = ui.button(crate::tr!("Schließen"));
+            #[cfg(test)]
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-image-preview-close"), close.rect));
+            close.clicked() || close_button.clicked()
+        });
+        #[cfg(test)]
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-image-preview-bounds"), response.response.rect));
+        response.inner || response.should_close()
+    }
 }
 pub struct TaskDialog {
     pub(crate) advanced: bool,
@@ -159,12 +192,6 @@ impl Dialog {
             Self::Form(form) => form.persist(app),
             Self::ProjectSettings(settings) => settings.persist(app),
             _ => {}
-        }
-    }
-    pub fn image(image: PromptImage) -> Self {
-        Self::Image {
-            image,
-            key: RequestId::new(),
         }
     }
     pub fn connection(server: String) -> Self {
@@ -338,7 +365,6 @@ impl Dialog {
             Self::ModelSetupRequired => crate::tr!("OpenCode einrichten").into(),
             Self::ModelDefaultsConfigured { .. } => crate::tr!("Default-Modelle eingerichtet").into(),
             Self::Read { title, .. } => crate::i18n::label(title).into(),
-            Self::Image { image, .. } => image.name.clone(),
         };
         let title=if let Self::Task(task)=&*self {
             task.draft.ticket.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id))
@@ -351,7 +377,6 @@ impl Dialog {
             Self::Task(t) => egui::Id::new(("factory-task", t.id)),
             Self::IntentView(root) => egui::Id::new(("intent-preview", *root)),
             Self::IntentHistory { task, .. } => egui::Id::new(("intent-history", task.id)),
-            Self::Image { key, .. } => egui::Id::new(("factory-image", *key)),
             Self::Read { request, .. } => egui::Id::new(("factory-read", *request)),
             Self::ProjectSettings(settings) => {
                 egui::Id::new(("factory-project-settings", settings.project))
@@ -375,6 +400,9 @@ impl Dialog {
             .or_else(|| matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
                 .then(|| design::pending(true)).flatten());
         let response = modal.show(ctx, |ui| {
+            if app.image_preview.is_some() {
+                ui.disable();
+            }
             let mut draw = |ui: &mut egui::Ui| {
                 ui.set_width(width);
                 // Give the auto-sized Area the full available limit, not a fixed
@@ -646,14 +674,6 @@ impl Dialog {
                         }
                     });
                 }
-                Self::Image { image, key } => {
-                    egui::ScrollArea::both().max_height(height).show(ui, |ui| {
-                        app.preview_image(ui, format!("full/{key}"), image, egui::vec2(width, height), true);
-                    });
-                    ui.small(crate::tr!("Vorschau an die maximale Texturgröße des Geräts angepasst. Originalbytes bleiben unverändert."));
-                    if ui.button(crate::tr!("Originalbild speichern …")).clicked() { app.backend.save_input_file(image.name.clone(), image.data.clone()); }
-                    close = ui.button(crate::tr!("Schließen")).clicked();
-                }
             }
             });
             #[cfg(test)]
@@ -689,7 +709,7 @@ impl Dialog {
             || matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
         {
             design::dialog_loading_overlay(&response.response, frame.corner_radius);
-        } else if header_close || response.should_close() {
+        } else if app.image_preview.is_none() && (header_close || response.should_close()) {
             close = true;
         }
         if !close && matches!(self, Self::FactorySettings) {
@@ -1239,7 +1259,7 @@ impl TaskDialog {
                     };
                     design::attachment_preview_tile(ui, &image.name, &detail, |ui| {
                         if self.payloads_complete {
-                            app.preview_image_surface(
+                            app.image_thumbnail(
                                 ui,
                                 format!(
                                     "task-view/{:?}/{}/{i}",
@@ -1247,7 +1267,6 @@ impl TaskDialog {
                                 ),
                                 image,
                                 design::ATTACHMENT_SIZE - egui::vec2(8.0, 8.0),
-                                false,
                             )
                         } else {
                             ui.label(egui::RichText::new(egui_phosphor::regular::IMAGE).size(32.0))
@@ -1427,12 +1446,11 @@ impl TaskDialog {
                             &design::attachment_details(&image.mime, &image.data),
                             design::pending(locked),
                             |ui| {
-                                app.preview_image_surface(
+                                app.image_thumbnail(
                                     ui,
                                     format!("draft/{}", self.image_keys[i]),
                                     image,
                                     design::ATTACHMENT_SIZE - egui::vec2(8.0, 8.0),
-                                    false,
                                 )
                             },
                         ) {

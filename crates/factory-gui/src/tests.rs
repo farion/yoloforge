@@ -81,6 +81,104 @@ pub(crate) fn fixture() -> App {
 }
 
 #[test]
+fn image_preview_stays_above_opencode_and_new_intent_dialogs() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
+        for opencode in [false, true] {
+            let mut app = fixture();
+            app.online = false;
+            let ctx = app.backend.context().clone();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let image = PromptImage {
+                name: "screenshot.png".into(), mime: "image/png".into(), data: "AA==".into(),
+            };
+            let root = app.snapshot.as_ref().unwrap().commands[0].id;
+            let mut task_id = None;
+            let thumbnail = if opencode {
+                let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+                snapshot.questions.clear();
+                snapshot.commands[0].state = CommandState::Succeeded;
+                let ticket = snapshot.tickets[0].id;
+                app.view_intent_run(ticket, Some(root));
+                app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+                    sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                    message: json!({"id":"image-message", "type":"user", "parts":[
+                        {"type":"text", "text":"Nachricht mit Bild"},
+                        {"type":"file", "name":image.name, "mime":image.mime, "data":image.data},
+                    ]}),
+                })]);
+                format!("archive/{root}/1/0")
+            } else {
+                app.new_task();
+                let Some(Dialog::Task(task)) = &mut app.dialog else { panic!("missing draft dialog") };
+                task.draft.prompt = "Nicht abgeschickter Prompt".into();
+                task.draft.images.push(image.clone());
+                task_id = Some(task.id);
+                format!("draft/{}", image_digest(std::slice::from_ref(&image)))
+            };
+            let texture = ctx.load_texture("test-attachment",
+                egui::ColorImage::filled([640, 480], egui::Color32::BLUE), Default::default());
+            app.previews.insert(thumbnail.clone(), Some(Ok(texture.clone())));
+            let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+                screen_rect: Some(screen), events, ..Default::default()
+            }, |ctx| app.draw_dialog(ctx));
+            let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+            for _ in 0..3 { draw(&mut app, vec![]); }
+            let thumb = rect(egui::Id::new(("test-image-surface", &thumbnail)));
+            draw(&mut app, click_events(thumb.center()));
+            assert!(app.image_preview.is_some(), "clicking the thumbnail opens the overlay");
+            assert!(app.clipboard_image_target().is_none());
+            for _ in 0..2 { draw(&mut app, vec![]); }
+            let full = app.previews.keys().find(|key| key.starts_with("full/")).unwrap().clone();
+            app.previews.insert(full.clone(), Some(Ok(texture)));
+            for _ in 0..2 { draw(&mut app, vec![]); }
+            let output = draw(&mut app, vec![]);
+            let bounds = rect(egui::Id::new("test-image-preview-bounds"));
+            let close = rect(egui::Id::new("test-image-preview-close"));
+            let enlarged = rect(egui::Id::new(("test-image-surface", &full)));
+            assert!(screen.shrink(30.0).contains_rect(bounds), "preview outside margins: {bounds:?}");
+            assert!(bounds.contains_rect(close) && bounds.contains_rect(enlarged));
+            assert!(enlarged.width() > thumb.width() && enlarged.height() > thumb.height());
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            let parent_text = if opencode { "Nachricht mit Bild" } else { "Nicht abgeschickter Prompt" };
+            let parent = text.iter().position(|line| line == parent_text).expect("parent is still drawn");
+            let overlay = text.iter().position(|line| line == &image.name).expect("image title is drawn");
+            assert!(parent < overlay, "the image must be painted above the parent");
+            if opencode {
+                assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+                draw(&mut app, vec![egui::Event::Key {
+                    key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+                assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+                assert_eq!(app.tabs[0].root, root, "the temporary OpenCode tab must survive");
+            } else {
+                draw(&mut app, click_events(close.center()));
+                let Some(Dialog::Task(task)) = &app.dialog else { panic!("draft dialog was closed") };
+                assert_eq!(Some(task.id), task_id);
+                assert_eq!(task.draft.prompt, "Nicht abgeschickter Prompt");
+                assert_eq!(task.draft.images, vec![image.clone()]);
+            }
+            assert!(app.image_preview.is_none(), "only the top layer closes");
+            if !opencode {
+                for _ in 0..2 { draw(&mut app, vec![]); }
+                draw(&mut app, click_events(thumb.center()));
+                for _ in 0..2 { draw(&mut app, vec![]); }
+                assert!(app.image_preview.is_some());
+                draw(&mut app, click_events(egui::pos2(10.0, 10.0)));
+                assert!(app.image_preview.is_none(), "the backdrop closes only the image");
+                assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if Some(task.id) == task_id));
+                for _ in 0..2 { draw(&mut app, vec![]); }
+                let remove = rect(egui::Id::new(("test-attachment-remove", image.name.as_str())));
+                draw(&mut app, click_events(remove.center()));
+                assert!(app.image_preview.is_none(), "remove must not open the preview");
+                assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if task.draft.images.is_empty()));
+            }
+        }
+    }
+}
+
+#[test]
 fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());

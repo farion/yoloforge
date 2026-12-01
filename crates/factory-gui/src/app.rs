@@ -1,7 +1,7 @@
 use crate::{
     backend::{ArchiveRead, Backend, Event, Failure, InputAttachment},
     design,
-    dialogs::Dialog,
+    dialogs::{Dialog, ImagePreview},
     model::*,
     persistence::{PendingWrite, Settings},
 };
@@ -208,6 +208,7 @@ pub struct App {
     pub tabs: Vec<SessionTab>,
     pub active_tab: usize,
     pub dialog: Option<Dialog>,
+    pub(crate) image_preview: Option<ImagePreview>,
     pub factory_settings: Option<crate::project_settings::ProjectSettings>,
     pub models: crate::model_settings::Models,
     pub skill_settings: BTreeMap<ProjectId, crate::skill_settings::Pane>,
@@ -340,6 +341,7 @@ impl App {
             tabs: vec![],
             active_tab: 0,
             dialog: None,
+            image_preview: None,
             factory_settings: None,
             models: Default::default(),
             detail: None,
@@ -1392,21 +1394,28 @@ impl App {
 
     pub(crate) fn draw_dialog(&mut self, ctx: &egui::Context) {
         self.discard_intent_previews();
-        let Some(mut dialog) = self.dialog.take() else { return; };
-        let active_tab = self.active_tab;
-        let close = dialog.show(ctx, self);
-        if close && self.dialog.is_none() && self.active_tab == active_tab {
-            let parent = match &dialog {
-                Dialog::IntentHistory { parent, .. } => *parent,
-                Dialog::Form(form) => form.intent_parent,
-                _ => None,
-            };
-            self.dialog = parent.map(Dialog::IntentView);
+        if let Some(mut dialog) = self.dialog.take() {
+            let active_tab = self.active_tab;
+            let close = dialog.show(ctx, self);
+            if close && self.dialog.is_none() && self.active_tab == active_tab {
+                let parent = match &dialog {
+                    Dialog::IntentHistory { parent, .. } => *parent,
+                    Dialog::Form(form) => form.intent_parent,
+                    _ => None,
+                };
+                self.dialog = parent.map(Dialog::IntentView);
+            }
+            if !close && self.dialog.is_none() {
+                self.dialog = Some(dialog);
+            }
+            self.discard_intent_previews();
         }
-        if !close && self.dialog.is_none() {
-            self.dialog = Some(dialog);
+        // Draw last so the image owns the backdrop and Escape, not the dialog below.
+        if let Some(preview) = self.image_preview.take() {
+            if !preview.show(ctx, self) {
+                self.image_preview = Some(preview);
+            }
         }
-        self.discard_intent_previews();
     }
     pub(crate) fn accept_task_edit(&mut self, request: u64, edit: TaskEdit) {
         let ticket = edit.ticket;
@@ -1516,18 +1525,20 @@ impl App {
         }
         self.lists.insert(key, cache);
     }
-    pub fn preview_image(
+    pub(crate) fn image_thumbnail(
         &mut self,
         ui: &mut egui::Ui,
         key: String,
         image: &PromptImage,
         size: egui::Vec2,
-        full: bool,
     ) -> egui::Response {
-        self.preview_image_surface(ui, key, image, size, full)
-            .on_hover_text(&image.name)
+        let response = self.preview_image_surface(ui, key, image, size, false);
+        if response.clicked() {
+            self.image_preview = Some(ImagePreview::new(image.clone()));
+        }
+        response
     }
-    pub fn preview_image_surface(
+    pub(crate) fn preview_image_surface(
         &mut self,
         ui: &mut egui::Ui,
         key: String,
@@ -1550,11 +1561,19 @@ impl App {
                 .preview(key.clone(), image.clone(), full, max_texture_side);
         }
         match self.previews.get(&key).and_then(Option::as_ref) {
-            Some(Ok(texture)) => ui.add(
-                egui::Image::new(texture)
-                    .max_size(size)
-                    .sense(egui::Sense::click()),
-            ),
+            Some(Ok(texture)) => {
+                let sense = if full { egui::Sense::hover() } else { egui::Sense::click() };
+                let response = ui.add(egui::Image::new(texture).max_size(size).sense(sense));
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-image-surface", &key)), response.rect));
+                if !full {
+                    response.widget_info(|| egui::WidgetInfo::labeled(
+                        egui::WidgetType::Button, ui.is_enabled(),
+                        crate::tr!("Bild {name} vergrößern", name = image.name),
+                    ));
+                }
+                response
+            }
             Some(Err(error)) => ui
                 .add_sized(
                     size,
@@ -2971,6 +2990,9 @@ impl App {
         }
     }
     pub fn clipboard_image_target(&self) -> Option<RequestId> {
+        if self.image_preview.is_some() {
+            return None;
+        }
         let tab = match &self.dialog {
             Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => return Some(task.id),
             Some(Dialog::IntentView(root)) => self.tabs.iter().find(|tab| tab.root == *root),
@@ -3083,7 +3105,7 @@ impl App {
         self.draw_shell(ctx);
         self.handle_file_drop(ctx);
         self.draw_dialog(ctx);
-        if self.dialog.is_none() { crate::releases::show_dialog(ctx, self); }
+        if self.dialog.is_none() && self.image_preview.is_none() { crate::releases::show_dialog(ctx, self); }
         crate::design::file_drop_overlay(
             ctx,
             self.clipboard_image_target().is_some(),
