@@ -89,6 +89,7 @@
   "Sidebar ausblenden": ["Sidebar ausblenden", "Hide sidebar"],
   "Sidebar einblenden": ["Sidebar einblenden", "Show sidebar"],
   "Für diesen Intent gibt es noch keine OpenCode-Session.": ["Für diesen Intent gibt es noch keine OpenCode-Session.", "There is no OpenCode session for this intent yet."],
+  "Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.": ["Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.", "The OpenCode transcript will appear here automatically once the Implementer run is available."],
   "Review-Snapshot wird erneut gesichert": ["Review-Snapshot wird erneut gesichert", "Retrying review snapshot"],
   "Integration wird erneut versucht": ["Integration wird erneut versucht", "Retrying integration"],
   "Android-Push": ["Android-Push", "Android push"],

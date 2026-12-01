@@ -2663,7 +2663,11 @@ impl App {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
         if self.tabs[index].awaiting_session {
-            ui.colored_label(MUTED, crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session."));
+            ui.colored_label(MUTED, if self.tabs[index].implementation_after.is_some() {
+                crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
+            } else {
+                crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session.")
+            });
             return;
         }
         let selected = self.tabs[index].selected_execution;
@@ -2941,7 +2945,7 @@ impl App {
             ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-discussion-action", matches!(action, DiscussionAction::Implement))),
                 (response.rect, response.enabled())));
             if response.clicked() {
-                self.write(label, "POST", path.clone(), json!(SetDiscussion { request_id: RequestId::new(), action }));
+                self.set_discussion_exit(root, ticket, label, action);
             }
         }
     }

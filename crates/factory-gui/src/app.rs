@@ -64,6 +64,7 @@ pub struct SessionTab {
     pub preview: bool,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
+    pub(crate) implementation_after: Option<Revision>,
     pub direct_id: Option<CommandId>,
     pub direct_options: crate::directs::Options,
     pub(crate) scroll_to_end: bool,
@@ -223,6 +224,7 @@ pub struct App {
     pub(crate) runner_log: VecDeque<(u64, RunnerId, String)>,
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
     pub in_flight: BTreeSet<u64>,
+    discussion_implementation_requests: BTreeMap<u64, CommandId>,
     delivery_retry_after: BTreeMap<u64, Instant>,
     pub(crate) notices: Vec<Toast>,
     pub next_request: u64,
@@ -355,6 +357,7 @@ impl App {
             responses: BTreeMap::new(),
             releases: Default::default(),
             in_flight: BTreeSet::new(),
+            discussion_implementation_requests: BTreeMap::new(),
             delivery_retry_after: BTreeMap::new(),
             notices: vec![],
             next_request,
@@ -820,6 +823,7 @@ impl App {
             preview: false,
             sidebar_visible: true,
             awaiting_session: false,
+            implementation_after: None,
             direct_id,
             direct_options: Default::default(),
             scroll_to_end: false,
@@ -864,6 +868,15 @@ impl App {
         self.backend
             .durable_request(id, self.settings.clone(), method.into(), path, body);
         id
+    }
+
+    pub(crate) fn set_discussion_exit(&mut self, root: CommandId, ticket: TicketId, label: &str, action: DiscussionAction) {
+        let implement = matches!(action, DiscussionAction::Implement);
+        let request = self.write(label, "POST", format!("/v1/tasks/{ticket}/discussion"),
+            serde_json::json!(SetDiscussion { request_id: RequestId::new(), action }));
+        if implement {
+            self.discussion_implementation_requests.insert(request, root);
+        }
     }
 
     pub fn requeue_task(&mut self, ticket: &Ticket) {
@@ -1268,7 +1281,7 @@ impl App {
         let index = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
             .position(|tab| tab.project == project && tab.root == *root))
             .or_else(|| self.tabs.iter().position(|tab| tab.project == project
-                && tab.awaiting_session && tab.intent == Some(id)));
+                && tab.awaiting_session && tab.implementation_after.is_none() && tab.intent == Some(id)));
         let index = index.unwrap_or_else(|| {
             let (root, title) = session.as_ref().map(|(root, _, title)| (*root, title.clone()))
                 .unwrap_or_else(|| (CommandId::new(), title));
@@ -1296,6 +1309,64 @@ impl App {
             self.dialog = None;
         }
         self.discard_intent_previews();
+    }
+
+    fn follow_discussion_implementation(&mut self, source: CommandId, ticket: &Ticket) {
+        let in_dialog = match &self.dialog {
+            Some(Dialog::IntentView(root)) if *root == source => true,
+            None if self.active_tab.checked_sub(1).and_then(|i| self.tabs.get(i))
+                .is_some_and(|tab| tab.root == source) => false,
+            _ => return, // Don't steal focus if the user left the discussion before the receipt.
+        };
+        let previous = self.active_tab;
+        let root = CommandId::new();
+        self.push_session_tab(ticket.project_id, root, task_intent_text(ticket), None);
+        let tab = self.tabs.last_mut().unwrap();
+        tab.preview = in_dialog;
+        tab.awaiting_session = true;
+        tab.implementation_after = Some(ticket.revision);
+        tab.select_intent(ticket.id, None);
+        if in_dialog {
+            self.active_tab = previous;
+            self.dialog = Some(Dialog::IntentView(root));
+        }
+        self.discard_intent_previews();
+    }
+
+    fn resolve_implementation_view(&mut self, index: usize) -> usize {
+        let tab = &self.tabs[index];
+        let Some((revision, intent)) = tab.implementation_after.zip(tab.intent) else { return index; };
+        let Some((root, execution, title)) = self.snapshot.as_ref().and_then(|s| {
+            // Until the scheduler assigns a RunAgent, the ticket can still point
+            // at workspace preparation. Never use the discussion as a fallback.
+            let ticket = s.tickets.iter().find(|t| t.id == intent && t.revision.0 >= revision.0)?;
+            let execution = ticket.execution_command?;
+            let command = s.commands.iter().find(|c| c.id == execution && c.kind == CommandKind::RunAgent
+                && c.state != CommandState::Pending && intent_run_stage(c) == "Implementer")?;
+            Some((command.session_root(), execution, session_title(s, command)))
+        }) else { return index; };
+        let placeholder = tab.root;
+        let in_dialog = matches!(self.dialog, Some(Dialog::IntentView(current)) if current == placeholder);
+        let active = self.active_tab == index + 1;
+        let index = if let Some(existing) = self.tabs.iter().position(|tab| tab.root == root) {
+            let promoted = !tab.preview;
+            self.tabs.remove(index);
+            if self.active_tab > index + 1 { self.active_tab -= 1; }
+            let existing = existing - usize::from(existing > index);
+            if promoted { self.tabs[existing].preview = false; }
+            if active { self.active_tab = existing + 1; }
+            existing
+        } else {
+            index
+        };
+        let tab = &mut self.tabs[index];
+        tab.root = root;
+        tab.title = title;
+        tab.awaiting_session = false;
+        tab.implementation_after = None;
+        tab.select_intent(intent, Some(execution));
+        if in_dialog { self.dialog = Some(Dialog::IntentView(root)); }
+        index
     }
 
     pub(crate) fn view_intent_history(&mut self, id: TicketId, parent: Option<CommandId>) {
@@ -1739,7 +1810,7 @@ impl App {
                     self.snapshot = Some(std::sync::Arc::new(s));
                     let assigned_intent = match &self.dialog {
                         Some(Dialog::IntentView(root)) => self.tabs.iter()
-                            .find(|tab| tab.root == *root && tab.awaiting_session)
+                            .find(|tab| tab.root == *root && tab.awaiting_session && tab.implementation_after.is_none())
                             .and_then(|tab| tab.intent)
                             .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
                                 .find(|ticket| ticket.id == *id)
@@ -2200,8 +2271,11 @@ impl App {
                                                 s.manual_sessions.retain(|id| *id != root);
                                             }
                                         }
-                                        *current = ticket;
+                                        *current = ticket.clone();
                                     }
+                                }
+                                if let Some(source) = self.discussion_implementation_requests.get(&id).copied() {
+                                    self.follow_discussion_implementation(source, &ticket);
                                 }
                             }
                         } else if let Err(error) = &result {
@@ -2551,6 +2625,7 @@ impl App {
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         self.settings.pending.retain(|r| r.id != id);
                         self.delivery_retry_after.remove(&id);
+                        self.discussion_implementation_requests.remove(&id);
                         self.settings_dirty = true;
                     }
                     self.responses.insert(id, result);
@@ -2823,13 +2898,15 @@ impl App {
         if !self.online {
             return;
         }
-        let Some(snapshot) = &self.snapshot else {
-            return;
-        };
         // The preview uses the same archive state as a tab, but doesn't activate one.
         let index = match &self.dialog {
             Some(Dialog::IntentView(root)) => self.tabs.iter().position(|tab| tab.root == *root),
             _ => self.active_tab.checked_sub(1),
+        };
+        let index = index.filter(|&index| index < self.tabs.len())
+            .map(|index| self.resolve_implementation_view(index));
+        let Some(snapshot) = &self.snapshot else {
+            return;
         };
         if let Some(tab) = index.and_then(|index| self.tabs.get_mut(index)).filter(|tab| !tab.awaiting_session) {
             if Instant::now() < tab.next_poll {

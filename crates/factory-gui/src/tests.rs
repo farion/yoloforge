@@ -1214,6 +1214,127 @@ fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit(
 }
 
 #[test]
+fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its_history() {
+    use crate::backend::{ArchiveRead, Event};
+
+    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
+        snapshot.questions.clear();
+        let discussion = &mut snapshot.commands[0];
+        let discussion_root = discussion.id;
+        discussion.state = CommandState::Succeeded;
+        discussion.agent_spec.as_mut().unwrap().discussion = true;
+        snapshot.manual_sessions.push(discussion_root);
+        snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        let stale = snapshot.clone();
+        let mut receipt = stale.tickets[0].clone();
+        let ticket = receipt.id;
+
+        app.show_intent_run(ticket, None, !dialog);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let output = ctx.run(egui::RawInput {
+                events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| app.update(ctx));
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        let displayed_root = |app: &App| match app.dialog {
+            Some(Dialog::IntentView(root)) if dialog => root,
+            None if !dialog => app.tabs[app.active_tab - 1].root,
+            _ => panic!("The handoff must preserve the presentation"),
+        };
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, vec![]);
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let (button, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
+            egui::Id::new(("test-discussion-action", true)))).unwrap();
+        assert!(enabled);
+        let _ = draw(&mut app, click_events(button.center()));
+        let request = app.settings.pending[0].id;
+        assert_eq!(displayed_root(&app), discussion_root, "Wait for the server to confirm");
+
+        receipt.revision.0 += 1;
+        receipt.status = TicketState::Backlog;
+        receipt.execution_command = None;
+        receipt.routing_note = IMPLEMENT_DISCUSSION.into();
+        app.backend.emit_for_test(Event::Request(request, Ok(json!(receipt))));
+        let _ = draw(&mut app, vec![]);
+        let waiting_root = displayed_root(&app);
+        assert_ne!(waiting_root, discussion_root);
+        let waiting_text = crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.");
+        assert!(draw(&mut app, vec![]).iter().any(|text| text == waiting_text));
+
+        app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(displayed_root(&app), waiting_root, "An old snapshot must not reopen the discussion");
+
+        let mut updated = stale;
+        let mut stream = updated.streams[0].clone();
+        stream.id = StreamId::new();
+        updated.streams[0].ticket_ids.clear();
+        updated.streams.push(stream.clone());
+        updated.manual_sessions.clear();
+        updated.tickets[0] = receipt;
+        updated.tickets[0].revision.0 += 1;
+        let mut preparation = updated.commands[0].clone();
+        preparation.id = CommandId::new();
+        preparation.stream_id = stream.id;
+        preparation.kind = CommandKind::PrepareWorkspace;
+        preparation.agent_spec = None;
+        preparation.agent_progress = None;
+        updated.tickets[0].execution_command = Some(preparation.id);
+        updated.commands.push(preparation);
+        app.backend.emit_for_test(Event::Snapshot(Ok(updated.clone())));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(displayed_root(&app), waiting_root, "Workspace preparation is not an OpenCode run");
+        assert!(app.tabs.iter().find(|tab| tab.root == waiting_root).unwrap().loading.is_empty());
+
+        let mut implementer = updated.commands[0].clone();
+        let implementation_root = CommandId::new();
+        implementer.id = implementation_root;
+        implementer.stream_id = stream.id;
+        implementer.state = CommandState::Pending;
+        implementer.agent_spec.as_mut().unwrap().discussion = false;
+        implementer.agent_progress = None;
+        updated.tickets[0].revision.0 += 1;
+        updated.tickets[0].status = TicketState::InProgress;
+        updated.tickets[0].execution_command = Some(implementation_root);
+        updated.commands.push(implementer);
+        app.backend.emit_for_test(Event::Snapshot(Ok(updated.clone())));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(displayed_root(&app), waiting_root);
+
+        updated.commands.last_mut().unwrap().state = CommandState::Accepted;
+        app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(displayed_root(&app), implementation_root);
+        let tab = app.tabs.iter().find(|tab| tab.root == implementation_root).unwrap();
+        assert_eq!(tab.selected_execution, Some(implementation_root));
+        let (archive_request, mode) = tab.loading[&implementation_root];
+        assert_eq!(mode, ArchiveRead::Latest);
+        let history = "Implementer prüft die vorhandene Projektstruktur.";
+        app.backend.emit_for_test(Event::Archive(implementation_root, archive_request, mode, Ok(Box::new(ArchiveWindow {
+            status: None,
+            entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 10,
+                message: json!({"id":"first-reply", "type":"assistant", "text":history, "finish":"stop"}) }],
+            next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
+        }))));
+        let _ = draw(&mut app, vec![]);
+        let text = draw(&mut app, vec![]);
+        assert!(text.iter().any(|text| text == history), "{text:?}");
+        assert!(!text.iter().any(|text| text == waiting_text));
+        assert!(app.settings.pending.is_empty(), "Switching views must not submit another write");
+    }
+}
+
+#[test]
 fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     use sdl3::keyboard::{Keycode, Mod};
     let mut app = fixture();
