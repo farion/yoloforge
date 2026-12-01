@@ -337,7 +337,7 @@ mod tests {
                 key: None,
                 logo: None,
                 name: "Releases".into(),
-                repository: "/fixture/repository".into(),
+                repository: dir.path().join("repository").to_str().unwrap().into(),
                 base_branch: "main".into(),
                 runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
             })
@@ -502,6 +502,8 @@ mod tests {
     #[test]
     fn release_agent_reuses_its_session_and_rotates_only_after_missing_receipt() {
         use factory_protocol::directs::{DirectSelection, PromptDirect};
+        let dir = tempfile::tempdir().unwrap();
+        let repository = dir.path().join("repo").to_str().unwrap().to_owned();
         let store = Store::open_test(Path::new(":memory:")).unwrap();
         let runner = RunnerId::new();
         let project = store
@@ -510,7 +512,7 @@ mod tests {
                 key: None,
                 logo: None,
                 name: "Configuration".into(),
-                repository: "/fixture/repo".into(),
+                repository: repository.clone(),
                 base_branch: "main".into(),
                 runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
             })
@@ -607,7 +609,7 @@ mod tests {
             &prep,
             CommandOutput::Workspace {
                 workspace: Workspace {
-                    path: "/fixture/repo".into(),
+                    path: repository,
                     branch: AGENT_WORKSPACE.into(),
                     base_commit: "a".repeat(40),
                 },
