@@ -353,6 +353,8 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                     .starts_with("Orchestrator: Lauf fehlgeschlagen"))));
     let stage = if ticket.draft {
         Stage::Routing
+    } else if ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
+        Stage::Execution
     } else if command.is_some_and(|c| crate::model::is_merger(c) || is_approved_publication(c))
         || delivery_retry
     {
@@ -1643,6 +1645,17 @@ mod tests {
             assert!(tile.success);
             assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Archive);
         }
+    }
+
+    #[test]
+    fn reopened_discussion_is_in_the_implementer_column_before_runner_assignment() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.commands.clear();
+        let ticket = &mut s.tickets[0];
+        ticket.status = TicketState::Backlog;
+        ticket.execution_command = None;
+        ticket.routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
+        assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Execution);
     }
 
     #[test]

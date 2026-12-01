@@ -266,6 +266,7 @@ pub fn router_with_shutdown(
         .route("/v1/directs/{id}/prompt", post(direct_routes::prompt))
         .route("/v1/commands/{id}/manual", post(review_routes::set_session_manual))
         .route("/v1/tasks/{id}/discussion", post(review_routes::set_discussion))
+        .route("/v1/tasks/{id}/discussion-prompt", post(review_routes::reopen_discussion_with_prompt))
         .route("/v1/commands/{id}/queued-prompt", post(review_routes::queue_session_prompt)
             .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
@@ -895,7 +896,7 @@ async fn runner_snapshot(State(app): State<App>, Path(id): Path<RunnerId>) -> Re
         let (projects, streams, commands) = app.store.runner_snapshot(id)?;
         Ok(serde_json::json!({
             "protocol_version": PROTOCOL_VERSION, "server_version": env!("CARGO_PKG_VERSION"),
-            "server_capabilities": [DISCUSSION_CAPABILITY, MANUAL_SESSION_CAPABILITY, SESSION_CHAT_CAPABILITY, SESSION_PROMPT_QUEUE_CAPABILITY, TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY, factory_protocol::directs::CAPABILITY, DELETE_FAILED_TASK_CAPABILITY, DELETE_INACTIVE_TASK_CAPABILITY, DELETE_TASK_CAPABILITY, INTENT_ACTION_CAPABILITY],
+            "server_capabilities": [DISCUSSION_CAPABILITY, DISCUSSION_PROMPT_CAPABILITY, MANUAL_SESSION_CAPABILITY, SESSION_CHAT_CAPABILITY, SESSION_PROMPT_QUEUE_CAPABILITY, TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY, factory_protocol::directs::CAPABILITY, DELETE_FAILED_TASK_CAPABILITY, DELETE_INACTIVE_TASK_CAPABILITY, DELETE_TASK_CAPABILITY, INTENT_ACTION_CAPABILITY],
             "boot_id": boot, "revision": 0, "runners": [],
             "projects": projects, "streams": streams, "commands": commands,
         }))
@@ -954,7 +955,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
         directs: durable.directs,
-        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into()],
+        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
         command_failed_unix_ms: durable.command_failed_unix_ms,

@@ -1645,11 +1645,16 @@ impl Store {
                         // Routing, discussion handoffs and recovery may have already
                         // augmented or rewritten the user's input before enqueueing.
                         let spec = c.agent_spec.as_mut().ok_or(StoreError::Internal)?;
-                        let has_routed_context = t.prompt.as_ref().is_some_and(|original|
-                            spec.user_prompt.as_ref().unwrap_or(&spec.prompt) != original);
-                        if has_routed_context { spec.user_prompt = t.prompt.clone(); }
-                        if discussion {
-                            super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
+                         let has_routed_context = t.prompt.as_ref().is_some_and(|original|
+                             spec.user_prompt.as_ref().unwrap_or(&spec.prompt) != original);
+                         if has_routed_context { spec.user_prompt = t.prompt.clone(); }
+                         if discussion {
+                             if let Some(followup) = super::manual_sessions::queued_discussion_prompt(&tx, tid)? {
+                                 spec.user_prompt = Some(followup.prompt);
+                                 spec.images = followup.images;
+                                 spec.files = followup.files;
+                             }
+                             super::manual_sessions::start_discussion(&tx, &mut c, tid)?;
                         } else {
                             super::validation::defer_publication(&tx, &mut c)?;
                             if has_routed_context { super::work::save_command(&tx, &c, "pending")?; }
@@ -1905,13 +1910,19 @@ impl Store {
                     IMPLEMENT_DISCUSSION => Some("discussion.implement"),
                     _ => None,
                 };
-                if let Some(kind) = context_kind {
-                    if let Some(context) = super::manual_sessions::queued_discussion_context(&tx, t.id, kind)? {
+                 if let Some(kind) = context_kind {
+                     if let Some(context) = super::manual_sessions::queued_discussion_context(&tx, t.id, kind)? {
                         prompt = if kind == "discussion.implement" {
                             embedded_prompt!("implementer/discussion-handoff.md", prompt = prompt, context = context)
                         } else {
-                            embedded_prompt!("discussion/restart.md", prompt = prompt, context = context)
-                        };
+                             embedded_prompt!("discussion/restart.md", prompt = prompt, context = context)
+                         };
+                         if kind == "discussion.restart" {
+                             if let Some(followup) = super::manual_sessions::queued_discussion_prompt(&tx, t.id)? {
+                                 prompt.push_str("\n\nNew user message:\n");
+                                 prompt.push_str(&followup.prompt);
+                             }
+                         }
                     }
                 }
                 let mut stream = Self::create_stream_in(
