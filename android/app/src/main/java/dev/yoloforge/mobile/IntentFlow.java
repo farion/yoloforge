@@ -9,6 +9,7 @@ final class IntentFlow {
     static final int ROUTING=0, EXECUTION=1, VALIDATION=2, RESULT=3;
     static final int CURRENT=0, DRAFT=1, ARCHIVE=2;
     static final long COMPLETED_MS=120_000;
+    private static final String PUBLICATION_PREPARED="[yoloforge:publication-prepared]";
     private static final String SNAPSHOT_RETRY="Review-Snapshot wird automatisch erneut gesichert.";
     private static final String INTEGRATION_RETRY="Geprüftes Ergebnis wird automatisch erneut integriert.";
     private static final String CHECKOUT_BLOCKED="Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
@@ -144,7 +145,7 @@ final class IntentFlow {
     }
     static boolean hasReviewSnapshot(JSONObject command){
         return "succeeded".equals(field(command,"state"))&&field(result(command),"summary").split("\\r?\\n",2)[0]
-            .equals("[yoloforge:publication-prepared]");
+            .equals(PUBLICATION_PREPARED);
     }
     boolean canReturnToDraft(JSONObject ticket,JSONObject problem,JSONObject command){
         String capability="intent-draft-reset-v1", mergerCapability="intent-merger-draft-reset-v1";
@@ -317,7 +318,9 @@ final class IntentFlow {
             ||"merger".equals(role(c))&&"failed".equals(field(c,"state"))))return ARCHIVE;
         if(Arrays.asList("blocked","validating","rework_queued").contains(state))return CURRENT;
         if(c==null)return "done".equals(state)?ARCHIVE:CURRENT;
-        if(publicationBlocked(c)||publicationUnconfirmed(c))return CURRENT;
+        // A server-completed no-code result may have a review snapshot but needs no Git publication.
+        boolean completedWithoutPublication="done".equals(state)&&field(result(c),"summary").startsWith(PUBLICATION_PREPARED);
+        if(publicationBlocked(c)||!completedWithoutPublication&&publicationUnconfirmed(c))return CURRENT;
         boolean succeeded="succeeded".equals(field(c,"state"))&&(agent(c)&&!readOnly(c)
             &&"succeeded".equals(phase(c).isEmpty()?field(result(c),"phase"):phase(c))
             ||"target_git".equals(field(c,"kind"))&&child(c,"result")!=null&&child(c,"result").optBoolean("git_succeeded"));

@@ -30,14 +30,16 @@ Siehe [Scheduler-Schleife in `main.rs`](../crates/factoryd/src/main.rs).
 
 ## Wann erscheint der Intent im Archiv?
 
-Die Desktop-UI berechnet die Zuordnung; **`Archived` ist kein `TicketState`**.
+Desktop und Android berechnen die Zuordnung; **`Archived` ist kein `TicketState`**.
 `Cancelled` und manuell abgeschlossene fehlgeschlagene Merger erscheinen im
 Archiv. Ohne Auftrag reicht `Done`. Mit Auftrag prüft die UI den Erfolg:
 ein erfolgreich beendeter, nicht schreibgeschützter Agentenlauf mit bestätigter
 Erfolgsphase oder ein erfolgreicher Target-Git-Auftrag mit Git-Erfolgsnachweis,
 jeweils ohne ungelöste Frage. Blockierte oder unbestätigte Veröffentlichung
 sowie `Blocked`, `Validating` und `ReworkQueued` halten den Intent grundsätzlich
-in der Queue; die genannten Sonderfälle haben Vorrang.
+in der Queue. Ein erfolgreicher Review-Snapshot ohne nötige Veröffentlichung
+(etwa bei einer Diagnose) braucht keine Git-Bestätigung, sobald der Server den
+Intent auf `Done` gesetzt hat.
 
 Ein **Sessionarchiv** kann bereits vollständig sein, während der Intent wegen
 eines Fehlers noch in der Queue oder Inbox steht. Es archiviert den Lauf, nicht
