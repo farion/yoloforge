@@ -960,11 +960,7 @@ impl App {
                                 );
                                 job.wrap.break_anywhere = false;
                                 let galley = ui.painter().layout_job(job);
-                                let elided = galley.elided;
-                                let preview = ui.add(egui::Label::new(galley));
-                                if elided {
-                                    preview.on_hover_text(prompt);
-                                }
+                                ui.add(egui::Label::new(galley));
                             }
                                    let editable = t.draft || s.editable_tasks.contains_key(&t.id);
                                   let retryable = retryable_task(&s, t);
@@ -1090,14 +1086,10 @@ impl App {
                                         let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
                                         let metadata = format!("{attachments} {unit} · {}", timestamp(t.created_unix_ms));
                                         let galley = ui.painter().layout_job(design::elided_text_job(
-                                            metadata.clone(), egui::TextStyle::Body.resolve(ui.style()),
+                                            metadata, egui::TextStyle::Body.resolve(ui.style()),
                                             MUTED, size.x.max(1.0), 1,
                                         ));
-                                        let elided = galley.elided;
-                                        let response = ui.add(egui::Label::new(galley));
-                                        if elided {
-                                            response.on_hover_text(metadata);
-                                        }
+                                        ui.add(egui::Label::new(galley));
                                     });
                                 });
                         });
