@@ -16,6 +16,42 @@ import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
+    @Test public void reviewedDiagnosisLeavesImplementerWithoutGitPublication()throws Exception{
+        long now=1_000_000;
+        var snapshot=new JSONObject("""
+            {"tickets":[{"id":"diagnosis","project_id":"project","status":"done",
+                          "execution_command":"source","updated_unix_ms":1000000},
+                        {"id":"follow-up","project_id":"project","status":"in_progress","execution_command":"next"}],
+             "streams":[{"id":"shared","project_id":"project","ticket_ids":["diagnosis","follow-up"]}],
+             "commands":[{"id":"source","stream_id":"shared","kind":"run_agent","state":"succeeded",
+                           "agent_spec":{},"workspace_spec":{"setup":{"repository_source":"/repo"}},
+                           "result":{"agent":{"phase":"succeeded","summary":"[yoloforge:publication-prepared]"}}},
+                         {"id":"next","stream_id":"shared","kind":"run_agent","state":"accepted",
+                          "agent_spec":{"continuation":{"root_command_id":"source","previous_command_id":"source"}},
+                          "agent_progress":{"phase":"running"}}],"questions":[]}
+            """);
+        var flow=new IntentFlow(snapshot);
+        var diagnosis=flow.find("tickets","diagnosis");
+        assertEquals(IntentFlow.ARCHIVE,flow.bucket(diagnosis));
+        assertEquals("Abgeschlossen",flow.status(diagnosis));
+        assertEquals(IntentFlow.RESULT,flow.stage(diagnosis,now));
+        assertEquals(-1,flow.stage(diagnosis,now+IntentFlow.COMPLETED_MS));
+        assertEquals(IntentFlow.EXECUTION,flow.stage(flow.find("tickets","follow-up"),now));
+
+        diagnosis.put("status","in_progress");
+        assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
+        assertEquals(IntentFlow.EXECUTION,flow.stage(diagnosis,now));
+        diagnosis.put("status","done");
+        var questions=snapshot.getJSONArray("questions");
+        questions.put(new JSONObject("{\"command_id\":\"source\",\"state\":\"pending\"}"));
+        assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
+        questions.remove(0);
+        var result=flow.command(diagnosis).getJSONObject("result").getJSONObject("agent");
+        result.put("summary","[yoloforge:publication-blocked]");
+        assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
+        assertEquals(IntentFlow.EXECUTION,flow.stage(diagnosis,now));
+    }
+
     @Test public void discussionStatusNeedsAReplyAfterTheCurrentTurnSucceedsEvenWithoutAQuestion()throws Exception{
         var ticket=new JSONObject("""
             {"status":"in_progress","routing_note":"Diskussion offen","execution_command":"turn"}
