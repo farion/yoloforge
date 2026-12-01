@@ -616,6 +616,8 @@ public final class AppFlowTest {
                 assertEquals("Zeitnah umsetzen",(transform==null?option.getText():transform.getTransformation(option.getText(),option)).toString());
                 assertEquals(FactoryStyle.TEXT,option.getCurrentTextColor());
                 assertEquals(option.getWidth(),custom.getWidth());
+                assertQuestionButtonPadding(option);
+                assertQuestionButtonPadding(custom);
                 assertFalse(option.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime()));
                 assertTrue(modal.getWidth()<=decor.getWidth()-FactoryStyle.dp(activity,32));
                 assertTrue(modal.getHeight()<decor.getHeight()/2);
@@ -694,8 +696,16 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");click("Inbox");click("Questions");
             View next=windowControl("Weiter",false,true);
-            instrument.runOnMainSync(()->assertFalse(next.isEnabled()));
-            tap(center(windowControl("Zeitnah umsetzen",false,true)));
+            View option=windowControl("Zeitnah umsetzen",false,true);
+            instrument.runOnMainSync(()->{
+                assertFalse(next.isEnabled());
+                assertQuestionButtonPadding(next);
+            });
+            tap(center(option));
+            instrument.runOnMainSync(()->{
+                assertTrue(option.isSelected());
+                assertQuestionButtonPadding(option);
+            });
             tap(center(windowControl("Nicht umsetzen",false,true)));
             tap(center(next));
             String path="POST /v1/questions/tool-question/answer";
@@ -707,6 +717,14 @@ public final class AppFlowTest {
                 assertEquals("staging",body.getString("q1"));
             }
         });
+    }
+
+    private static void assertQuestionButtonPadding(View button){
+        Rect backgroundPadding=new Rect();
+        button.getBackground().getPadding(backgroundPadding);
+        int innerPadding=FactoryStyle.dp(button.getContext(),12);
+        assertEquals(innerPadding,button.getPaddingTop()-backgroundPadding.top);
+        assertEquals(innerPadding,button.getPaddingBottom()-backgroundPadding.bottom);
     }
 
     private static JSONObject questionToolFixture()throws Exception{

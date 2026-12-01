@@ -3,6 +3,7 @@ package dev.yoloforge.mobile;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.res.ColorStateList;
+import android.graphics.drawable.InsetDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -78,21 +79,32 @@ final class OpenCodeQuestionDialog extends Dialog {
                 availability(blocked);
             });
         }
-        confirm=multiple?button(activity,reply.last()?"Auswahl senden":"Weiter",true):null;
+        confirm=multiple?questionButton(reply.last()?"Auswahl senden":"Weiter",true):null;
         if(confirm!=null){
             panel.addView(confirm,new LinearLayout.LayoutParams(-1,-2));
             confirm.setOnClickListener(v->answer.accept(new JSONArray(selected)));
         }
-        Button custom=button(activity,"Selbst Antworten",false);
+        Button custom=questionButton("Selbst Antworten",false);
         panel.addView(custom,new LinearLayout.LayoutParams(-1,-2));custom.setOnClickListener(v->own.run());
         setContentView(panel);panel.requestFocus();
         Window window=getWindow();window.setBackgroundDrawableResource(android.R.color.transparent);
         window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND|WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
         window.setDimAmount(.55f);window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
     }
+    private Button questionButton(String text,boolean primary){
+        Button action=button(activity,text,primary);
+        styleButton(action,primary?PRIMARY:CONTROL);
+        return action;
+    }
     private void styleChoice(Button choice,boolean checked){
         choice.setSelected(checked);choice.setBackgroundTintList(null);
-        choice.setBackground(new android.graphics.drawable.InsetDrawable(interactive(activity,checked?SELECTED:CONTROL,4),0,dp(6),0,dp(6)));
+        styleButton(choice,checked?SELECTED:CONTROL);
+    }
+    private void styleButton(Button action,int color){
+        int inset=dp(6);
+        action.setBackground(new InsetDrawable(interactive(activity,color,4),0,inset,0,inset));
+        int verticalPadding=inset+dp(12);
+        action.setPaddingRelative(dp(14),verticalPadding,dp(14),verticalPadding);
     }
     @Override public void show(){
         View focus=activity.getCurrentFocus();
