@@ -1227,7 +1227,7 @@ fn draw_card(
         layout_rect
     };
     let at = |x, y| rect.min + egui::vec2(x, y * rect.height() / layout_rect.height());
-    let color = c.color(s);
+    let status_pill_color = if c.stage == Stage::Result { MUTED } else { c.color(s) };
     let status = c.status_label(s);
     ui.painter().rect_filled(
         rect,
@@ -1263,7 +1263,7 @@ fn draw_card(
         rect,
         &reference,
         &status,
-        color.gamma_multiply(0.45),
+        status_pill_color.gamma_multiply(0.45),
         c.status_gear_angle(animate, clock),
     );
     let title = task_intent_text(c.ticket);
@@ -1313,7 +1313,7 @@ fn draw_card(
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::ticket_pill(ui, &reference);
-        design::compact_status_pill(ui, &status, color, width);
+        design::compact_status_pill(ui, &status, MUTED, width);
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }

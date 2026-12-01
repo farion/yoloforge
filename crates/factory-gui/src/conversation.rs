@@ -449,7 +449,7 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
             question_caption(ui, label);
             let status = crate::model::question_status(question.state);
             let color = match question.state {
-                QuestionState::Answered => crate::app::GREEN,
+                QuestionState::Answered => MUTED,
                 QuestionState::AnswerQueued => BLUE,
                 QuestionState::Pending | QuestionState::Unknown => AMBER,
                 QuestionState::Rejected => RED,
@@ -2410,9 +2410,9 @@ mod tests {
         }, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| question(ui, &entry, None));
         });
-        fn inspect(shape: &egui::epaint::Shape, text: &mut Vec<(String, egui::Rect)>, panels: &mut Vec<egui::Rect>) {
+        fn inspect(shape: &egui::epaint::Shape, text: &mut Vec<(String, egui::Rect, egui::Color32)>, panels: &mut Vec<egui::Rect>) {
             match shape {
-                egui::epaint::Shape::Text(s) => text.push((s.galley.job.text.clone(), s.galley.rect.translate(s.pos.to_vec2()))),
+                egui::epaint::Shape::Text(s) => text.push((s.galley.job.text.clone(), s.galley.rect.translate(s.pos.to_vec2()), s.galley.job.sections[0].format.color)),
                 egui::epaint::Shape::Rect(s) if s.fill == ANSWER_BACKGROUND => panels.push(s.rect),
                 egui::epaint::Shape::Vec(shapes) => {
                     for shape in shapes { inspect(shape, text, panels); }
@@ -2422,10 +2422,11 @@ mod tests {
         }
         let (mut text, mut panels) = (vec![], vec![]);
         for shape in &output.shapes { inspect(&shape.shape, &mut text, &mut panels); }
-        let find = |needle| text.iter().find(|(line, _)| line.as_str() == needle).unwrap().1;
+        let find = |needle| text.iter().find(|(line, _, _)| line.as_str() == needle).unwrap().1;
         let title = find("Getestete App");
-        assert_eq!(text.iter().filter(|(line, _)| line == "Getestete App").count(), 1);
+        assert_eq!(text.iter().filter(|(line, _, _)| line == "Getestete App").count(), 1);
         assert!(find(crate::tr!("Beantwortet")).bottom() <= title.top());
+        assert_eq!(text.iter().find(|(line, _, _)| line == crate::tr!("Beantwortet")).unwrap().2, MUTED);
         assert_eq!(panels.len(), 1);
         let answer = panels[0];
         assert!(title.bottom() < answer.top() && answer.right() <= 360.0);

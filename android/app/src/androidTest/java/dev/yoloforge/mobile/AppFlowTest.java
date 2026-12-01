@@ -693,8 +693,10 @@ public final class AppFlowTest {
                     .put(conversationEntry("result",2,2,"Ich setze es um."))).toString());
             }
             waitLabel("Ich setze es um.");
+            TextView answered=(TextView)windowControl("Beantwortet",false);
             instrument.runOnMainSync(()->{
                 View decor=activity.getWindow().getDecorView();
+                assertEquals(FactoryStyle.MUTED,answered.getCurrentTextColor());
                 assertTrue(labelPosition(decor,"Wie soll es weitergehen?")<labelPosition(decor,"\nZeitnah umsetzen\n"));
                 assertTrue(labelPosition(decor,"\nZeitnah umsetzen\n")<labelPosition(decor,"Ich setze es um."));
             });

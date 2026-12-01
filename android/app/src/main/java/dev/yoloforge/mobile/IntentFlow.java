@@ -463,6 +463,12 @@ final class IntentFlow {
         if(status.equals("Entwurf")||status.equals("Abgebrochen"))return MUTED;
         return BLUE;
     }
+    static int pillColor(String status){
+        return switch(status){
+            case "Abgeschlossen", "Abgebrochen", "Beantwortet", "Archiv", "Geschlossen", "Session geschlossen", "Runtime beendet" -> MUTED;
+            default -> color(status);
+        };
+    }
     int attention(JSONObject t){
         JSONObject run=currentRun(t);
         if(needsAnswer(run)||needsAnswer(command(t)))return 0;
