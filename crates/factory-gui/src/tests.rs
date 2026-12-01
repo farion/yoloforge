@@ -5184,6 +5184,20 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let root = snapshot.commands[0].id;
         let intent = snapshot.tickets[0].id;
         snapshot.tickets[0].key = "PARITY-42".into();
+        let mut discussion = snapshot.commands[0].clone();
+        discussion.id = CommandId::new();
+        let spec = discussion.agent_spec.as_mut().unwrap();
+        spec.discussion = true;
+        spec.read_only = true;
+        let mut git = snapshot.commands[0].clone();
+        git.id = CommandId::new();
+        let spec = git.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{root}");
+        let mut merger = git.clone();
+        merger.id = CommandId::new();
+        merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}", git.id);
+        snapshot.commands.extend([discussion, git, merger]);
         let mut review = snapshot.commands[0].clone();
         review.id = CommandId::new();
         review.created_unix_ms = 1;
@@ -5211,7 +5225,9 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let close = egui::Id::new("test-dialog-close-rect");
         let promote = egui::Id::new("test-intent-promote");
         let open_dialog = egui::Id::new("test-session-open-dialog");
-        let reviewer = egui::Id::new(("test-session-role", "Reviewer"));
+        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"]
+            .map(|role| egui::Id::new(("test-session-role", role)));
+        let reviewer = roles[2];
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
             egui::Id::new("test-opencode-scroll"),
         )).unwrap().1;
@@ -5230,7 +5246,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
         ctx.data_mut(|data| {
-            for id in [close, promote, reviewer, toggle, egui::Id::new("test-intent-title-pill")] {
+            for id in [close, promote, toggle, egui::Id::new("test-intent-title-pill")].into_iter().chain(roles) {
                 data.remove::<egui::Rect>(id);
             }
         });
@@ -5241,7 +5257,12 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());
         assert!(rect(toggle).right() < rect(open_dialog).left());
         assert!(rect(egui::Id::new("test-intent-title-pill")).right() < rect(toggle).left());
-        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(reviewer)).is_none());
+        for id in roles {
+            let bounds = rect(id);
+            assert!(bounds.top() >= rect(open_dialog).bottom());
+            assert!(bounds.bottom() < transcript().top());
+            assert!(bounds.right() < size.x);
+        }
         let expanded = transcript();
         let output = draw(&mut app, click_events(rect(toggle).center()));
         assert!(sidebar_drawn(&output));
@@ -5276,13 +5297,18 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let more = rect(egui::Id::new("test-session-more"));
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
-        let latest = rect(egui::Id::new(("test-session-attempt", latest_review)));
-        let _ = draw(&mut app, click_events(latest.center()));
+        assert!(rect(egui::Id::new("test-intent-history-button")).is_positive());
+        for run in [first_review, latest_review] {
+            assert!(ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-attempt", run)))).is_none());
+        }
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect(reviewer).center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(latest_review));
         let _ = draw(&mut app, vec![]);
-        let more = rect(egui::Id::new("test-session-more"));
-        let _ = draw(&mut app, click_events(more.center()));
+        let attempts = rect(egui::Id::new("test-session-attempt-menu"));
+        let _ = draw(&mut app, click_events(attempts.center()));
         let _ = draw(&mut app, vec![]);
         let first = rect(egui::Id::new(("test-session-attempt", first_review)));
         let _ = draw(&mut app, click_events(first.center()));
