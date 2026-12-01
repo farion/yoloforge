@@ -81,11 +81,11 @@ jobs:
           git config --global core.autocrlf false
           git config --global core.symlinks true
       - name: Packaging regression tests
-        run: python scripts/test-package-release.py
-      - name: Native runner, protocol and headless GUI tests
-        run: cargo +stable test --locked --target "$BUILD_TARGET" -p factory-platform -p factory-core -p factory-protocol -p factory-opencode -p factory-runner -p factory-gui -p factory-cli --all-targets
-      - name: Server tests
-        run: cargo +stable test --locked --target "$BUILD_TARGET" -p factoryd --all-targets
+        run: |
+          python scripts/test-package-release.py
+          python scripts/test-ci-postgres.py
+      - name: Native, server and headless GUI tests with isolated PostgreSQL 16
+        run: python scripts/with-test-postgres.py --target "$BUILD_TARGET" -- cargo +stable test --locked --target "$BUILD_TARGET" -p factory-platform -p factory-core -p factory-protocol -p factory-opencode -p factory-runner -p factory-gui -p factory-cli -p factory-client-core -p factoryd --all-targets
       - name: Build server and runner
         env:
           RUSTFLAGS: ${{ runner.os == 'Windows' && '-C target-feature=+crt-static' || '' }}

@@ -262,7 +262,7 @@ async fn android_presence_reports_internet_without_a_public_source_address() {
             .json::<Vec<ClientPresence>>().await.unwrap();
         assert_eq!(clients.len(), 1);
         assert_eq!(clients[0].name, "Android");
-        assert_eq!(clients[0].ip, None);
+        assert_eq!(clients[0].ip, "127.0.0.1".parse().ok());
         assert_eq!(clients[0].reported_internet, expected);
     }
 }
@@ -293,11 +293,11 @@ async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
         .unwrap();
     assert_eq!(clients.len(), 1);
     assert_eq!(clients[0].ip, "8.8.8.8".parse().ok());
-    for headers in [
-        &[][..],
-        &["invalid"],
-        &["10.0.0.1"],
-        &["8.8.8.8", "1.1.1.1"],
+    for (headers, expected) in [
+        (&[][..], "127.0.0.1"),
+        (&["invalid"][..], "127.0.0.1"),
+        (&["10.0.0.1"][..], "10.0.0.1"),
+        (&["8.8.8.8", "1.1.1.1"][..], "127.0.0.1"),
     ] {
         let mut request = desktop().header("x-forwarded-for", "8.8.4.4");
         for &value in headers {
@@ -312,7 +312,7 @@ async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
             .json::<Vec<ClientPresence>>()
             .await
             .unwrap();
-        assert_eq!(clients[0].ip, None);
+        assert_eq!(clients[0].ip, expected.parse().ok());
     }
 
     let mut server_runner = runner();

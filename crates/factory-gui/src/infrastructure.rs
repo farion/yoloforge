@@ -1547,8 +1547,12 @@ mod tests {
         let mut app = live_fixture();
         let later = now_ms() + 61_000;
         let graph = workers(&app, None, false, later);
-        assert_eq!(graph.columns[0].1[0].color, RED);
+        // Runner liveness is server-authoritative; a cached timestamp must not
+        // manufacture an outage when the desktop clock advances.
+        assert_eq!(graph.columns[0].1[0].color, GREEN);
         assert_eq!(graph.columns[1].1[0].color, MUTED);
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
+        assert_eq!(workers(&app, None, false, later).columns[0].1[0].color, RED);
         let infra = infrastructure(&app, later);
         assert_eq!(infra.columns[0].1[0].color, MUTED);
         app.online = false;
