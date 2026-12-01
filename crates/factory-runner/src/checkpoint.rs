@@ -394,6 +394,7 @@ mod tests {
         let db = dir.path().join("journal");
         let journal = Journal::open(&db, "http://localhost:7432", runner).unwrap();
         let mut cmd = RunnerCommand {
+            intent_key: None,
             id: CommandId::new(),
             stream_id: stream,
             runner_id: runner,

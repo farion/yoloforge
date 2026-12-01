@@ -427,6 +427,7 @@ impl Store {
             &model,
             (&skills, &mcps),
             deferred,
+            &ticket.key,
         )?;
         let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
         spec.images = body.images.clone();

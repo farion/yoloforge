@@ -177,7 +177,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         tx.execute_batch("SAVEPOINT reviewed_delivery")?;
         match Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent, prompt: Some(prompt),
-        }, model.as_ref(), &source) {
+        }, model.as_ref(), &source, &ticket.key) {
             Ok(mut next) => {
                 if !merge {
                     // A direct retry has a new command ID. Carry forward only
@@ -478,6 +478,7 @@ impl Store {
                 Some((&Default::default(), &McpProfile::default())),
                 None,
                 false,
+                original.intent_key.as_deref().or_else(|| (tickets.len() == 1).then(|| tickets[0].key.as_str())),
             );
             match result {
                 Ok(merge) => {
@@ -742,7 +743,7 @@ mod tests {
                 request_id: RequestId::new(), expected_revision: other.revision,
                 kind: CommandKind::RunAgent,
                 prompt: Some(format!("{DIRECT_MERGE_PREFIX}{}", sources[0].1.id)),
-            }, None, MERGER_ROLE, None, Some((&Default::default(), &McpProfile::default())), None, true);
+            }, None, MERGER_ROLE, None, Some((&Default::default(), &McpProfile::default())), None, true, None);
             assert!(matches!(second, Err(StoreError::WorkConflict)));
         }
         let spec = merge.agent_spec.as_ref().unwrap();

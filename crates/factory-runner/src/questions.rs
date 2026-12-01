@@ -447,6 +447,7 @@ mod tests {
             workspace_root: None,
         };
         let command = RunnerCommand {
+            intent_key: None,
             id: command_id,
             stream_id: StreamId::new(),
             runner_id: runner,

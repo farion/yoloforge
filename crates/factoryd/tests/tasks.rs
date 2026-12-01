@@ -2180,6 +2180,7 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
         let pending = store.pending(runner).unwrap();
         assert_eq!(pending.len(), 1);
         let command = &pending[0];
+        assert_eq!(command.intent_key.as_deref(), Some(task.key.as_str()));
         if mixed {
             assert_eq!(command.kind, CommandKind::RunAgent);
             let spec = command.agent_spec.as_ref().unwrap();

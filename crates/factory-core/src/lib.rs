@@ -986,6 +986,9 @@ pub enum CommandState {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct RunnerCommand {
     pub id: CommandId,
+    /// Intent reference captured when this command was queued, independent of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_key: Option<String>,
     pub stream_id: StreamId,
     pub runner_id: RunnerId,
     pub ownership_epoch: u64,

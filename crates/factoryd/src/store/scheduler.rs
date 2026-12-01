@@ -1640,6 +1640,7 @@ impl Store {
                     Some((&repo_skills, &local_mcps)),
                     target_git,
                     discussion,
+                    Some(&t.key),
                 ) {
                     Ok(mut c) => {
                         // Routing, discussion handoffs and recovery may have already
@@ -1952,6 +1953,7 @@ impl Store {
                     None,
                     direct_git,
                     false,
+                    direct.then_some(t.key.as_str()),
                 )?;
                 let discussion = t.routing_note == DISCUSSION_OPEN_NOTE;
                 tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id,discussion) VALUES($1,$2,$3,$4,$5,$6)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string()),discussion])?;

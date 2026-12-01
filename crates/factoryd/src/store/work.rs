@@ -390,7 +390,7 @@ impl Store {
             setup: project.setup.clone(), checkpoint: None, target_git: None };
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand { request_id,
             expected_revision: owner.revision, kind: CommandKind::PrepareWorkspace, prompt: None },
-            None, "", None, None, None, None, false, false, false, Some(&workspace), false)
+            None, "", None, None, None, None, false, false, false, Some(&workspace), false, None)
     }
     pub(super) fn enqueue_role(
         tx: &Transaction<'_>,
@@ -410,7 +410,7 @@ impl Store {
         role: &str,
         pinned: Option<&factory_protocol::models::ModelSelection>,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_pins(tx, id, body, previous, role, pinned, None, None, false)
+        Self::enqueue_with_pins(tx, id, body, previous, role, pinned, None, None, false, None)
     }
 
     pub(super) fn enqueue_with_pins(
@@ -423,14 +423,16 @@ impl Store {
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
         target_git: Option<TargetGitPlan>,
         verbatim: bool,
+        intent_key: Option<&str>,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false, None, false)
+        Self::enqueue_with_result_origin(tx, id, body, previous, role, pinned, integrations, target_git, None, verbatim, false, false, None, false, intent_key)
     }
 
     pub(super) fn enqueue_reviewed_delivery(
         tx: &Transaction<'_>, owner: &Workstream, body: &EnqueueCommand,
         model: Option<&factory_protocol::models::ModelSelection>,
         source: &RunnerCommand,
+        intent_key: &str,
     ) -> Result<RunnerCommand> {
         let workspace = source.workspace_spec.as_ref().ok_or(StoreError::Invalid("Reviewed workspace is missing"))?;
         if source.stream_id != owner.id || source.runner_id != owner.runner_id
@@ -439,7 +441,8 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         Self::enqueue_with_result_origin(tx, owner.id, body, None, MERGER_ROLE, model,
-            Some((&Default::default(), &McpProfile::default())), None, None, model.is_none(), false, false, Some(workspace), false)
+            Some((&Default::default(), &McpProfile::default())), None, None, model.is_none(), false, false, Some(workspace), false,
+            source.intent_key.as_deref().or(Some(intent_key)))
     }
 
     pub(super) fn enqueue_manual_turn(
@@ -447,16 +450,18 @@ impl Store {
         pinned: &factory_protocol::models::ModelSelection,
         integrations: (&super::skills::SkillProfile, &McpProfile),
         deferred: bool,
+        intent_key: &str,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, !deferred, true, None, deferred)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", Some(pinned), Some(integrations), None, None, true, !deferred, true, None, deferred, Some(intent_key))
     }
 
     pub(super) fn enqueue_intent_recovery(
         tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
         pinned: Option<&factory_protocol::models::ModelSelection>,
         integrations: (&super::skills::SkillProfile, &McpProfile),
+        intent_key: &str,
     ) -> Result<RunnerCommand> {
-        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false, None, false)
+        Self::enqueue_with_result_origin(tx, id, body, Some(previous), "", pinned, Some(integrations), None, None, true, true, false, None, false, Some(intent_key))
     }
 
     pub(super) fn enqueue_portable_result(
@@ -465,7 +470,7 @@ impl Store {
         Self::enqueue_with_result_origin(tx, owner.id, &EnqueueCommand {
             request_id: RequestId::new(), expected_revision: owner.revision,
             kind: CommandKind::Checkpoint, prompt: None,
-        }, None, "", None, None, None, Some(origin), false, false, false, None, false)
+        }, None, "", None, None, None, Some(origin), false, false, false, None, false, None)
     }
 
     pub(super) fn enqueue_portable_return(
@@ -490,6 +495,7 @@ impl Store {
         integrations: Option<(&super::skills::SkillProfile, &McpProfile)>,
         target_git: Option<TargetGitPlan>, result_origin: Option<ProjectCheckpointOrigin>, verbatim: bool,
         intent_recovery: bool, manual_turn: bool, reviewed_workspace: Option<&WorkspaceSpec>, deferred: bool,
+        intent_key: Option<&str>,
     ) -> Result<RunnerCommand> {
         let direct = factory_protocol::directs::is_manual_role(role);
         let release_agent = role == factory_protocol::releases::AGENT_ROLE;
@@ -896,6 +902,7 @@ impl Store {
         };
         let value = RunnerCommand {
             id: CommandId::new(),
+            intent_key: intent_key.filter(|key| !key.is_empty()).map(str::to_owned),
             stream_id: id,
             runner_id: owner.runner_id,
             ownership_epoch: owner.ownership_epoch,

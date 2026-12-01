@@ -182,11 +182,12 @@ fn execute_inner(
     expected: Option<&str>,
     steps: &mut Vec<String>,
 ) -> Result<()> {
-    execute_saved(spec, expected, steps, &mut None, |_| Ok(()))
+    execute_saved(spec, None, expected, steps, &mut None, |_| Ok(()))
 }
 
 fn execute_saved(
     spec: &WorkspaceSpec,
+    intent_key: Option<&str>,
     expected: Option<&str>,
     steps: &mut Vec<String>,
     saved: &mut Option<Execution>,
@@ -321,10 +322,11 @@ fn execute_saved(
                 .commit_message
                 .as_deref()
                 .unwrap_or("Commit project changes");
+            let message = publication::intent_commit_message(message, intent_key);
             receipt.commit = Some(publication::commit_tree(
                 &path,
                 &path,
-                &["commit-tree", &tree, "-p", &receipt.before, "-m", message],
+                &["commit-tree", &tree, "-p", &receipt.before, "-m", &message],
             )?);
         } else {
             receipt.commit = Some(receipt.before.clone());
@@ -531,7 +533,8 @@ pub fn execute(journal: &Journal, record: &mut Record, expected: Option<&str>) -
             }
             ensure!(!resuming || proven_preflight, "Git-Ausführungsjournal für die Wiederholung fehlt; Commit, Tag und Remote zuerst prüfen");
         }
-        execute_saved(&spec, expected, &mut steps, &mut saved, |state| {
+        let intent_key = record.command.intent_key.clone();
+        execute_saved(&spec, intent_key.as_deref(), expected, &mut steps, &mut saved, |state| {
             journal.db.execute(
                 "INSERT INTO target_git_executions(id,data) VALUES(?1,?2)
                 ON CONFLICT(id) DO UPDATE SET data=excluded.data",
@@ -785,6 +788,7 @@ mod tests {
             Journal::open(&root.join("runner.db"), "http://factory.invalid", runner).unwrap();
         let record = journal
             .receive(RunnerCommand {
+                intent_key: Some("YOLO-123".into()),
                 id: CommandId::new(),
                 stream_id: StreamId::new(),
                 runner_id: runner,
@@ -828,6 +832,7 @@ mod tests {
         assert!(!success);
         assert!(summary.contains("Remote-Stand konnte nicht gelesen werden"), "{summary}");
         let commit = git(&path, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(git(&path, &["log", "-1", "--format=%s"]).unwrap(), "YOLO-123: Commit project changes");
         assert_eq!(git(&path, &["rev-parse", "v1.0.1"]).unwrap(), commit);
         record.result = Some(CommandOutput::TargetGit {
             git_succeeded: success,
@@ -883,7 +888,7 @@ mod tests {
         fs::write(path.join("change"), "requested change").unwrap();
         let spec = record.command.workspace_spec.as_ref().unwrap();
         let mut saved = None;
-        let error = execute_saved(spec, None, &mut vec![], &mut saved, |receipt| {
+        let error = execute_saved(spec, None, None, &mut vec![], &mut saved, |receipt| {
             if receipt.commit.is_some() {
                 anyhow::bail!("Simulated crash after write-ahead receipt");
             }
@@ -893,9 +898,9 @@ mod tests {
         assert!(error.to_string().contains("Simulated crash"));
         let pinned = saved.as_ref().unwrap().commit.clone().unwrap();
         assert_ne!(git(&path, &["rev-parse", "HEAD"]).unwrap(), pinned);
-        execute_saved(spec, None, &mut vec![], &mut saved, |_| Ok(())).unwrap();
+        execute_saved(spec, None, None, &mut vec![], &mut saved, |_| Ok(())).unwrap();
         assert_eq!(git(&path, &["rev-parse", "HEAD"]).unwrap(), pinned);
-        execute_saved(spec, None, &mut vec![], &mut saved, |_| Ok(())).unwrap();
+        execute_saved(spec, None, None, &mut vec![], &mut saved, |_| Ok(())).unwrap();
         assert_eq!(git(&path, &["tag", "--list"]).unwrap(), "v1.0.0\nv1.0.1");
         git(
             &path,
@@ -903,7 +908,7 @@ mod tests {
         )
         .unwrap();
         assert!(
-            execute_saved(spec, None, &mut vec![], &mut saved, |_| Ok(()))
+            execute_saved(spec, None, None, &mut vec![], &mut saved, |_| Ok(()))
                 .unwrap_err()
                 .to_string()
                 .contains("Zielbranch wurde")

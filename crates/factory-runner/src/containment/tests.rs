@@ -35,6 +35,7 @@ async fn replaced_control_during_report_is_reconciled_without_exiting_runner() {
     let dir = tempfile::tempdir().unwrap();
     let runner = RunnerId::new();
     let command = RunnerCommand {
+        intent_key: None,
         id: CommandId::new(),
         stream_id: StreamId::new(),
         runner_id: runner,
@@ -228,6 +229,7 @@ while True: time.sleep(1)
     ])
     .unwrap();
     let command = RunnerCommand {
+        intent_key: None,
         id: CommandId::new(),
         stream_id: stream,
         runner_id: runner,

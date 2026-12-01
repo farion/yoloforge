@@ -525,6 +525,19 @@ pub fn publish(j: &Journal, r: &Record, args: &Args) -> Result<Option<PathBuf>> 
     publish_with_summary(j, r, args, summary)
 }
 
+pub(crate) fn intent_commit_message(message: &str, intent_key: Option<&str>) -> String {
+    let Some(key) = intent_key.filter(|key| !key.is_empty()) else {
+        return message.into();
+    };
+    let message = message.trim_start();
+    let prefix = format!("{key}:");
+    if message.starts_with(&prefix) {
+        message.into()
+    } else {
+        format!("{prefix} {message}")
+    }
+}
+
 fn summary_commit_message(summary: &str) -> Option<String> {
     let summary: String = summary.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
@@ -601,6 +614,7 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_
             (base.clone(), base)
         };
         let message = summary_commit_message(summary).unwrap_or_else(|| "Record task result".into());
+        let message = intent_commit_message(&message, r.command.intent_key.as_deref());
         let snapshot = managed_commit(&repository, &[
             "commit-tree", &tree, "-p", &snapshot_parent, "-m", &message,
         ])?;
@@ -639,6 +653,7 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_
         }
         let tree = output.lines().next().context("Merge tree missing")?;
         let message = git(&repository, &["show", "-s", "--format=%B", &snapshot])?;
+        let message = intent_commit_message(&message, r.command.intent_key.as_deref());
         plan.parent = current;
         plan.commit = managed_commit(&repository, &[
             "commit-tree", tree, "-p", &plan.parent, "-p", &snapshot, "-m", &message,
@@ -878,6 +893,7 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
                 format!("Update project files\n\n{changes}")
             }
         };
+        let message = intent_commit_message(&message, r.command.intent_key.as_deref());
         commit_args.extend(["-m", message.as_str()]);
         // Taking custody of a reviewed candidate must not depend on the
         // target checkout's branch, index, or configured Git author.
@@ -959,6 +975,7 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
             }
             let tree = output.lines().next().context("Merge tree missing")?;
             let message = git(&repository, &["show", "-s", "--format=%B", snapshot])?;
+            let message = intent_commit_message(&message, r.command.intent_key.as_deref());
             let args = [
                 "commit-tree", tree, "-p", &current, "-p", snapshot, "-m", &message,
             ];
@@ -1486,6 +1503,16 @@ pub(crate) fn verify_integrated_snapshot(record: &Record, snapshot: &str) -> Res
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn intent_prefix_preserves_the_message_and_is_not_duplicated() {
+        let body = "Bla blupp\n\nDetails";
+        let prefixed = "YOLO-123: Bla blupp\n\nDetails";
+        assert_eq!(intent_commit_message(body, Some("YOLO-123")), prefixed);
+        assert_eq!(intent_commit_message("\n  \nBla blupp\n\nDetails", Some("YOLO-123")), prefixed);
+        assert_eq!(intent_commit_message(prefixed, Some("YOLO-123")), prefixed);
+        assert_eq!(intent_commit_message(body, None), body);
+    }
     struct Fixture {
         _dir: tempfile::TempDir,
         journal: Journal,
@@ -1559,6 +1586,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn confirmed_direct_merge_removes_only_the_unchanged_worktree() {
         let mut f = fixture().await;
+        f.record.command.intent_key = Some("YOLO-123".into());
         fs::remove_dir_all(f.work.join("target")).unwrap();
         f.record.command.agent_spec = Some(serde_json::from_value(serde_json::json!({
             "prompt": "Implement change", "profile": ExecutionProfile::default()
@@ -1572,6 +1600,7 @@ mod tests {
         let merger = f.journal.receive(command).unwrap();
         assert!(cleanup_merged_worktree(&f.journal, &merger, &f.args).is_err());
         publish_approved(&f.journal, &merger, &f.args).unwrap();
+        assert_eq!(git(&f.target, &["log", "-1", "--format=%s"]).unwrap(), "YOLO-123: Update project files");
         fs::write(f.work.join("later.txt"), "not merged").unwrap();
         assert!(cleanup_merged_worktree(&f.journal, &merger, &f.args).is_err());
         assert!(f.work.join("later.txt").is_file());
@@ -1905,6 +1934,7 @@ mod tests {
         let command: RunnerCommand = serde_json::from_value(serde_json::json!({
             "id":CommandId::new(),"stream_id":stream,"runner_id":runner,
             "ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,
+            "intent_key":"APP-42",
             "workspace_spec":{"project_id":project,"branch":format!("factory/{stream}"),
             "base_branch":"main","setup":{"runner_id":runner,
             "repository_source":"factory:managed","repository_path":"",
@@ -1931,6 +1961,7 @@ mod tests {
         let published = publish_with_summary(&journal, &record, &args, "Remote result")
             .unwrap().unwrap();
         assert_eq!(published, work);
+        assert_eq!(git(&work, &["show", "-s", "--format=%s", "main"]).unwrap(), "APP-42: Remote result");
         assert_eq!(git(&work, &["status", "--porcelain", "--untracked-files=all"]).unwrap(), "?? result.txt");
         let repository = workspace::repository(
             record.command.workspace_spec.as_ref().unwrap(), None, &root,
@@ -1963,6 +1994,7 @@ mod tests {
         // This fixture simulates a locally owned execution, not recovery after
         // losing the accepted command's write-ahead journal.
         f.record.recovery_required = false;
+        f.record.command.intent_key = Some("YOLO-123".into());
         f.record.command.workspace_spec.as_mut().unwrap().target_git = Some(TargetGitPlan {
             commit: true,
             commit_message: Some("User-selected subject".into()),
@@ -1977,7 +2009,7 @@ mod tests {
         fs::remove_file(f.target.join("dirty")).unwrap();
         publish(&f.journal, &f.record, &f.args).unwrap();
         let commit = published_commit(&f.journal, f.record.command.id).unwrap();
-        assert_eq!(git(&f.target, &["log", "-1", "--format=%s"]).unwrap(), "User-selected subject");
+        assert_eq!(git(&f.target, &["log", "-1", "--format=%s"]).unwrap(), "YOLO-123: User-selected subject");
         assert_eq!(git(&f.work, &["rev-parse", "HEAD"]).unwrap(), before);
         assert_ne!(before, commit);
         assert!(crate::target_git::execute(&f.journal, &mut f.record, Some(&commit)).0);
@@ -1990,6 +2022,7 @@ mod tests {
     async fn parallel_disjoint_results_combine_and_continuations_do_not_erase_other_work() {
         let f = fixture().await;
         let (mut second, work) = parallel(&f);
+        second.command.intent_key = Some("YOLO-124".into());
         fs::write(work.join("other.txt"), "second result").unwrap();
         let head = git(&work, &["rev-parse", "HEAD"]).unwrap();
         let index = git(&work, &["ls-files", "--stage"]).unwrap();
@@ -2000,7 +2033,7 @@ mod tests {
             &f.journal, &second, &f.args, "### Add second result\n\nWrite the parallel output to other.txt.",
         ).unwrap();
         let combined = git(&f.target, &["show", "-s", "--format=%an%n%ae%n%s%n%b"]).unwrap();
-        assert!(combined.starts_with("Local Developer\ndeveloper@example.invalid\nAdd second result\n"));
+        assert!(combined.starts_with("Local Developer\ndeveloper@example.invalid\nYOLO-124: Add second result\n"));
         assert!(combined.contains("Write the parallel output to other.txt."));
         assert_eq!(
             fs::read_to_string(f.target.join("result.txt")).unwrap(),

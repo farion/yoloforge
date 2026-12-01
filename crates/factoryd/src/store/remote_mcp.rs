@@ -244,6 +244,7 @@ mod tests {
         };
         grant(0, vec!["docs".into()]);
         let mut command = RunnerCommand {
+            intent_key: None,
             id: command_id,
             stream_id: stream.id,
             runner_id: runner,

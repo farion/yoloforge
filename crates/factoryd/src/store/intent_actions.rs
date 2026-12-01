@@ -96,7 +96,7 @@ impl Store {
                         let next = Store::enqueue_reviewed_delivery(tx, &owner, &EnqueueCommand {
                             request_id: RequestId::new(), expected_revision: owner.revision,
                             kind: CommandKind::RunAgent, prompt: Some(format!("{DIRECT_MERGE_PREFIX}{}", source.id)),
-                        }, None, &source)?;
+                        }, None, &source, &ticket.key)?;
                         event(tx, "publication.manually_approved", id.to_string(), &serde_json::json!({
                             "command_id": next.id, "source_command_id": source.id,
                             "device_id": device, "request_id": body.request_id,

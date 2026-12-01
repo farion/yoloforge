@@ -6,6 +6,11 @@ automatisch dorthin, bevor er den Abschluss meldet. Der Projektordner erhält ei
 Git-Commit; der isolierte Arbeitsbereich samt Index bleibt unverändert erhalten.
 Eine nachfolgende Aufgabe startet von diesem veröffentlichten Stand.
 
+Neue Ergebnis-Commits und direkt beauftragte Git-Commits erhalten den
+Intent-Schlüssel am Anfang der Nachricht, zum Beispiel `YOLO-123: Bla blupp`.
+Der restliche Nachrichtentext bleibt erhalten. Bereits erzeugte Commits werden
+nicht umgeschrieben.
+
 Im OpenCode-Verlauf der YoloForge-GUI zeigt ein Factory-Hinweis mit Uhrzeit,
 ob der ausführende Runner den Stand lokal oder auf dem verwalteten Basisbranch
 veröffentlicht hat. Der Hinweis bestätigt keine spätere Spiegelung oder

@@ -1153,6 +1153,7 @@ mod tests {
         let runner = RunnerId::new();
         let stream = StreamId::new();
         let mut command = RunnerCommand {
+            intent_key: None,
             id: CommandId::new(),
             stream_id: stream,
             runner_id: runner,

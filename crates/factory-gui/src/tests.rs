@@ -3849,6 +3849,7 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     let template = snapshot.commands[0].clone();
     for _ in 0..4 {
         snapshot.commands.push(RunnerCommand {
+            intent_key: None,
             id: CommandId::new(),
             ..template.clone()
         });

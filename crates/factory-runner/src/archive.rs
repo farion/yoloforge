@@ -601,6 +601,7 @@ mod tests {
         let path = dir.path().join("journal");
         let runner = RunnerId::new();
         let command = RunnerCommand {
+            intent_key: None,
             id: CommandId::new(),
             stream_id: StreamId::new(),
             runner_id: runner,
