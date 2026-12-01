@@ -100,6 +100,7 @@ pub fn router_with_shutdown(
         .route("/v1/instances", get(desktop::instances))
         .route("/v1/me", get(desktop::me))
         .route("/v1/desktop/snapshot", get(desktop_snapshot))
+        .route("/v1/desktop/presence", get(desktop::presence))
         .route("/v1/desktop/clients", get(desktop::clients))
         .route("/v1/desktop/events", get(desktop::desktop_events))
         .route("/v1/desktop/events/stream", get(live::desktop_event_stream))
@@ -944,7 +945,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
         directs: durable.directs,
-        server_capabilities: vec![DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into()],
+        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
         command_failed_unix_ms: durable.command_failed_unix_ms,

@@ -1879,6 +1879,15 @@ impl App {
                     }
                     self.connection_lost(e);
                 }
+                Event::Presence(presence) => {
+                    if let Some(snapshot) = self.snapshot.as_mut() {
+                        Arc::make_mut(snapshot).runners = presence.runners;
+                    }
+                    self.instances = presence.instances;
+                    self.clients = presence.clients;
+                    self.instance_error = None;
+                    self.client_error = None;
+                }
                 Event::Instances(result) => match result {
                     Ok(v) => {
                         self.instances = v;

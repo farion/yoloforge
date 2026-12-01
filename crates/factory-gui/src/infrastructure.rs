@@ -111,9 +111,10 @@ impl Activity {
 fn runner_key(id: RunnerId) -> String {
     format!("runner:{id}")
 }
-fn runner_is_online(runner: &factory_protocol::RunnerView, now: u64) -> bool {
+fn runner_is_online(runner: &factory_protocol::RunnerView, _now: u64) -> bool {
+    // The server evaluates the heartbeat lease. Re-aging a cached timestamp
+    // against the desktop clock manufactured outages between refreshes.
     runner.connection == ConnectionState::Online
-        && now.saturating_sub(runner.last_seen_unix_ms) < 30_000
 }
 fn instance_key(runner: RunnerId, id: &str) -> String {
     format!("opencode:{runner}:{id}")

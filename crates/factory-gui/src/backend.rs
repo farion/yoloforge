@@ -12,6 +12,7 @@ pub enum Event {
     Snapshot(Result<Snapshot, String>),
     SnapshotAuthRejected,
     SnapshotPeer(Option<std::net::IpAddr>),
+    Presence(DesktopPresence),
     Instances(Result<Vec<OpenCodeInstance>, String>),
     Clients(Result<Vec<ClientPresence>, String>),
     Notifications(Result<NotificationPage, String>, bool),
@@ -230,14 +231,18 @@ impl Backend {
             let mut cursor = None;
             let mut feed: Option<AbortTask> = None;
             let mut metadata: Option<AbortTask> = None;
+            let mut presence: Option<AbortTask> = None;
+            let mut live_presence = false;
             let mut snapshots = SnapshotStatus::default();
             let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let mut first = true;
             loop {
                 if !first {
-                    wait_for_snapshot(&mut dirty_rx, if online {
+                    wait_for_snapshot(&mut dirty_rx, if online && live_presence {
                         Duration::from_secs(60)
+                    } else if online {
+                        Duration::from_secs(10)
                     } else {
                         Duration::from_secs(3)
                     }, Duration::from_millis(250)).await;
@@ -250,6 +255,31 @@ impl Backend {
                     Ok((snapshot, peer)) => {
                         snapshots.succeeded();
                         online = true;
+                        live_presence = snapshot.server_capabilities.iter()
+                            .any(|capability| capability == DESKTOP_PRESENCE_CAPABILITY);
+                        if live_presence {
+                            if presence.as_ref().is_none_or(|task| task.0.is_finished()) {
+                                let client = client.clone();
+                                let sender = sender.clone();
+                                let dirty = dirty_tx.clone();
+                                presence = Some(AbortTask(tokio::spawn(async move {
+                                    loop {
+                                        match client.management_request("GET", "/v1/desktop/presence", &Value::Null).await
+                                            .map_err(|error| error.to_string())
+                                            .and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
+                                        {
+                                            Ok(state) => sender.send(Event::Presence(state)),
+                                            // Recheck the full connection through the existing
+                                            // error/reconnect path, without discarding cached data.
+                                            Err(_) => dirty.send_modify(|value| *value = value.wrapping_add(1)),
+                                        }
+                                        tokio::time::sleep(Duration::from_secs(10)).await;
+                                    }
+                                })));
+                            }
+                        } else {
+                            presence = None;
+                        }
                         // Restart on server restore: durable cursors may move backwards.
                         if cursor.is_some_and(|v| snapshot.event_cursor < v) {
                             feed = None;
@@ -280,10 +310,13 @@ impl Backend {
                         if metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
                             let client = client.clone();
                             let sender = sender.clone();
+                            let legacy_presence = !live_presence;
                             metadata = Some(AbortTask(tokio::spawn(async move {
                                 sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
-                                sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
-                                sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
+                                if legacy_presence {
+                                    sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
+                                    sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
+                                }
                                 sender.send(Event::Notifications(client.notifications(None).await.map_err(|e| e.to_string()), false));
                             })));
                         }

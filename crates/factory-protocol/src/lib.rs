@@ -210,6 +210,16 @@ pub struct RunnerView {
     pub opencode: OpenCodeStatus,
 }
 
+pub const DESKTOP_PRESENCE_CAPABILITY: &str = "desktop-presence-v1";
+
+/// Transient infrastructure state, without loading the durable task snapshot.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DesktopPresence {
+    pub runners: Vec<RunnerView>,
+    pub instances: Vec<OpenCodeInstance>,
+    pub clients: Vec<ClientPresence>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunnerRestartHold {

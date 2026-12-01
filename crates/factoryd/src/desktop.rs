@@ -177,6 +177,32 @@ pub(super) async fn clients(State(app): State<App>) -> Response {
     .into_response()
 }
 
+pub(super) async fn presence(State(app): State<App>) -> Response {
+    let registry = app.registry.read().await;
+    let now = unix_ms();
+    Json(DesktopPresence {
+        runners: registry.entries.iter().map(|(id, entry)| RunnerView {
+            ip: entry.ip,
+            capabilities: entry.input.capabilities.clone(),
+            id: *id,
+            name: entry.input.name.clone(),
+            location: entry.input.location,
+            version: entry.input.version.clone(),
+            connection: ConnectionState::from_age(entry.seen.elapsed()),
+            last_seen_unix_ms: entry.unix_ms,
+            opencode: entry.input.opencode.clone(),
+        }).collect(),
+        instances: registry.instances.values().flatten().filter(|instance|
+            now.saturating_sub(instance.observed_unix_ms) < 30_000
+                && registry.entries.get(&instance.runner_id)
+                    .is_some_and(|entry| entry.seen.elapsed() < SUSPECT_AFTER))
+            .cloned().collect(),
+        clients: registry.clients.values().filter(|client|
+            now.saturating_sub(client.observed_unix_ms) < 300_000)
+            .cloned().collect(),
+    }).into_response()
+}
+
 #[cfg(test)]
 mod client_tests {
     use super::*;
