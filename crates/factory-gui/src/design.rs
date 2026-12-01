@@ -463,6 +463,7 @@ pub fn tab(
 
 const TAB_PADDING_X: f32 = 8.0;
 const TAB_ICON_SPACE: f32 = 28.0;
+const SESSION_TITLE_FONT_SIZE: f32 = 14.0;
 
 pub fn tab_with_icon(
     ui: &mut egui::Ui,
@@ -591,17 +592,16 @@ fn tab_control(
     };
     let icon_space = if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
     let close_space = if action.is_some() { 32.0 } else { 0.0 };
-    let status_tab = matches!(icon, Some(TabIcon::Status(..)));
-    let icon_margin = if status_tab { icon_space } else { 2.0 * icon_space };
+    let has_glyph = matches!(icon, Some(TabIcon::Glyph(_)));
     let galley = ui.painter().layout_job(elided_text_job(
-        text.to_owned(),
-        egui::FontId::proportional(16.0),
+        if has_glyph { single_line_title(text) } else { text.to_owned() },
+        egui::FontId::proportional(if has_glyph { SESSION_TITLE_FONT_SIZE } else { 16.0 }),
         color,
-        (rect.width() - 2.0 * TAB_PADDING_X - icon_margin - close_space).max(0.0),
+        (rect.width() - 2.0 * TAB_PADDING_X - icon_space - close_space).max(0.0),
         1,
     ));
     let content_rect = egui::Rect::from_min_max(
-        rect.min + egui::vec2(TAB_PADDING_X + if status_tab { icon_space } else { 0.0 }, 0.0),
+        rect.min + egui::vec2(TAB_PADDING_X + icon_space, 0.0),
         rect.max - egui::vec2(TAB_PADDING_X + close_space, 0.0),
     );
     let text_rect = egui::Rect::from_center_size(content_rect.center(), galley.size());
@@ -1602,6 +1602,15 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
     content_header(ui, title, [], None, false, true).0.expect("dialog close button")
 }
 
+// Let the available width, not a line break in an intent title, decide where to elide.
+fn single_line_title(title: &str) -> String {
+    if title.contains(['\n', '\r']) {
+        title.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        title.to_owned()
+    }
+}
+
 /// Header actions are ordered from the right edge (or close button) toward the title.
 pub fn content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
@@ -1617,7 +1626,7 @@ pub fn content_header<const N: usize>(
     let gap = if status.is_some() { 10.0 } else { 0.0 };
     let title_width = (available - status_width - gap).max(1.0);
     let galley = if single_line {
-        ui.painter().layout_job(elided_text_job(title.to_owned(), egui::FontId::monospace(20.0),
+        ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::monospace(SESSION_TITLE_FONT_SIZE),
             ui.visuals().text_color(), title_width, 1))
     } else { egui::WidgetText::from(RichText::new(title).heading().strong()).into_galley(
         ui, Some(egui::TextWrapMode::Wrap), title_width, egui::TextStyle::Heading,
@@ -1891,7 +1900,7 @@ mod tests {
     }
 
     #[test]
-    fn factory_label_is_centered_independently_of_its_icon() {
+    fn tab_label_and_leading_icon_share_the_available_space() {
         let app=crate::tests::fixture();
         let ctx=app.backend.context().clone();
         let mut layouts=vec![];
@@ -1907,7 +1916,7 @@ mod tests {
             });
         });
         for (closable,(left,right,rect)) in layouts {
-            let expected=rect.center().x-if closable {16.0}else{0.0};
+            let expected=rect.center().x + super::TAB_ICON_SPACE / 2.0 - if closable {16.0}else{0.0};
             assert!(((left+right)/2.0-expected).abs()<0.1);
         }
     }

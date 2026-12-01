@@ -612,7 +612,8 @@ impl App {
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
         use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT, TERMINAL_WINDOW};
 
-        const TAB_WIDTH: f32 = 220.0;
+        const MIN_TAB_WIDTH: f32 = 220.0;
+        const MAX_TAB_WIDTH: f32 = 380.0;
         let state_id = ui.id().with("session-tab-strip-state");
         let delta_id = state_id.with("pending-scroll");
         let row_height = HEADER_LOGO_HEIGHT + HEADER_PADDING as f32;
@@ -645,7 +646,13 @@ impl App {
             ui.add_enabled_ui(self.online, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-             let content_width = (self.tabs.iter().filter(|tab| !tab.preview).count() as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
+            let tab_count = self.tabs.iter().filter(|tab| !tab.preview).count();
+            // Give titles more room when the strip has spare space, without
+            // making tabs narrower or changing the scroll layout when it is full.
+            let tab_width = if tab_count == 0 { MIN_TAB_WIDTH } else {
+                ((remaining + gap) / tab_count as f32 - gap).floor().clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
+            };
+            let content_width = (tab_count as f32 * (tab_width + gap) - gap).max(0.0);
             let overflow = content_width > remaining;
             let viewport_width = (remaining - if overflow {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
@@ -683,7 +690,7 @@ impl App {
                                  ui.push_id(tab.root, |ui| {
                                     let title = tab.display_title(self.snapshot.as_deref());
                                     let (response, closed) = design::tab_with_icon_blocked(
-                                        ui, Some(TERMINAL_WINDOW), &title, self.active_tab == index + 1, TAB_WIDTH, true, design::offline(self.online),
+                                         ui, Some(TERMINAL_WINDOW), &title, self.active_tab == index + 1, tab_width, true, design::offline(self.online),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(

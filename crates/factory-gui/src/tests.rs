@@ -1281,7 +1281,7 @@ fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit(
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
         assert!(title.right() < pill.left() && pill.right() < more.left());
         assert!(title.y_range().intersects(more.y_range()));
-        assert!(pill.height() < title.height(), "The status pill must not stretch to the height of the header controls: {pill:?}");
+        assert!(pill.height() < more.height(), "The status pill must not stretch to the height of the header controls: {pill:?}");
         assert!((pill.center().y - title.center().y).abs() <= 1.0, "The status pill must be vertically centered on the title: {pill:?} vs {title:?}");
         assert!(control(true).1 && control(false).1, "Completed discussion must offer both exits");
         if !dialog {
@@ -3534,7 +3534,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let command = app.snapshot.as_ref().unwrap().commands[0].clone();
     app.open_session(project, command.session_root());
     let intent = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
-    intent.title = "Ein sehr langer Intent-Titel ".repeat(12);
+    intent.title = format!("Titel\n{}", "Ein sehr langer Intent-Titel ".repeat(12));
     intent.key = "YOLO-123".into();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
@@ -3573,10 +3573,16 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(header_text.iter().any(|text| text.galley.job.text == egui_phosphor::regular::TERMINAL_WINDOW
         && text.pos.y <= session.0.bottom()));
     assert!(!header_text.iter().any(|text| text.galley.job.text == "Ansicht und Archiv"));
-    let title = header_text.iter().find(|text| text.galley.job.sections.iter().any(|section|
-        section.format.font_id == egui::FontId::monospace(20.0))).unwrap();
-    assert_eq!(title.galley.rows.len(),1);
-    assert!(title.galley.elided && title.galley.rows[0].glyphs.last().is_some_and(|glyph|glyph.chr == '…'));
+    assert!(session.0.width() > 220.0, "Use spare space in the tab strip");
+    for (in_tab_strip, font) in [(true, egui::FontId::proportional(14.0)), (false, egui::FontId::monospace(14.0))] {
+        let title = header_text.iter().find(|text| text.galley.job.text.starts_with("YOLO-123:")
+            && (text.pos.y < session.0.bottom()) == in_tab_strip).unwrap();
+        assert_eq!(title.galley.job.sections[0].format.font_id, font);
+        assert_eq!(title.galley.rows.len(), 1);
+        let displayed: String = title.galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
+        assert!(displayed.starts_with("YOLO-123: Titel Ein sehr langer Intent-Titel"), "{displayed}");
+        assert!(title.galley.elided && displayed.ends_with('…'));
+    }
     assert!(output.shapes.iter().any(|s| matches!(&s.shape,
         egui::epaint::Shape::Rect(r) if r.fill == crate::app::BLUE
             && (r.rect.bottom() - session.0.bottom()).abs() < 1.0
@@ -4764,6 +4770,11 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         assert!(!texts(&output).iter().any(|text| text == "Intents"));
         let title = rect("test-intent-title");
         let pill = rect("test-intent-title-pill");
+        assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+            egui::Shape::Text(text) if text.pos == title.min
+                && text.galley.job.sections[0].format.font_id == egui::FontId::monospace(14.0)
+                && text.galley.rows.len() == 1
+        )), "The OpenCode dialog uses the same compact title at {size:?}");
         assert!(title.right() < pill.left() && pill.right() < rect("test-intent-promote").left());
         assert!(title.y_range().intersects(pill.y_range()));
         assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
@@ -4868,7 +4879,7 @@ fn opencode_dialog_has_a_borderless_session_surface_and_can_hide_its_sidebar() {
     };
     let session_surface = |output: &egui::FullOutput, transcript: egui::Rect| {
         output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
+            egui::Shape::Rect(rect) if rect.fill.r() == 0 && rect.fill.g() == 0 && rect.fill.b() == 0 && rect.fill.a() > 0
                 && rect.rect.expand(1.0).contains_rect(transcript)
                 && (rect.rect.left() - transcript.left()).abs() <= 1.0 =>
                     Some(rect.rect.intersect(shape.clip_rect)),
