@@ -2,7 +2,7 @@
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     design,
-    dialogs::{json_read, read_text, Dialog},
+    dialogs::{json_read, read_text},
     model::timestamp,
     patch_view,
 };
@@ -1774,18 +1774,12 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
                             mime: file.mime.clone(),
                             data: data.clone(),
                         };
-                        if app
-                            .preview_image(
-                                ui,
-                                format!("archive/{command}/{}/{index}", entry.sequence),
-                                &image,
-                                egui::vec2(240.0, 180.0),
-                                false,
-                            )
-                            .clicked()
-                        {
-                            app.dialog = Some(Dialog::image(image));
-                        }
+                        app.image_thumbnail(
+                            ui,
+                            format!("archive/{command}/{}/{index}", entry.sequence),
+                            &image,
+                            egui::vec2(240.0, 180.0),
+                        ).on_hover_text(&image.name);
                     }
                     if ui.link(crate::tr!("{} speichern …", file.name)).clicked() {
                         match file.bytes() {

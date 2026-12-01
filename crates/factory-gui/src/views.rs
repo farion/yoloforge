@@ -578,6 +578,9 @@ impl App {
     pub(crate) fn handle_file_drop(&mut self, ctx: &egui::Context) {
         // Consume once, including when egui performs multiple layout passes.
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
+        if self.image_preview.is_some() {
+            return;
+        }
         let paths = dropped
             .iter()
             .filter_map(|file| file.path.clone())
@@ -1158,18 +1161,12 @@ impl App {
                         self.backend
                             .save_input_file(image.name.clone(), image.data.clone());
                     }
-                    if self
-                        .preview_image(
-                            ui,
-                            format!("task/{}/{}/{i}", t.id, t.revision.0),
-                            image,
-                            egui::vec2(360.0, 220.0),
-                            false,
-                        )
-                        .clicked()
-                    {
-                        self.dialog = Some(Dialog::image(image.clone()));
-                    }
+                    self.image_thumbnail(
+                        ui,
+                        format!("task/{}/{}/{i}", t.id, t.revision.0),
+                        image,
+                        egui::vec2(360.0, 220.0),
+                    ).on_hover_text(&image.name);
                 }
                 for file in &t.files {
                     ui.horizontal_wrapped(|ui| {

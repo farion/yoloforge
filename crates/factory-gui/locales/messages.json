@@ -571,6 +571,10 @@
     "Bildvorschau nicht verfügbar",
     "Image preview unavailable"
   ],
+  "Bild {name} vergrößern": [
+    "Bild {name} vergrößern",
+    "Enlarge image {name}"
+  ],
   "Bild lädt …": [
     "Bild lädt …",
     "Loading image …"
