@@ -2,11 +2,14 @@ use super::*;
 /// Volatile, authenticated request observation; not a persistent connection guarantee.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ClientPresence {
+    /// Client-measured HTTP round-trip time to the Factory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ping_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub protocol_version: Option<u16>,
-    /// Public client address observed by the Factory, when available.
+    /// Address observed by the Factory; may be private or belong to a proxy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ip: Option<std::net::IpAddr>,
     /// Client-reported Internet route; informational only, independent of the observed address.

@@ -10,6 +10,7 @@ pub struct FactoryClient {
     http: Client,
     bundles: Client,
     base: String,
+    ping_ms: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[derive(Debug)]
@@ -57,6 +58,26 @@ impl From<ClientError> for RequestFailure {
 }
 
 impl FactoryClient {
+    fn with_ping(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let ping = self.ping_ms.load(std::sync::atomic::Ordering::Relaxed);
+        if ping == u64::MAX { request } else { request.header("x-factory-ping-ms", ping) }
+    }
+
+    fn record_ping(&self, started: std::time::Instant) {
+        // HTTP request/response round trip, not ICMP or time since last contact.
+        let elapsed = started.elapsed().as_millis().max(1).min(60_000) as u64;
+        self.ping_ms.store(elapsed, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub async fn desktop_presence(&self) -> Result<DesktopPresence, ClientError> {
+        let started = std::time::Instant::now();
+        let result = Self::decode(self.with_ping(
+            self.http.get(format!("{}/v1/desktop/presence", self.base)))
+            .send().await).await;
+        if result.is_ok() { self.record_ping(started); }
+        result
+    }
+
     pub async fn sync_projects(&self, runner: RunnerId, reg: RegistrationId) -> Result<Vec<project_sync::Project>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-sync", self.base))
             .header(RUNNER_HEADER, reg.to_string()).send().await).await
@@ -1552,6 +1573,7 @@ impl FactoryClient {
             // No whole-request deadline: creating or uploading a full pack can take a while.
             bundles: builder().connect_timeout(Duration::from_secs(5)).build()?,
             base: url.trim_end_matches('/').to_owned(),
+            ping_ms: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
         })
     }
 
@@ -1650,14 +1672,17 @@ impl FactoryClient {
         id: RunnerId,
         body: &Heartbeat,
     ) -> Result<Registration, ClientError> {
-        Self::decode(
-            self.http
+        let started = std::time::Instant::now();
+        let result = Self::decode(
+            self.with_ping(self.http
                 .post(format!("{}/v1/runners/{id}/heartbeat", self.base))
                 .timeout(Duration::from_secs(15))
-                .json(body)
+                .json(body))
                 .send()
                 .await,
         )
-        .await
+        .await;
+        if result.is_ok() { self.record_ping(started); }
+        result
     }
 }

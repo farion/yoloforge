@@ -111,6 +111,10 @@ impl Activity {
 fn runner_key(id: RunnerId) -> String {
     format!("runner:{id}")
 }
+fn ping_text(ping_ms: Option<u64>) -> String {
+    ping_ms.map_or_else(|| crate::tr!("Ping unbekannt").into(),
+        |ping| crate::tr!("Ping {} ms", ping))
+}
 fn runner_is_online(runner: &factory_protocol::RunnerView, _now: u64) -> bool {
     // The server evaluates the heartbeat lease. Re-aging a cached timestamp
     // against the desktop clock manufactured outages between refreshes.
@@ -169,7 +173,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
                 _=>icons::TERMINAL_WINDOW,
             },
             title:client.name.clone(),status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
-            activity:crate::tr!("Kontakt vor {} s", now.saturating_sub(client.observed_unix_ms)/1000),
+            activity:ping_text(client.ping_ms.filter(|_| fresh)),
             detail:crate::tr!("Client: {}\nGerät: {}\nLetzter authentifizierter Kontakt: {}\nKeine dauerhafte Verbindungsgarantie. Clients ohne Präsenzheader sind nicht einzeln erkennbar.", client.id,client.device_id.map_or_else(||crate::tr!("Gemeinsamer Serverzugang").into(),|id|id.to_string()),timestamp(client.observed_unix_ms)),
             color:if fresh {GREEN} else {MUTED}}
     }).collect::<Vec<_>>();
@@ -298,7 +302,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         } else if r.connection == ConnectionState::Unreachable || age >= 60_000 {
             (crate::tr!("Nicht erreichbar"), RED)
         } else {
-            (crate::tr!("Kontakt ungeklärt"), AMBER)
+            (crate::tr!("Unbekannt"), AMBER)
         };
         let count = instances.iter().filter(|i| i.runner_id == r.id && healthy && now.saturating_sub(i.observed_unix_ms) < 30_000)
             .map(|i| &i.id).collect::<std::collections::BTreeSet<_>>().len();
@@ -317,7 +321,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let version = opencode_version(&r.opencode).map_or(version.clone(), |runtime|
             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
         runners.push(Node {version,compatibility:Some(compatibility::runner(s,r,healthy)),
-            service:Some(service),address:Some(r.ip.map_or_else(||crate::tr!("IP unbekannt").into(),|ip|ip.to_string())),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
+            service:Some(service),address:Some(r.ip.map_or_else(||crate::tr!("IP unbekannt").into(),|ip|ip.to_string())),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:format!("{} · {}",ping_text(r.ping_ms.filter(|_| healthy)),a.text()),
             detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
             let commands = instance
@@ -851,6 +855,7 @@ mod tests {
             observed_unix_ms: now,
         }];
         app.clients = vec![ClientPresence {
+            ping_ms: None,
             version:Some(env!("CARGO_PKG_VERSION").into()),
             protocol_version:Some(factory_protocol::PROTOCOL_VERSION),
             ip: Some("192.0.2.10".parse().unwrap()),

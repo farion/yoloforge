@@ -15,6 +15,7 @@ final class Api {
     static final String CLIENT_ID=java.util.UUID.randomUUID().toString();
     final String base;
     private final String token;
+    private volatile long pingMillis = -1;
     private final java.util.function.Consumer<String> diagnostic;
     Api(String base, String token) throws Exception { this(base,token,null); }
     Api(String base,String token,java.util.function.Consumer<String> diagnostic) throws Exception {
@@ -35,6 +36,7 @@ final class Api {
         connection.setRequestProperty("x-factory-client-id",CLIENT_ID);
         connection.setRequestProperty("x-factory-client-kind","android");
         connection.setRequestProperty("x-factory-client-version",BuildConfig.VERSION_NAME);
+        if (pingMillis >= 0) connection.setRequestProperty("x-factory-ping-ms", Long.toString(pingMillis));
         if (FactoryRoute.internet(base)) connection.setRequestProperty("x-factory-client-internet", "true");
         if (token != null) connection.setRequestProperty("Authorization", "Bearer " + token);
         return connection;
@@ -58,7 +60,10 @@ final class Api {
         HttpURLConnection connection=open(path);
         try{
             connection.setConnectTimeout(3000);connection.setReadTimeout(3000);
-            return connection.getResponseCode();
+            long started=System.nanoTime();
+            int status=connection.getResponseCode();
+            if(status==200) pingMillis=Math.max(1,Math.min(60000,(System.nanoTime()-started)/1000000));
+            return status;
         }finally{connection.disconnect();}
     }
     JSONArray array(String path) throws Exception {

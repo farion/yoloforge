@@ -264,10 +264,7 @@ impl Backend {
                                 let dirty = dirty_tx.clone();
                                 presence = Some(AbortTask(tokio::spawn(async move {
                                     loop {
-                                        match client.management_request("GET", "/v1/desktop/presence", &Value::Null).await
-                                            .map_err(|error| error.to_string())
-                                            .and_then(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
-                                        {
+                                        match client.desktop_presence().await {
                                             Ok(state) => sender.send(Event::Presence(state)),
                                             // Recheck the full connection through the existing
                                             // error/reconnect path, without discarding cached data.

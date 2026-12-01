@@ -149,6 +149,7 @@ pub(super) async fn observe_client(app: &App, principal: &Principal, headers: &H
     registry.clients.insert(
         key.clone(),
         ClientPresence {
+            ping_ms: reported_ping(headers),
             version: headers.get("x-factory-client-version").and_then(|v| v.to_str().ok())
                 .filter(|v| !v.is_empty() && v.len() <= 80
                     && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))).map(str::to_string),
@@ -182,6 +183,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
     let now = unix_ms();
     Json(DesktopPresence {
         runners: registry.entries.iter().map(|(id, entry)| RunnerView {
+            ping_ms: entry.ping_ms,
             ip: entry.ip,
             capabilities: entry.input.capabilities.clone(),
             id: *id,

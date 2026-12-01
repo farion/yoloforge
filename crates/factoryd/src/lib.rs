@@ -49,6 +49,7 @@ use work_routes::*;
 
 struct Entry {
     ip: Option<std::net::IpAddr>,
+    ping_ms: Option<u64>,
     input: RegisterRunner,
     registration: RegistrationId,
     seen: Instant,
@@ -592,7 +593,7 @@ async fn authenticate(State(app): State<App>, mut request: Request, next: Next) 
         );
     }
     let addresses = ObservedAddresses::from_request(&request);
-    desktop::observe_client(&app, &principal, request.headers(), addresses.public_client).await;
+    desktop::observe_client(&app, &principal, request.headers(), addresses.observed_client).await;
     request.extensions_mut().insert(addresses);
     request.extensions_mut().insert(principal);
     next.run(request).await
@@ -621,6 +622,7 @@ pub struct TrustedClientProxy(pub IpAddr);
 struct ObservedAddresses {
     peer: Option<IpAddr>,
     public_client: Option<IpAddr>,
+    observed_client: Option<IpAddr>,
 }
 
 impl ObservedAddresses {
@@ -647,15 +649,21 @@ impl ObservedAddresses {
         Self {
             peer,
             public_client: client.filter(|ip| network::public_peer(*ip)),
+            observed_client: client.or(peer),
         }
     }
 
     fn for_runner(self, location: RunnerLocation) -> Option<IpAddr> {
         match location {
-            RunnerLocation::Local => self.public_client,
+            RunnerLocation::Local => self.observed_client,
             RunnerLocation::Server => self.peer,
         }
     }
+}
+
+fn reported_ping(headers: &axum::http::HeaderMap) -> Option<u64> {
+    headers.get("x-factory-ping-ms").and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok()).filter(|value| *value <= 60_000)
 }
 
 fn local_project_source(
@@ -780,6 +788,7 @@ async fn register(
         body.id,
         Entry {
             ip: addresses.for_runner(body.location),
+            ping_ms: None,
             input: body,
             registration: id,
             seen: now,
@@ -793,6 +802,7 @@ async fn heartbeat(
     State(app): State<App>,
     axum::Extension(principal): axum::Extension<Principal>,
     axum::Extension(addresses): axum::Extension<ObservedAddresses>,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
     body: Result<Json<Heartbeat>, JsonRejection>,
 ) -> Response {
@@ -828,6 +838,7 @@ async fn heartbeat(
     entry.seen = Instant::now();
     entry.unix_ms = unix_ms();
     entry.ip = addresses.for_runner(entry.input.location);
+    entry.ping_ms = reported_ping(&headers);
     entry.input.opencode = body.opencode;
     let input = entry.input.clone();
     registry.revision.0 += 1;
@@ -966,6 +977,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
             .entries
             .iter()
             .map(|(id, e)| RunnerView {
+                ping_ms: e.ping_ms,
                 ip: e.ip,
                 capabilities: e.input.capabilities.clone(),
                 id: *id,
