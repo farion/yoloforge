@@ -1,7 +1,7 @@
 //! Text-only validation of completed Implementer intents. Decisions and the
 //! priority handoff are durable; only the scheduler can resume the source session.
 use super::*;
-use serde::Deserialize;
+use factory_core::ReviewerDecision as Decision;
 
 const MAX_REWORKS: i64 = 3;
 const DEFECT_POLICY: &str = "Review policy: evidenced-defects-v1";
@@ -80,18 +80,6 @@ pub(super) fn defer_publication(tx: &Transaction<'_>, command: &mut RunnerComman
         super::work::save_command(tx, command, "pending")?;
     }
     Ok(())
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Decision {
-    Approve { #[serde(default)] no_change_reason: Option<String> },
-    ApproveDecision { no_change_reason: String },
-    Rework {
-        followup: String,
-        #[serde(default)] problem: Option<String>,
-        #[serde(default)] evidence: Option<String>,
-    },
 }
 
 fn parse_decision(text: &str, require_finding: bool) -> Option<Decision> {

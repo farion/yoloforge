@@ -531,6 +531,27 @@ pub fn command_publication_unconfirmed(command: &RunnerCommand) -> bool {
         && command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role != "direct")
         && matches!(&command.result, Some(CommandOutput::Agent { agent }) if !publication_was_confirmed(&agent.summary))
 }
+
+/// Structured reply from the text Reviewer, before any scheduler policy is applied.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReviewerDecision {
+    Approve {
+        #[serde(default)]
+        no_change_reason: Option<String>,
+    },
+    ApproveDecision {
+        no_change_reason: String,
+    },
+    Rework {
+        followup: String,
+        #[serde(default)]
+        problem: Option<String>,
+        #[serde(default)]
+        evidence: Option<String>,
+    },
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewJob {
