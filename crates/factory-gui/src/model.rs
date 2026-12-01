@@ -312,8 +312,9 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
             return question_status(QuestionState::AnswerQueued);
         }
         match c.state {
-            // The turn is finished, not the discussion. The next reply goes in the composer.
-            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Diskussion: Antwort benötigt"),
+            // A completed turn without an open question needs an explicit
+            // handoff, not another answer. Chat prompts only continue discussion.
+            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Diskussion: Umsetzung einreihen"),
             CommandState::Pending | CommandState::Accepted | CommandState::Succeeded
                 if c.kind == CommandKind::PrepareWorkspace => return crate::tr!("Wird vorbereitet"),
             _ => {
@@ -637,7 +638,15 @@ pub fn task_bucket(snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
             TaskBucket::Current
         };
     };
-    if command_publication_blocked(command) || command_publication_unconfirmed(command) {
+    // A prepared review snapshot is not a failed publication. If the
+    // server closes the intent after reviewing a no-code result, no
+    // publication confirmation is expected for that snapshot.
+    let completed_without_publication = ticket.status == TicketState::Done
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.summary.starts_with(PUBLICATION_PREPARED_PREFIX));
+    if command_publication_blocked(command)
+        || (command_publication_unconfirmed(command) && !completed_without_publication)
+    {
         return TaskBucket::Current;
     }
     let progress = command.agent_progress.as_ref().or(match &command.result {
@@ -714,7 +723,8 @@ pub fn inbox_discussions(s: &Snapshot, project: ProjectId) -> Vec<DiscussionInbo
         let open = matches!(command.state, CommandState::Accepted | CommandState::Succeeded)
             && ticket.is_some_and(|t| !t.draft && t.status == TicketState::InProgress
                 && t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE && t.execution_command == Some(command.id)
-                && discussion_status(s, t) == crate::tr!("Diskussion: Antwort benötigt"));
+                && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Umsetzung einreihen")]
+                    .contains(&discussion_status(s, t)));
         (open || discussed_roots.contains(&root)).then_some(DiscussionInboxEntry { command, ticket, open })
     }).collect()
 }

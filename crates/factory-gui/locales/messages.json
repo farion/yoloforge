@@ -270,6 +270,8 @@
   "Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.": ["Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.", "This session cannot continue. Restart the intent with ‘Implement now’."],
   "An Factory übergeben": ["An Factory übergeben", "Hand over to Factory"],
   "Diskussion: Antwort benötigt": ["Diskussion: Antwort benötigt", "Discussion: Reply needed"],
+  "Diskussion: Umsetzung einreihen": ["Diskussion: Umsetzung einreihen", "Discussion: Queue implementation"],
+  "Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort.": ["Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort.", "No open question. Choose “Queue implementation” or “Close without implementation” in the session menu. Further prompts only continue the discussion."],
   "Aktuelle Diskussion öffnen": ["Aktuelle Diskussion öffnen", "Open current discussion"],
   "Diskussionsaktion nicht bestätigt. Details stehen im Log.": ["Diskussionsaktion nicht bestätigt. Details stehen im Log.", "Discussion action was not confirmed. See the log for details."],
   "Ohne Umsetzung abschließen": ["Ohne Umsetzung abschließen", "Close without implementation"],

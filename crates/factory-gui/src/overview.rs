@@ -1701,6 +1701,36 @@ mod tests {
     }
 
     #[test]
+    fn completed_diagnosis_reaches_results_without_workspace_publication() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        complete(&mut s);
+        let command = &mut s.commands[0];
+        command.workspace_spec = Some(WorkspaceSpec {
+            setup: Some(ProjectSetup {
+                repository_source: "/repo".into(),
+                runner_id: command.runner_id,
+                repository_path: String::new(),
+                service_registration: String::new(),
+                harness: None,
+            }),
+            target_git: None,
+            checkpoint: None,
+            project_id: s.tickets[0].project_id,
+            branch: "factory/test".into(),
+            base_branch: "main".into(),
+        });
+        command.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            summary: PUBLICATION_PREPARED_PREFIX.into(),
+            ..command.agent_progress.clone().unwrap()
+        }});
+        assert!(command_publication_unconfirmed(command));
+        s.tickets[0].execution_command = Some(command.id);
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.stage, Stage::Result);
+        assert!(tile.success);
+    }
+
+    #[test]
     fn validation_and_priority_rework_keep_successful_executor_out_of_results() {
         let app = crate::tests::fixture();
         let mut s = (*app.snapshot.unwrap()).clone();

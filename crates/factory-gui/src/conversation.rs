@@ -365,11 +365,16 @@ pub fn transcript_rows(
         let mut exact = None;
         let mut by_header = None;
         let mut ambiguous = false;
-        for (index, (_, entry)) in entries.iter().enumerate().filter(|(_, (command, _))| *command == q.command_id) {
+        // Continuation archives contain earlier session messages too. Deduplication
+        // may assign those messages to the later command; native IDs still identify
+        // the question's original position across the whole session.
+        for (index, (command, entry)) in entries.iter().enumerate() {
             let message = &entry.message;
             let source = &q.external.payload["source"];
-            if matches!(source["type"].as_str(), Some("tool"))
-                && source["messageID"].as_str().is_some_and(|id| message["id"] == id)
+            let tool = &q.external.payload["metadata"]["tool"];
+            if (matches!(source["type"].as_str(), Some("tool"))
+                && source["messageID"].as_str().is_some_and(|id| message["id"] == id))
+                || tool["messageID"].as_str().is_some_and(|id| message["id"] == id)
             {
                 exact = Some(index);
                 break;
@@ -383,7 +388,7 @@ pub fn transcript_rows(
                     exact = Some(index);
                     break;
                 }
-                if q.external.kind == QuestionKind::Form && tool_name(tool) == "question"
+                if *command == q.command_id && q.external.kind == QuestionKind::Form && tool_name(tool) == "question"
                     && matching_question_header(&q.external.payload, tool_input(tool))
                 {
                     ambiguous |= by_header.is_some_and(|previous| previous != index);
@@ -400,7 +405,7 @@ pub fn transcript_rows(
         let last = last_entries.get(command) == Some(&index);
         let mut remaining = Vec::new();
         for q in questions {
-            if q.command_id == *command && anchors.get(&q.id).map_or(last, |anchor| *anchor == index) {
+            if anchors.get(&q.id).map_or(q.command_id == *command && last, |anchor| *anchor == index) {
                 rows.push(TranscriptRow::Question(q));
             } else {
                 remaining.push(q);
