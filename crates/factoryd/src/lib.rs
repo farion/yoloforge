@@ -621,7 +621,6 @@ pub struct TrustedClientProxy(pub IpAddr);
 #[derive(Clone, Copy)]
 struct ObservedAddresses {
     peer: Option<IpAddr>,
-    public_client: Option<IpAddr>,
     observed_client: Option<IpAddr>,
 }
 
@@ -648,7 +647,6 @@ impl ObservedAddresses {
         };
         Self {
             peer,
-            public_client: client.filter(|ip| network::public_peer(*ip)),
             observed_client: client.or(peer),
         }
     }

@@ -1222,7 +1222,8 @@ fn prompt_layers<'a>(text: &'a str, spec: &'a factory_core::AgentSpec) -> (Vec<&
     (vec![], Some(text))
 }
 
-pub fn message(
+#[cfg(test)]
+fn message(
     ui: &mut egui::Ui,
     app: &mut App,
     command: CommandId,

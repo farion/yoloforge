@@ -257,7 +257,7 @@ mod client_tests {
     }
 
     #[test]
-    fn public_client_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
+    fn observed_client_ip_comes_from_the_socket_not_untrusted_forwarded_headers() {
         let mut request = axum::http::Request::builder()
             .header("x-real-ip", "1.1.1.1")
             .header("x-forwarded-for", "1.0.0.1")
@@ -267,26 +267,26 @@ mod client_tests {
         request
             .extensions_mut()
             .insert(TrustedClientProxy("10.0.0.5".parse().unwrap()));
-        assert_eq!(ObservedAddresses::from_request(&request).public_client, None);
+        assert_eq!(ObservedAddresses::from_request(&request).observed_client, None);
         request.extensions_mut().insert(axum::extract::ConnectInfo(
             "[::ffff:8.8.8.8]:1234".parse::<SocketAddr>().unwrap(),
         ));
         assert_eq!(
-            ObservedAddresses::from_request(&request).public_client,
+            ObservedAddresses::from_request(&request).observed_client,
             "8.8.8.8".parse().ok()
         );
         request.extensions_mut().insert(axum::extract::ConnectInfo(
             "[2606:4700::42]:1234".parse::<SocketAddr>().unwrap(),
         ));
         assert_eq!(
-            ObservedAddresses::from_request(&request).public_client,
+            ObservedAddresses::from_request(&request).observed_client,
             "2606:4700::42".parse().ok()
         );
         request.extensions_mut().insert(axum::extract::ConnectInfo(
             "10.0.0.6:1234".parse::<SocketAddr>().unwrap(),
         ));
         let observed = ObservedAddresses::from_request(&request);
-        assert_eq!(observed.public_client, None);
+        assert_eq!(observed.observed_client, "10.0.0.6".parse().ok());
         assert_eq!(observed.peer, "10.0.0.6".parse().ok());
     }
 }
