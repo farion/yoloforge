@@ -8763,6 +8763,85 @@ fn opencode_question_layout_separates_headings_options_and_followup_questions() 
 }
 
 #[test]
+fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() {
+    for (size, submit_custom) in [(egui::vec2(420.0, 480.0), true), (egui::vec2(900.0, 760.0), false)] {
+        let mut app = fixture();
+        app.online = true;
+        let mut question = app.snapshot.as_ref().unwrap().questions[0].clone();
+        question.external.payload = json!({"fields":[{
+            "key":"response", "title":"Pick an answer", "type":"string", "required":true, "custom":true,
+            "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
+        }]});
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let render = |ctx: &egui::Context, app: &mut App, events| {
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events, ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    crate::conversation::question(ui, &question, Some(app));
+                });
+            });
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        let submit_rect = egui::Id::new(("test-inline-question-submit", question.id));
+        let editor_rect = egui::Id::new("test-question-text-editor");
+        let rect = |ctx: &egui::Context, id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+        let option = |ctx: &egui::Context, label| {
+            rect(ctx, egui::Id::new(("test-question-option", label))).left_center() + egui::vec2(6.0, 0.0)
+        };
+        let enabled = |ctx: &egui::Context| ctx.data(|d| (
+            d.get_temp::<bool>(egui::Id::new("test-question-text-editor-enabled")).unwrap(),
+            d.get_temp::<bool>(egui::Id::new(("test-inline-question-submit-enabled", question.id))).unwrap(),
+        ));
+        let text = render(&ctx, &mut app, vec![]);
+        assert_eq!(enabled(&ctx), (false, false));
+        assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 1);
+        assert!(rect(&ctx, editor_rect).bottom() < rect(&ctx, submit_rect).top());
+        let _ = render(&ctx, &mut app, click_events(rect(&ctx, submit_rect).center()));
+        assert!(app.settings.pending.is_empty());
+        assert!(app.settings.question_drafts.is_empty());
+
+        let text = render(&ctx, &mut app, click_events(option(&ctx, "First answer")));
+        assert_eq!(enabled(&ctx), (false, true));
+        assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 2);
+        let _ = render(&ctx, &mut app, click_events(rect(&ctx, editor_rect).center()));
+        let _ = render(&ctx, &mut app, vec![egui::Event::Text("Ignored input".into())]);
+        assert_eq!(app.settings.question_drafts[0].values["response"], "first");
+
+        let own = crate::tr!("Eigene Antwort");
+        let _ = render(&ctx, &mut app, click_events(option(&ctx, own)));
+        assert_eq!(enabled(&ctx), (true, true));
+        assert_eq!(app.settings.question_drafts[0].values["response"], "");
+        let _ = render(&ctx, &mut app, click_events(rect(&ctx, editor_rect).center()));
+        // A custom answer equal to an option value must still be editable after switching back.
+        let _ = render(&ctx, &mut app, vec![egui::Event::Text("first".into())]);
+        let text = render(&ctx, &mut app, click_events(option(&ctx, "Second answer")));
+        assert_eq!(enabled(&ctx), (false, true));
+        assert_eq!(text.iter().filter(|line| *line == "Second answer").count(), 2);
+
+        // Recreate the view to verify that the hidden draft is not stored in widget memory.
+        let ctx = egui::Context::default();
+        crate::app::configure_style(&ctx);
+        let _ = render(&ctx, &mut app, vec![]);
+        let text = render(&ctx, &mut app, click_events(option(&ctx, own)));
+        assert_eq!(enabled(&ctx), (true, true));
+        assert!(text.iter().any(|line| line == "first"));
+        let _ = render(&ctx, &mut app, vec![]);
+        assert_eq!(enabled(&ctx), (true, true));
+        if !submit_custom {
+            let _ = render(&ctx, &mut app, click_events(option(&ctx, "Second answer")));
+        }
+        let _ = render(&ctx, &mut app, click_events(rect(&ctx, submit_rect).center()));
+        let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
+        assert_eq!(pending.body["answer"], json!({"response": if submit_custom { "first" } else { "second" }}));
+    }
+}
+
+#[test]
 fn opencode_custom_answer_enter_submits_and_shift_enter_inserts_a_line() {
     fn answer_enter(modifiers: egui::Modifiers) -> Vec<egui::Event> {
         [true, false].into_iter().map(|pressed| egui::Event::Key {

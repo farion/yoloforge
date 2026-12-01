@@ -848,9 +848,13 @@ pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usiz
     prompt_submit(ui, response)
 }
 
-pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String) -> (egui::Response, bool) {
-    let response = task_prompt_buffer(ui, text, 2, crate::tr!("Antwort eingeben …"), egui::Modifiers::SHIFT);
-    prompt_submit(ui, response)
+pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String, blocked: Option<&'static str>) -> (egui::Response, bool) {
+    action_scope(ui, blocked, |ui| {
+        let hint = if blocked.is_none() { crate::tr!("Antwort eingeben …") } else { "" };
+        let response = task_prompt_buffer(ui, text, 2, hint, egui::Modifiers::SHIFT);
+        let response = action_tooltip(ui, response, None);
+        prompt_submit(ui, response)
+    }).inner
 }
 
 fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egui::Response, bool) {
