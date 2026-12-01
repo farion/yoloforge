@@ -31,6 +31,7 @@ final class FactoryStyle {
     static final int CONTROL=0xff2a303b, SELECTED=0xff1e3045, HOVER=0xff364151, LINE=0xff2c323e;
     static final int TEXT=0xffe7eaf0, MUTED=0xffadb4c0, HINT=0xff747c8a;
     static final int BLUE=0xff368be7, PRIMARY=0xff2d70b4, GREEN=0xff5dcb89, RED=0xfff8746b, AMBER=0xfff4be54;
+    static final int FLOW_HEADER=0xff1d222b, FLOW_CARD=0xff20334b;
 
     private FactoryStyle() {}
 
@@ -114,16 +115,35 @@ final class FactoryStyle {
 
     static int dp(Context context,int n) { return Math.round(n*context.getResources().getDisplayMetrics().density); }
 
-    static Drawable fill(Context context,int color,int radius) {
+    static GradientDrawable fill(Context context,int color,int radius) {
         GradientDrawable shape=new GradientDrawable();shape.setColor(color);shape.setCornerRadius(dp(context,radius));
         return shape;
     }
 
     static Drawable interactive(Context context,int color,int radius) {
+        return ripple(context,fill(context,color,radius),radius);
+    }
+
+    static GradientDrawable outlined(Context context,int color,int radius,int border) {
+        GradientDrawable shape=fill(context,color,radius);
+        shape.setStroke(dp(context,1),border);
+        return shape;
+    }
+
+    static Drawable overviewCard(Context context,int border) {
+        LayerDrawable layers=new LayerDrawable(new Drawable[]{
+            outlined(context,FLOW_CARD,10,border),fill(context,border,2)});
+        layers.setLayerWidth(1,dp(context,3));
+        layers.setLayerGravity(1,Gravity.LEFT|Gravity.FILL_VERTICAL);
+        layers.setLayerInset(1,0,dp(context,12),0,dp(context,12));
+        return ripple(context,layers,10);
+    }
+
+    private static Drawable ripple(Context context,Drawable background,int radius) {
         int[][] states={new int[]{android.R.attr.state_pressed},new int[]{android.R.attr.state_focused},
             new int[]{android.R.attr.state_hovered},new int[]{}};
         return new RippleDrawable(new ColorStateList(states,new int[]{0xa0364151,0x80364151,0x80364151,0x50364151}),
-            fill(context,color,radius),fill(context,0xffffffff,radius));
+            background,fill(context,0xffffffff,radius));
     }
 
     static TextView label(Context context,CharSequence text,int size,int color) {
