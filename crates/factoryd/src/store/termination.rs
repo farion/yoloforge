@@ -2,7 +2,7 @@ use super::*;
 pub(super) fn binding(tx: &Transaction<'_>, id: CommandId) -> Result<Option<RuntimeBinding>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM runtime_bindings WHERE command_id=?1",
+            "SELECT data FROM runtime_bindings WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -13,7 +13,7 @@ pub(super) fn binding(tx: &Transaction<'_>, id: CommandId) -> Result<Option<Runt
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<RuntimeTermination>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM runtime_terminations WHERE command_id=?1",
+            "SELECT data FROM runtime_terminations WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -23,7 +23,7 @@ pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<Runtime
 }
 pub(super) fn active(tx: &Transaction<'_>, id: StreamId) -> Result<bool> {
     Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=?1 AND state!='stopped')",
+        "SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=$1 AND state!='stopped')",
         [id.to_string()],
         |r| r.get(0),
     )?)
@@ -34,7 +34,7 @@ fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
         TerminationState::Unknown => "unknown",
         TerminationState::Stopped => "stopped",
     };
-    tx.execute("INSERT INTO runtime_terminations(command_id,stream_id,state,data) VALUES(?1,?2,?3,?4) ON CONFLICT(command_id) DO UPDATE SET state=excluded.state,data=excluded.data",params![value.command_id.to_string(),value.stream_id.to_string(),state,serde_json::to_string(value)?])?;
+    tx.execute("INSERT INTO runtime_terminations(command_id,stream_id,state,data) VALUES($1,$2,$3,$4) ON CONFLICT(command_id) DO UPDATE SET state=excluded.state,data=excluded.data",params![value.command_id.to_string(),value.stream_id.to_string(),state,serde_json::to_string(value)?])?;
     event(
         tx,
         "runtime.termination",
@@ -44,14 +44,14 @@ fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
 }
 impl Store {
     pub fn runtime_binding(&self, id: CommandId) -> Result<Option<RuntimeBinding>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         binding(&tx, id)
     }
     pub fn terminal_cleanup_commands(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
-        let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE c.runner_id=?1 AND c.state IN ('succeeded','failed') AND t.state!='stopped' AND json_extract(s.data,'$.runner_id')=c.runner_id AND json_extract(s.data,'$.ownership_epoch')=json_extract(c.data,'$.ownership_epoch') ORDER BY t.rowid LIMIT 100")?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE c.runner_id=$1 AND c.state IN ('succeeded','failed') AND t.state!='stopped' AND ((s.data)::jsonb #>> ARRAY['runner_id'])=c.runner_id AND (((s.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=(((c.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint) ORDER BY t.rowid NULLS FIRST LIMIT 100")?;
         let rows = stmt.query_map([runner.to_string()], |r| r.get::<_, String>(0))?;
         rows.map(|v| Ok(serde_json::from_str(&v?)?)).collect()
     }
@@ -61,7 +61,7 @@ impl Store {
         id: CommandId,
         body: RuntimeBinding,
     ) -> Result<RuntimeBinding> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let cmd = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if body.command_id != id
@@ -108,7 +108,7 @@ impl Store {
             ));
         }
         tx.execute(
-            "INSERT INTO runtime_bindings(command_id,data) VALUES(?1,?2)",
+            "INSERT INTO runtime_bindings(command_id,data) VALUES($1,$2)",
             params![id.to_string(), serde_json::to_string(&body)?],
         )?;
         event(&tx, "runtime.bound", id.to_string(), &body)?;
@@ -119,8 +119,8 @@ impl Store {
         Ok(body)
     }
     pub fn termination(&self, id: CommandId) -> Result<Option<RuntimeTermination>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         load(&tx, id)
     }
     pub fn runner_termination(
@@ -129,8 +129,8 @@ impl Store {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<RuntimeTermination>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         super::work::command(&tx, id, runner, epoch)?;
         load(&tx, id)
     }
@@ -187,7 +187,7 @@ impl Store {
         line(&body.reason, 512)?;
         let data: Option<String> = tx
             .query_row(
-                "SELECT data FROM commands WHERE id=?1",
+                "SELECT data FROM commands WHERE id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -205,7 +205,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         let latest: String = tx.query_row(
-            "SELECT id FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+            "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             [cmd.stream_id.to_string()],
             |r| r.get(0),
         )?;
@@ -250,7 +250,7 @@ impl Store {
             summary: "Removal requested; process quiescence not yet confirmed".into(),
             proof: None,
             result: None,
-            archive_may_be_incomplete: cmd.state==CommandState::Accepted || !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",[id.to_string()],|r|r.get::<_,bool>(0))?,
+            archive_may_be_incomplete: cmd.state==CommandState::Accepted || !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[id.to_string()],|r|r.get::<_,bool>(0))?,
         };
         save(tx, &v)?;
         super::controls::termination(tx, cmd.stream_id, false)?;
@@ -263,7 +263,7 @@ impl Store {
         id: CommandId,
         body: ReportTermination,
     ) -> Result<RuntimeTermination> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut cmd = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         let mut v = load(&tx, id)?.ok_or(StoreError::WorkConflict)?;

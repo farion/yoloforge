@@ -37,7 +37,7 @@ fn result(s: &Store, c: &RunnerCommand, r: CommandOutput) {
 fn review_pins_profile_and_source_and_only_matching_test_evidence_can_authorize_integration() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = store
         .create_project(CreateProject {
             logo: None,
@@ -219,7 +219,7 @@ fn review_pins_profile_and_source_and_only_matching_test_evidence_can_authorize_
         hosted.result
     );
     assert_eq!(
-        Store::open(&path)
+        Store::open_test(&path)
             .unwrap()
             .report_hosted_review(reviewed.id, hosted.clone())
             .unwrap(),
@@ -234,11 +234,11 @@ fn review_pins_profile_and_source_and_only_matching_test_evidence_can_authorize_
         expected_revision: rev(&store, s.id),
         review_command: reviewed.id,
     };
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TRIGGER fail_review BEFORE INSERT ON reviews BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE FUNCTION fail_review_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER fail_review BEFORE INSERT ON reviews FOR EACH ROW EXECUTE FUNCTION fail_review_fn();").unwrap();
     assert!(store.request_integration(s.id, request.clone()).is_err());
     assert_eq!(rev(&store, s.id), request.expected_revision);
-    db.execute_batch("DROP TRIGGER fail_review").unwrap();
+    db.execute_batch("DROP TRIGGER fail_review ON reviews").unwrap();
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
     let threads = (0..2)
         .map(|_| {
@@ -247,7 +247,7 @@ fn review_pins_profile_and_source_and_only_matching_test_evidence_can_authorize_
             let mut r = request.clone();
             r.request_id = RequestId::new();
             std::thread::spawn(move || {
-                let store = Store::open(&path).unwrap();
+                let store = Store::open_test(&path).unwrap();
                 barrier.wait();
                 store.request_integration(s.id, r)
             })
@@ -294,6 +294,6 @@ fn review_pins_profile_and_source_and_only_matching_test_evidence_can_authorize_
         },
     );
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.review_job(reviewed.id).unwrap(), job);
 }

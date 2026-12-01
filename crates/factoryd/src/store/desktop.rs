@@ -12,10 +12,10 @@ pub(super) fn report_intent_problem(
     else { return Ok(()); };
     let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution, mcp: None };
     let existing: bool = tx.query_row(
-        "SELECT COALESCE((SELECT json_extract(payload,'$.solution') IS json_extract(?4,'$.solution')
-             OR json_extract(?4,'$.solution') IS NULL
-             FROM events WHERE kind=?1 AND aggregate_id=?2 AND json_extract(payload,'$.command_id')=?3
-             ORDER BY sequence DESC LIMIT 1),0)",
+        "SELECT COALESCE((SELECT ((payload)::jsonb #>> ARRAY['solution']) IS NOT DISTINCT FROM (($4)::jsonb #>> ARRAY['solution'])
+             OR (($4)::jsonb #>> ARRAY['solution']) IS NULL
+             FROM events WHERE kind=$1 AND aggregate_id=$2 AND ((payload)::jsonb #>> ARRAY['command_id'])=$3
+             ORDER BY sequence DESC NULLS LAST LIMIT 1),false)",
         params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(),
             serde_json::to_string(&problem)?],
         |row| row.get(0),
@@ -27,7 +27,7 @@ pub(super) fn report_intent_problem(
 pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, failed: &RunnerCommand) -> Result<()> {
     let Some((mcp_id, name, details)) = super::tasks::blocked_mcp(failed) else { return Ok(()); };
     for id in &owner.ticket_ids {
-        let raw: Option<String> = tx.query_row("SELECT data FROM tickets t WHERE id=?1 AND json_extract(data,'$.execution_command')=?2
+        let raw: Option<String> = tx.query_row("SELECT data FROM tickets t WHERE id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$2
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
             params![id.to_string(), failed.id.to_string()], |r| r.get(0)).optional()?;
         let Some(raw) = raw else { continue; };
@@ -46,8 +46,8 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
 pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {
     for id in &owner.ticket_ids {
         let raw: Option<String> = tx.query_row(
-            "SELECT data FROM tickets t WHERE id=?1 AND json_extract(data,'$.execution_command')=?2
-                AND json_extract(data,'$.status')='blocked'
+            "SELECT data FROM tickets t WHERE id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$2
+                AND ((data)::jsonb #>> ARRAY['status'])='blocked'
                 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
             params![id.to_string(), command.to_string()], |row| row.get(0),
         ).optional()?;
@@ -62,12 +62,12 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
     let mut query = tx.prepare(
         "SELECT e.payload FROM events e JOIN tickets t ON t.id=e.aggregate_id
          JOIN active_projects p ON p.id=t.project_id
-         WHERE e.kind=?1
+         WHERE e.kind=$1
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
            AND NOT EXISTS(SELECT 1 FROM events newer WHERE newer.kind=e.kind
                AND newer.aggregate_id=e.aggregate_id AND newer.sequence>e.sequence
-               AND json_extract(newer.payload,'$.command_id')=json_extract(e.payload,'$.command_id'))
-         ORDER BY e.sequence DESC",
+               AND ((newer.payload)::jsonb #>> ARRAY['command_id'])=((e.payload)::jsonb #>> ARRAY['command_id']))
+         ORDER BY e.sequence DESC NULLS LAST",
     )?;
     let rows = query.query_map([INTENT_ATTENTION_EVENT], |row| row.get::<_, String>(0))?;
     rows.map(|raw| Ok(serde_json::from_str(&raw?)?)).collect()
@@ -115,7 +115,7 @@ pub(super) fn record_notification(
     if matches!(kind, "question.created" | "question.updated") {
         let q: Question = serde_json::from_value(payload.clone())?;
         let direct: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=$1)",
             [q.command_id.to_string()], |row| row.get(0),
         )?;
         if direct { return Ok(()); }
@@ -148,14 +148,14 @@ pub(super) fn record_notification(
     }
     let project: Option<String> = if let Some(command) = command_id {
         tx.query_row(
-            "SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1",
+            "SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",
             [command.to_string()],
             |r| r.get(0),
         )
         .optional()?
     } else if let Some(ticket) = ticket_id {
         tx.query_row(
-            "SELECT project_id FROM tickets WHERE id=?1",
+            "SELECT project_id FROM tickets WHERE id=$1",
             [ticket.to_string()],
             |r| r.get(0),
         )
@@ -175,7 +175,7 @@ pub(super) fn record_notification(
         read: false,
     };
     tx.execute(
-        "INSERT OR IGNORE INTO notifications(id,dedup,data) VALUES(?1,?2,?3)",
+        "INSERT INTO notifications(id,dedup,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
         params![sequence, dedup, serde_json::to_string(&n)?],
     )?;
     Ok(())
@@ -196,10 +196,10 @@ impl Store {
         if before.is_some_and(|v| v > i64::MAX as u64) {
             return Err(StoreError::Invalid("Invalid conversation cursor"));
         }
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
             |r| r.get(0),
         )?;
@@ -208,17 +208,17 @@ impl Store {
         }
         let status: Option<String> = tx
             .query_row(
-                "SELECT data FROM archive_status WHERE command_id=?1",
+                "SELECT data FROM archive_status WHERE command_id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
             .optional()?;
         let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=?1",
+            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )?;
-        let mut stmt = tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,m.position FROM archive_messages a JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=?1 GROUP BY message_id) m ON a.sequence=m.latest WHERE m.position<?2 ORDER BY m.position DESC LIMIT 33")?;
+        let mut stmt = tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,m.position FROM archive_messages a JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=$1 GROUP BY message_id) m ON a.sequence=m.latest WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?;
         let rows = stmt.query_map(
             params![id.to_string(), before.unwrap_or(i64::MAX as u64)],
             |r| {
@@ -278,8 +278,8 @@ impl Store {
         if after > i64::MAX as u64 || !(1..=500).contains(&limit) {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>?1 ORDER BY sequence LIMIT ?2")?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2")?;
         let rows = stmt.query_map(params![after, limit], |r| {
             Ok(FactoryEvent {
                 sequence: r.get(0)?,
@@ -300,8 +300,8 @@ impl Store {
         if after > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid event cursor"));
         }
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence>?1 ORDER BY sequence LIMIT 100")?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100")?;
         let rows = stmt.query_map([after], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
@@ -331,10 +331,10 @@ impl Store {
         })
     }
     pub fn task_payload(&self, id: TicketId) -> Result<Ticket> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let data: Option<String> = db
             .query_row(
-                "SELECT t.data FROM tickets t WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                "SELECT t.data FROM tickets t WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -342,10 +342,10 @@ impl Store {
         Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
     }
     pub fn command_payload(&self, id: CommandId) -> Result<RunnerCommand> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let data: Option<String> = db
             .query_row(
-                "SELECT data FROM commands WHERE id=?1",
+                "SELECT data FROM commands WHERE id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -360,9 +360,9 @@ impl Store {
         if ids.len() > 1000 || ids.iter().any(|id| *id > i64::MAX as u64) {
             return Err(StoreError::Invalid("Too many or invalid notification IDs"));
         }
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut stmt = db.prepare(
-            "SELECT EXISTS(SELECT 1 FROM notification_reads WHERE owner=?1 AND notification_id=?2)",
+            "SELECT EXISTS(SELECT 1 FROM notification_reads WHERE owner=$1 AND notification_id=$2)",
         )?;
         ids.iter()
             .map(|id| {
@@ -385,10 +385,10 @@ impl Store {
         {
             return Err(StoreError::Invalid("Invalid archive window cursor"));
         }
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
             |r| r.get(0),
         )?;
@@ -397,21 +397,21 @@ impl Store {
         }
         let status: Option<String> = tx
             .query_row(
-                "SELECT data FROM archive_status WHERE command_id=?1",
+                "SELECT data FROM archive_status WHERE command_id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
             .optional()?;
         let status = status.map(|s| serde_json::from_str(&s)).transpose()?;
         let latest_sequence = tx.query_row(
-            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=?1",
+            "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )?;
         let (sql, cursor) = if let Some(after) = after {
-            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id) FROM archive_messages a WHERE a.command_id=?1 AND a.sequence>?2 ORDER BY a.sequence ASC LIMIT 33", after)
+            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id) FROM archive_messages a WHERE a.command_id=$1 AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
         } else {
-            ("SELECT sequence,sample_revision,captured_unix_ms,data,NULL FROM archive_messages WHERE command_id=?1 AND sequence<?2 ORDER BY sequence DESC LIMIT 33", before.unwrap_or(i64::MAX as u64))
+            ("SELECT sequence,sample_revision,captured_unix_ms,data,NULL FROM archive_messages WHERE command_id=$1 AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
         let rows = stmt.query_map(params![id.to_string(), cursor], |r| {
@@ -467,11 +467,11 @@ impl Store {
         })
     }
     pub fn validate_instance_commands(&self, runner: RunnerId, ids: &[CommandId]) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         for id in ids {
             let owner: Option<String> = db
                 .query_row(
-                    "SELECT runner_id FROM commands WHERE id=?1",
+                    "SELECT runner_id FROM commands WHERE id=$1",
                     [id.to_string()],
                     |r| r.get(0),
                 )
@@ -483,8 +483,8 @@ impl Store {
         Ok(())
     }
     pub fn event_history(&self, before: Option<u64>) -> Result<EventHistoryPage> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence<?1 ORDER BY sequence DESC LIMIT 101")?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence<$1 ORDER BY sequence DESC NULLS LAST LIMIT 101")?;
         let rows = stmt.query_map(
             [before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
             |r| {
@@ -524,9 +524,9 @@ impl Store {
         })
     }
     pub fn notifications(&self, owner: &str, before: Option<u64>) -> Result<NotificationPage> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let ceiling = before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64);
-        let mut stmt = db.prepare("SELECT n.data,EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=?1 AND r.notification_id=n.id) FROM notifications n WHERE n.id<?2 ORDER BY n.id DESC LIMIT 101")?;
+        let mut stmt = db.prepare("SELECT n.data,EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id) FROM notifications n WHERE n.id<$2 ORDER BY n.id DESC NULLS LAST LIMIT 101")?;
         let rows = stmt.query_map(params![owner, ceiling], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
         })?;
@@ -539,7 +539,7 @@ impl Store {
         }
         let more = entries.len() > 100;
         entries.truncate(100);
-        let unread = db.query_row("SELECT COUNT(*) FROM notifications n WHERE NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=?1 AND r.notification_id=n.id)", [owner], |r| r.get(0))?;
+        let unread = db.query_row("SELECT COUNT(*) FROM notifications n WHERE NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)", [owner], |r| r.get(0))?;
         let next_before = if more {
             entries.last().map(|n| n.id)
         } else {
@@ -557,8 +557,8 @@ impl Store {
         }
         self.mutate(body.request_id, &format!("notifications.read/{owner}"), &body, |tx| {
             for id in &body.ids {
-                if body.read { tx.execute("INSERT OR IGNORE INTO notification_reads(owner,notification_id) SELECT ?1,id FROM notifications WHERE id=?2", params![owner, id])?; }
-                else { tx.execute("DELETE FROM notification_reads WHERE owner=?1 AND notification_id=?2", params![owner, id])?; }
+                if body.read { tx.execute("INSERT INTO notification_reads(owner,notification_id) SELECT $1,id FROM notifications WHERE id=$2 ON CONFLICT DO NOTHING", params![owner, id])?; }
+                else { tx.execute("DELETE FROM notification_reads WHERE owner=$1 AND notification_id=$2", params![owner, id])?; }
             }
             Ok(())
         })

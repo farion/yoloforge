@@ -4,34 +4,43 @@ impl Store {
     /// Count each native session/message once, including across continuations.
     /// Newer command snapshots take precedence over late historical backfill.
     pub fn project_usage(&self, project: ProjectId) -> Result<ProjectUsage> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         usage_in(&tx, project)
     }
 }
 
 pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<ProjectUsage> {
     let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
         [project.to_string()],
         |r| r.get(0),
     )?;
     if !exists {
         return Err(StoreError::NotFound);
     }
-    let mut stmt = tx.prepare("WITH samples AS (
-            SELECT COALESCE(NULLIF(json_extract(c.data,'$.agent_spec.role'),''),'work') AS role,
-                json_extract(m.data,'$.model.providerID') AS provider,
-                json_extract(m.data,'$.model.id') AS model,
-                json_extract(m.data,'$.tokens') AS tokens,
-                json_extract(m.data,'$.cost') AS cost,
-                json_extract(m.data,'$.time.completed') IS NOT NULL AS completed,
-                CASE WHEN json_type(m.data,'$.time.created')='integer'
-                     THEN json_extract(m.data,'$.time.created') END AS created,
-                json_extract(m.data,'$.type') AS message_type,
-                ROW_NUMBER() OVER (PARTITION BY COALESCE(json_extract(c.data,'$.agent_spec.continuation.root_command_id'),c.id),m.message_id ORDER BY c.rowid DESC,m.sequence DESC) AS rank
-            FROM archive_messages m JOIN commands c ON c.id=m.command_id JOIN streams s ON s.id=c.stream_id
-            WHERE s.project_id=?1)
+    let mut stmt = tx.prepare("WITH command_usage AS MATERIALIZED (
+            SELECT c.id,c.rowid,
+                COALESCE(NULLIF(j.data #>> ARRAY['agent_spec','role'],''),'work') AS role,
+                COALESCE(j.data #>> ARRAY['agent_spec','continuation','root_command_id'],c.id) AS root
+            FROM commands c JOIN streams s ON s.id=c.stream_id
+            CROSS JOIN LATERAL (SELECT c.data::jsonb AS data OFFSET 0) j
+            WHERE s.project_id=$1
+        ), samples AS (
+            SELECT c.role,
+                ((m.data)::jsonb #>> ARRAY['model','providerID']) AS provider,
+                ((m.data)::jsonb #>> ARRAY['model','id']) AS model,
+                ((m.data)::jsonb #>> ARRAY['tokens']) AS tokens,
+                (CASE WHEN jsonb_typeof(((m.data)::jsonb #> ARRAY['cost']))='number'
+                      AND pg_input_is_valid(((m.data)::jsonb #>> ARRAY['cost']), 'double precision')
+                 THEN ((m.data)::jsonb #>> ARRAY['cost'])::double precision END) AS cost,
+                (((m.data)::jsonb #>> ARRAY['time','completed'])::bigint) IS NOT NULL AS completed,
+                CASE WHEN (CASE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((m.data)::jsonb #> ARRAY['time','created']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) END)='integer'
+                     THEN (((m.data)::jsonb #>> ARRAY['time','created'])::bigint) END AS created,
+                ((m.data)::jsonb #>> ARRAY['type']) AS message_type,
+                ROW_NUMBER() OVER (PARTITION BY c.root,a.message_id ORDER BY c.rowid DESC NULLS LAST,m.sequence DESC NULLS LAST) AS rank
+            FROM archive_messages a JOIN archive_message_usage m ON m.sequence=a.sequence
+            JOIN command_usage c ON c.id=a.command_id)
             SELECT role,provider,model,tokens,cost,completed,created FROM samples WHERE rank=1 AND message_type='assistant'")?;
     let mut rows = stmt.query([project.to_string()])?;
     let mut groups = std::collections::BTreeMap::new();
@@ -105,22 +114,28 @@ pub(super) fn observed_token_totals(
         .map(|c| (agent_message_id(c.id), (c.session_root(), c.id)))
         .collect();
     let mut stmt = tx.prepare(
-        "WITH latest AS (
+         "WITH latest AS (
             SELECT MAX(sequence) AS sequence FROM archive_messages GROUP BY command_id,message_id
+         ), command_roots AS MATERIALIZED (
+            SELECT id,rowid,
+                COALESCE(data::jsonb #>> ARRAY['agent_spec','continuation','root_command_id'],id) AS root
+            FROM commands
          ), messages AS (
-            SELECT COALESCE(json_extract(c.data,'$.agent_spec.continuation.root_command_id'),c.id) AS root,
-                m.message_id,m.sequence,c.rowid AS command_order,
-                json_extract(m.data,'$.type') AS kind,
-                CASE WHEN json_type(m.data,'$.time.created')='integer'
-                     THEN json_extract(m.data,'$.time.created') END AS created,
-                json_extract(m.data,'$.tokens') AS tokens
-            FROM latest JOIN archive_messages m USING(sequence) JOIN commands c ON c.id=m.command_id
+            SELECT c.root,
+                a.message_id,m.sequence,c.rowid AS command_order,
+                ((m.data)::jsonb #>> ARRAY['type']) AS kind,
+                CASE WHEN (CASE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((m.data)::jsonb #> ARRAY['time','created']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) END)='integer'
+                     THEN (((m.data)::jsonb #>> ARRAY['time','created'])::bigint) END AS created,
+                ((m.data)::jsonb #>> ARRAY['tokens']) AS tokens
+            FROM latest JOIN archive_messages a USING(sequence)
+            JOIN archive_message_usage m USING(sequence)
+            JOIN command_roots c ON c.id=a.command_id
          ), samples AS (
-            SELECT *, ROW_NUMBER() OVER (PARTITION BY root,message_id ORDER BY command_order DESC,sequence DESC) AS rank
+            SELECT *, ROW_NUMBER() OVER (PARTITION BY root,message_id ORDER BY command_order DESC NULLS LAST,sequence DESC NULLS LAST) AS rank
             FROM messages WHERE kind IN ('user','assistant')
          )
          SELECT root,message_id,kind,created,tokens FROM samples WHERE rank=1
-         ORDER BY root,created,(kind!='user'),sequence",
+         ORDER BY root NULLS FIRST,created NULLS FIRST,(kind!='user') NULLS FIRST,sequence NULLS FIRST",
     )?;
     let mut rows = stmt.query([])?;
     let mut totals = ObservedTokenTotals::default();

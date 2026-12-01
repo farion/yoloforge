@@ -122,11 +122,31 @@ schreibende Agentenaufträge aus und übernimmt nach Runner-Neustart deren Ergeb
 | `factory-core` | Typisierte IDs, Revision, fachliche Zustände und Heartbeat-Grenzen |
 | `factory-protocol` | Versionierte JSON-Verträge; optionaler gemeinsamer HTTP-Client |
 | `factory-opencode` | HTTP-Adapter für Status, Sessions, Prompt und Verlauf mit nativer Service-Anmeldung |
-| `factoryd` | Axum, SQLite-Projekte/Tickets, Eventlog und Live-Runner-Registry |
+| `factoryd` | Axum, PostgreSQL-Projekte/Tickets, Eventlog und Live-Runner-Registry |
 | `factory-runner` | Heartbeats, Journale, Git-Worktrees und OpenCode-Ausführung/Wiederabgleich |
 | `factory-cli` | Kommandozeilenprogramme `yoloforge` und `factory` für Automatisierung und JSON-Ausgabe |
 
 ## Build und Tests
+
+Das Factory-Binary enthält PostgreSQL 16.16.0 für sein Build-Ziel:
+Linux x86-64/ARM64, macOS x86-64/ARM64 oder Windows x86-64 (MSVC).
+`crates/factoryd/build.rs` lädt das festgelegte Archiv beim Build, prüft dessen
+SHA-256 aus `postgres/bundles.sha256` und bindet es mit `include_bytes!` ein.
+Downloads werden unter `$CARGO_HOME/factory-postgres` (sonst `~/.cargo/factory-postgres`)
+zwischengespeichert. Für Offline-Builds kann `FACTORY_POSTGRES_ARCHIVE` auf das
+passende lokale Archiv zeigen; die gleiche Prüfsummenprüfung bleibt aktiv.
+Zur Laufzeit werden keine PostgreSQL-Dateien heruntergeladen. Die mitgelieferten
+Lizenz- und Dependency-Notices bleiben im entpackten Installationsverzeichnis.
+
+Factory-Store-Tests benötigen `TEST_DATABASE_URL` zu einer ausschließlich für
+Tests bestimmten PostgreSQL-16+-Datenbank. `Store::open_test` legt pro temporärem
+Fixture-Pfad ein eigenes `factory_test_*`-Schema an; erneutes Öffnen desselben
+Pfades verwendet dasselbe Schema. Die Schemas bleiben für die Diagnose erhalten.
+Zum Aufräumen die dedizierte Testdatenbank neu erstellen. `DATABASE_URL` wird
+von diesen Tests nicht als Ersatz verwendet. Bei Docker mindestens
+`--shm-size=256m` setzen; das Standardlimit von 64 MiB genügt nicht für die
+parallelen Schema-/Abfrageprüfungen. Nach umfangreichen Testserien eine neue
+Testdatenbank verwenden, statt unbegrenzt Diagnoseschemas anzusammeln.
 
 ```sh
 cargo build --workspace --locked
@@ -142,9 +162,12 @@ die Runner-Wiederanmeldung nach Server-Neustart. Die HTTP-Integrationstests prü
 Authentifizierung, Versionskonflikte, JSON-Fehler, konkurrierende Runner-Instanzen
 und abgewiesene Heartbeats mit ungültiger Registrierungs-ID.
 Zusätzlich werden CLI-Mutationen, Wiederholungen nach Neustart,
-konkurrierende SQLite-Verbindungen, Migrationen und atomarer
+konkurrierende PostgreSQL-Verbindungen, Schema-Versionsprüfungen und atomarer
 Rollback bei einem absichtlich fehlschlagenden Event-Insert geprüft. Die
-Prozesstests verwenden eine eigene temporäre Datenbank.
+Store-Tests verwenden getrennte Testschemas. Prozess-Smoke-Skripte können ohne
+`DATABASE_URL` eingebettete Cluster unter ihren temporären `--database`-Präfixen
+verwenden. Ergebnisse der PostgreSQL-Verifikation und der vorbereitete
+`rs9tm`-Rollout stehen in [postgres-verification.md](postgres-verification.md).
 
 Optional gegen das bereits angemeldete OpenCode-Labor:
 
@@ -200,10 +223,32 @@ source .factory-dev.env
 "$CARGO_BIN_DIR/factoryd"
 ```
 
-Standard-Datenbank: `.factory-data/factory.sqlite3` (von Git ausgeschlossen).
-`--database /pfad/factory.sqlite3` wählt einen anderen Speicherort. Beim Start
-werden Migrationen ausgeführt, bevor der Dienst seinen Listener bereit meldet.
-Ein neueres, nicht unterstütztes Datenbankschema führt zum Startfehler.
+Ist `DATABASE_URL` gesetzt, verwendet die Factory ausschließlich diese Verbindung.
+Eine leere, ungültige oder nicht erreichbare Verbindung führt zum Startfehler.
+Ist die Variable nicht gesetzt, entpackt und startet die Factory das mitgelieferte
+PostgreSQL als eigenen Prozess. Es lauscht ausschließlich auf `127.0.0.1` mit
+automatisch gewähltem Port und zufälligem, persistentem Passwort.
+`--database /pfad/factory` bestimmt den Präfix der lokalen Hilfsdateien
+(MCP-Schlüssel, Push-Konfiguration, Projekt-Synchronisation) und der lokalen
+PostgreSQL-Instanz; Standard ist `.factory-data/factory`.
+Die Instanz liegt dann in `.factory-data/factory.postgres`: Cluster in `data`,
+Zugangsdaten in `password`, Diagnose in `postgres.log`. Beim normalen Beenden
+des letzten Store-Pools wird PostgreSQL gestoppt; Daten und Passwort bleiben.
+Eine Besitzsperre verhindert zwei Factory-Prozesse auf demselben lokalen Cluster.
+Nach einem Prozessabbruch wird eine zurückgebliebene Instanz beim nächsten Start
+mit `pg_ctl` beendet und mit denselben Daten neu gestartet. Durability bleibt
+aktiv (`fsync`, `full_page_writes`, `synchronous_commit`).
+Ein bestehender Cluster einer anderen PostgreSQL-Hauptversion wird nicht
+automatisch verändert, sondern verursacht einen Startfehler.
+Beim Start wird ein leeres Zielschema initialisiert. Ein nicht unterstützter
+Schema-Stand führt zum Startfehler; Altdaten werden ausschließlich extern importiert.
+
+`FACTORY_DB_POOL_SIZE` begrenzt die gepoolten Verbindungen pro Factory-Instanz
+(Standard 8, erlaubt 2–64). Die Hälfte ist für Lesezugriffe reserviert.
+Verbindungen werden bedarfsgerecht aufgebaut; das Ausleihen wartet maximal
+30 Sekunden. Auch das Erlangen der Schreibsperre ist auf 30 Sekunden begrenzt.
+Live-Runner-Daten liegen in einem eigenen, über den Pool geteilten Runtime-Schema
+pro Instanz. Beim normalen Schließen des Pools wird dieses Schema entfernt.
 
 Terminal 2:
 
@@ -469,19 +514,80 @@ Desktop und CLI verwenden denselben revisionsgeschützten Antwortvertrag.
 
 ## Persistenzvertrag
 
-- SQLite im WAL-Modus mit `synchronous=FULL`, Foreign Keys und Server-Schema-Version 5;
-  bestehende v1/v2-Datenbanken werden automatisch migriert. Das Runner-Journal
-  bleibt bei Schema v2 und ergänzt Antwortbelege im bestehenden JSON-Datensatz.
+- PostgreSQL 16+ mit Foreign Keys und Factory-Schema-Version 61.
+  Das vollständige Basisschema liegt in `crates/factoryd/postgres/001_initial.sql`.
+  `061_read_indexes.sql` ergänzt die Indizes für Event-Historie und Aktivitätsauswertung.
+  Die lokale Persistenz der Runner bleibt unverändert.
 - Entity-Änderung, Ereignis und erfolgreiche Request-Antwort werden in einer
-  `BEGIN IMMEDIATE`-Transaktion gespeichert. Ein Fehler rollt alles zurück.
+  PostgreSQL-Transaktion gespeichert. Ein Fehler rollt alles zurück.
 - Snapshot-Projekte, Tickets und `event_cursor` stammen aus derselben
-  SQLite-Lesetransaktion. Runner-Verbindungsdaten bleiben separate Live-Daten.
+  schreibgeschützten `REPEATABLE READ`-Transaktion. Der globale Store-Mutex ist
+  durch einen begrenzten Verbindungspool ersetzt; Leser warten nicht auf die
+  Schreibsperre. Schreibende Abschnitte bleiben datenbankseitig serialisiert,
+  einschließlich mehrteiliger Read-Modify-Write-Helfer. Ein transaktionaler Event-Zähler verhindert,
+  dass Rollbacks Cursor verbrauchen oder später commitende Events übersprungen werden.
+  Runner-Verbindungsdaten bleiben separate Live-Daten.
 - Fehlgeschlagene Requests werden nicht als erfolgreiche Deduplizierungsantwort
   gespeichert. Erfolgreiche Requests und Events werden derzeit nicht gekürzt.
-- SQLite-Arbeit läuft über `spawn_blocking`, nicht auf den async Netzwerk-Tasks.
-- Für Sicherungen den Dienst beenden und die Datenbank sichern, oder ein
-  konsistentes SQLite-Backup verwenden; im laufenden WAL-Betrieb ist das bloße
-  Kopieren nur der Hauptdatei kein vollständiges Backup.
+- Der PostgreSQL-Treiber läuft auf einem eigenen Thread; die synchrone
+  Store-Schnittstelle bleibt erhalten.
+- Für Factory-Sicherungen PostgreSQL-Werkzeuge wie `pg_dump` verwenden.
+
+### Eigenständiger Import des bisherigen Factory-Stores
+
+`scripts/migrate-factory-store.py` ist eine einzelne, separat kopierbare Datei.
+Sie enthält das PostgreSQL-Zielschema 65 und benötigt weder einen Checkout noch
+ein Factory-Binary. Unterstützt sind Quellschema 59 und 60. Die reine
+Schemaabfrage auf `rs9tm` ergab Version 59 mit 72 Tabellen; deren Spalten und Typen
+passen zum eingebetteten Importschema.
+
+Voraussetzungen: Python 3.10+, für den Import zusätzlich
+`python3 -m pip install 'psycopg[binary]>=3.2,<4'` und eine erreichbare
+PostgreSQL-16+-Datenbank. `DATABASE_URL` benennt ausschließlich das Ziel.
+Das Skript startet keine Dienste und provisioniert keinen PostgreSQL-Server.
+
+Für den späteren Rollout die schreibende Factory vor dem finalen Backup anhalten
+und bis zum Abschluss der Migration angehalten lassen. Das Skript erledigt
+diesen Rollout-Schritt nicht selbst. Beispiel auf `rs9tm` mit bereits vorhandenem,
+beschreibbarem Backup-Verzeichnis:
+
+```sh
+python3 migrate-factory-store.py backup \
+  --source /opt/localbox/yoloforge/data/factory.sqlite3 \
+  --output /pfad/zum/backup/factory-before-postgres.db
+
+# DATABASE_URL zuvor auf eine ausschließlich für die Factory bestimmte
+# Zieldatenbank setzen. Die Factory davor nicht gegen dieses Ziel starten.
+python3 migrate-factory-store.py migrate \
+  --source /pfad/zum/backup/factory-before-postgres.db \
+  --schema public
+```
+
+`backup` nutzt die Backup-API einschließlich committed WAL-Daten und überschreibt
+keine vorhandene Datei. Für `migrate` muss das Zielschema leer sein oder noch
+nicht existieren; auch ein bereits initialisiertes Factory-Schema wird abgelehnt.
+Bei Verwendung eines anderen Schemas muss die spätere Factory-Verbindung dieses
+Schema als `search_path` verwenden. Die Quelle bleibt schreibgeschützt.
+
+DDL, Kopieren, Sequenzstände, Event-Zähler und Validierung bilden eine einzige
+PostgreSQL-Transaktion. Zeilenzahlen und typisierte SHA-256-Inhaltsprüfungen
+verifizieren jede Tabelle einschließlich ihrer ursprünglichen Einfügereihenfolge.
+IDs, JSON-Text und Binärdaten werden nicht neu erzeugt oder umformatiert.
+Bei Quellschema 59 werden nur die bereits bestehenden Upgrades nachvollzogen:
+die gegebenenfalls fehlende Tabelle `project_sync` bleibt leer und
+`delivery_retries.next_ms` wird entsprechend der alten Migration 60 auf `0`
+gesetzt. Das Skript meldet diese Änderung ausdrücklich.
+Fremdschlüssel werden vor dem Commit geprüft; Planner-Statistiken werden aufgebaut.
+Erst die abschließende Meldung `COMMITTED` bestätigt den abgeschlossenen Import.
+Bei einem Verbindungsfehler während des Commits muss der Zielzustand vor einem
+erneuten Versuch geprüft werden; ein nicht leeres Ziel wird niemals überschrieben.
+
+Runner-Journale sowie Git-Repositories, Projekt-Sync-Dateien, MCP-Schlüssel,
+OpenCode-Zustand und Push-Konfiguration werden nicht übertragen. Diese lokalen
+Dateien gehören weiterhin zu den jeweiligen Diensten und müssen beim späteren
+Rollout erhalten bleiben. Insbesondere den bisherigen `--database`-Präfix
+beibehalten: Er bestimmt weiterhin die Pfade dieser Hilfsdateien, auch wenn
+sein Name noch auf `.sqlite3` endet.
 
 Ein zweiter Runner benötigt eine andere `--id`, etwa
 `28a12d68-a711-4533-97bc-d7d7c0e96d03`, und kann mit `--location server` beschriftet

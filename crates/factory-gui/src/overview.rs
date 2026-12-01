@@ -1600,6 +1600,49 @@ mod tests {
     }
 
     #[test]
+    fn completed_diagnosis_reaches_results_even_when_its_session_has_new_work() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        complete(&mut s);
+        let command = &mut s.commands[0];
+        command.workspace_spec = Some(WorkspaceSpec {
+            setup: Some(ProjectSetup {
+                repository_source: "/repo".into(), runner_id: command.runner_id,
+                repository_path: String::new(), service_registration: String::new(), harness: None,
+            }),
+            target_git: None, checkpoint: None, project_id: s.tickets[0].project_id,
+            branch: "factory/test".into(), base_branch: "main".into(),
+        });
+        command.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            summary: PUBLICATION_PREPARED_PREFIX.into(), ..command.agent_progress.clone().unwrap()
+        }});
+        let source = command.id;
+        assert!(command_publication_unconfirmed(command));
+        s.tickets[0].execution_command = Some(source);
+        for later_work in [false, true] {
+            if later_work {
+                let mut next = s.commands[0].clone();
+                next.id = CommandId::new();
+                next.state = CommandState::Accepted;
+                next.result = None;
+                next.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+                next.agent_spec.as_mut().unwrap().continuation = Some(SessionContinuation {
+                    root_command_id: source, previous_command_id: source,
+                });
+                let mut ticket = s.tickets[0].clone();
+                ticket.id = TicketId::new();
+                ticket.status = TicketState::InProgress;
+                ticket.execution_command = Some(next.id);
+                s.commands.push(next);
+                s.tickets.push(ticket);
+            }
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.stage, Stage::Result);
+            assert!(tile.success);
+            assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Archive);
+        }
+    }
+
+    #[test]
     fn discussion_handoff_stays_in_implementation_during_startup() {
         let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
         s.questions.clear();
@@ -1702,6 +1745,36 @@ mod tests {
         let archived = Default::default();
         assert!(crate::model::session_archived_for_page(&s, &s.commands[0], Page::Merger, 0, &archived));
         assert_eq!(s.commands[0].state, CommandState::Failed);
+    }
+
+    #[test]
+    fn completed_diagnosis_reaches_results_without_workspace_publication() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        complete(&mut s);
+        let command = &mut s.commands[0];
+        command.workspace_spec = Some(WorkspaceSpec {
+            setup: Some(ProjectSetup {
+                repository_source: "/repo".into(),
+                runner_id: command.runner_id,
+                repository_path: String::new(),
+                service_registration: String::new(),
+                harness: None,
+            }),
+            target_git: None,
+            checkpoint: None,
+            project_id: s.tickets[0].project_id,
+            branch: "factory/test".into(),
+            base_branch: "main".into(),
+        });
+        command.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            summary: PUBLICATION_PREPARED_PREFIX.into(),
+            ..command.agent_progress.clone().unwrap()
+        }});
+        assert!(command_publication_unconfirmed(command));
+        s.tickets[0].execution_command = Some(command.id);
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.stage, Stage::Result);
+        assert!(tile.success);
     }
 
     #[test]

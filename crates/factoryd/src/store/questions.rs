@@ -19,7 +19,7 @@ pub(super) fn request_clarification(
         state: QuestionState::Pending, answer: None, answer_request: None,
         orchestration_note: String::new(),
     };
-    tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES(?1,?2,'form',?3,?4)",
+    tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form',$3,$4)",
         params![id.to_string(), controller.id.to_string(), value.external.external_id, serde_json::to_string(&value)?])?;
     event(tx, "question.created", id.to_string(), &value)
 }
@@ -28,11 +28,11 @@ pub(super) fn clarification_answer(
     tx: &Transaction<'_>, ticket: &Ticket, stage: &str,
 ) -> Result<Option<serde_json::Value>> {
     let raw: Option<String> = tx.query_row(
-        "SELECT data FROM questions WHERE external_id LIKE 'intent-clarification-%'
-         AND json_extract(data,'$.external.payload.ticket_id')=?1
-         AND json_extract(data,'$.external.payload.source_command_id')=?2
-         AND json_extract(data,'$.external.payload.stage')=?3
-         AND json_extract(data,'$.state')='answered' ORDER BY rowid DESC LIMIT 1",
+        "SELECT data FROM questions WHERE external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
+         AND ((data)::jsonb #>> ARRAY['external','payload','ticket_id'])=$1
+         AND ((data)::jsonb #>> ARRAY['external','payload','source_command_id'])=$2
+         AND ((data)::jsonb #>> ARRAY['external','payload','stage'])=$3
+         AND ((data)::jsonb #>> ARRAY['state'])='answered' ORDER BY rowid DESC NULLS LAST LIMIT 1",
         params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string()), stage],
         |r| r.get(0),
     ).optional()?;
@@ -44,9 +44,9 @@ pub(super) fn clarification_answer(
 
 pub(super) fn close_intent_clarifications(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     let ids = tx.prepare(
-        "SELECT id FROM questions WHERE external_id LIKE 'intent-clarification-%'
-         AND json_extract(data,'$.external.payload.ticket_id')=?1
-         AND json_extract(data,'$.state')='pending'",
+        "SELECT id FROM questions WHERE external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
+         AND ((data)::jsonb #>> ARRAY['external','payload','ticket_id'])=$1
+         AND ((data)::jsonb #>> ARRAY['state'])='pending'",
     )?.query_map([ticket.to_string()], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for id in ids {
@@ -73,7 +73,7 @@ fn answer_intent_clarification(tx: &Transaction<'_>, value: &mut Question, body:
     let payload = &value.external.payload;
     let raw: String = tx.query_row(
         "SELECT t.data FROM tickets t JOIN active_projects p ON t.project_id=p.id
-         WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+         WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         [payload["ticket_id"].as_str()], |r| r.get(0),
     ).optional()?.ok_or(StoreError::WorkConflict)?;
     let mut ticket: Ticket = serde_json::from_str(&raw)?;
@@ -102,7 +102,7 @@ pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> 
         .checked_add(1)
         .ok_or(StoreError::Internal)?;
     tx.execute(
-        "UPDATE questions SET data=?1 WHERE id=?2",
+        "UPDATE questions SET data=$1 WHERE id=$2",
         params![serde_json::to_string(question)?, question.id.to_string()],
     )?;
     event(tx, "question.updated", question.id.to_string(), question)
@@ -110,7 +110,7 @@ pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> 
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM questions WHERE id=?1",
+            "SELECT data FROM questions WHERE id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -118,7 +118,7 @@ pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
     Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
 }
 fn list(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<Question>> {
-    let mut stmt = tx.prepare("SELECT data FROM questions WHERE command_id=?1 ORDER BY rowid")?;
+    let mut stmt = tx.prepare("SELECT data FROM questions WHERE command_id=$1 ORDER BY rowid NULLS FIRST")?;
     let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
     let mut values = Vec::new();
     for row in rows {
@@ -145,7 +145,7 @@ impl Store {
         id: CommandId,
         body: QuestionSnapshot,
     ) -> Result<Vec<Question>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if super::tasks::deletion_stop_requested(&tx, id)? {
@@ -223,7 +223,7 @@ impl Store {
                     answer: None,
                     answer_request: None,
                 };
-                tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES(?1,?2,?3,?4,?5)",params![value.id.to_string(),id.to_string(),kind,external.external_id,serde_json::to_string(&value)?])?;
+                tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,$3,$4,$5)",params![value.id.to_string(),id.to_string(),kind,external.external_id,serde_json::to_string(&value)?])?;
                 let sequence = append_event(&tx, "question.created", &value.id.to_string(), &value)?;
                 if try_automatic && external.kind == QuestionKind::Form {
                     super::question_orchestrator::try_documented_form(&tx, &value)?;
@@ -294,7 +294,7 @@ impl Store {
             return Ok(value);
         }
         let data: String = tx.query_row(
-            "SELECT data FROM commands WHERE id=?1",
+            "SELECT data FROM commands WHERE id=$1",
             [value.command_id.to_string()],
             |r| r.get(0),
         )?;

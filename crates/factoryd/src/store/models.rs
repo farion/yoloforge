@@ -16,7 +16,7 @@ pub(super) fn factory(db: &Connection) -> Result<Option<FactoryModelSettings>> {
 fn project(db: &Connection, id: ProjectId) -> Result<ProjectModelSettings> {
     let data: Option<String> = db
         .query_row(
-            "SELECT data FROM project_model_settings WHERE project_id=?1",
+            "SELECT data FROM project_model_settings WHERE project_id=$1",
             [id.to_string()],
             |row| row.get(0),
         )
@@ -33,7 +33,7 @@ fn project(db: &Connection, id: ProjectId) -> Result<ProjectModelSettings> {
 pub(super) fn ticket(db: &Connection, id: TicketId) -> Result<Option<TaskModels>> {
     let data: Option<String> = db
         .query_row(
-            "SELECT data FROM task_models WHERE ticket_id=?1",
+            "SELECT data FROM task_models WHERE ticket_id=$1",
             [id.to_string()],
             |row| row.get(0),
         )
@@ -45,9 +45,9 @@ pub(super) fn for_command(db: &Connection, command: &RunnerCommand) -> Result<Op
     let data: Option<String> = db
         .query_row(
             "SELECT m.data FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
-         JOIN task_models m ON m.ticket_id=t.id WHERE st.stream_id=?1
-         AND (json_extract(t.data,'$.execution_command')=?2 OR EXISTS(
-             SELECT 1 FROM validations v WHERE v.ticket_id=t.id AND v.source_id=?2 AND v.retired=0))
+         JOIN task_models m ON m.ticket_id=t.id WHERE st.stream_id=$1
+         AND (((t.data)::jsonb #>> ARRAY['execution_command'])=$2 OR EXISTS(
+             SELECT 1 FROM validations v WHERE v.ticket_id=t.id AND v.source_id=$2 AND v.retired=0))
          LIMIT 1",
             params![command.stream_id.to_string(), command.id.to_string()],
             |r| r.get(0),
@@ -58,7 +58,7 @@ pub(super) fn for_command(db: &Connection, command: &RunnerCommand) -> Result<Op
 
 fn verify_project(db: &Connection, id: ProjectId) -> Result<()> {
     let exists: bool = db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
         [id.to_string()],
         |r| r.get(0),
     )?;
@@ -218,7 +218,7 @@ pub(super) fn for_task(
 }
 
 pub(super) fn save_ticket(db: &Connection, id: TicketId, models: &TaskModels) -> Result<()> {
-    db.execute("INSERT INTO task_models(ticket_id,data) VALUES(?1,?2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
+    db.execute("INSERT INTO task_models(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
         params![id.to_string(), serde_json::to_string(models)?])?;
     Ok(())
 }
@@ -240,13 +240,13 @@ fn pin_legacy_tasks(tx: &Transaction<'_>, default: &ModelSelection) -> Result<()
         memorizer: Some(default.clone()),
     };
     tx.execute(
-        "INSERT OR IGNORE INTO task_models(ticket_id,data)
-        SELECT t.id,?1 FROM tickets t JOIN active_projects p ON p.id=t.project_id
-        WHERE json_extract(t.data,'$.prompt') IS NOT NULL
-        AND json_extract(t.data,'$.status') IN ('backlog','ready')
-        AND COALESCE(json_extract(t.data,'$.draft'),0)=0
-        AND json_extract(t.data,'$.execution_command') IS NULL
-        AND NOT EXISTS(SELECT 1 FROM task_routing e WHERE e.ticket_id=t.id)",
+        "INSERT INTO task_models(ticket_id,data)
+        SELECT t.id,$1 FROM tickets t JOIN active_projects p ON p.id=t.project_id
+        WHERE ((t.data)::jsonb #>> ARRAY['prompt']) IS NOT NULL
+        AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
+        AND COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0
+        AND ((t.data)::jsonb #>> ARRAY['execution_command']) IS NULL
+        AND NOT EXISTS(SELECT 1 FROM task_routing e WHERE e.ticket_id=t.id) ON CONFLICT DO NOTHING",
         [serde_json::to_string(&pin)?],
     )?;
     Ok(())
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn model_removal_clears_project_roles_but_protects_open_intents() {
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         store.enable_model_settings().unwrap();
         let access = ModelAccess {
             id: "factory-removal-test".into(), name: "Test".into(),
@@ -284,8 +284,8 @@ mod tests {
         }).unwrap();
         assert!(matches!(store.remove_model_access(&access.id), Err(StoreError::Invalid(_))));
         {
-            let db = store.0.lock().unwrap();
-            db.execute("UPDATE tickets SET data=json_set(data,'$.status','done') WHERE id=?1",
+            let db = store.0.get().unwrap();
+            db.execute("UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['status'],COALESCE(to_jsonb('done'::text),'null'::jsonb),true))::text WHERE id=$1",
                 [task.id.to_string()]).unwrap();
         }
         let (settings, credential) = store.remove_model_access(&access.id).unwrap();
@@ -298,8 +298,8 @@ mod tests {
     #[test]
     fn only_first_connected_access_sets_a_default_and_roles_inherit_it() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("factory.sqlite");
-        let store = Store::open(&path).unwrap();
+        let path = dir.path().join("factory.state");
+        let store = Store::open_test(&path).unwrap();
         store.enable_model_settings().unwrap();
         let access = |id: &str, model: &str| ModelAccess {
             id: format!("factory-{id}"),
@@ -318,7 +318,7 @@ mod tests {
             .unwrap()
             .is_none());
         drop(store);
-        let settings = Store::open(&path).unwrap().factory_models().unwrap();
+        let settings = Store::open_test(&path).unwrap().factory_models().unwrap();
         assert_eq!(settings.default_model, Some(first.clone()));
         for role in ["orchestrator", "implementer", "reviewer", "supervisor", "memorizer"] {
             assert_eq!(
@@ -330,14 +330,14 @@ mod tests {
 }
 
 fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
-    db.execute("UPDATE model_oauth_completions SET result=?3 WHERE access_id=?1 AND attempt_id=?2 AND result IS NULL",
+    db.execute("UPDATE model_oauth_completions SET result=$3 WHERE access_id=$1 AND attempt_id=$2 AND result IS NULL",
         params![access, attempt, serde_json::to_string(result)?])?;
     Ok(())
 }
 
 impl Store {
     pub(crate) fn remove_model_access(&self, alias: &str) -> Result<(FactoryModelSettings, Option<String>)> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut settings = factory(&tx)?.ok_or(StoreError::NotFound)?;
         if !settings.accesses.iter().any(|access| access.id == alias) {
@@ -348,9 +348,9 @@ impl Store {
                 SELECT 1 FROM task_models m
                 JOIN tickets t ON t.id=m.ticket_id
                 JOIN active_projects p ON p.id=t.project_id
-                WHERE json_extract(t.data,'$.status') NOT IN ('done','cancelled')
-                AND EXISTS (SELECT 1 FROM json_each(m.data) role
-                            WHERE json_extract(role.value,'$.access_id')=?1)
+                WHERE ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('done','cancelled')
+                AND EXISTS (SELECT 1 FROM jsonb_each((m.data)::jsonb) role
+                            WHERE ((role.value)::jsonb #>> ARRAY['access_id'])=$1)
              )",
             [alias],
             |row| row.get(0),
@@ -365,34 +365,34 @@ impl Store {
         clear_role_accesses(&mut settings.roles, alias);
         settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
         tx.execute(
-            "UPDATE factory_model_settings SET data=?1 WHERE id=1",
+            "UPDATE factory_model_settings SET data=$1 WHERE id=1",
             [serde_json::to_string(&settings)?],
         )?;
         let projects = {
             let mut query = tx.prepare("SELECT project_id,data FROM project_model_settings")?;
             let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
+            rows.collect::<pg::Result<Vec<_>>>()?
         };
         for (id, raw) in projects {
             let mut project: ProjectModelSettings = serde_json::from_str(&raw)?;
             if clear_role_accesses(&mut project.roles, alias) {
                 project.revision.0 = project.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
                 tx.execute(
-                    "UPDATE project_model_settings SET data=?2 WHERE project_id=?1",
+                    "UPDATE project_model_settings SET data=$2 WHERE project_id=$1",
                     params![id, serde_json::to_string(&project)?],
                 )?;
                 event(&tx, "models.project_changed", id, &project)?;
             }
         }
         let mut credential: Option<String> = tx.query_row(
-            "DELETE FROM model_access_bindings WHERE access_id=?1 RETURNING credential_id",
+            "DELETE FROM model_access_bindings WHERE access_id=$1 RETURNING credential_id",
             [alias],
             |row| row.get(0),
         ).optional()?;
         if let Some(id) = &credential {
-            let shared = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=?1)", [id], |r| r.get::<_, bool>(0))?;
+            let shared = tx.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=$1)", [id], |r| r.get::<_, bool>(0))?;
             if shared { credential = None; }
-            else { tx.execute("INSERT OR IGNORE INTO model_credential_cleanup(credential_id) VALUES(?1)", [id])?; }
+            else { tx.execute("INSERT INTO model_credential_cleanup(credential_id) VALUES($1) ON CONFLICT DO NOTHING", [id])?; }
         }
         event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         tx.commit()?;
@@ -400,16 +400,16 @@ impl Store {
     }
 
     pub(crate) fn model_credentials_to_clean(&self) -> Result<Vec<String>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut query = db.prepare("SELECT credential_id FROM model_credential_cleanup c
             WHERE NOT EXISTS(SELECT 1 FROM model_access_bindings b WHERE b.credential_id=c.credential_id)
-            ORDER BY c.rowid LIMIT 16")?;
-        let ids = query.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            ORDER BY c.rowid NULLS FIRST LIMIT 16")?;
+        let ids = query.query_map([], |row| row.get(0))?.collect::<pg::Result<Vec<_>>>()?;
         Ok(ids)
     }
 
     pub(crate) fn finish_model_credential_cleanup(&self, id: &str) -> Result<()> {
-        self.0.lock().map_err(|_| StoreError::Internal)?.execute("DELETE FROM model_credential_cleanup WHERE credential_id=?1", [id])?;
+        self.0.get().map_err(|_| StoreError::Internal)?.execute("DELETE FROM model_credential_cleanup WHERE credential_id=$1", [id])?;
         Ok(())
     }
 
@@ -436,7 +436,7 @@ impl Store {
         credential: Option<&str>,
         attempt: Option<&str>,
     ) -> Result<Option<ModelSelection>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut settings = factory(&tx)?.ok_or(StoreError::Internal)?;
         if settings.accesses.len() >= 64
@@ -462,7 +462,7 @@ impl Store {
         }
         if let Some(credential) = credential {
             tx.execute(
-                "INSERT INTO model_access_bindings(access_id,credential_id) VALUES(?1,?2)",
+                "INSERT INTO model_access_bindings(access_id,credential_id) VALUES($1,$2)",
                 params![access.id, credential],
             )?;
         }
@@ -480,16 +480,16 @@ impl Store {
             event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         }
         tx.execute(
-            "UPDATE factory_model_settings SET data=?1 WHERE id=1",
+            "UPDATE factory_model_settings SET data=$1 WHERE id=1",
             [serde_json::to_string(&settings)?],
         )?;
         tx.commit()?;
         Ok(automatic_default)
     }
     pub fn enable_model_settings(&self) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
         db.execute(
-            "INSERT OR IGNORE INTO factory_model_settings(id,data) VALUES(1,?1)",
+            "INSERT INTO factory_model_settings(id,data) VALUES(1,$1) ON CONFLICT DO NOTHING",
             [serde_json::to_string(&FactoryModelSettings {
                 revision: Revision(0),
                 default_model: None,
@@ -500,10 +500,10 @@ impl Store {
         Ok(())
     }
     pub(crate) fn model_binding(&self, alias: &str) -> Result<Option<String>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Ok(db
             .query_row(
-                "SELECT credential_id FROM model_access_bindings WHERE access_id=?1",
+                "SELECT credential_id FROM model_access_bindings WHERE access_id=$1",
                 [alias],
                 |row| row.get(0),
             )
@@ -511,10 +511,10 @@ impl Store {
     }
 
     pub(crate) fn model_bindings(&self) -> Result<HashSet<String>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut statement = db.prepare("SELECT access_id FROM model_access_bindings")?;
         let rows = statement.query_map([], |row| row.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(rows.collect::<pg::Result<_>>()?)
     }
 
     pub(crate) fn bind_model_access(
@@ -524,7 +524,7 @@ impl Store {
         previous: Option<&str>,
         attempt: &str,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if !factory(&tx)?
             .is_some_and(|catalog| catalog.accesses.iter().any(|access| access.id == alias))
@@ -532,10 +532,11 @@ impl Store {
             return Err(StoreError::NotFound);
         }
         let changed = if let Some(previous) = previous {
-            tx.execute("UPDATE OR IGNORE model_access_bindings SET credential_id=?2 WHERE access_id=?1 AND credential_id=?3",
+            tx.execute("UPDATE model_access_bindings SET credential_id=$2 WHERE access_id=$1 AND credential_id=$3
+                AND NOT EXISTS(SELECT 1 FROM model_access_bindings other WHERE other.credential_id=$2 AND other.access_id<>$1)",
                 params![alias, credential, previous])?
         } else {
-            tx.execute("INSERT OR IGNORE INTO model_access_bindings(access_id,credential_id) VALUES(?1,?2)",
+            tx.execute("INSERT INTO model_access_bindings(access_id,credential_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
                 params![alias, credential])?
         };
         if changed != 1 {
@@ -553,27 +554,27 @@ impl Store {
     }
 
     pub(crate) fn begin_oauth_completion(&self, access: &str, attempt: &str) -> Result<bool> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        Ok(db.execute("INSERT OR IGNORE INTO model_oauth_completions(access_id,attempt_id,created_ms) VALUES(?1,?2,?3)",
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        Ok(db.execute("INSERT INTO model_oauth_completions(access_id,attempt_id,created_ms) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
             params![access, attempt, super::super::unix_ms()])? == 1)
     }
 
     pub(crate) fn oauth_completion(&self, access: &str, attempt: &str) -> Result<Option<Option<serde_json::Value>>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let row = db.query_row("SELECT result FROM model_oauth_completions WHERE access_id=?1 AND attempt_id=?2",
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let row = db.query_row("SELECT result FROM model_oauth_completions WHERE access_id=$1 AND attempt_id=$2",
             params![access, attempt], |r| r.get::<_, Option<String>>(0)).optional()?;
         row.map(|body| body.map(|json| serde_json::from_str(&json)).transpose()).transpose().map_err(Into::into)
     }
 
     pub(crate) fn record_oauth_outcome(&self, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        db.execute("INSERT OR IGNORE INTO model_oauth_completions(access_id,attempt_id,created_ms) VALUES(?1,?2,?3)",
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        db.execute("INSERT INTO model_oauth_completions(access_id,attempt_id,created_ms) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
             params![access, attempt, super::super::unix_ms()])?;
         save_oauth_outcome(&db, access, attempt, result)
     }
 
     pub fn factory_models(&self) -> Result<FactoryModelSettings> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Ok(factory(&db)?.unwrap_or(FactoryModelSettings {
             revision: Revision(0),
             default_model: None,
@@ -613,7 +614,7 @@ impl Store {
             if let Some(model) = &next.default_model { check_selection(&next, model)?; }
             check_roles(&next, &next.roles)?;
             next.revision.0 = revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-            tx.execute("INSERT INTO factory_model_settings(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            tx.execute("INSERT INTO factory_model_settings(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                 [serde_json::to_string(&next)?])?;
             // Unassigned legacy tasks used to be admitted without an explicit model.
             // Pin the first available default once; never rewrite an existing pin.
@@ -628,7 +629,7 @@ impl Store {
     }
 
     pub fn project_models(&self, id: ProjectId) -> Result<ProjectModelSettings> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         verify_project(&db, id)?;
         project(&db, id)
     }
@@ -659,7 +660,7 @@ impl Store {
                     .checked_add(1)
                     .ok_or(StoreError::Internal)?;
                 tx.execute(
-                    "INSERT INTO project_model_settings(project_id,data) VALUES(?1,?2)
+                    "INSERT INTO project_model_settings(project_id,data) VALUES($1,$2)
                 ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
                     params![id.to_string(), serde_json::to_string(&next)?],
                 )?;
@@ -670,9 +671,9 @@ impl Store {
     }
 
     pub fn task_models(&self, id: TicketId) -> Result<Option<TaskModels>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)",
             [id.to_string()],
             |r| r.get(0),
         )?;

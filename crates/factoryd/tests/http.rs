@@ -625,10 +625,13 @@ async fn server() -> Server {
 async fn server_with_proxy(proxy: Option<factoryd::TrustedClientProxy>) -> Server {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    // Schema/pool initialization is synchronous; finish it before starting
+    // client request deadlines on the current-thread test runtime.
+    let store = factoryd::store::Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let task = tokio::spawn(async move {
         let router = factoryd::router(
             TOKEN,
-            factoryd::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+            store,
         );
         let router = match proxy {
             Some(proxy) => router.layer(axum::Extension(proxy)),

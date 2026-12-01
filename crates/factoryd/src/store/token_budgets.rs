@@ -5,7 +5,7 @@ pub(super) fn budget_reason(reason: &str) -> bool {
 
 pub(super) fn load(tx: &Transaction<'_>, id: ProjectId) -> Result<TokenBudget> {
     let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
         [id.to_string()],
         |r| r.get(0),
     )?;
@@ -14,7 +14,7 @@ pub(super) fn load(tx: &Transaction<'_>, id: ProjectId) -> Result<TokenBudget> {
     }
     let raw: Option<String> = tx
         .query_row(
-            "SELECT data FROM token_budgets WHERE project_id=?1",
+            "SELECT data FROM token_budgets WHERE project_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -66,7 +66,7 @@ pub(super) fn admit(tx: &Transaction<'_>, id: ProjectId, role: &str) -> Result<(
         ));
     }
     // Finished commands without final archives are unknown, never zero consumption.
-    let mut stmt = tx.prepare("SELECT COALESCE(json_extract(c.data,'$.agent_spec.role'),'') FROM commands c JOIN streams s ON s.id=c.stream_id LEFT JOIN archive_status a ON a.command_id=c.id WHERE s.project_id=?1 AND json_extract(c.data,'$.kind')='run_agent' AND c.state IN ('succeeded','failed') AND COALESCE(json_extract(a.data,'$.final_scan_complete'),0)=0")?;
+    let mut stmt = tx.prepare("SELECT COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'') FROM commands c JOIN streams s ON s.id=c.stream_id LEFT JOIN archive_status a ON a.command_id=c.id WHERE s.project_id=$1 AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent' AND c.state IN ('succeeded','failed') AND COALESCE((((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer),0)=0")?;
     for role in stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))? {
         if bucket(&role?) == category {
             return Err(StoreError::Invalid(
@@ -78,8 +78,8 @@ pub(super) fn admit(tx: &Transaction<'_>, id: ProjectId, role: &str) -> Result<(
 }
 impl Store {
     pub fn token_budget(&self, id: ProjectId) -> Result<TokenBudget> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         load(&tx, id)
     }
     pub fn set_token_budget(&self, id: ProjectId, body: SetTokenBudget) -> Result<TokenBudget> {
@@ -88,7 +88,7 @@ impl Store {
             if budget.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(budget.revision));}
             budget.revision.0=budget.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
             budget.limits=body.limits.clone();
-            tx.execute("INSERT INTO token_budgets(project_id,data) VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(&budget)?])?;
+            tx.execute("INSERT INTO token_budgets(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(&budget)?])?;
             event(tx,"project.token_budget",id.to_string(),&budget)?;
             Ok(budget)
         })
@@ -102,7 +102,7 @@ mod tests {
     fn categories_default_unlimited_and_revision_fenced_limits_survive_restart() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let project = store
             .create_project(CreateProject {
                 logo: None,
@@ -142,9 +142,9 @@ mod tests {
             )
             .is_err());
         drop(store);
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         assert_eq!(store.token_budget(project.id).unwrap(), saved);
-        let mut db = store.0.lock().unwrap();
+        let mut db = store.0.get().unwrap();
         let tx = db.transaction().unwrap();
         for role in ["", "work", "memorizer", "orchestrator-memory"] {
             assert!(admit(&tx, project.id, role).is_err());

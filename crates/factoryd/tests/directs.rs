@@ -3,23 +3,16 @@ use factory_protocol::{directs::*, *};
 use factoryd::store::Store;
 
 #[test]
-fn upgrades_either_version_57_prompt_schema() {
-    for missing in [
-        "DROP TABLE session_prompt_queue_seals; DROP TABLE session_prompt_queue;",
-        "DROP TABLE deferred_manual_turns;",
-    ] {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("db");
-        drop(Store::open(&path).unwrap());
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute_batch(missing).unwrap();
-        db.execute_batch("PRAGMA user_version=57;").unwrap();
-        Store::open(&path).unwrap().snapshot().unwrap();
-        let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, factoryd::store::SCHEMA_VERSION);
-        for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
-            db.prepare(&format!("SELECT * FROM {table}")).unwrap();
-        }
+fn postgres_prompt_schema_survives_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    drop(Store::open_test(&path).unwrap());
+    Store::open_test(&path).unwrap().snapshot().unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
+    assert_eq!(version, factoryd::store::SCHEMA_VERSION);
+    for table in ["deferred_manual_turns", "session_prompt_queue", "session_prompt_queue_seals"] {
+        db.prepare(&format!("SELECT * FROM {table}")).unwrap();
     }
 }
 
@@ -27,7 +20,7 @@ fn upgrades_either_version_57_prompt_schema() {
 fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let runner = RunnerId::new();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), key: None, logo: None, name: "Direct test".into(),
@@ -55,7 +48,7 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     let archive = |archived| SetDirectArchived { request_id: RequestId::new(), archived };
     assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let command = store.pending(runner).unwrap().pop().unwrap();
     assert_eq!(command.id, prepare);
     let ack = || AckCommand { request_id: RequestId::new(), ownership_epoch: command.ownership_epoch };
@@ -90,7 +83,7 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     store.queue_session_prompt(agent.id, two.clone(), &[runner]).unwrap();
     assert_eq!(store.pending(runner).unwrap().len(), 1, "Follow-ups use the running command");
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let poll = |after, seal| SessionPromptQueuePoll { ownership_epoch: agent.ownership_epoch, after, seal };
     let complete = || CommandResult {
         request_id: RequestId::new(), ownership_epoch: agent.ownership_epoch,
@@ -167,7 +160,7 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
 #[test]
 fn empty_direct_can_be_archived_and_reactivated_without_commands() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
         request_id: RequestId::new(), key: None, logo: None, name: "Empty Direct".into(),
         repository: "/tmp/direct-project".into(), base_branch: "main".into(), runner_mapping: None,

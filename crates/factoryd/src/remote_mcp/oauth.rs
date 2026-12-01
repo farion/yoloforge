@@ -626,7 +626,7 @@ mod tests {
     async fn verified_draft_is_only_persisted_by_explicit_commit() {
         let dir = tempfile::tempdir().unwrap();
         let gateway = Gateway::open(&dir.path().join("key"), false).unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let state = "a".repeat(43);
         let sealed = gateway.seal("docs", b"fixture-token".to_vec()).unwrap();
         gateway.0.oauth_results.lock().await.insert(
@@ -680,7 +680,7 @@ mod tests {
     async fn start_generates_browser_pkce_url_and_callback_consumes_state_once() {
         let dir = tempfile::tempdir().unwrap();
         let gateway = Gateway::open(&dir.path().join("key"), false).unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let meta = store
             .save_remote_mcp(entry(), Revision(0), None, false)
             .unwrap();
@@ -786,7 +786,7 @@ mod tests {
         assert_eq!(rotated.refresh.as_deref(), Some("new-refresh"));
         let dir = tempfile::tempdir().unwrap();
         let gateway = Gateway::open(&dir.path().join("key"), false).unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let before = gateway.seal("docs", b"previous".to_vec()).unwrap();
         let meta = store
             .save_remote_mcp(entry(), Revision(0), Some(before.clone()), false)

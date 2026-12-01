@@ -31,7 +31,7 @@ pub(super) fn start_discussion(
     discussion_spec(cmd)?;
     super::work::save_command(tx, cmd, "pending")?;
     tx.execute(
-        "INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held) VALUES(?1,?2,?3,1)",
+        "INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held) VALUES($1,$2,$3,1)",
         params![
             cmd.id.to_string(),
             cmd.stream_id.to_string(),
@@ -46,7 +46,7 @@ pub(super) fn list(db: &Connection) -> Result<Vec<CommandId>> {
         "SELECT m.root_id FROM manual_sessions m
         JOIN streams s ON s.id=m.stream_id JOIN active_projects p ON p.id=s.project_id
         JOIN tickets t ON t.id=m.ticket_id WHERE m.held=1
-        AND json_extract(t.data,'$.status') NOT IN ('cancelled','done')
+        AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('cancelled','done')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
     )?;
     let rows = query.query_map([], |r| r.get::<_, String>(0))?;
@@ -56,7 +56,7 @@ pub(super) fn list(db: &Connection) -> Result<Vec<CommandId>> {
 
 pub(super) fn held(tx: &Connection, stream: StreamId) -> Result<bool> {
     Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM manual_sessions WHERE stream_id=?1 AND held=1)",
+        "SELECT EXISTS(SELECT 1 FROM manual_sessions WHERE stream_id=$1 AND held=1)",
         [stream.to_string()],
         |r| r.get(0),
     )?)
@@ -65,7 +65,7 @@ pub(super) fn held(tx: &Connection, stream: StreamId) -> Result<bool> {
 pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream, Ticket)> {
     let first: RunnerCommand = serde_json::from_str(
         &tx.query_row(
-            "SELECT data FROM commands WHERE id=?1",
+            "SELECT data FROM commands WHERE id=$1",
             [root.to_string()],
             |r| r.get::<_, String>(0),
         )
@@ -74,7 +74,7 @@ pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCo
     )?;
     let owner = super::work::stream(tx, first.stream_id)?;
     let latest: RunnerCommand = serde_json::from_str(&tx.query_row(
-        "SELECT data FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+        "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
         [owner.id.to_string()],
         |r| r.get::<_, String>(0),
     )?)?;
@@ -96,8 +96,8 @@ pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCo
         .query_row(
             "SELECT t.data FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
         JOIN active_projects p ON p.id=t.project_id
-        WHERE r.stream_id=?1 AND r.agent_id=?2 AND json_extract(t.data,'$.execution_command')=?2
-        AND json_extract(t.data,'$.status') NOT IN ('cancelled','done')
+        WHERE r.stream_id=$1 AND r.agent_id=$2 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=$2
+        AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('cancelled','done')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
             params![owner.id.to_string(), latest.id.to_string()],
             |r| r.get::<_, String>(0),
@@ -111,10 +111,10 @@ fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
     Ok(
         !matches!(cmd.state, CommandState::Pending | CommandState::Accepted)
             && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1
-            AND json_extract(data,'$.final_scan_complete')=1)
-            AND NOT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
-            AND json_extract(data,'$.state') IN ('pending','answer_queued','rejected'))",
+                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
+            AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)
+            AND NOT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
+            AND ((data)::jsonb #>> ARRAY['state']) IN ('pending','answer_queued','rejected'))",
                 [cmd.id.to_string()],
                 |r| r.get::<_, bool>(0),
             )?,
@@ -130,11 +130,11 @@ fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, t
     }
     let root = latest.session_root().to_string();
     tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held)
-        VALUES(?1,?2,?3,1) ON CONFLICT(root_id) DO UPDATE SET ticket_id=excluded.ticket_id,held=1,review_source=NULL",
+        VALUES($1,$2,$3,1) ON CONFLICT(root_id) DO UPDATE SET ticket_id=excluded.ticket_id,held=1,review_source=NULL",
         params![root, owner.id.to_string(), ticket.id.to_string()])?;
     let reviewer: Option<String> = tx.query_row("SELECT reviewer_id FROM validations
-        WHERE source_id=?1 AND retired=0", [latest.id.to_string()], |r| r.get(0)).optional()?;
-    tx.execute("UPDATE validations SET retired=1 WHERE source_id=?1 AND retired=0", [latest.id.to_string()])?;
+        WHERE source_id=$1 AND retired=0", [latest.id.to_string()], |r| r.get(0)).optional()?;
+    tx.execute("UPDATE validations SET retired=1 WHERE source_id=$1 AND retired=0", [latest.id.to_string()])?;
     if let Some(reviewer) = reviewer {
         super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
     }
@@ -144,14 +144,14 @@ fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, t
 }
 
 pub(super) fn has_deferred(tx: &Connection, root: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM deferred_manual_turns WHERE root_id=?1
-        AND json_extract(data,'$.state')='pending')", [root.to_string()], |r| r.get(0))?)
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM deferred_manual_turns WHERE root_id=$1
+        AND ((data)::jsonb #>> ARRAY['state'])='pending')", [root.to_string()], |r| r.get(0))?)
 }
 
 pub(super) fn deferred_turns(tx: &Connection) -> Result<Vec<RunnerCommand>> {
     let mut stmt = tx.prepare("SELECT q.data FROM deferred_manual_turns q JOIN manual_sessions m ON m.root_id=q.root_id
         JOIN tickets t ON t.id=m.ticket_id JOIN active_projects p ON p.id=t.project_id
-        WHERE m.held=1 AND json_extract(t.data,'$.status') NOT IN ('cancelled','done')")?;
+        WHERE m.held=1 AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('cancelled','done')")?;
     let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
     rows.map(|row| {
         let mut cmd: RunnerCommand = serde_json::from_str(&row?)?;
@@ -165,9 +165,9 @@ pub(super) fn deferred_turns(tx: &Connection) -> Result<Vec<RunnerCommand>> {
 
 fn assign_turn(tx: &Transaction<'_>, command: &RunnerCommand, ticket: &mut Ticket) -> Result<()> {
     let root = command.session_root();
-    tx.execute("INSERT INTO manual_session_turns(command_id,root_id) VALUES(?1,?2)",
+    tx.execute("INSERT INTO manual_session_turns(command_id,root_id) VALUES($1,$2)",
         params![command.id.to_string(), root.to_string()])?;
-    tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2",
+    tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2",
         params![command.id.to_string(), ticket.id.to_string()])?;
     ticket.execution_command = Some(command.id);
     ticket.status = TicketState::InProgress;
@@ -179,14 +179,14 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
     // Until the predecessor is settled, keep it as the Intent's execution.
     // Its questions, pause and cancellation must still target that execution.
     let rows = {
-        let mut stmt = tx.prepare("SELECT data FROM deferred_manual_turns WHERE json_extract(data,'$.state')='pending'")?;
+        let mut stmt = tx.prepare("SELECT data FROM deferred_manual_turns WHERE ((data)::jsonb #>> ARRAY['state'])='pending'")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
+        rows.collect::<pg::Result<Vec<_>>>()?
     };
     for raw in rows {
         let mut command: RunnerCommand = serde_json::from_str(&raw)?;
         let root = command.session_root();
-        let remove = || tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=?1", [root.to_string()]);
+        let remove = || tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=$1", [root.to_string()]);
         let (previous, mut owner, mut ticket) = match context(tx, root) {
             Ok(value) => value,
             Err(StoreError::NotFound | StoreError::WorkConflict) => { remove()?; continue; }
@@ -201,7 +201,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
         if matches!(previous.state, CommandState::Pending | CommandState::Accepted) { continue; }
         if !super::work::can_continue_after(&previous, false) {
             command.state = CommandState::Failed;
-            tx.execute("UPDATE deferred_manual_turns SET data=?2 WHERE root_id=?1",
+            tx.execute("UPDATE deferred_manual_turns SET data=$2 WHERE root_id=$1",
                 params![root.to_string(), serde_json::to_string(&command)?])?;
             ticket.status = TicketState::Blocked;
             ticket.routing_note = "Der Chat-Prompt wurde nicht gesendet: Die bisherige Session kann nicht fortgesetzt werden. Kopiere den Prompt aus dem Verlauf und starte den Intent in der Desktop-App über „Jetzt implementieren“ neu.".into();
@@ -211,7 +211,7 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
         }
         if !idle(tx, &previous)? || super::releases::locked(tx, owner.project_id)? || super::termination::active(tx, owner.id)?
             || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
-            || tx.query_row("SELECT COALESCE(json_extract(data,'$.paused'),0) FROM active_projects WHERE id=?1",
+            || tx.query_row("SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0) FROM active_projects WHERE id=$1",
                 [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
         { continue; }
         Store::queue_command(tx, &mut owner, &command)?;
@@ -225,11 +225,11 @@ impl Store {
     pub fn set_discussion(&self, id: TicketId, body: SetDiscussion) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("intent.discussion/{id}"), &body, |tx| {
             let raw: String = tx.query_row("SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-                WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()], |r| r.get(0)).optional()?.ok_or(StoreError::NotFound)?;
             let mut ticket: Ticket = serde_json::from_str(&raw)?;
             let assignment: Option<(String, String)> = tx.query_row("SELECT c.data,r.stream_id FROM scheduler_runs r
-                JOIN commands c ON c.id=r.agent_id WHERE r.ticket_id=?1", [id.to_string()],
+                JOIN commands c ON c.id=r.agent_id WHERE r.ticket_id=$1", [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
             let (raw, stream) = assignment.ok_or(StoreError::WorkConflict)?;
             let current: RunnerCommand = serde_json::from_str(&raw)?;
@@ -239,14 +239,14 @@ impl Store {
             match body.action {
                 DiscussionAction::Resume if ticket.status == TicketState::Done => {
                     if discussion && !super::sessions::closed(tx, current.session_root())? {
-                        tx.execute("UPDATE manual_sessions SET held=1 WHERE root_id=?1 AND ticket_id=?2",
+                        tx.execute("UPDATE manual_sessions SET held=1 WHERE root_id=$1 AND ticket_id=$2",
                             params![current.session_root().to_string(), id.to_string()])?;
                         ticket.status = TicketState::InProgress;
                     } else {
                         kind = "discussion.restart";
                         evidence = discussion_history(tx, &stream, &current)?;
-                        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [id.to_string()])?;
-                        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [id.to_string()])?;
+                        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [id.to_string()])?;
+                        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [id.to_string()])?;
                         ticket.status = TicketState::Backlog;
                         ticket.execution_command = None;
                         ticket.requested_session = None;
@@ -296,7 +296,7 @@ impl Store {
                 {
                     return Err(StoreError::Invalid("Wait for a completed OpenCode turn with a review snapshot"));
                 }
-                tx.execute("UPDATE manual_sessions SET held=0,review_source=?1 WHERE root_id=?2",
+                tx.execute("UPDATE manual_sessions SET held=0,review_source=$1 WHERE root_id=$2",
                     params![latest.id.to_string(), root.to_string()])?;
                 ticket.status = TicketState::Validating;
                 ticket.routing_note.clear();
@@ -331,9 +331,9 @@ impl Store {
                     && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
                     && (previous.state == CommandState::Succeeded
                         || super::work::unsent_discussion_reply(&previous));
-                let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1
-                    AND (json_extract(data,'$.state') IN ('pending','answer_queued','rejected')
-                        OR (?2 AND json_extract(data,'$.state')='unknown')))",
+                let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
+                    AND (((data)::jsonb #>> ARRAY['state']) IN ('pending','answer_queued','rejected')
+                        OR ($2 AND ((data)::jsonb #>> ARRAY['state'])='unknown')))",
                     params![previous.id.to_string(), previous.state == CommandState::Accepted], |row| row.get::<_, bool>(0))?;
                 let deferred = !discussion_reply && !idle(tx, &previous)?;
                 if question_open || has_deferred(tx, root)? || discussion && deferred {
@@ -391,14 +391,14 @@ impl Store {
                     ticket.routing_note = HELD_NOTE.into();
                 }
                 if deferred {
-                    tx.execute("INSERT INTO deferred_manual_turns(root_id,data) VALUES(?1,?2)
+                    tx.execute("INSERT INTO deferred_manual_turns(root_id,data) VALUES($1,$2)
                         ON CONFLICT(root_id) DO UPDATE SET data=excluded.data",
                         params![root.to_string(), serde_json::to_string(&command)?])?;
                     super::scheduler::save_ticket(tx, &mut ticket)?;
                     event(tx, "session.manual_prompt_queued", root.to_string(), &command.id)?;
                 } else {
                     super::work::save_command(tx, &command, "pending")?;
-                    tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=?1", [root.to_string()])?;
+                    tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=$1", [root.to_string()])?;
                     assign_turn(tx, &command, &mut ticket)?;
                 }
                 Ok(ManualPromptReceipt { command, waiting_for_previous: deferred })
@@ -410,7 +410,7 @@ impl Store {
 }
 
 fn release_discussion(tx: &Connection, ticket: &Ticket, current: &RunnerCommand) -> Result<()> {
-    tx.execute("UPDATE manual_sessions SET held=0 WHERE root_id=?1 AND ticket_id=?2",
+    tx.execute("UPDATE manual_sessions SET held=0 WHERE root_id=$1 AND ticket_id=$2",
         params![current.session_root().to_string(), ticket.id.to_string()])?;
     Ok(())
 }
@@ -421,8 +421,8 @@ fn queue_discussion_implementation(
     let id = ticket.id.to_string();
     let evidence = discussion_history(tx, &current.stream_id.to_string(), current)?;
     release_discussion(tx, ticket, current)?;
-    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [&id])?;
-    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [&id])?;
+    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [&id])?;
+    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [&id])?;
     ticket.status = TicketState::Backlog;
     ticket.execution_command = None;
     ticket.requested_session = None;
@@ -489,22 +489,21 @@ fn discussion_history(
     current: &RunnerCommand,
 ) -> Result<serde_json::Value> {
     // A fresh session cannot recover decisions omitted from this handoff.
-    let mut query = tx.prepare("SELECT COALESCE(json_extract(data,'$.agent_spec.user_prompt'),
-        json_extract(data,'$.agent_spec.prompt')),
-        json_extract(data,'$.result.agent.summary'),id FROM commands WHERE stream_id=?1
-        AND json_extract(data,'$.kind')='run_agent'
-        AND COALESCE(json_extract(data,'$.agent_spec.role'),'') IN ('','implementer')
-        ORDER BY rowid")?;
+    let mut query = tx.prepare("SELECT COALESCE(((data)::jsonb #>> ARRAY['agent_spec','user_prompt']),
+        ((data)::jsonb #>> ARRAY['agent_spec','prompt'])),
+        ((data)::jsonb #>> ARRAY['result','agent','summary']),id FROM commands WHERE stream_id=$1
+        AND ((data)::jsonb #>> ARRAY['kind'])='run_agent'
+        AND COALESCE(((data)::jsonb #>> ARRAY['agent_spec','role']),'') IN ('','implementer')
+        ORDER BY rowid NULLS FIRST")?;
     let mut rows = query.query([stream])?;
     let mut turns = Vec::new();
     while let Some(row) = rows.next()? {
         let command: String = row.get(2)?;
-        let mut q = tx.prepare("SELECT json_object('form',json_extract(data,'$.external.payload'),
-            'answer',json_extract(data,'$.answer')) FROM questions
-            WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid")?;
+        let mut q = tx.prepare("SELECT (jsonb_build_object('form',((data)::jsonb #> ARRAY['external','payload']),'answer',((data)::jsonb #> ARRAY['answer'])))::text FROM questions
+            WHERE command_id=$1 AND ((data)::jsonb #>> ARRAY['state'])='answered' ORDER BY rowid NULLS FIRST")?;
         let answers = q
             .query_map([&command], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<pg::Result<Vec<_>>>()?;
         turns.push(serde_json::json!({"user":row.get::<_, Option<String>>(0)?,
             "followup_prompts": super::session_prompt_queue::directions(tx, &command)?,
             "assistant":row.get::<_, Option<String>>(1)?, "answers":answers}));
@@ -519,19 +518,19 @@ pub(super) fn queued_discussion_context(
     id: TicketId,
     kind: &str,
 ) -> Result<Option<String>> {
-    Ok(tx.query_row("SELECT e.payload FROM events e WHERE e.aggregate_id=?1 AND e.kind=?2
+    Ok(tx.query_row("SELECT e.payload FROM events e WHERE e.aggregate_id=$1 AND e.kind=$2
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
-          AND n.kind='intent.action' AND json_extract(n.payload,'$.action') IN ('requeue','implement'))
-        ORDER BY e.sequence DESC LIMIT 1",
+          AND n.kind='intent.action' AND ((n.payload)::jsonb #>> ARRAY['action']) IN ('requeue','implement'))
+        ORDER BY e.sequence DESC NULLS LAST LIMIT 1",
         params![id.to_string(), kind], |r| r.get(0)).optional()?)
 }
 
 pub(super) fn pending_discussion_action(tx: &Connection, id: TicketId) -> Result<Option<String>> {
     Ok(tx
         .query_row(
-            "SELECT kind FROM events WHERE aggregate_id=?1
+            "SELECT kind FROM events WHERE aggregate_id=$1
         AND kind IN ('discussion.restart','discussion.implement','scheduler.started','intent.action')
-        ORDER BY sequence DESC LIMIT 1",
+        ORDER BY sequence DESC NULLS LAST LIMIT 1",
             [id.to_string()],
             |r| r.get::<_, String>(0),
         )
@@ -548,7 +547,7 @@ pub(super) fn review_context(
     let root = source.session_root().to_string();
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM manual_sessions
-        WHERE root_id=?1 AND ticket_id=?2 AND held=0 AND review_source IS NOT NULL)",
+        WHERE root_id=$1 AND ticket_id=$2 AND held=0 AND review_source IS NOT NULL)",
         params![root, ticket.to_string()],
         |r| r.get(0),
     )?;
@@ -556,23 +555,21 @@ pub(super) fn review_context(
         return Ok(None);
     }
     let mut statement = tx.prepare(
-        "SELECT substr(json_extract(c.data,'$.agent_spec.prompt'),1,3000),
-        json_extract(c.data,'$.result.agent.summary'), c.id FROM commands c
-        WHERE c.id IN (SELECT command_id FROM manual_session_turns WHERE root_id=?1)
-        OR (c.id=?1 AND EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=c.id))
-        ORDER BY c.rowid DESC LIMIT 6",
+        "SELECT substr(((c.data)::jsonb #>> ARRAY['agent_spec','prompt']),1,3000),
+        ((c.data)::jsonb #>> ARRAY['result','agent','summary']), c.id FROM commands c
+        WHERE c.id IN (SELECT command_id FROM manual_session_turns WHERE root_id=$1)
+        OR (c.id=$1 AND EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=c.id))
+        ORDER BY c.rowid DESC NULLS LAST LIMIT 6",
     )?;
     let mut rows = statement.query([root])?;
     let mut turns = Vec::new();
     while let Some(row) = rows.next()? {
         let command: String = row.get(2)?;
-        let mut questions = tx.prepare("SELECT substr(json_object(
-            'question',COALESCE(json_extract(data,'$.external.payload.description'),json_extract(data,'$.external.payload.title')),
-            'answer',json_extract(data,'$.answer')),1,1500) FROM questions
-            WHERE command_id=?1 AND json_extract(data,'$.state')='answered' ORDER BY rowid DESC LIMIT 4")?;
+        let mut questions = tx.prepare("SELECT substr((jsonb_build_object('question',COALESCE(((data)::jsonb #>> ARRAY['external','payload','description']),((data)::jsonb #>> ARRAY['external','payload','title'])),'answer',((data)::jsonb #> ARRAY['answer'])))::text,1,1500) FROM questions
+            WHERE command_id=$1 AND ((data)::jsonb #>> ARRAY['state'])='answered' ORDER BY rowid DESC NULLS LAST LIMIT 4")?;
         let answers = questions
             .query_map([&command], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<pg::Result<Vec<_>>>()?;
         let report: Option<String> = row.get(1)?;
         let assistant = report.as_deref().map(|text| {
             let text = text

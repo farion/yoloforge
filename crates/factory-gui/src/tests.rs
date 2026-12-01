@@ -900,7 +900,17 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    assert_status(s, input); // After a normal model reply, the user can continue in the composer.
+    let handoff = crate::tr!("Diskussion: Umsetzung einreihen");
+    assert_status(s, handoff);
+    assert!(!command_waits_for_answer(s, &s.commands[0]));
+    assert!(inbox_discussions(s, s.tickets[0].project_id).iter().any(|entry| entry.open));
+    assert_eq!(crate::views::status_color(handoff), crate::views::status_color(input));
+
+    // Answered questions must not keep the completed discussion in "reply needed".
+    previous_question.state = QuestionState::Answered;
+    s.questions.push(previous_question.clone());
+    assert_status(s, handoff);
+    s.questions.clear();
 
     previous_question.state = QuestionState::Pending;
     s.questions.push(previous_question);
@@ -1166,7 +1176,8 @@ fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit(
         for _ in 0..2 { let _ = draw(&mut app, vec![]); }
         let completed_turn = draw(&mut app, vec![]);
         let text = texts(&completed_turn);
-        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
@@ -4167,8 +4178,10 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             assert!(!closed);
             let mut text = vec![];
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-            assert!(text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
-            assert!(app.notices.is_empty());
+            assert!(!text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
+            assert_eq!(app.notices.len(), 1);
+            assert_eq!(app.notices[0].2, crate::app::ToastKind::Error);
+            app.notices.clear();
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
         let (response, queued_notice) = if action == "queue" {
@@ -5856,6 +5869,12 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     for _ in 0..4 { let _ = draw(&mut app, vec![]); }
+    let output = draw(&mut app, vec![]);
+    let mut text = Vec::new();
+    for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+    assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(text.iter().any(|label| label == crate::tr!("Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort.")));
     let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-discussion-inbox-open", root)))).unwrap();
     let _ = draw(&mut app, click_events(button.center()));
     assert!(app.dialog.is_none());
@@ -8808,6 +8827,45 @@ fn opencode_keeps_answered_forms_before_the_response_even_when_tool_and_form_ids
     ], Some(snapshot), root, None);
     use crate::conversation::TranscriptRow;
     assert!(matches!(rows.as_slice(), [TranscriptRow::Message(_, _), TranscriptRow::Question(_), TranscriptRow::Message(_, _)]));
+}
+
+#[test]
+fn discussion_followup_archives_keep_answered_questions_before_the_agent_reply() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let root = snapshot.commands[0].session_root();
+    snapshot.questions.truncate(1);
+    let question = &mut snapshot.questions[0];
+    question.state = QuestionState::Answered;
+    question.external.kind = QuestionKind::Form;
+    question.external.external_id = "form_id_different_from_call_id".into();
+    question.external.payload = json!({
+        "metadata": {"tool": {"messageID": "msg_question", "id": "call_question"}}
+    });
+    let followup = CommandId::new();
+    // Both loading just the latest archive and merging overlapping archives must work.
+    for overlapping in [false, true] {
+        let entry = |sequence, message| Arc::new(ArchivedMessage {
+            sequence, sample_revision: 1, captured_unix_ms: sequence, message,
+        });
+        let question_message = json!({"id":"msg_question","type":"assistant","content":[
+            {"id":"call_question","type":"tool","name":"question","state":{"input":{}}}
+        ]});
+        let mut entries = Vec::new();
+        if overlapping {
+            entries.push((root, entry(1, question_message.clone())));
+        }
+        entries.push((followup, entry(2, question_message)));
+        entries.push((followup, entry(3, json!({
+            "id":"msg_reply","type":"assistant","text":"Keine weitere Frage. Bereit zur Umsetzung."
+        }))));
+        let entries = crate::conversation::ordered_messages(entries.into_iter(), false, None);
+        let rows = crate::conversation::transcript_rows(entries, Some(snapshot), root, None);
+        use crate::conversation::TranscriptRow;
+        assert!(matches!(rows.as_slice(), [
+            TranscriptRow::Message(_, _), TranscriptRow::Question(_), TranscriptRow::Message(_, _)
+        ]), "Old answered questions must not appear after the latest reply");
+    }
 }
 
 #[test]

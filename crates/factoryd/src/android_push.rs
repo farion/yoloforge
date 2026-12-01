@@ -533,7 +533,7 @@ mod tests {
     #[tokio::test]
     async fn firebase_settings_are_admin_only_and_credentials_are_write_only() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let credentials = || {
             store
                 .create_device(CreateDevice {

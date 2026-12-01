@@ -2,10 +2,10 @@ use super::*;
 
 impl Store {
     pub fn task_history(&self, id: TicketId, before: Option<u64>) -> Result<TaskHistoryPage> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let id = id.to_string();
         let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=?1)", [&id], |r| r.get(0),
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1)", [&id], |r| r.get(0),
         )?;
         if !exists {
             return Err(StoreError::NotFound);
@@ -13,31 +13,31 @@ impl Store {
         // Consult the assignment journal, not all commands on a reused session.
         let mut statement = db.prepare(
             "WITH assigned_commands(id) AS (
-                SELECT r.prepare_id FROM scheduler_runs r WHERE r.ticket_id=?1
+                SELECT r.prepare_id FROM scheduler_runs r WHERE r.ticket_id=$1
                   AND r.rowid=(SELECT MIN(first.rowid) FROM scheduler_runs first WHERE first.prepare_id=r.prepare_id)
-                UNION SELECT agent_id FROM scheduler_runs WHERE ticket_id=?1 AND agent_id IS NOT NULL
-                  UNION SELECT json_extract(data,'$.execution_command') FROM tickets WHERE id=?1
-                  UNION SELECT json_extract(payload,'$.execution_command') FROM events WHERE aggregate_id=?1 AND kind='ticket.updated'
-                  UNION SELECT json_extract(payload,'$.previous_command') FROM events WHERE aggregate_id=?1 AND kind IN ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued','intent.action')
-                  UNION SELECT json_extract(payload,'$.previous_root') FROM events WHERE aggregate_id=?1 AND kind IN ('discussion.restart','discussion.implement')
-                  UNION SELECT json_extract(payload,'$.previous_command') FROM events WHERE aggregate_id=?1 AND kind IN ('discussion.restart','discussion.implement')
-                  UNION SELECT source_id FROM validations WHERE ticket_id=?1
-                  UNION SELECT reviewer_id FROM validations WHERE ticket_id=?1
-                  UNION SELECT json_extract(data,'$.command') FROM task_routing WHERE ticket_id=?1
-                  UNION SELECT json_extract(payload,'$.command_id') FROM events WHERE aggregate_id=?1 AND kind='task.routing_run'
-                  UNION SELECT json_extract(payload,'$.command_id') FROM events WHERE aggregate_id=?1 AND kind='intent.draft_reset_requested'
+                UNION SELECT agent_id FROM scheduler_runs WHERE ticket_id=$1 AND agent_id IS NOT NULL
+                  UNION SELECT ((data)::jsonb #>> ARRAY['execution_command']) FROM tickets WHERE id=$1
+                  UNION SELECT ((payload)::jsonb #>> ARRAY['execution_command']) FROM events WHERE aggregate_id=$1 AND kind='ticket.updated'
+                  UNION SELECT ((payload)::jsonb #>> ARRAY['previous_command']) FROM events WHERE aggregate_id=$1 AND kind IN ('task.retried','task.session_recovered','task.merger_recovered','task.workspace_requeued','intent.action')
+                  UNION SELECT ((payload)::jsonb #>> ARRAY['previous_root']) FROM events WHERE aggregate_id=$1 AND kind IN ('discussion.restart','discussion.implement')
+                  UNION SELECT ((payload)::jsonb #>> ARRAY['previous_command']) FROM events WHERE aggregate_id=$1 AND kind IN ('discussion.restart','discussion.implement')
+                  UNION SELECT source_id FROM validations WHERE ticket_id=$1
+                  UNION SELECT reviewer_id FROM validations WHERE ticket_id=$1
+                  UNION SELECT ((data)::jsonb #>> ARRAY['command']) FROM task_routing WHERE ticket_id=$1
+                  UNION SELECT ((payload)::jsonb #>> ARRAY['command_id']) FROM events WHERE aggregate_id=$1 AND kind='task.routing_run'
+                  UNION SELECT ((payload)::jsonb #>> ARRAY['command_id']) FROM events WHERE aggregate_id=$1 AND kind='intent.draft_reset_requested'
               ), related(id) AS (
                 SELECT id FROM assigned_commands WHERE id IS NOT NULL
                 UNION SELECT id FROM questions WHERE command_id IN (SELECT id FROM assigned_commands)
-                UNION SELECT ?1
+                UNION SELECT $1
              )
               SELECT sequence, kind, created_unix_ms, payload FROM events
-               WHERE sequence<?2
+               WHERE sequence<$2
                  AND sequence>=COALESCE((SELECT MAX(sequence) FROM events
-                    WHERE aggregate_id=?1 AND kind='intent.returned_to_draft'),0)
+                    WHERE aggregate_id=$1 AND kind='intent.returned_to_draft'),0)
                  AND (
                    aggregate_id IN (SELECT id FROM related)
-                   OR (kind='supervisor.evaluation' AND json_extract(payload,'$.target_command_id') IN (SELECT id FROM assigned_commands))
+                   OR (kind='supervisor.evaluation' AND ((payload)::jsonb #>> ARRAY['target_command_id']) IN (SELECT id FROM assigned_commands))
               )
                AND kind IN ('ticket.created','ticket.updated','task.saved','task.edit_started',
                     'task.routing','task.retried','task.session_recovered','task.merger_recovered','scheduler.blocked','command.created','command.updated',
@@ -45,7 +45,7 @@ impl Store {
                       'validation.failed','validation.uncertain','validation.limit','validation.retry_queued',
                        'publication.recovered','publication.retry_queued','intent.action','publication.manually_approved',
                       'supervisor.evaluation','memory.evaluation','intent.draft_reset_requested','intent.returned_to_draft')
-             ORDER BY sequence DESC LIMIT 101",
+             ORDER BY sequence DESC NULLS LAST LIMIT 101",
         )?;
         let rows = statement.query_map(
             params![id, before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],

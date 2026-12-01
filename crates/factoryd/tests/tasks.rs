@@ -38,7 +38,7 @@ fn configure_models(s: &Store) {
 
 #[tokio::test]
 async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work() {
-    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Explicit actions".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -93,7 +93,7 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
 
 #[test]
 fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_reviewer() {
-    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Manual approval".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -142,7 +142,7 @@ fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_review
 
 #[tokio::test]
 async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Long prompt".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -184,7 +184,7 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
 
 #[test]
 fn long_prompt_reaches_orchestrator_and_worker_without_truncation() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Long prompt".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -218,7 +218,7 @@ fn long_prompt_reaches_orchestrator_and_worker_without_truncation() {
 #[test]
 fn skills_reach_only_the_implementer_and_are_pinned_before_routing() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
         runner_mapping: None,
@@ -296,7 +296,7 @@ fn inaccessible_project_path_waits_on_its_assigned_runner_and_recovers() {
 fn check_preparation_retry(error: &str, access_denied: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let p = s.create_project(CreateProject {
         logo: None,
         runner_mapping: None,
@@ -333,9 +333,9 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
         assert_eq!(s.task_payload(ticket.id).unwrap().routing_note,
             "Orchestrator wartet: Runner hat keinen Zugriff auf den Projektpfad");
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute("UPDATE events SET created_unix_ms=?1 WHERE aggregate_id=?2 AND kind='command.updated'",
-            rusqlite::params![now - 5_000, first.id.to_string()]).unwrap();
+        let db = factoryd::database::Connection::open_test(&path).unwrap();
+        db.execute("UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2 AND kind='command.updated'",
+            factoryd::database::params![now - 5_000, first.id.to_string()]).unwrap();
         drop(db);
         s.scheduler_tick().unwrap();
         assert!(s.pending(runner).unwrap().is_empty(), "Do not retry before the short cooldown");
@@ -350,11 +350,11 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
     assert!(history.entries.windows(2).all(|pair| pair[0].sequence > pair[1].sequence));
     drop(s);
 
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute("UPDATE events SET created_unix_ms=0 WHERE aggregate_id=?1 AND kind='command.updated'",
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute("UPDATE events SET created_unix_ms=0 WHERE aggregate_id=$1 AND kind='command.updated'",
         [first.id.to_string()]).unwrap();
     drop(db);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let pending = s.pending(runner).unwrap();
@@ -380,7 +380,7 @@ fn automatic_setup_preserves_user_model_and_missing_model_blocks_agents() {
     for configured in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         let p = s
             .create_project(CreateProject {
                 logo: None,
@@ -427,7 +427,7 @@ fn automatic_setup_preserves_user_model_and_missing_model_blocks_agents() {
         }
         drop(s);
         assert_eq!(
-            Store::open(&path).unwrap().snapshot().unwrap().projects[0].profile,
+            Store::open_test(&path).unwrap().snapshot().unwrap().projects[0].profile,
             before
         );
     }
@@ -444,7 +444,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         let p = s
             .create_project(CreateProject {
                 logo: None,
@@ -531,7 +531,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             },
         );
         drop(s);
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         for _ in 0..3 {
             s.scheduler_tick().unwrap();
         }
@@ -652,7 +652,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
             }
             complete(&s,&evaluation,CommandOutput::Agent{agent:AgentProgress{session_id:evaluation.session_id(),message_id:agent_message_id(evaluation.id),phase:AgentPhase::Succeeded,summary:serde_json::json!({"memory":"Correction: earlier tests incomplete; negative-number tests now reported; calculator implementation retained.","supersedes":old.id}).to_string()}});
             drop(s);
-            let s = Store::open(&path).unwrap();
+            let s = Store::open_test(&path).unwrap();
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             let previous = s.knowledge_note(old.id).unwrap();
@@ -694,7 +694,7 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         let p = s
             .create_project(CreateProject {
                 logo: None,
@@ -771,8 +771,8 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
             .filter(|n| n.question_id == Some(question.id)).count();
         assert_eq!(alerts(), usize::from(form && expected.is_none() && reply.starts_with("interview")));
         if reply == "permission timeout" {
-            let db = rusqlite::Connection::open(&path).unwrap();
-            db.execute("UPDATE events SET created_unix_ms=0 WHERE kind='question.created' AND aggregate_id=?1",
+            let db = factoryd::database::Connection::open_test(&path).unwrap();
+            db.execute("UPDATE events SET created_unix_ms=0 WHERE kind='question.created' AND aggregate_id=$1",
                 [question.id.to_string()]).unwrap();
             for _ in 0..3 { s.scheduler_tick().unwrap(); }
             let timed_out = &s.snapshot().unwrap().questions[0];
@@ -810,7 +810,7 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
         }
         if form {
             drop(s);
-            let s = Store::open(&path).unwrap();
+            let s = Store::open_test(&path).unwrap();
             for _ in 0..3 {
                 s.scheduler_tick().unwrap();
             }
@@ -894,7 +894,7 @@ fn orchestrator_answers_supported_questions_or_escalates_to_the_user() {
             },
         );
         drop(s);
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         s.scheduler_tick().unwrap();
         let q = s.snapshot().unwrap().questions[0].clone();
         assert_eq!(
@@ -971,7 +971,7 @@ fn final_archive(s: &Store, c: &RunnerCommand) {
 
 #[test]
 fn workspace_identity_failure_requeues_once_without_duplicating_the_intent() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Workspace guard".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1023,7 +1023,7 @@ fn discussion_chat_can_start_implementation_without_waiting_for_archive() {
 }
 
 fn run_discussion_handoff(from_chat: bool) {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Discussion".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1203,7 +1203,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
     for (changed, decision_only, fail_initial) in [(true, false, false), (false, false, false), (true, true, false), (false, false, true)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         let project = s.create_project(CreateProject {
             logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
             name: "Manual session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1275,7 +1275,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         }, None).is_err(), "Review must not bypass a queued chat turn");
 
         drop(s);
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
         assert_eq!(s.prompt_manual_session(first.id, body).unwrap().id, turn.id);
         assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
@@ -1339,7 +1339,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             let pending = s.pending(runner).unwrap();
             assert!(!pending.iter().any(is_merger_recovery), "Retry must respect backoff: {pending:?}");
             assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
-            rusqlite::Connection::open(&path).unwrap()
+            factoryd::database::Connection::open_test(&path).unwrap()
                 .execute("UPDATE delivery_retries SET next_ms=0 WHERE step='integration'", []).unwrap();
             s.merger_tick().unwrap();
             let merger = s.pending(runner).unwrap().into_iter().find(is_merger_recovery).unwrap();
@@ -1381,7 +1381,7 @@ fn cancelling_an_intent_with_an_open_question_keeps_it_in_the_archive() {
 fn check_stop_with_open_question(keep_intent: bool) {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("db");
-    let s = Store::open(&db).unwrap();
+    let s = Store::open_test(&db).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Delete active".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1414,7 +1414,7 @@ fn check_stop_with_open_question(keep_intent: bool) {
     } else { s.delete_task(intent.id, DeleteTask { request_id: request }) };
     assert_eq!(stop(&s).unwrap().status, TicketState::Cancelled);
     drop(s);
-    let s = Store::open(&db).unwrap();
+    let s = Store::open_test(&db).unwrap();
     assert_eq!(stop(&s).unwrap().status, TicketState::Cancelled);
     assert_eq!(s.task_payload(intent.id).is_ok(), keep_intent);
     assert!(s.sync_questions(runner, run.id, snapshot()).unwrap().is_empty());
@@ -1431,8 +1431,8 @@ fn check_stop_with_open_question(keep_intent: bool) {
 #[test]
 fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publication() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("factory.sqlite3");
-    let s = Store::open(&path).unwrap();
+    let path = dir.path().join("factory.state");
+    let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Snapshot recovery".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1463,17 +1463,17 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     final_archive(&s, &run);
     // Model the deployed legacy state and restart, as with WOAI-4.
     drop(s);
-    rusqlite::Connection::open(&path).unwrap().execute(
-        "UPDATE tickets SET data=json_set(data,'$.status','blocked','$.routing_note','Review-Snapshot ausstehend; Lösung in der Inbox.') WHERE id=?1",
+    factoryd::database::Connection::open_test(&path).unwrap().execute(
+        "UPDATE tickets SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['status'],COALESCE(to_jsonb('blocked'::text),'null'::jsonb),true),ARRAY['routing_note'],COALESCE(to_jsonb('Review-Snapshot ausstehend; Lösung in der Inbox.'::text),'null'::jsonb),true))::text WHERE id=$1",
         [intent.id.to_string()]).unwrap();
-    let s = Store::open(&path).unwrap();
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     for rowid in -31..0 {
         let stale = CommandId::new();
         db.execute(
             "INSERT INTO commands(rowid,id,stream_id,runner_id,state,data)
-             SELECT ?1,?2,stream_id,runner_id,state,json_set(data,'$.id',?2) FROM commands WHERE id=?3",
-            rusqlite::params![rowid, stale.to_string(), run.id.to_string()],
+             SELECT $1,$2,stream_id,runner_id,state,(jsonb_set((data)::jsonb,ARRAY['id'],COALESCE(to_jsonb($2::text),'null'::jsonb),true))::text FROM commands WHERE id=$3",
+            factoryd::database::params![rowid, stale.to_string(), run.id.to_string()],
         ).unwrap();
     }
     s.merger_tick().unwrap();
@@ -1483,7 +1483,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
         "Neither the current unreviewed snapshot nor older results may enter publication recovery");
     assert!(s.pending_review_snapshot_recoveries(RunnerId::new()).unwrap().is_empty());
     db.execute("DELETE FROM commands WHERE rowid BETWEEN -31 AND -1", []).unwrap();
-    db.execute("UPDATE tickets SET data=json_set(data,'$.updated_unix_ms',0) WHERE id=?1",
+    db.execute("UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['updated_unix_ms'],COALESCE(to_jsonb(0),'null'::jsonb),true))::text WHERE id=$1",
         [intent.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
     assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
@@ -1519,8 +1519,8 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert_eq!(pending.len(), 1);
     let publication = &pending[0];
     assert_eq!(direct_merge_source(publication), Some(run.id));
-    db.execute("UPDATE commands SET data=json_set(data,'$.agent_spec.role',?1,'$.agent_spec.prompt',?2) WHERE id=?3",
-        rusqlite::params![APPROVED_PUBLICATION_ROLE, run.id.to_string(), publication.id.to_string()]).unwrap();
+    db.execute("UPDATE commands SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['agent_spec','role'],COALESCE(to_jsonb($1::text),'null'::jsonb),true),ARRAY['agent_spec','prompt'],COALESCE(to_jsonb($2::text),'null'::jsonb),true))::text WHERE id=$3",
+        factoryd::database::params![APPROVED_PUBLICATION_ROLE, run.id.to_string(), publication.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
     assert_eq!(s.command_payload(publication.id).unwrap().state, CommandState::Failed);
     let publication = s.pending(runner).unwrap().pop().unwrap();
@@ -1536,9 +1536,9 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     s.merger_tick().unwrap();
     assert!(s.pending(runner).unwrap().is_empty(), "Retries must respect durable pacing");
     drop(s);
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute("UPDATE delivery_retries SET next_ms=0", []).unwrap();
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.merger_tick().unwrap();
     s.merger_tick().unwrap();
     let pending = s.pending(runner).unwrap();
@@ -1568,7 +1568,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
 #[test]
 fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_agent() {
     let dir = tempfile::tempdir().unwrap();
-    let s = Store::open(&dir.path().join("db")).unwrap();
+    let s = Store::open_test(&dir.path().join("db")).unwrap();
     let runner = RunnerId::new();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None,
@@ -1589,10 +1589,10 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
     });
     agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nBlocked checkout"));
     // Model a completed local-checkout command without running a runner in this store test.
-    let db = rusqlite::Connection::open(dir.path().join("db")).unwrap();
-    db.execute("UPDATE projects SET data=json_set(data,'$.repository','/local/project') WHERE id=?1",
+    let db = factoryd::database::Connection::open_test(dir.path().join("db")).unwrap();
+    db.execute("UPDATE projects SET data=(jsonb_set((data)::jsonb,ARRAY['repository'],COALESCE(to_jsonb('/local/project'::text),'null'::jsonb),true))::text WHERE id=$1",
         [project.id.to_string()]).unwrap();
-    db.execute("UPDATE commands SET data=json_set(data,'$.workspace_spec.setup.repository_source','/local/project') WHERE id=?1",
+    db.execute("UPDATE commands SET data=(jsonb_set((data)::jsonb,ARRAY['workspace_spec','setup','repository_source'],COALESCE(to_jsonb('/local/project'::text),'null'::jsonb),true))::text WHERE id=$1",
         [run.id.to_string()]).unwrap();
     let grant = RequestId::new();
     assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(), "Require a final archive");
@@ -1602,11 +1602,11 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
         "A pre-review snapshot failure must not authorize publication");
     // The remainder exercises legacy recovery for a command that had
     // already been allowed to publish, rather than a review-first command.
-    db.execute("UPDATE commands SET data=json_remove(data,'$.agent_spec.defer_publication') WHERE id=?1",
+    db.execute("UPDATE commands SET data=((data)::jsonb #- ARRAY['agent_spec','defer_publication'])::text WHERE id=$1",
         [run.id.to_string()]).unwrap();
     assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(),
         "A scheduled legacy intent must recover through a review, not by publishing an unapproved result");
-    db.execute("DELETE FROM scheduler_runs WHERE agent_id=?1", [run.id.to_string()]).unwrap();
+    db.execute("DELETE FROM scheduler_runs WHERE agent_id=$1", [run.id.to_string()]).unwrap();
     assert!(s.claim_publication_recovery(runner, run.id, grant).unwrap());
     assert!(!s.claim_publication_recovery(runner, run.id, RequestId::new()).unwrap());
     let blocked = s.task_payload(intent.id).unwrap();
@@ -1632,7 +1632,7 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
 #[test]
 fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_but_not_active_work() {
     let dir = tempfile::tempdir().unwrap();
-    let s = Store::open(&dir.path().join("db")).unwrap();
+    let s = Store::open_test(&dir.path().join("db")).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Delete inactive".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1670,7 +1670,7 @@ fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_but_not_act
 
 #[test]
 fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
-    let s = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Retry routing".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1712,7 +1712,7 @@ fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
 fn stopped_intent_recovers_in_a_fresh_session_on_the_same_worktree() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Continue stopped session".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1739,7 +1739,7 @@ fn stopped_intent_recovers_in_a_fresh_session_on_the_same_worktree() {
     assert!(s.pending(runner).unwrap().is_empty());
     final_archive(&s, &first);
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let pending = s.pending(runner).unwrap();
@@ -1762,7 +1762,7 @@ fn stopped_intent_recovers_in_a_fresh_session_on_the_same_worktree() {
 #[test]
 fn recovery_answer_restarts_diagnosis_but_does_not_authorize_a_retry() {
     let dir = tempfile::tempdir().unwrap();
-    let s = Store::open(&dir.path().join("db")).unwrap();
+    let s = Store::open_test(&dir.path().join("db")).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Recovery question".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1816,7 +1816,7 @@ fn recovery_answer_restarts_diagnosis_but_does_not_authorize_a_retry() {
 fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Existing project".into(), repository: "/source/project".into(), base_branch: "main".into(),
@@ -1832,15 +1832,15 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     prepare(&s, &s.pending(runner).unwrap()[0]);
     s.scheduler_tick().unwrap();
     let implementation = s.pending(runner).unwrap().pop().unwrap();
-    rusqlite::Connection::open(&path).unwrap().execute(
-        "UPDATE commands SET data=json_remove(data,'$.agent_spec.defer_publication') WHERE id=?1",
+    factoryd::database::Connection::open_test(&path).unwrap().execute(
+        "UPDATE commands SET data=((data)::jsonb #- ARRAY['agent_spec','defer_publication'])::text WHERE id=$1",
         [implementation.id.to_string()],
     ).unwrap();
     agent_reply(&s, &implementation, &format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: Lokale Änderungen überschneiden sich mit dem Ergebnis; die Übernahme bleibt vorbereitet, nichts wurde überschrieben.\n\nAgentenergebnis:\nExisting result"));
     final_archive(&s, &implementation);
     drop(s);
 
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == ticket.id).unwrap();
     assert_eq!(current().status, TicketState::Blocked);
     assert!(!s.claim_publication_recovery(runner, implementation.id, RequestId::new()).unwrap());
@@ -1862,7 +1862,7 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
     for read_only in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         let project = s.create_project(CreateProject {
             logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
             name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1895,8 +1895,8 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
         let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == intent.id).unwrap();
         assert_eq!(current().status, TicketState::Validating);
         assert!(s.pending(runner).unwrap().is_empty(), "No Merger without a justified approval");
-        rusqlite::Connection::open(&path).unwrap().execute(
-            "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=?1 AND step='review'", [intent.id.to_string()],
+        factoryd::database::Connection::open_test(&path).unwrap().execute(
+            "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1 AND step='review'", [intent.id.to_string()],
         ).unwrap();
         s.scheduler_tick().unwrap();
         let reviewer = s.pending(runner).unwrap().pop().unwrap();
@@ -1908,7 +1908,7 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
             agent_reply(&s, &merger, PUBLICATION_CONFIRMED_PREFIX);
             assert_eq!(current().status, TicketState::Done);
         } else {
-            agent_reply(&s, &reviewer, r#"{"action":"uncertain","reason":"No implementation was delivered.","next_step":"Restore access to the Overview source and retry the review."}"#);
+            agent_reply(&s, &reviewer, r#"{"action":"rework","problem":"The requested four-column Overview was not implemented.","evidence":"The Implementer explicitly reports that nothing was changed and only proposes the reduction.","followup":"Implement the requested four-column Overview instead of only describing a proposal."}"#);
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
             assert!(matches!(current().status, TicketState::ReworkQueued | TicketState::InProgress));
@@ -1930,7 +1930,7 @@ fn reviewer_requeues_interrupted_implementation_on_the_same_worktree() {
 fn reviewer_requeues_remaining_work(interrupted: bool) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let project = s.create_project(CreateProject {
         logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
         name: "Validation".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -1979,10 +1979,13 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert!(spec.prompt.contains("Implement all three steps"));
     assert!(spec.prompt.contains("I implemented step one."));
     assert!(spec.prompt.contains("return rework even if the same test already failed on the baseline"));
+    assert!(spec.prompt.contains("Review policy: evidenced-defects-v1"));
+    assert!(spec.prompt.contains("a request only to inspect, verify, test"));
+    assert!(spec.prompt.contains("A missing or truncated diff is NEVER evidence"));
     assert!(spec.prompt.contains(&format!("\"runner_reports_unchanged_git_tree\":{}", !interrupted)));
     assert!(spec.prompt.contains(&format!("\"implementer_stopped_without_final_response\":{interrupted}")));
     assert!(!s.desktop_snapshot().unwrap().intent_session_activity.contains_key(&intent.id));
-    agent_reply(&s, &review, r#"{"action":"rework","followup":"Implement steps two and three."}"#);
+    agent_reply(&s, &review, r#"{"action":"rework","problem":"Steps two and three are missing.","evidence":"The Implementer reports only step one complete.","followup":"Implement steps two and three."}"#);
     sample(&s, &review, 1, "Review in progress");
     assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Review in progress");
     sample(&s, &review, 2, "Review update");
@@ -1997,7 +2000,7 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     }).is_err(), "Only the queued Reviewer handoff may resume this session");
     let fresh = create(&s, "A high-priority new intent", 3);
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let pending = s.pending(runner).unwrap();
@@ -2022,13 +2025,13 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     let reviewer = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     let prompt = &reviewer.agent_spec.as_ref().unwrap().prompt;
     assert!(prompt.contains("I implemented step one.") && prompt.contains("I implemented steps two and three."));
-    agent_reply(&s, &reviewer, "Not a valid verdict");
+    agent_reply(&s, &reviewer, r#"{"action":"rework","followup":"The visible diff is incomplete. Check the draft preview call sites and repeat the UI tests."}"#);
     s.scheduler_tick().unwrap();
     let retried = current(&s, intent.id);
     assert_eq!(retried.status, TicketState::Validating);
-    assert_eq!(retried.execution_command, Some(rework.id), "Retry only the Reviewer, not the Implementer");
-    rusqlite::Connection::open(&path).unwrap().execute(
-        "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=?1 AND step='review'", [intent.id.to_string()]).unwrap();
+    assert_eq!(retried.execution_command, Some(rework.id), "A request merely to check/test must retry only the Reviewer, not the Implementer");
+    factoryd::database::Connection::open_test(&path).unwrap().execute(
+        "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1 AND step='review'", [intent.id.to_string()]).unwrap();
     s.scheduler_tick().unwrap();
     let new_review = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     assert_ne!(new_review.id, reviewer.id);
@@ -2127,7 +2130,7 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
     for mixed in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("store");
-        let store = Store::open(&db).unwrap();
+        let store = Store::open_test(&db).unwrap();
         let project = store.create_project(CreateProject {
             key: None, logo: None, runner_mapping: None, request_id: RequestId::new(),
             name: "Release routing".into(), repository: dir.path().join("project").display().to_string(),
@@ -2156,7 +2159,7 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
         assert_eq!(first.kind, if mixed { CommandKind::PrepareWorkspace } else { CommandKind::TargetGit });
         if mixed { prepare(&store, first); }
         drop(store);
-        let store = Store::open(&db).unwrap();
+        let store = Store::open_test(&db).unwrap();
         store.scheduler_tick().unwrap();
         let pending = store.pending(runner).unwrap();
         assert_eq!(pending.len(), 1);
@@ -2182,7 +2185,7 @@ fn orchestrated_git_runs_directly_or_separates_the_worker_prompt() {
 #[test]
 fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
     use futures_util::FutureExt;
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         key: None, logo: None, runner_mapping: None, request_id: RequestId::new(),
         name: "Wakeup".into(), repository: "factory:managed".into(), base_branch: "main".into(),
@@ -2227,7 +2230,7 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
 
 #[test]
 fn published_session_cannot_be_reused_even_after_reopening_it() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
         runner_mapping: None, key: None, request_id: RequestId::new(),
@@ -2288,7 +2291,7 @@ fn published_session_cannot_be_reused_even_after_reopening_it() {
 async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_missing_context() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let p = s
         .create_project(CreateProject {
             logo: None,
@@ -2356,9 +2359,9 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
     let missing = CommandId::new();
     {
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute("UPDATE tickets SET data=json_set(data,'$.requested_session',?1) WHERE id=?2",
-            rusqlite::params![missing.to_string(), orphan.id.to_string()]).unwrap();
+        let db = factoryd::database::Connection::open_test(&path).unwrap();
+        db.execute("UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['requested_session'],COALESCE(to_jsonb($1::text),'null'::jsonb),true))::text WHERE id=$2",
+            factoryd::database::params![missing.to_string(), orphan.id.to_string()]).unwrap();
     }
     for _ in 0..2 { s.scheduler_tick().unwrap(); }
     let problems = s.desktop_snapshot().unwrap().intent_problems;
@@ -2454,7 +2457,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
         )
         .is_err());
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     assert_eq!(s.scheduler_policy(p.id).unwrap().unwrap().max_parallel, 3);
     assert_eq!(s.snapshot().unwrap().projects[0].max_sessions, 3);
 }
@@ -2471,7 +2474,7 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         let p = s
             .create_project(CreateProject {
                 logo: None,
@@ -2505,18 +2508,18 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
         let c = s.pending(runner).unwrap()[0].clone();
         decide(&s, &c, answer);
         s.scheduler_tick().unwrap();
-        let db = rusqlite::Connection::open(&path).unwrap();
+        let db = factoryd::database::Connection::open_test(&path).unwrap();
         // Malformed replies must remain retryable past the former attempt limit.
         let terminal = ["\"wait\"", "\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
         if !terminal {
-            let count: u32 = db.query_row("SELECT json_extract(data,'$.attempts') FROM task_routing WHERE ticket_id=?1",
+            let count: u32 = db.query_row("SELECT ((data)::jsonb #>> ARRAY['attempts'])::bigint FROM task_routing WHERE ticket_id=$1",
                 [t.id.to_string()], |r| r.get(0)).unwrap();
             assert_eq!(count, 1);
         }
-        db.execute("UPDATE task_routing SET data=json_set(data,'$.after_ms',0,'$.attempts',?2) WHERE ticket_id=?1",
-            rusqlite::params![t.id.to_string(), if terminal { 1 } else { 3 }]).unwrap();
+        db.execute("UPDATE task_routing SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['after_ms'],COALESCE(to_jsonb(0),'null'::jsonb),true),ARRAY['attempts'],COALESCE(to_jsonb($2::bigint),'null'::jsonb),true))::text WHERE ticket_id=$1",
+            factoryd::database::params![t.id.to_string(), if terminal { 1 } else { 3 }]).unwrap();
         drop(s);
-        let s = Store::open(&path).unwrap();
+        let s = Store::open_test(&path).unwrap();
         for _ in 0..5 {
             s.scheduler_tick().unwrap();
         }
@@ -2564,7 +2567,7 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
 fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_scheduler_continues() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let p = s
         .create_project(CreateProject {
             logo: None,
@@ -2601,14 +2604,11 @@ fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_scheduler_conti
     .unwrap();
     s.complete(runner,old.id,CommandResult{request_id:RequestId::new(),ownership_epoch:1,result:CommandOutput::WorkspaceError{workspace_error:"Repository import failed; check runner Git access. Retry preparation after fixing access; no files deleted".into()}}).unwrap();
     drop(s);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP TABLE local_project_recovery;
-        DROP TABLE IF EXISTS android_push_delivered;
-        DROP TABLE IF EXISTS android_push_devices;
-        PRAGMA user_version=23;")
-        .unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    // The standalone import supplies the recovery marker for legacy commands.
+    db.execute("INSERT INTO local_project_recovery(command_id) VALUES($1)", [old.id.to_string()]).unwrap();
     drop(db);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.recover_local_projects(RunnerId::new()).unwrap();
     assert_eq!(s.snapshot().unwrap().commands.len(), 1);
     let p = s.snapshot().unwrap().projects[0].clone();
@@ -2665,7 +2665,7 @@ fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_scheduler_conti
     )
     .unwrap();
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.recover_local_projects(runner).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
@@ -2733,7 +2733,7 @@ fn legacy_missing_folder_failure_gets_one_fenced_replacement_and_scheduler_conti
 fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let p = s
         .create_project(CreateProject {
             logo: None,
@@ -2847,7 +2847,7 @@ fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     )
     .unwrap();
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let commands = s.snapshot().unwrap().commands;

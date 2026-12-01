@@ -44,7 +44,7 @@ impl Store {
         if end > file.bytes || (end != file.bytes && bytes.len() != ARCHIVE_CHUNK_LIMIT) {
             return Err(StoreError::Invalid("Invalid chunk boundary"));
         }
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if command.kind != CommandKind::RunAgent
@@ -56,7 +56,7 @@ impl Store {
         }
         let known_revision: Option<u64> = tx
             .query_row(
-                "SELECT json_extract(data,'$.revision') FROM archive_status WHERE command_id=?1",
+                "SELECT (((data)::jsonb #>> ARRAY['revision'])::bigint) FROM archive_status WHERE command_id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -66,7 +66,7 @@ impl Store {
         }
         // Supplemental bytes must correspond to an already archived typed URI,
         // never an arbitrary file claimed independently of the conversation.
-        let raw:Option<String>=tx.query_row("SELECT data FROM archive_messages WHERE command_id=?1 AND message_id=?2 AND sample_revision<=?3 ORDER BY sequence DESC LIMIT 1",params![id.to_string(),file.message_id,file.source_revision],|r|r.get(0)).optional()?;
+        let raw:Option<String>=tx.query_row("SELECT data FROM archive_messages WHERE command_id=$1 AND message_id=$2 AND sample_revision<=$3 ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),file.message_id,file.source_revision],|r|r.get(0)).optional()?;
         let raw: serde_json::Value = serde_json::from_str(&raw.ok_or(StoreError::WorkConflict)?)?;
         if !archive_file_references(&raw)
             .iter()
@@ -74,7 +74,7 @@ impl Store {
         {
             return Err(StoreError::WorkConflict);
         }
-        let previous:Option<(String,u64,bool)>=tx.query_row("SELECT data,received,complete FROM archive_blobs WHERE command_id=?1 AND sha256=?2",params![id.to_string(),file.sha256],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
+        let previous:Option<(String,u64,bool)>=tx.query_row("SELECT data,received,complete FROM archive_blobs WHERE command_id=$1 AND sha256=$2",params![id.to_string(),file.sha256],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
         let (received, complete) = if let Some((data, received, complete)) = previous {
             let saved: ArchiveBlob = serde_json::from_str(&data)?;
             if saved != *file {
@@ -83,7 +83,7 @@ impl Store {
             (received, complete)
         } else {
             let (count, total): (u64, u64) = tx.query_row(
-                "SELECT count(*),coalesce(sum(bytes),0) FROM archive_blobs WHERE command_id=?1",
+                "SELECT count(*),coalesce(sum(bytes),0)::bigint FROM archive_blobs WHERE command_id=$1",
                 [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
@@ -91,7 +91,7 @@ impl Store {
                 return Err(StoreError::Invalid("Command archive blob budget exceeded"));
             }
             tx.execute(
-                "INSERT INTO archive_blobs(command_id,sha256,data,bytes) VALUES(?1,?2,?3,?4)",
+                "INSERT INTO archive_blobs(command_id,sha256,data,bytes) VALUES($1,$2,$3,$4)",
                 params![
                     id.to_string(),
                     file.sha256,
@@ -102,7 +102,7 @@ impl Store {
             (0, false)
         };
         if chunk.offset < received {
-            let previous:Option<Vec<u8>>=tx.query_row("SELECT data FROM archive_blob_chunks WHERE command_id=?1 AND sha256=?2 AND offset=?3",params![id.to_string(),file.sha256,chunk.offset],|r|r.get(0)).optional()?;
+            let previous:Option<Vec<u8>>=tx.query_row("SELECT data FROM archive_blob_chunks WHERE command_id=$1 AND sha256=$2 AND \"offset\"=$3",params![id.to_string(),file.sha256,chunk.offset],|r|r.get(0)).optional()?;
             if previous.as_ref() != Some(&bytes) {
                 return Err(StoreError::RequestConflict);
             }
@@ -115,13 +115,13 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         tx.execute(
-            "INSERT INTO archive_blob_chunks(command_id,sha256,offset,data) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO archive_blob_chunks(command_id,sha256,\"offset\",data) VALUES($1,$2,$3,$4)",
             params![id.to_string(), file.sha256, chunk.offset, bytes],
         )?;
         let complete = end == file.bytes;
         if complete {
             let mut digest = Sha256::new();
-            let mut statement=tx.prepare("SELECT data FROM archive_blob_chunks WHERE command_id=?1 AND sha256=?2 ORDER BY offset")?;
+            let mut statement=tx.prepare("SELECT data FROM archive_blob_chunks WHERE command_id=$1 AND sha256=$2 ORDER BY \"offset\" NULLS FIRST")?;
             let rows = statement.query_map(params![id.to_string(), file.sha256], |r| {
                 r.get::<_, Vec<u8>>(0)
             })?;
@@ -133,7 +133,7 @@ impl Store {
             }
         }
         tx.execute(
-            "UPDATE archive_blobs SET received=?3,complete=?4 WHERE command_id=?1 AND sha256=?2",
+            "UPDATE archive_blobs SET received=$3,complete=$4 WHERE command_id=$1 AND sha256=$2",
             params![id.to_string(), file.sha256, end, complete],
         )?;
         if complete {
@@ -147,9 +147,9 @@ impl Store {
     }
 
     pub fn archive_blobs(&self, id: CommandId, through: Option<u64>) -> Result<ArchiveBlobIndex> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut stmt = db.prepare(
-            "SELECT data FROM archive_blobs WHERE command_id=?1 AND complete=1 ORDER BY rowid",
+            "SELECT data FROM archive_blobs WHERE command_id=$1 AND complete=1 ORDER BY rowid NULLS FIRST",
         )?;
         let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
         let mut files = Vec::new();
@@ -171,8 +171,8 @@ impl Store {
         if offset > ARCHIVE_BLOB_LIMIT || !offset.is_multiple_of(ARCHIVE_CHUNK_LIMIT as u64) {
             return Err(StoreError::Invalid("Invalid chunk offset"));
         }
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let value:Option<(String,Vec<u8>)>=db.query_row("SELECT b.data,c.data FROM archive_blobs b JOIN archive_blob_chunks c ON c.command_id=b.command_id AND c.sha256=b.sha256 WHERE b.command_id=?1 AND b.sha256=?2 AND b.complete=1 AND c.offset=?3",params![id.to_string(),sha256,offset],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let value:Option<(String,Vec<u8>)>=db.query_row("SELECT b.data,c.data FROM archive_blobs b JOIN archive_blob_chunks c ON c.command_id=b.command_id AND c.sha256=b.sha256 WHERE b.command_id=$1 AND b.sha256=$2 AND b.complete=1 AND c.\"offset\"=$3",params![id.to_string(),sha256,offset],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let (file, bytes) = value.ok_or(StoreError::NotFound)?;
         Ok(ArchiveBlobChunk::new(
             serde_json::from_str(&file)?,

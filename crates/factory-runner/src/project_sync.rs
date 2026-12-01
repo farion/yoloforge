@@ -222,7 +222,7 @@ mod tests {
         let (_pack_dir, pack) = bundle(&source, &oid, None).unwrap();
         assert!(fs::metadata(&pack).unwrap().len() > CHECKPOINT_BUNDLE_LIMIT as u64);
 
-        let store = factoryd::store::Store::open(&root.join("server.db")).unwrap();
+        let store = factoryd::store::Store::open_test(&root.join("server.db")).unwrap();
         let p = store.create_project(CreateProject {
             request_id: RequestId::new(), name: "Large bundle".into(), key: None, logo: None,
             repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,

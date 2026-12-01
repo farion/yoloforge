@@ -1134,6 +1134,9 @@ fn checkout_lock_recovery_never_removes_live_or_foreign_locks() {
     // Model the lock files left by a killed process, with the OS lease gone.
     guard.path = None;
     guard.proof = None;
+    // Other parallel tests may be between fork and exec with an inherited fd.
+    // Release the lease explicitly to model the stated post-crash condition.
+    fs2::FileExt::unlock(&file).unwrap();
     drop(file);
     drop(guard);
     recover_checkout_lock(&path).unwrap();

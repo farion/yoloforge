@@ -40,7 +40,7 @@ fn stream_body(project: ProjectId, runner: RunnerId, ticket: TicketId) -> Create
 #[test]
 fn stream_assignment_is_project_scoped_exclusive_and_idempotent() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let other = project(&store);
     let t = create_ticket(&store, p.id);
@@ -69,7 +69,7 @@ fn stream_assignment_is_project_scoped_exclusive_and_idempotent() {
 fn accepted_command_survives_restart_results_are_fenced_and_deduplicated() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let t = create_ticket(&store, p.id);
     let runner = RunnerId::new();
@@ -133,7 +133,7 @@ fn accepted_command_survives_restart_results_are_fenced_and_deduplicated() {
     store.acknowledge(runner, cmd.id, ack).unwrap();
     assert_eq!(store.snapshot().unwrap().cursor, cursor);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.pending(runner).unwrap()[0].state,
         CommandState::Accepted
@@ -146,7 +146,7 @@ fn accepted_command_survives_restart_results_are_fenced_and_deduplicated() {
     assert_eq!(completed.state, CommandState::Succeeded);
     let cursor = store.snapshot().unwrap().cursor;
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.complete(runner, cmd.id, result).unwrap(), completed);
     assert_eq!(store.snapshot().unwrap().cursor, cursor);
     assert!(store.pending(runner).unwrap().is_empty());
@@ -173,49 +173,18 @@ fn accepted_command_survives_restart_results_are_fenced_and_deduplicated() {
 }
 
 #[test]
-fn migration_from_v1_preserves_projects_and_adds_work_tables() {
+fn legacy_schema_requires_external_import() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(include_str!("../migrations/001_initial.sql"))
-        .unwrap();
-    let p = Project {
-        logo: None,
-        runner_mapping: None,
-        key: String::new(),
-        deleted: false,
-        max_sessions: default_session_limit(),
-        paused: false,
-        runner_bindings: Default::default(),
-        mirrors: Default::default(),
-        setup: None,
-        profile: ExecutionProfile::default(),
-        id: ProjectId::new(),
-        revision: Revision(1),
-        name: "before migration".into(),
-        repository: "/tmp/repo".into(),
-        base_branch: "main".into(),
-        created_unix_ms: 1,
-    };
-    db.execute(
-        "INSERT INTO projects VALUES(?1,?2)",
-        rusqlite::params![p.id.to_string(), serde_json::to_string(&p).unwrap()],
-    )
-    .unwrap();
-    drop(db);
-    let store = Store::open(&path).unwrap();
-    let snap = store.snapshot().unwrap();
-    let mut expected=p;
-    expected.key="BM".into();
-    assert_eq!(snap.projects, vec![expected]);
-    assert!(snap.streams.is_empty());
-    assert!(snap.commands.is_empty());
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES(1)").unwrap();
+    assert!(Store::open_test(&path).is_err());
 }
 
 #[test]
 fn workspace_commands_capture_project_metadata_and_require_matching_results() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let t = create_ticket(&store, p.id);
     let runner = RunnerId::new();
@@ -288,7 +257,7 @@ fn workspace_commands_capture_project_metadata_and_require_matching_results() {
 fn agent_profile_is_snapshotted_unknown_keeps_stream_reserved_and_success_requires_terminal_result()
 {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let t = create_ticket(&store, p.id);
     let runner = RunnerId::new();

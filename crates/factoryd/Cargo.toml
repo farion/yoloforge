@@ -18,7 +18,13 @@ sha2 = "0.10"
 subtle = "2"
 serde.workspace = true
 serde_json.workspace = true
-rusqlite = { version = "0.37", features = ["bundled"] }
+postgres = "0.19"
+r2d2 = "0.8"
+postgres-native-tls = "0.5"
+native-tls = "0.2"
+bytes = "1"
+flate2 = "1"
+tar = "0.4"
 url = "2"
 futures-util = "0.3"
 reqwest = { workspace = true, features = ["stream"] }
@@ -32,3 +38,8 @@ base64 = "0.22"
 png = "0.18"
 factory-protocol = { workspace = true, features = ["client"] }
 serde_json.workspace = true
+
+[build-dependencies]
+reqwest = { workspace = true, features = ["blocking"] }
+sha2 = "0.10"
+tempfile = "3"

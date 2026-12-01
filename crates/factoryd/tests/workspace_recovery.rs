@@ -54,7 +54,7 @@ fn decision(s: &Store, c: &RunnerCommand, json: &str) {
 }
 
 fn fixture(path: &std::path::Path) -> (Store, TicketId, RunnerCommand, RunnerCommand) {
-    let s = Store::open(path).unwrap();
+    let s = Store::open_test(path).unwrap();
     let p = s
         .create_project(CreateProject {
             request_id: RequestId::new(),
@@ -151,7 +151,7 @@ fn recovery_retries_once_durably_and_resumes_original_task() {
         r#"{"action":"retry","reason":"A transient repository lock may have cleared"}"#,
     );
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let snap = s.snapshot().unwrap();
@@ -226,7 +226,7 @@ fn return_to_draft_fences_the_session_until_the_original_runner_confirms_cleanup
     }).is_err());
     assert!(s.confirm_draft_reset(RunnerId::new(), reset.request_id).is_err());
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     assert_eq!(s.return_intent_to_draft(id, request).unwrap(), reset);
     assert_eq!(s.pending_draft_reset(worker.runner_id).unwrap(), Some(reset.clone()));
     let draft = s.confirm_draft_reset(worker.runner_id, reset.request_id).unwrap();
@@ -264,7 +264,7 @@ fn proposed_workspace_solution_waits_for_current_operator_approval() {
     }).is_err());
     assert!(s.pending(failed.runner_id).unwrap().is_empty());
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let accepted = s.accept_intent_solution(tid, approval.clone()).unwrap();
     assert_ne!(accepted.execution_command, Some(failed.id));
     assert_eq!(s.accept_intent_solution(tid, approval.clone()).unwrap(), accepted);
@@ -526,7 +526,7 @@ fn invalid_model_decision_escalates_without_creating_work() {
 }
 
 fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
-    let s = Store::open(path).unwrap();
+    let s = Store::open_test(path).unwrap();
     let p = s
         .create_project(CreateProject {
             request_id: RequestId::new(),
@@ -622,7 +622,7 @@ fn failed_git_is_evaluated_and_requeued_with_the_same_plan_and_owner() {
         r#"{"action":"retry","reason":"Runner will reconcile the pinned execution before retrying the push"}"#,
     );
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let retry = s
@@ -685,7 +685,7 @@ fn deleting_failed_intent_is_fenced_and_preserves_execution_history() {
     let deleted = store.delete_failed_task(ticket.id, body.clone()).unwrap();
     assert_eq!(deleted.status, TicketState::Cancelled);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.delete_failed_task(ticket.id, body).unwrap().revision, deleted.revision);
     assert!(store.task_payload(ticket.id).is_err());
     assert!(!store.snapshot().unwrap().tickets.iter().any(|t| t.id == ticket.id));
@@ -744,7 +744,7 @@ fn manual_retry_is_durable_deduplicated_and_not_limited_by_automatic_recovery() 
         ticket = next;
     }
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     assert_eq!(
         s.snapshot()
             .unwrap()
@@ -898,7 +898,7 @@ fn check_agent_recovery(needs_approval: bool) {
         r#"{"action":"continue","reason":"Only local validation remains"}"#
     });
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     for _ in 0..3 { s.scheduler_tick().unwrap(); }
     if needs_approval {
         assert!(s.pending(worker.runner_id).unwrap().is_empty());

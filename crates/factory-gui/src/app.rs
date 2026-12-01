@@ -2622,6 +2622,25 @@ impl App {
                     if let Some(message) = task_notice {
                           self.notices.push(Toast::new(message, ToastKind::Success, toast_logo));
                     }
+                    if let Err(error) = &result {
+                        let task_submission = self.settings.pending.iter().any(|r| r.id == id
+                            && crate::model_settings::submitted(&r.path, &r.body).is_some());
+                        let first_failure = !self.delivery_retry_after.contains_key(&id);
+                        if task_submission {
+                            self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                            if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            if !error.uncertain || first_failure {
+                                self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                    crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.")
+                                } else {
+                                    crate::tr!("Intent konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")
+                                });
+                            }
+                        }
+                        if error.uncertain {
+                            self.delivery_retry_after.insert(id, Instant::now() + Duration::from_secs(15));
+                        }
+                    }
                     if result.is_ok() || result.as_ref().is_err_and(|e| !e.uncertain) {
                         self.settings.pending.retain(|r| r.id != id);
                         self.delivery_retry_after.remove(&id);
@@ -3031,6 +3050,9 @@ impl App {
             ctx.set_zoom_factor(zoom);
         }
         self.receive();
+        // Delivery recovery must not depend on snapshot events: a timed-out
+        // write may produce no event at all, especially on a quiet Factory.
+        self.reconcile_deliveries(Instant::now(), false);
         crate::model_settings::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
@@ -3286,6 +3308,30 @@ mod toast_tests {
 #[cfg(test)]
 mod remembered_connection_tests {
     use super::*;
+
+    #[test]
+    fn uncertain_delivery_retries_without_another_snapshot() {
+        let mut app = crate::tests::fixture();
+        let body = serde_json::json!({"request_id": RequestId::new(), "prompt": "keep"});
+        app.settings.pending.push(PendingWrite { id: 41, server: app.server.clone(),
+            method: "POST".into(), path: "/v1/tasks".into(),
+            body: body.clone(), label: "Intent".into() });
+        app.in_flight.insert(41);
+        app.backend.emit_for_test(Event::Request(41, Err(Failure {
+            message: "timeout".into(), uncertain: true,
+        })));
+        app.receive();
+        assert!(!app.in_flight.contains(&41));
+        assert!(app.delivery_retry_after[&41] > Instant::now());
+        app.reconcile_deliveries(Instant::now(), false);
+        assert!(!app.in_flight.contains(&41));
+        app.delivery_retry_after.insert(41, Instant::now());
+        let ctx = app.backend.context().clone();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| app.update(ctx));
+        assert!(app.in_flight.contains(&41));
+        assert_eq!(app.settings.pending[0].id, 41);
+        assert_eq!(app.settings.pending[0].body, body);
+    }
 
     #[test]
     fn reconnect_reconciles_the_same_journal_entry_and_never_another_factory() {

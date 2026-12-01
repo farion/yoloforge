@@ -30,7 +30,14 @@ impl Principal {
 }
 pub(super) async fn health(State(app): State<App>) -> Response {
     let store = app.store.clone();
-    match tokio::task::spawn_blocking(move || store.events(0, 1)).await {
+    let queued = std::time::Instant::now();
+    match tokio::task::spawn_blocking(move || {
+        let queue_ms = queued.elapsed().as_millis();
+        if queue_ms >= 500 {
+            eprintln!("factory_db_timing operation=health blocking_queue_ms={queue_ms}");
+        }
+        store.health_probe()
+    }).await {
         Ok(Ok(_)) => (
             StatusCode::OK,
             Json(serde_json::json!({"status":"ready","version":env!("CARGO_PKG_VERSION")})),

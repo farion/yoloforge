@@ -1077,7 +1077,7 @@ mod tests {
     async fn gui_key_save_does_not_return_the_key_and_rotation_requires_the_revision() {
         let dir = tempfile::tempdir().unwrap();
         let gateway = Gateway::open(&dir.path().join("key"), false).unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let app = router("fixture-admin-token", store.clone()).layer(Extension(gateway.clone()));
         let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", socket.local_addr().unwrap());

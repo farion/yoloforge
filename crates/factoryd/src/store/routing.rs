@@ -74,18 +74,18 @@ pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<(
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
     tx.execute(
-        "UPDATE tickets SET revision=?1,data=?2 WHERE id=?3",
+        "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
         params![t.revision.0, serde_json::to_string(t)?, t.id.to_string()],
     )?;
     event(tx, "task.routing", t.id.to_string(), t)
 }
 fn save(tx: &Transaction<'_>, id: TicketId, e: &Evaluation) -> Result<()> {
-    tx.execute("INSERT INTO task_routing(ticket_id,data) VALUES(?1,?2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(e)?])?;
+    tx.execute("INSERT INTO task_routing(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(e)?])?;
     Ok(())
 }
 
 pub(super) fn close_clarification(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
-    let raw: Option<String> = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=?1",
+    let raw: Option<String> = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
         [ticket.to_string()], |r| r.get(0)).optional()?;
     if let Some(id) = raw.map(|s| serde_json::from_str::<Evaluation>(&s)).transpose()?.and_then(|e| e.question_id) {
         let mut question = super::questions::load(tx, id)?;
@@ -93,7 +93,7 @@ pub(super) fn close_clarification(tx: &Transaction<'_>, ticket: TicketId) -> Res
             question.state = QuestionState::Unknown;
             super::questions::save(tx, &mut question)?;
         }
-        tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [ticket.to_string()])?;
+        tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [ticket.to_string()])?;
     }
     Ok(())
 }
@@ -104,7 +104,7 @@ pub(super) fn answer_clarification(
     let raw: Option<String> = tx.query_row(
         "SELECT t.data FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
          JOIN active_projects p ON p.id=t.project_id
-         WHERE json_extract(r.data,'$.question_id')=?1 AND json_extract(r.data,'$.command')=?2
+         WHERE ((r.data)::jsonb #>> ARRAY['question_id'])=$1 AND ((r.data)::jsonb #>> ARRAY['command'])=$2
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         params![value.id.to_string(), value.command_id.to_string()], |r| r.get(0),
     ).optional()?;
@@ -124,7 +124,7 @@ pub(super) fn answer_clarification(
     ticket.description.clone_from(prompt);
     ticket.routing_note = "Rückfrage beantwortet — wartet auf Orchestrator".into();
     super::scheduler::save_ticket(tx, &mut ticket)?;
-    tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [ticket.id.to_string()])?;
+    tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [ticket.id.to_string()])?;
     value.answer = Some(body.answer.clone());
     value.answer_request = Some(body.request_id);
     value.state = QuestionState::Answered;
@@ -132,10 +132,10 @@ pub(super) fn answer_clarification(
     Ok(true)
 }
 fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerCommand>> {
-    let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND json_extract(c.data,'$.kind')='run_agent' AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0 AND c.rowid=(SELECT MAX(c2.rowid) FROM commands c2 WHERE c2.stream_id=c.stream_id AND json_extract(c2.data,'$.kind')='run_agent'
-        AND NOT ((COALESCE(json_extract(c2.data,'$.agent_spec.role'),'')=?2
-            OR COALESCE(instr(json_extract(c2.data,'$.agent_spec.prompt'),?4),0)=1) AND c2.state='succeeded'
-                 AND COALESCE(instr(json_extract(c2.data,'$.result.agent.summary'),?3),0)=1)) ORDER BY c.rowid DESC")?;
+    let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent' AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND c.rowid=(SELECT MAX(c2.rowid) FROM commands c2 WHERE c2.stream_id=c.stream_id AND ((c2.data)::jsonb #>> ARRAY['kind'])='run_agent'
+        AND NOT ((COALESCE(((c2.data)::jsonb #>> ARRAY['agent_spec','role']),'')=$2
+            OR COALESCE(strpos(((c2.data)::jsonb #>> ARRAY['agent_spec','prompt']),$4),0)=1) AND c2.state='succeeded'
+                 AND COALESCE(strpos(((c2.data)::jsonb #>> ARRAY['result','agent','summary']),$3),0)=1)) ORDER BY c.rowid DESC NULLS LAST")?;
     let rows = stmt.query_map(params![project.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX], |r| r.get::<_, String>(0))?;
     let mut result = Vec::new();
     for row in rows {
@@ -156,12 +156,12 @@ fn session_location_changed(tx: &Transaction<'_>, command: &RunnerCommand) -> Re
     Ok(tx.query_row(
         "SELECT EXISTS(
             SELECT 1 FROM commands c JOIN archive_messages a ON a.command_id=c.id
-            WHERE c.stream_id=?1
-              AND COALESCE(json_extract(c.data,'$.agent_spec.continuation.root_command_id'),c.id)=?2
-              AND json_extract(a.data,'$.type')='location-switched'
-              AND json_extract(a.data,'$.previous.location.directory') IS NOT NULL
-              AND json_extract(a.data,'$.location.directory') IS NOT
-                  json_extract(a.data,'$.previous.location.directory')
+            WHERE c.stream_id=$1
+              AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id)=$2
+              AND ((a.data)::jsonb #>> ARRAY['type'])='location-switched'
+              AND ((a.data)::jsonb #>> ARRAY['previous','location','directory']) IS NOT NULL
+              AND ((a.data)::jsonb #>> ARRAY['location','directory']) IS DISTINCT FROM
+                  ((a.data)::jsonb #>> ARRAY['previous','location','directory'])
         )",
         params![command.stream_id.to_string(), root], |row| row.get(0),
     )?)
@@ -179,13 +179,13 @@ pub(super) fn route(
     tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
 ) -> Result<Route> {
     let restart: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
-        WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
+        WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
             AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
     if restart { return Ok(Route::New); }
     let fresh_retry: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
-        WHERE e.aggregate_id=?1 AND e.kind='task.retried' AND json_extract(e.payload,'$.fresh_session')=1
+        WHERE e.aggregate_id=$1 AND e.kind='task.retried' AND (((e.payload)::jsonb #>> ARRAY['fresh_session'])::boolean::integer)=1
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
             AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
@@ -207,7 +207,7 @@ pub(super) fn route(
     }
     let available = if fresh_retry { Vec::new() } else { candidates(tx, t.project_id)? };
     let project_data: String = tx.query_row(
-        "SELECT data FROM active_projects WHERE id=?1",
+        "SELECT data FROM active_projects WHERE id=$1",
         [t.project_id.to_string()],
         |r| r.get(0),
     )?;
@@ -306,7 +306,7 @@ pub(super) fn route(
     let now = super::super::unix_ms();
     let raw: Option<String> = tx
         .query_row(
-            "SELECT data FROM task_routing WHERE ticket_id=?1",
+            "SELECT data FROM task_routing WHERE ticket_id=$1",
             [t.id.to_string()],
             |r| r.get(0),
         )
@@ -321,7 +321,7 @@ pub(super) fn route(
     let mut failed_workspace = None;
     if let Some(e) = &mut previous {
         let data: String = tx.query_row(
-            "SELECT data FROM commands WHERE id=?1",
+            "SELECT data FROM commands WHERE id=$1",
             [e.command.to_string()],
             |r| r.get(0),
         )?;
@@ -395,7 +395,7 @@ pub(super) fn route(
                         state: QuestionState::Pending, answer: None, answer_request: None,
                         orchestration_note: String::new(),
                     };
-                    tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES(?1,?2,'form',?3,?4)",
+                    tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form',$3,$4)",
                         params![id.to_string(), c.id.to_string(), value.external.external_id, serde_json::to_string(&value)?])?;
                     event(tx, "question.created", id.to_string(), &value)?;
                     e.question_id = Some(id);
@@ -448,7 +448,7 @@ pub(super) fn route(
     }
     let controller: Option<String> = tx
         .query_row(
-            "SELECT stream_id FROM orchestrators WHERE project_id=?1",
+            "SELECT stream_id FROM orchestrators WHERE project_id=$1",
             [t.project_id.to_string()],
             |r| r.get(0),
         )
@@ -458,7 +458,7 @@ pub(super) fn route(
         .transpose()?;
     if let Some(owner) = controller.as_ref().filter(|owner| Some(owner.id) == failed_workspace) {
         let busy: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
             [owner.id.to_string()], |row| row.get(0),
         )?;
         if busy {
@@ -484,30 +484,30 @@ pub(super) fn route(
         )?;
         super::checkpoints::seed_stream(tx, &mut owner, seed)?;
         tx.execute(
-            "INSERT INTO orchestrators(project_id,stream_id) VALUES(?1,?2)
+            "INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)
              ON CONFLICT(project_id) DO UPDATE SET stream_id=excluded.stream_id",
             params![t.project_id.to_string(), owner.id.to_string()],
         )?;
         owner
     };
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
+    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
     super::supervisor::ensure_automatic(tx, t.project_id, owner.id)?;
     if busy {
         note(tx, t, "Wartet auf laufenden Orchestrator")?;
         return Ok(Route::Pending);
     }
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state='succeeded' AND json_extract(data,'$.kind')='prepare_workspace' AND json_extract(data,'$.ownership_epoch')=?2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
     if !prepared {
         let last: Option<(String, u64, Option<String>)> = tx.query_row(
             "SELECT c.state, COALESCE(
                 (SELECT MAX(e.created_unix_ms) FROM events e
                  WHERE e.aggregate_id=c.id AND e.kind='command.updated'),
-                json_extract(c.data,'$.created_unix_ms')),
-                json_extract(c.data,'$.result.workspace_error')
-             FROM commands c WHERE c.stream_id=?1
-                AND json_extract(c.data,'$.kind')='prepare_workspace'
-                AND json_extract(c.data,'$.ownership_epoch')=?2
-             ORDER BY c.rowid DESC LIMIT 1",
+                (((c.data)::jsonb #>> ARRAY['created_unix_ms'])::bigint)),
+                ((c.data)::jsonb #>> ARRAY['result','workspace_error'])
+             FROM commands c WHERE c.stream_id=$1
+                AND ((c.data)::jsonb #>> ARRAY['kind'])='prepare_workspace'
+                AND (((c.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2
+             ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
             params![owner.id.to_string(), owner.ownership_epoch],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).optional()?;
@@ -607,7 +607,7 @@ pub(super) fn route(
 }
 
 pub(super) fn assigned_git(tx: &Transaction<'_>, id: TicketId) -> Result<Option<TargetGitPlan>> {
-    let raw: Option<String> = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=?1",
+    let raw: Option<String> = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
         [id.to_string()], |r| r.get(0)).optional()?;
     Ok(match raw.map(|s| serde_json::from_str::<Evaluation>(&s)).transpose()?.and_then(|e| e.decision) {
         Some(Decision::TargetGit { git, worktree_prompt: Some(_), .. }) => Some(git),
@@ -621,14 +621,14 @@ pub(super) fn session_context(
     // Context transfer does not require a live OpenCode session or access to
     // the old checkout. Only read the last saved result in this project.
     let report: Option<String> = tx.query_row(
-        "SELECT json_extract(c.data,'$.result.agent.summary')
+        "SELECT ((c.data)::jsonb #>> ARRAY['result','agent','summary'])
          FROM commands c JOIN streams s ON s.id=c.stream_id
-         WHERE s.project_id=?1 AND c.state='succeeded'
-           AND COALESCE(json_extract(c.data,'$.agent_spec.continuation.root_command_id'),c.id)=?2
-           AND json_extract(c.data,'$.kind')='run_agent'
-           AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'')=''
-           AND json_extract(c.data,'$.result.agent.summary') IS NOT NULL
-         ORDER BY c.rowid DESC LIMIT 1",
+         WHERE s.project_id=$1 AND c.state='succeeded'
+           AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id)=$2
+           AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
+           AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')=''
+           AND ((c.data)::jsonb #>> ARRAY['result','agent','summary']) IS NOT NULL
+         ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
         params![project.to_string(), root.to_string()], |row| row.get(0),
     ).optional()?;
     Ok(report.map(|report| report.chars().take(6000).collect()))
@@ -661,7 +661,7 @@ pub(super) fn continue_task(
         )?;
         return Ok(None);
     }
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
+    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
     if busy {
         return Ok(None);
     }
@@ -699,12 +699,12 @@ pub(super) fn continue_task(
             owner = super::work::stream(tx, owner.id)?;
             owner.ticket_ids.push(t.id);
             tx.execute(
-                "INSERT INTO stream_tickets(stream_id,ticket_id) VALUES(?1,?2)",
+                "INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
                 params![owner.id.to_string(), t.id.to_string()],
             )?;
             super::work::save_stream(tx, &mut owner, StreamState::Queued)?;
-            let prepare:String=tx.query_row("SELECT id FROM commands WHERE stream_id=?1 AND state='succeeded' AND json_extract(data,'$.kind')='prepare_workspace' ORDER BY rowid DESC LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
-            tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES(?1,?2,?3,?4,?5)",params![t.id.to_string(),owner.id.to_string(),prepare,prompt,c.id.to_string()])?;
+            let prepare:String=tx.query_row("SELECT id FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' ORDER BY rowid DESC NULLS LAST LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
+            tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES($1,$2,$3,$4,$5)",params![t.id.to_string(),owner.id.to_string(),prepare,prompt,c.id.to_string()])?;
             t.execution_command = Some(c.id);
             t.status = TicketState::InProgress;
             note(tx, t, "Prompt an ausgewaehlte Session uebergeben")?;
@@ -728,7 +728,7 @@ pub(super) fn continue_task(
 fn retired_session(tx: &Transaction<'_>, root: CommandId, stream: StreamId) -> Result<bool> {
     Ok(super::sessions::closed(tx, root)? || super::draft_resets::retired(tx, stream)?
         || super::work::published_worktree(tx, stream)?
-        || tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=?1 AND json_extract(data,'$.state')='stopped')",
+        || tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['state'])='stopped')",
             [stream.to_string()], |row| row.get(0))?)
 }
 
@@ -753,7 +753,7 @@ fn unusable_session(tx: &Transaction<'_>, ticket: &mut Ticket, root: CommandId) 
         note(tx, ticket, reason)?;
         super::desktop::report_intent_problem(tx, ticket, reason, Some(IntentSolution::ReassignSession))
     } else {
-        if let Some(raw) = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=?1",
+        if let Some(raw) = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
             [ticket.id.to_string()], |row| row.get::<_, String>(0)).optional()? {
             let mut evaluation: Evaluation = serde_json::from_str(&raw)?;
             evaluation.decision = Some(Decision::New { reason: "Previous session is no longer reusable".into() });

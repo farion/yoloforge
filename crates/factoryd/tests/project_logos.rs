@@ -37,7 +37,7 @@ fn change(project: &Project, image: Option<ProjectLogo>) -> UpdateProject {
 fn logo_is_optional_durable_shared_and_explicitly_replaceable_or_removable() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("factory.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let plain = store.create_project(create("Plain", None)).unwrap();
     assert!(plain.logo.is_none());
     assert!(serde_json::to_value(&plain).unwrap().get("logo").is_none());
@@ -64,7 +64,7 @@ fn logo_is_optional_durable_shared_and_explicitly_replaceable_or_removable() {
     );
     drop(store);
 
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.create_project(request).unwrap(), project);
     let second = logo(160);
     let replacement = change(&renamed, Some(second.clone()));
@@ -85,7 +85,7 @@ fn logo_is_optional_durable_shared_and_explicitly_replaceable_or_removable() {
     assert!(removed.logo.is_none());
     assert_eq!(store.update_project(project.id, removal).unwrap(), removed);
     drop(store);
-    assert!(Store::open(&path)
+    assert!(Store::open_test(&path)
         .unwrap()
         .snapshot()
         .unwrap()
@@ -100,7 +100,7 @@ fn logo_is_optional_durable_shared_and_explicitly_replaceable_or_removable() {
 #[test]
 fn invalid_artwork_is_rejected_without_mutating_the_project_or_event_log() {
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(&directory.path().join("factory.db")).unwrap();
+    let store = Store::open_test(&directory.path().join("factory.db")).unwrap();
     let invalid = ProjectLogo {
         png_base64: "not an image".into(),
     };

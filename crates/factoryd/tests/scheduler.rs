@@ -25,10 +25,10 @@ fn status(s: &Store, id: TicketId, status: TicketState) {
     .unwrap();
 }
 #[test]
-fn concurrent_ticks_respect_parallelism_and_resume_after_migrating_a_spent_legacy_budget() {
+fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let p = s
         .create_project(CreateProject {
             logo: None,
@@ -106,7 +106,7 @@ fn concurrent_ticks_respect_parallelism_and_resume_after_migrating_a_spent_legac
             let path = path.clone();
             let b = barrier.clone();
             std::thread::spawn(move || {
-                let s = Store::open(&path).unwrap();
+                let s = Store::open_test(&path).unwrap();
                 b.wait();
                 s.scheduler_tick().unwrap();
             })
@@ -154,13 +154,13 @@ fn concurrent_ticks_respect_parallelism_and_resume_after_migrating_a_spent_legac
     }
     drop(s);
     {
-        let db = rusqlite::Connection::open(&path).unwrap();
+        let db = factoryd::database::Connection::open_test(&path).unwrap();
         db.execute_batch(
-            "UPDATE scheduler_policies SET data = json_set(data, '$.remaining_starts', 0);
-             PRAGMA user_version = 39;",
+            // PostgreSQL accepts only already upgraded stores (SQLite 59/60).
+            "UPDATE scheduler_policies SET data = (data::jsonb - 'remaining_starts')::text;",
         ).unwrap();
     }
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     assert_eq!(
@@ -230,9 +230,9 @@ fn concurrent_ticks_respect_parallelism_and_resume_after_migrating_a_spent_legac
         TicketState::InProgress
     );
     assert_eq!(s.scheduler_policy(p.id).unwrap().unwrap().revision, Revision(1));
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     let absent: bool = db.query_row(
-        "SELECT json_type(data, '$.remaining_starts') IS NULL FROM scheduler_policies", [],
+        "SELECT (CASE jsonb_typeof(((data)::jsonb #> ARRAY['remaining_starts'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((data)::jsonb #> ARRAY['remaining_starts']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((data)::jsonb #> ARRAY['remaining_starts'])) END) IS NULL FROM scheduler_policies", [],
         |row| row.get(0),
     ).unwrap();
     assert!(absent);

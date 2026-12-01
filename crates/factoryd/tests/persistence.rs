@@ -3,6 +3,77 @@ use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
 use std::sync::{Arc, Barrier};
 
+#[test]
+fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scheduler-upgrade");
+    let store = Store::open_test(&path).unwrap();
+    let project = store.create_project(project()).unwrap();
+    drop(store);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    for existing_online_index in [false, true] {
+        db.execute_batch("ALTER TABLE excerpts DROP COLUMN snapshot_metadata;
+            DROP FUNCTION factory_excerpt_metadata(jsonb);").unwrap();
+        db.execute_batch("DROP TRIGGER archive_message_usage_update ON archive_messages;
+            DROP TABLE archive_message_usage;
+            DROP FUNCTION factory_update_archive_usage();
+            DROP FUNCTION factory_archive_usage(jsonb);").unwrap();
+        db.execute_batch("UPDATE factory_schema SET version=61").unwrap();
+        if !existing_online_index {
+            db.execute_batch("DROP INDEX commands_agent_stream_order; DROP INDEX supervisor_target_order").unwrap();
+        }
+        let store = Store::open_test(&path).unwrap();
+        assert_eq!(store.snapshot().unwrap().projects, vec![project.clone()]);
+        let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, factoryd::store::SCHEMA_VERSION);
+        let indexes: i64 = db.query_row(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname IN ('commands_agent_stream_order','supervisor_target_order')",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(indexes, 2);
+        drop(store);
+    }
+}
+
+#[test]
+fn archive_usage_metadata_tracks_updates_rollbacks_and_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive-metadata");
+    drop(Store::open_test(&path).unwrap());
+    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
+    let db = connection.transaction().unwrap();
+    db.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+    let raw = serde_json::json!({
+        "type": "assistant", "tokens": {"input": 42, "output": 7},
+        "time": {"created": 123, "completed": 456}, "cost": "untrusted",
+        "model": {"providerID": "provider", "id": "model"},
+        "irrelevant_large_body": "x".repeat(1024 * 1024),
+    }).to_string();
+    db.execute(
+        "INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+         VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw],
+    ).unwrap();
+    let read = || -> serde_json::Value {
+        let value: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
+        assert!(value.len() < 1024);
+        serde_json::from_str(&value).unwrap()
+    };
+    assert_eq!(read()["tokens"]["input"], 42);
+    assert_eq!(read()["cost"], "untrusted");
+    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
+    assert_eq!(retained, raw);
+    db.execute_batch("SAVEPOINT edit;
+        UPDATE archive_messages SET data='{\"type\":\"user\",\"time\":{\"created\":\"invalid\"}}' WHERE sequence=1;").unwrap();
+    assert_eq!(read()["type"], "user");
+    assert_eq!(read()["time"]["created"], "invalid");
+    db.execute_batch("ROLLBACK TO edit").unwrap();
+    assert_eq!(read()["tokens"]["input"], 42);
+    db.execute_batch("DELETE FROM archive_messages WHERE sequence=1").unwrap();
+    db.commit().unwrap();
+    let count: i64 = connection.query_row("SELECT count(*) FROM archive_message_usage", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 0);
+}
+
 fn project() -> CreateProject {
     CreateProject {
         logo: None,
@@ -40,7 +111,7 @@ fn update(title: &str) -> UpdateTicket {
 fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("metadata.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = store.create_project(project()).unwrap();
     assert_eq!(p.max_sessions, 2);
     let body = UpdateProject {
@@ -57,7 +128,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
     assert_eq!(edited.revision, Revision(2));
     assert_eq!(edited.profile, p.profile);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.update_project(p.id, body.clone()).unwrap(), edited);
     let stream = store
         .create_stream(CreateStream {
@@ -140,7 +211,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
 #[test]
 fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("automatic.db")).unwrap();
+    let store = Store::open_test(&dir.path().join("automatic.db")).unwrap();
     let mut create = project();
     create.repository = "/path/to/local/project".into();
     create.base_branch = "develop".into();
@@ -165,7 +236,7 @@ fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
 fn project_runner_selection_persists_and_can_return_to_automatic() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mapping.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let manual = RunnerId::new();
     let automatic = RunnerId::new();
     let mut body = project();
@@ -179,7 +250,7 @@ fn project_runner_selection_persists_and_can_return_to_automatic() {
     assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [manual]);
     drop(store);
 
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.snapshot().unwrap().projects[0].runner_mapping, Some(ProjectRunnerMapping::Runner(manual)));
     let change = UpdateProject {
         logo: None,
@@ -210,8 +281,8 @@ fn project_runner_selection_persists_and_can_return_to_automatic() {
 fn profile_and_metadata_share_one_project_revision() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("race.db");
-    let first = Store::open(&path).unwrap();
-    let second = Store::open(&path).unwrap();
+    let first = Store::open_test(&path).unwrap();
+    let second = Store::open_test(&path).unwrap();
     let p = first.create_project(project()).unwrap();
     let gate = Arc::new(Barrier::new(2));
     let other = gate.clone();
@@ -258,7 +329,7 @@ fn profile_and_metadata_share_one_project_revision() {
 fn durable_replay_and_cursor_survive_reopening_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("factory.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let create = project();
     let p = store.create_project(create.clone()).unwrap();
     let create_ticket = ticket(p.id);
@@ -269,7 +340,7 @@ fn durable_replay_and_cursor_survive_reopening_database() {
     let snap = store.snapshot().unwrap();
     assert_eq!(snap.cursor, 3);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.create_project(create.clone()).unwrap(), p);
     assert_eq!(store.create_ticket(create_ticket.clone()).unwrap(), t);
     // Old expected_revision remains valid for an identical replay of an already committed request.
@@ -299,8 +370,8 @@ fn durable_replay_and_cursor_survive_reopening_database() {
 fn independent_connections_serialize_simultaneous_edits_and_same_request_retries() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("factory.db");
-    let first = Store::open(&path).unwrap();
-    let second = Store::open(&path).unwrap();
+    let first = Store::open_test(&path).unwrap();
+    let second = Store::open_test(&path).unwrap();
     let request = project();
     let retry = request.clone();
     let gate = Arc::new(Barrier::new(2));
@@ -335,9 +406,9 @@ fn independent_connections_serialize_simultaneous_edits_and_same_request_retries
 fn failed_event_write_rolls_back_entity_and_request_journal() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("factory.db");
-    let store = Store::open(&path).unwrap();
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'injected failure'); END;").unwrap();
+    let store = Store::open_test(&path).unwrap();
+    let connection = factoryd::database::Connection::open_test(&path).unwrap();
+    connection.execute_batch("CREATE FUNCTION fail_event_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$; CREATE TRIGGER fail_event BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION fail_event_fn();").unwrap();
     let request = project();
     assert!(matches!(
         store.create_project(request.clone()),
@@ -348,7 +419,7 @@ fn failed_event_write_rolls_back_entity_and_request_journal() {
         .query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 0);
-    connection.execute_batch("DROP TRIGGER fail_event").unwrap();
+    connection.execute_batch("DROP TRIGGER fail_event ON events").unwrap();
     store.create_project(request).unwrap();
     assert_eq!(store.snapshot().unwrap().cursor, 1);
 }
@@ -357,10 +428,10 @@ fn failed_event_write_rolls_back_entity_and_request_journal() {
 fn rejects_newer_schema_missing_project_and_embedded_http_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.db");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("PRAGMA user_version=99").unwrap();
-    assert!(Store::open(&path).is_err());
-    let store = Store::open(&dir.path().join("valid.db")).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES(99)").unwrap();
+    assert!(Store::open_test(&path).is_err());
+    let store = Store::open_test(&dir.path().join("valid.db")).unwrap();
     assert!(matches!(
         store.create_ticket(ticket(ProjectId::new())),
         Err(StoreError::NotFound)

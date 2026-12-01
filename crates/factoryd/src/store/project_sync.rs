@@ -3,7 +3,7 @@ use factory_protocol::project_sync as wire;
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
 
 pub(crate) fn state(db: &Connection, id: ProjectId) -> Result<Option<wire::State>> {
-    db.query_row("SELECT data FROM project_sync WHERE project_id=?1", [id.to_string()], |r| r.get::<_, String>(0))
+    db.query_row("SELECT data FROM project_sync WHERE project_id=$1", [id.to_string()], |r| r.get::<_, String>(0))
         .optional()?.map(|raw| Ok(serde_json::from_str(&raw)?)).transpose()
 }
 
@@ -53,9 +53,10 @@ mod tests {
 
     #[test]
     fn bundle_offer_and_readiness_are_scoped_to_exact_confirmed_commit() {
+        use futures_util::FutureExt;
         let (gitdir, root, left, _) = history();
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("state.db")).unwrap();
+        let store = Store::open_test(&dir.path().join("state.db")).unwrap();
         let project = store.create_project(CreateProject {
             request_id: RequestId::new(), name: "Sync".into(), key: None, logo: None,
             repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
@@ -71,8 +72,12 @@ mod tests {
             store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into() }, Some(&path)).unwrap()
         };
         assert!(offer(&root).head.is_none());
+        let wake = store.scheduler_wakeup();
+        assert!(wake.notified().now_or_never().is_some());
+        assert!(offer(&root).head.is_none());
+        assert!(wake.notified().now_or_never().is_none());
         {
-            let db = store.0.lock().unwrap();
+            let db = store.0.get().unwrap();
             let mut s = state(&db, project.id).unwrap().unwrap();
             s.bootstrap_ms = 1;
             save(&db, project.id, &s).unwrap();
@@ -80,14 +85,134 @@ mod tests {
         assert_eq!(store.sync_projects(b).unwrap()[0].state.head.as_deref(), Some(root.as_str()));
         assert!(store.sync_download(project.id, &root, None).unwrap().2 > 0);
         store.sync_ack(b, project.id, &root).unwrap();
-        assert_eq!(ready(&store.0.lock().unwrap(), project.id, None, &root).unwrap(), vec![b]);
+        assert!(wake.notified().now_or_never().is_some());
+        store.sync_ack(b, project.id, &root).unwrap();
+        assert!(wake.notified().now_or_never().is_none());
+        store.0.get().unwrap().execute(
+            "UPDATE project_sync_ready SET seen_ms=0 WHERE project_id=$1",
+            [project.id.to_string()],
+        ).unwrap();
+        store.sync_ack(b, project.id, &root).unwrap();
+        assert!(wake.notified().now_or_never().is_some());
+        assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap(), vec![b]);
         assert_eq!(offer(&left).head.as_deref(), Some(left.as_str()));
         assert!(store.sync_ack(b, project.id, &root).is_err());
-        assert!(ready(&store.0.lock().unwrap(), project.id, None, &left).unwrap().is_empty());
+        assert!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().is_empty());
         store.sync_ack(a, project.id, &left).unwrap();
-        assert_eq!(ready(&store.0.lock().unwrap(), project.id, None, &left).unwrap(), vec![a]);
+        assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap(), vec![a]);
         store.sync_ack(b, project.id, &left).unwrap();
-        assert_eq!(ready(&store.0.lock().unwrap(), project.id, None, &left).unwrap().len(), 2);
+        assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn sync_changes_preserve_pending_delivery_and_continuations_but_fence_fresh_work() {
+        for role in ["merger", "continuation", "manual", "fresh"] {
+            for runner_changed in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let store = Store::open_test(&dir.path().join("state.db")).unwrap();
+                let runner = RunnerId::new();
+                let project = store.create_project(CreateProject {
+                    request_id: RequestId::new(), name: "Sync recovery".into(), key: None, logo: None,
+                    repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+                }).unwrap();
+                store.update_profile(project.id, UpdateProfile {
+                    request_id: RequestId::new(), expected_revision: project.revision,
+                    profile: ExecutionProfile { provider_id: "test".into(), model_id: "test".into(), ..Default::default() },
+                }).unwrap();
+                let ticket = store.save_task(SaveTask {
+                    request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+                    project_id: project.id, requested_session: None, prompt: "Keep my work".into(), images: vec![],
+                }).unwrap();
+                let owner = store.create_stream(CreateStream {
+                    request_id: RequestId::new(), project_id: project.id, runner_id: runner,
+                    goal: ticket.title.clone(), ticket_ids: vec![ticket.id],
+                }).unwrap();
+                let prepare = store.enqueue(owner.id, EnqueueCommand {
+                    request_id: RequestId::new(), expected_revision: owner.revision,
+                    kind: CommandKind::PrepareWorkspace, prompt: None,
+                }).unwrap();
+                store.acknowledge(runner, prepare.id, AckCommand {
+                    request_id: RequestId::new(), ownership_epoch: prepare.ownership_epoch,
+                }).unwrap();
+                store.complete(runner, prepare.id, CommandResult {
+                    request_id: RequestId::new(), ownership_epoch: prepare.ownership_epoch,
+                    result: CommandOutput::Workspace { workspace: Workspace {
+                        path: "/test/worktree".into(), branch: owner.branch.clone(), base_commit: "a".repeat(40),
+                    }},
+                }).unwrap();
+                let revision = store.snapshot().unwrap().streams.into_iter().find(|s| s.id == owner.id).unwrap().revision;
+                let mut command = store.enqueue(owner.id, EnqueueCommand {
+                    request_id: RequestId::new(), expected_revision: revision,
+                    kind: CommandKind::RunAgent, prompt: Some("Existing work".into()),
+                }).unwrap();
+                let spec = command.agent_spec.as_mut().unwrap();
+                spec.role = if role == "merger" { MERGER_ROLE } else { "" }.into();
+                spec.profile.provider_id = "test".into();
+                spec.profile.model_id = "test".into();
+                if role == "continuation" {
+                    spec.continuation = Some(SessionContinuation {
+                        root_command_id: CommandId::new(), previous_command_id: CommandId::new(),
+                    });
+                }
+                spec.manual_turn = role == "manual";
+                command.workspace_spec.as_mut().unwrap().setup = Some(ProjectSetup {
+                    repository_source: format!("factory:sync:{}", "a".repeat(40)),
+                    runner_id: runner, repository_path: String::new(), service_registration: String::new(), harness: None,
+                });
+                {
+                    let mut db = store.0.get().unwrap();
+                    let tx = db.transaction().unwrap();
+                    super::super::work::save_command(&tx, &command, "pending").unwrap();
+                    let mut ticket = ticket.clone();
+                    ticket.status = TicketState::InProgress;
+                    ticket.execution_command = Some(command.id);
+                    super::super::scheduler::save_ticket(&tx, &mut ticket).unwrap();
+                    tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,agent_id,prompt)
+                        VALUES($1,$2,$3,$3,$4)", params![ticket.id.to_string(), owner.id.to_string(),
+                            command.id.to_string(), "Keep my work"]).unwrap();
+                    save(&tx, project.id, &wire::State {
+                        head: Some(if runner_changed { "a" } else { "b" }.repeat(40)),
+                        ..Default::default()
+                    }).unwrap();
+                    tx.commit().unwrap();
+                }
+                store.set_scheduler(project.id, SetScheduler {
+                    request_id: RequestId::new(), expected_revision: Revision(0),
+                    enabled: true, runner_ids: vec![runner], max_parallel: 1,
+                }).unwrap();
+                if runner_changed {
+                    let other = RunnerId::new();
+                    store.observe_automatic_runner_location(other, true, false, false, false).unwrap();
+                    store.sync_ack(other, project.id, &"a".repeat(40)).unwrap();
+                }
+                let ack = || AckCommand { request_id: RequestId::new(), ownership_epoch: command.ownership_epoch };
+                if role == "fresh" && !runner_changed {
+                    assert!(store.acknowledge(runner, command.id, ack()).is_err(),
+                        "A fresh turn must not start on an obsolete base");
+                }
+                store.scheduler_tick().unwrap();
+                let snapshot = store.snapshot().unwrap();
+                let actual = snapshot.commands.iter().find(|c| c.id == command.id).unwrap();
+                let ticket = snapshot.tickets.iter().find(|t| t.id == ticket.id).unwrap();
+                if role == "fresh" {
+                    assert_eq!(actual.state, CommandState::Failed);
+                    assert!(matches!(&actual.result, Some(CommandOutput::Agent { agent })
+                        if agent.phase == AgentPhase::Interrupted && agent.summary.contains("Auftrag vor dem Start ersetzt")));
+                    assert!(store.events(0, 500).unwrap().events.iter().any(|event|
+                        event.kind == "task.workspace_requeued"
+                            && event.payload["previous_command"] == command.id.to_string()
+                            && event.payload["reason"].as_str().is_some_and(|reason| reason.contains("Auftrag vor dem Start ersetzt"))),
+                        "The replacement reason must survive later routing-status updates");
+                } else {
+                    assert_eq!(actual.state, CommandState::Pending, "{role}, runner changed: {runner_changed}");
+                    assert_eq!(ticket.execution_command, Some(command.id));
+                    assert_eq!(ticket.status, TicketState::InProgress);
+                    assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
+                        "An existing worktree must remain claimable after sync advances: {role}");
+                    assert_eq!(snapshot.commands.len(), 2, "Do not replace an approved or continuing job");
+                }
+            }
+        }
     }
 }
 
@@ -103,14 +228,14 @@ pub(super) fn states(db: &Connection) -> Result<BTreeMap<ProjectId, wire::State>
 pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
     let mut stmt = db.prepare("SELECT r.runner_id FROM project_sync_ready r
         JOIN live_automatic_runners a ON a.runner_id=r.runner_id
-        WHERE r.project_id=?1 AND r.oid=?2 AND r.seen_ms>=?3 AND a.seen_ms>=?3
-         AND (?4 IS NULL OR r.runner_id=?4) ORDER BY r.runner_id")?;
+        WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>=$3 AND a.seen_ms>=$3
+         AND ($4::text IS NULL OR r.runner_id=$4) ORDER BY r.runner_id NULLS FIRST")?;
     let rows = stmt.query_map(params![id.to_string(), oid, super::super::unix_ms().saturating_sub(30_000), runner.map(|r|r.to_string())], |r| r.get::<_, String>(0))?;
     rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect()
 }
 
 fn save(db: &Connection, id: ProjectId, s: &wire::State) -> Result<()> {
-    db.execute("INSERT INTO project_sync VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
+    db.execute("INSERT INTO project_sync(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
         params![id.to_string(), serde_json::to_string(s)?])?;
     Ok(())
 }
@@ -176,7 +301,7 @@ fn evaluate(repo: &Path, s: &mut wire::State, now: u64) -> Result<()> {
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
-    let raw: String = db.query_row("SELECT data FROM active_projects WHERE id=?1", [id.to_string()], |r| r.get(0))
+    let raw: String = db.query_row("SELECT data FROM active_projects WHERE id=$1", [id.to_string()], |r| r.get(0))
         .optional()?.ok_or(StoreError::NotFound)?;
     Ok(serde_json::from_str(&raw)?)
 }
@@ -216,8 +341,9 @@ impl Store {
     }
 
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT data FROM active_projects ORDER BY rowid")?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        let mut stmt = db.prepare("SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
         let projects = stmt.query_map([], |r| r.get::<_, String>(0))?
             .map(|raw| Ok(serde_json::from_str::<Project>(&raw?)?)).collect::<Result<Vec<_>>>()?;
         let now = super::super::unix_ms();
@@ -238,13 +364,14 @@ impl Store {
             let mut spec = sources(&p, runner, s);
             if spec.initialize {
                 let preparing: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-                    WHERE s.project_id=?1 AND c.state IN ('pending','accepted')
-                    AND json_extract(c.data,'$.workspace_spec.setup.repository_source')='factory:managed')",
+                    WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
+                    AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])='factory:managed')",
                     [p.id.to_string()], |r| r.get(0))?;
                 spec.initialize = !preparing;
             }
             result.push(spec);
         }
+        db.commit()?;
         Ok(result)
     }
 
@@ -264,7 +391,7 @@ impl Store {
         if !valid_git_oid(&input.oid) {
             return Err(StoreError::Invalid("Ungültiges Git-Bundle"));
         }
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
         let key = source_key(&sources(&p, runner, s.clone()))?;
@@ -280,14 +407,16 @@ impl Store {
             checked(&repo, &["bundle", "unbundle", path])?;
         }
         keep(&repo, &input.oid)?;
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
         let current = project(&db, id)?;
         let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
         if p.repository != current.repository || p.base_branch != current.base_branch
             || source_key(&sources(&current, runner, s.clone()))? != key {
             return Err(StoreError::WorkConflict);
         }
-        if s.observed.get(&key) != Some(&input.oid) {
+        let changed = s.observed.get(&key) != Some(&input.oid);
+        if changed {
             if s.observed.get(&key) != previous.as_ref() { return Err(StoreError::WorkConflict); }
             // Keep the losing tip suppressed until that source reports a different value.
             s.replace.remove(&key);
@@ -299,13 +428,14 @@ impl Store {
             save(&db, id, &s)?;
             append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
         }
-        drop(db);
-        self.wake_scheduler();
+        db.commit()?;
+        drop(connection);
+        if changed { self.wake_scheduler(); }
         Ok(s)
     }
 
     pub(crate) fn sync_download(&self, id: ProjectId, oid: &str, from: Option<&str>) -> Result<(tempfile::TempDir, fs::File, u64)> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         project(&db, id)?;
         let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
         if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) { return Err(StoreError::WorkConflict); }
@@ -329,18 +459,28 @@ impl Store {
     }
 
     pub(crate) fn sync_ack(&self, runner: RunnerId, id: ProjectId, oid: &str) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
         project(&db, id)?;
         if state(&db, id)?.and_then(|s| s.head).as_deref() != Some(oid) { return Err(StoreError::WorkConflict); }
-        db.execute("INSERT INTO project_sync_ready VALUES(?1,?2,?3,?4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
-            params![id.to_string(), runner.to_string(), oid, super::super::unix_ms()])?;
-        drop(db);
-        self.wake_scheduler();
+        let now = super::super::unix_ms();
+        let was_ready: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_sync_ready
+             WHERE project_id=$1 AND runner_id=$2 AND oid=$3 AND seen_ms>=$4)",
+            params![id.to_string(), runner.to_string(), oid, now.saturating_sub(30_000)],
+            |r| r.get(0),
+        )?;
+        db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
+            params![id.to_string(), runner.to_string(), oid, now])?;
+        db.commit()?;
+        drop(connection);
+        if !was_ready { self.wake_scheduler(); }
         Ok(())
     }
 
     pub(crate) fn resolve_sync(&self, id: ProjectId, input: wire::Resolve) -> Result<wire::State> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
         project(&db, id)?;
         let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
         if s.revision != input.revision || s.conflict.len() < 2 { return Err(StoreError::WorkConflict); }
@@ -369,7 +509,8 @@ impl Store {
         s.revision += 1;
         save(&db, id, &s)?;
         append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
-        drop(db);
+        db.commit()?;
+        drop(connection);
         self.wake_scheduler();
         Ok(s)
     }

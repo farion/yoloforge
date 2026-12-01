@@ -33,7 +33,7 @@ fn branch(value: &str) -> Result<()> {
 
 fn scope(tx: &Transaction<'_>, project: ProjectId, ticket: Option<TicketId>) -> Result<()> {
     let exists: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
         [project.to_string()],
         |r| r.get(0),
     )?;
@@ -42,7 +42,7 @@ fn scope(tx: &Transaction<'_>, project: ProjectId, ticket: Option<TicketId>) -> 
     }
     if let Some(ticket) = ticket {
         let valid: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=?1 AND project_id=?2)",
+            "SELECT EXISTS(SELECT 1 FROM tickets WHERE id=$1 AND project_id=$2)",
             params![ticket.to_string(), project.to_string()],
             |r| r.get(0),
         )?;
@@ -57,10 +57,10 @@ fn scope(tx: &Transaction<'_>, project: ProjectId, ticket: Option<TicketId>) -> 
 
 impl Store {
     pub fn knowledge_note(&self, id: KnowledgeId) -> Result<KnowledgeNote> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let data: Option<String> = db
             .query_row(
-                "SELECT data FROM knowledge WHERE id=?1",
+                "SELECT data FROM knowledge WHERE id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -93,14 +93,14 @@ impl Store {
             return Err(StoreError::Invalid("Invalid knowledge content or priority"));
         }
         if let Some(command) = body.source_command {
-            let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1 AND s.project_id=?2)",params![command.to_string(),body.project_id.to_string()],|r|r.get(0))?;
+            let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1 AND s.project_id=$2)",params![command.to_string(),body.project_id.to_string()],|r|r.get(0))?;
             if !valid {
                 return Err(StoreError::Invalid(
                     "Knowledge source command belongs to another project or is missing",
                 ));
             }
             if let Some(branch) = &body.branch {
-                let source_branch:String=tx.query_row("SELECT json_extract(s.data,'$.branch') FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1",[command.to_string()],|r|r.get(0))?;
+                let source_branch:String=tx.query_row("SELECT ((s.data)::jsonb #>> ARRAY['branch']) FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",[command.to_string()],|r|r.get(0))?;
                 if *branch != source_branch {
                     return Err(StoreError::Invalid(
                         "Knowledge branch differs from source command workstream",
@@ -111,7 +111,7 @@ impl Store {
         let mut previous = if let Some(replacement) = &body.supersedes {
             let data: Option<String> = tx
                 .query_row(
-                    "SELECT data FROM knowledge WHERE id=?1",
+                    "SELECT data FROM knowledge WHERE id=$1",
                     [replacement.id.to_string()],
                     |r| r.get(0),
                 )
@@ -152,7 +152,7 @@ impl Store {
             created_unix_ms: super::super::unix_ms(),
         };
         tx.execute(
-            "INSERT INTO knowledge(id,project_id,ticket_id,priority,data) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO knowledge(id,project_id,ticket_id,priority,data) VALUES($1,$2,$3,$4,$5)",
             params![
                 note.id.to_string(),
                 note.project_id.to_string(),
@@ -166,7 +166,7 @@ impl Store {
             old.superseded_by = Some(note.id);
             old.revision.0 += 1;
             tx.execute(
-                "UPDATE knowledge SET retired=1,data=?1 WHERE id=?2",
+                "UPDATE knowledge SET retired=1,data=$1 WHERE id=$2",
                 params![serde_json::to_string(old)?, old.id.to_string()],
             )?;
             event(tx, "knowledge.superseded", old.id.to_string(), old)?;
@@ -186,7 +186,7 @@ impl Store {
             |tx| {
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM knowledge WHERE id=?1",
+                        "SELECT data FROM knowledge WHERE id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -200,7 +200,7 @@ impl Store {
                     note.retired = true;
                     note.revision.0 += 1;
                     tx.execute(
-                        "UPDATE knowledge SET retired=1,data=?1 WHERE id=?2",
+                        "UPDATE knowledge SET retired=1,data=$1 WHERE id=$2",
                         params![serde_json::to_string(&note)?, id.to_string()],
                     )?;
                     event(tx, "knowledge.retired", id.to_string(), &note)?;
@@ -211,11 +211,11 @@ impl Store {
     }
     /// Bounded newest-first view, including retired provenance. Full history is in events.
     pub fn knowledge(&self, project: ProjectId) -> Result<Vec<KnowledgeNote>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         scope(&tx, project, None)?;
         let mut stmt = tx.prepare(
-            "SELECT data FROM knowledge WHERE project_id=?1 ORDER BY rowid DESC LIMIT 200",
+            "SELECT data FROM knowledge WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 200",
         )?;
         let rows = stmt.query_map([project.to_string()], |r| r.get::<_, String>(0))?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
@@ -235,8 +235,8 @@ impl Store {
         selected_branch: Option<&str>,
         budget: usize,
     ) -> Result<KnowledgeContext> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         scope(&tx, project, ticket)?;
         Self::select_knowledge(
             &tx,
@@ -260,7 +260,7 @@ impl Store {
             branch(value)?;
         }
         let project_data: String = tx.query_row(
-            "SELECT data FROM active_projects WHERE id=?1",
+            "SELECT data FROM active_projects WHERE id=$1",
             [project.to_string()],
             |r| r.get(0),
         )?;
@@ -269,14 +269,14 @@ impl Store {
         let tokenizer = plan.as_ref().map(|p| tokenizer(p.tokenizer)).transpose()?;
         // Filter scope in SQL before limiting; unrelated ticket notes cannot crowd out project notes.
         let ticket_json = serde_json::to_string(tickets)?;
-        let filter="project_id=?1 AND retired=0 AND (ticket_id IS NULL OR ticket_id IN (SELECT value FROM json_each(?2))) AND (json_extract(data,'$.branch') IS NULL OR json_extract(data,'$.branch')=?3)";
+        let filter="project_id=$1 AND retired=0 AND (ticket_id IS NULL OR ticket_id IN (SELECT value FROM jsonb_array_elements_text(($2)::jsonb) AS scope(value))) AND (((data)::jsonb #>> ARRAY['branch']) IS NULL OR ((data)::jsonb #>> ARRAY['branch'])=$3)";
         let total: usize = tx.query_row(
             &format!("SELECT count(*) FROM knowledge WHERE {filter}"),
             params![project.to_string(), ticket_json, selected_branch],
             |r| r.get(0),
         )?;
         let mut stmt = tx.prepare(&format!(
-            "SELECT data FROM knowledge WHERE {filter} ORDER BY priority DESC,rowid DESC LIMIT 256"
+            "SELECT data FROM knowledge WHERE {filter} ORDER BY priority DESC NULLS LAST,rowid DESC NULLS LAST LIMIT 256"
         ))?;
         let rows = stmt.query_map(
             params![project.to_string(), ticket_json, selected_branch],

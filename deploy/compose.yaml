@@ -2,6 +2,7 @@ services:
   factory:
     image: ${FACTORY_IMAGE:?Set FACTORY_IMAGE to a release image with digest}
     restart: unless-stopped
+    shm_size: 256m
     ports:
       - "127.0.0.1:${FACTORY_PORT:-7432}:7432"
     environment:
@@ -11,15 +12,15 @@ services:
       - bootstrap
     volumes:
       - factory-data:/data
+      - factory-tmp:/tmp
     read_only: true
-    tmpfs:
-      - /tmp:size=16m,mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    stop_grace_period: 15s
+    stop_grace_period: 60s
     init: true
 secrets:
   bootstrap:
     file: ${FACTORY_BOOTSTRAP_FILE:?Set a private file readable by container uid 10001}
 volumes:
   factory-data:
+  factory-tmp:

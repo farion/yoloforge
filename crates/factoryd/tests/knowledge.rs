@@ -51,7 +51,7 @@ fn explicit_tokenizer_budget_counts_unicode_and_provenance_and_survives_restart(
     ] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let mut p = project(&store);
         let mut body = note(p.id, None, "Unicode and literal special-token text");
         body.content = "Grüße 🛠 日本語 <|endoftext|>".repeat(20);
@@ -107,7 +107,7 @@ fn explicit_tokenizer_budget_counts_unicode_and_provenance_and_survives_restart(
             )
             .is_err());
         drop(store);
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let selected = store.knowledge_context(p.id, None, 16384).unwrap();
         assert!(selected.notes.is_empty());
         assert_eq!(selected.token_plan.unwrap().budget_tokens, 0);
@@ -118,7 +118,7 @@ fn explicit_tokenizer_budget_counts_unicode_and_provenance_and_survives_restart(
 fn scoped_budgeted_context_retirement_and_deduplication_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let other = project(&store);
     let t = ticket(&store, p.id);
@@ -178,7 +178,7 @@ fn scoped_budgeted_context_retirement_and_deduplication_survive_restart() {
     assert!(retired.retired);
     assert_eq!(retired.revision, Revision(2));
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.retire_knowledge(scoped.id, retire).unwrap(), retired);
     assert_eq!(
         store
@@ -194,7 +194,7 @@ fn scoped_budgeted_context_retirement_and_deduplication_survive_restart() {
 fn queued_agent_prompt_keeps_branch_selected_knowledge_after_supersession_and_replay() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let runner = RunnerId::new();
     let t = ticket(&store, p.id);
@@ -310,14 +310,14 @@ fn queued_agent_prompt_keeps_branch_selected_knowledge_after_supersession_and_re
         .notes
         .is_empty());
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.enqueue(stream.id, input).unwrap(), command);
 }
 
 #[test]
 fn branch_filtering_precedes_candidate_limit_and_preserves_utf8_budget() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let global = store.create_knowledge(note(p.id, None, "global")).unwrap();
     let mut local = note(p.id, None, "branch-specific");
@@ -374,7 +374,7 @@ fn branch_filtering_precedes_candidate_limit_and_preserves_utf8_budget() {
 fn concurrent_supersession_has_one_winner_and_durable_bidirectional_provenance() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let original = store
         .create_knowledge(note(p.id, None, "original"))
@@ -390,7 +390,7 @@ fn concurrent_supersession_has_one_winner_and_durable_bidirectional_provenance()
                 expected_revision: original.revision,
             });
             std::thread::spawn(move || {
-                let store = Store::open(&path).unwrap();
+                let store = Store::open_test(&path).unwrap();
                 barrier.wait();
                 let result = store.create_knowledge(body.clone());
                 (body, result)
@@ -408,7 +408,7 @@ fn concurrent_supersession_has_one_winner_and_durable_bidirectional_provenance()
     let (request, winner) = outcomes.into_iter().find(|(_, r)| r.is_ok()).unwrap();
     let winner = winner.unwrap();
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.create_knowledge(request).unwrap(), winner);
     let notes = store.knowledge(p.id).unwrap();
     assert_eq!(notes.len(), 2);
@@ -435,7 +435,7 @@ fn concurrent_supersession_has_one_winner_and_durable_bidirectional_provenance()
 fn failed_supersession_rolls_back_both_notes_and_request_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let original = store
         .create_knowledge(note(p.id, None, "original"))
@@ -445,30 +445,26 @@ fn failed_supersession_rolls_back_both_notes_and_request_receipt() {
         id: original.id,
         expected_revision: original.revision,
     });
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TRIGGER fail_supersede BEFORE INSERT ON events WHEN NEW.kind='knowledge.superseded' BEGIN SELECT RAISE(ABORT,'test rollback'); END;").unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE FUNCTION fail_supersede_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER fail_supersede BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='knowledge.superseded') EXECUTE FUNCTION fail_supersede_fn();").unwrap();
     assert!(store.create_knowledge(replacement.clone()).is_err());
     assert_eq!(store.knowledge(p.id).unwrap(), vec![original.clone()]);
-    db.execute_batch("DROP TRIGGER fail_supersede").unwrap();
+    db.execute_batch("DROP TRIGGER fail_supersede ON events").unwrap();
     let winner = store.create_knowledge(replacement.clone()).unwrap();
     assert_eq!(store.create_knowledge(replacement).unwrap(), winner);
     assert_eq!(winner.supersedes, Some(original.id));
 }
 
 #[test]
-fn legacy_curated_notes_keep_global_scope_and_request_replay_after_migration() {
+fn curated_notes_keep_global_scope_and_request_replay_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let body = note(p.id, None, "legacy");
     let saved = store.create_knowledge(body.clone()).unwrap();
     drop(store);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP TABLE scheduler_runs; DROP TABLE scheduler_policies; DROP TABLE reviews; DROP TABLE checkpoint_bundles; DROP TABLE checkpoints; DROP TABLE runtime_bindings; DROP TABLE runtime_terminations; DROP INDEX knowledge_branch_scope; PRAGMA user_version=11;")
-        .unwrap();
-    drop(db);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.create_knowledge(body).unwrap(), saved);
     assert_eq!(
         store

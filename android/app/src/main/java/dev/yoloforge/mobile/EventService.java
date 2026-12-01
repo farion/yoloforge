@@ -67,7 +67,7 @@ public final class EventService extends Service {
         try{
             JSONObject credentials=new Vault(this).get("credentials");
             if(credentials==null){stopSelf();return;}
-            JSONObject snapshot=new Api(credentials.getString("base"),credentials.getString("token")).request("GET","/v1/desktop/snapshot",null);
+            JSONObject snapshot=new Api(credentials.getString("base"),credentials.getString("token")).request("GET",Api.SNAPSHOT_PATH,null);
             int count=agentCount(snapshot);
             value=count==1?"1 Agent läuft":count+" Agenten laufen";
         }catch(Api.HttpFailure failure){if(failure.status==401||failure.status==403){stopSelf();return;}}
@@ -110,7 +110,7 @@ public final class EventService extends Service {
                 JSONObject credential=vault.get("credentials");if(credential==null){stopSelf();return;}
                 Api api=new Api(credential.getString("base"),credential.getString("token"));var prefs=getSharedPreferences("events",MODE_PRIVATE);
                 if(!api.base.equals(prefs.getString("origin","")))persist(prefs.edit().clear().putString("origin",api.base));
-                JSONObject snapshot=api.request("GET","/v1/snapshot",null);JSONArray questions=snapshot.optJSONArray("questions");
+                JSONObject snapshot=api.request("GET",Api.SNAPSHOT_PATH,null);JSONArray questions=snapshot.optJSONArray("questions");
                 if(questions!=null)for(int i=0;i<questions.length();i++)question(questions.getJSONObject(i));
                 // Snapshot repairs gaps after disconnect; start streaming after that exact snapshot.
                 long cursor=snapshot.getLong("event_cursor");persist(prefs.edit().putLong("cursor",cursor));

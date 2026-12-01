@@ -2,7 +2,7 @@ use super::*;
 pub(super) fn load(tx: &Transaction<'_>, id: StreamId) -> Result<Option<StreamControl>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM controls WHERE stream_id=?1",
+            "SELECT data FROM controls WHERE stream_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -11,7 +11,7 @@ pub(super) fn load(tx: &Transaction<'_>, id: StreamId) -> Result<Option<StreamCo
         .transpose()
 }
 fn save(tx: &Transaction<'_>, control: &StreamControl) -> Result<()> {
-    tx.execute("INSERT INTO controls(stream_id,data) VALUES(?1,?2) ON CONFLICT(stream_id) DO UPDATE SET data=excluded.data",params![control.stream_id.to_string(),serde_json::to_string(control)?])?;
+    tx.execute("INSERT INTO controls(stream_id,data) VALUES($1,$2) ON CONFLICT(stream_id) DO UPDATE SET data=excluded.data",params![control.stream_id.to_string(),serde_json::to_string(control)?])?;
     event(tx, "stream.control", control.stream_id.to_string(), control)
 }
 
@@ -108,7 +108,7 @@ impl Store {
             let mut owner=super::work::stream(tx,id)?;
             if owner.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(owner.revision));}
             let previous=load(tx,id)?;
-            let active:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted')",[id.to_string()],|r|r.get(0)).optional()?;
+            let active:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')",[id.to_string()],|r|r.get(0)).optional()?;
             let active:Option<RunnerCommand>=active.map(|s|serde_json::from_str(&s)).transpose()?;
             let control=match body.action {
                 ControlAction::Pause=>{
@@ -139,8 +139,8 @@ impl Store {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<StreamControl>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let command = super::work::command(&tx, id, runner, epoch)?;
         load(&tx, command.stream_id)
     }
@@ -150,7 +150,7 @@ impl Store {
         id: CommandId,
         body: ReportControl,
     ) -> Result<StreamControl> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if super::termination::active(&tx, command.stream_id)? {

@@ -216,7 +216,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<JSONObject> clients=null;
             try{
                 Api client=api();base=client.base;
-                if(releasesSupported||topologyOpen)try{notices=client.request("GET","/v1/snapshot",null);}
+                if(releasesSupported||topologyOpen)try{notices=client.request("GET",Api.SNAPSHOT_PATH,null);}
                 catch(Exception e){android.util.Log.d("YoloForge","Connection snapshot unavailable",e);}
                 reachable=notices!=null||client.healthy();internet=reachable&&FactoryRoute.internet(client.base);
                 if(reachable&&topologyOpen)try{clients=Infrastructure.readClients(client);}
@@ -779,7 +779,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         ui(()->loginFailed(started,signIn,"Ein ausstehender Auftrag gehört zu einer anderen Factory."));
                         return;
                     }
-                    JSONObject fresh=candidate.request("GET","/v1/snapshot",null);
+                    JSONObject fresh=candidate.request("GET",Api.SNAPSHOT_PATH,null);
                     JSONObject previous=vault.get("credentials");
                     boolean newFactory=previous==null||!candidate.base.equals(previous.optString("base"));
                     InboxPush.login(this,new JSONObject().put("base",candidate.base).put("token",secret));
@@ -879,10 +879,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         });});
     }
     private static JSONObject loadSnapshot(Api client)throws Exception{
-        try{return client.request("GET","/v1/snapshot",null);}
+        try{return client.request("GET",Api.SNAPSHOT_PATH,null);}
         catch(Api.HttpFailure failure){if(failure.status!=429&&failure.status<500)throw failure;}
         catch(java.io.IOException transport){android.util.Log.d("YoloForge","Retrying Factory snapshot after transport error");}
-        return client.request("GET","/v1/snapshot",null);
+        return client.request("GET",Api.SNAPSHOT_PATH,null);
     }
     private void showSection(){
         switch(section){

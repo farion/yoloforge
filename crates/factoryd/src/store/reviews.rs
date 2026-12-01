@@ -8,7 +8,7 @@ fn hash(s: &str) -> Result<()> {
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<ReviewJob> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM reviews WHERE command_id=?1",
+            "SELECT data FROM reviews WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -18,7 +18,7 @@ pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<ReviewJob> {
 fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<RunnerCommand> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+            "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -36,7 +36,7 @@ fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<Run
 }
 fn save(tx: &Transaction<'_>, c: &RunnerCommand, job: &ReviewJob) -> Result<()> {
     tx.execute(
-        "INSERT INTO reviews(command_id,data) VALUES(?1,?2)",
+        "INSERT INTO reviews(command_id,data) VALUES($1,$2)",
         params![c.id.to_string(), serde_json::to_string(job)?],
     )?;
     event(tx, "review.requested", c.id.to_string(), job)
@@ -54,7 +54,7 @@ impl Store {
             |tx| {
                 let raw: String = tx
                     .query_row(
-                        "SELECT data FROM commands WHERE id=?1",
+                        "SELECT data FROM commands WHERE id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -98,7 +98,7 @@ impl Store {
                 }
                 let previous: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM hosted_reviews WHERE command_id=?1",
+                        "SELECT data FROM hosted_reviews WHERE command_id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -110,7 +110,7 @@ impl Store {
                     return Ok(result.clone());
                 }
                 tx.execute(
-                    "INSERT INTO hosted_reviews(command_id,data) VALUES(?1,?2)",
+                    "INSERT INTO hosted_reviews(command_id,data) VALUES($1,$2)",
                     params![id.to_string(), serde_json::to_string(result)?],
                 )?;
                 event(tx, "review.published", id.to_string(), result)?;
@@ -132,7 +132,7 @@ impl Store {
                 super::checkpoints::verify_bundle(tx, source.id, &checkpoint)?;
                 let owner = super::work::stream(tx, id)?;
                 let data: String = tx.query_row(
-                    "SELECT data FROM active_projects WHERE id=?1",
+                    "SELECT data FROM active_projects WHERE id=$1",
                     [owner.project_id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -217,8 +217,8 @@ impl Store {
         )
     }
     pub fn review_job(&self, id: CommandId) -> Result<ReviewJob> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         load(&tx, id)
     }
     pub fn runner_review_job(
@@ -227,8 +227,8 @@ impl Store {
         id: CommandId,
         epoch: u64,
     ) -> Result<ReviewJob> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let c = super::work::command(&tx, id, runner, epoch)?;
         if c.state != CommandState::Accepted {
             return Err(StoreError::WorkConflict);
@@ -242,8 +242,8 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         if !supported
             && matches!(
                 super::work::command(&tx, id, runner, epoch)?.kind,

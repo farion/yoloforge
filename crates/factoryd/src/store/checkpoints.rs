@@ -2,7 +2,7 @@ use super::*;
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<CheckpointSpec>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM checkpoints WHERE command_id=?1",
+            "SELECT data FROM checkpoints WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -14,11 +14,11 @@ pub(super) fn create(
     tx: &Transaction<'_>, cmd: &RunnerCommand, owner: &Workstream,
     project_result: Option<ProjectCheckpointOrigin>,
 ) -> Result<()> {
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state='succeeded' AND json_extract(data,'$.kind')='prepare_workspace' AND json_extract(data,'$.ownership_epoch')=?2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
     if !prepared {
         return Err(StoreError::WorkConflict);
     }
-    let mut stmt=tx.prepare("SELECT data FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent' AND json_extract(data,'$.ownership_epoch')=?2 ORDER BY rowid")?;
+    let mut stmt=tx.prepare("SELECT data FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['kind'])='run_agent' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2 ORDER BY rowid NULLS FIRST")?;
     let commands = stmt
         .query_map(params![owner.id.to_string(), owner.ownership_epoch], |r| {
             r.get::<_, String>(0)
@@ -61,14 +61,14 @@ pub(super) fn create(
         8192,
     )?;
     let data: String = tx.query_row(
-        "SELECT data FROM active_projects WHERE id=?1",
+        "SELECT data FROM active_projects WHERE id=$1",
         [owner.project_id.to_string()],
         |r| r.get(0),
     )?;
     let project: Project = serde_json::from_str(&data)?;
     let spec=CheckpointSpec {command_id:cmd.id,committed_only:project_result.is_some(),project_result,source_commands:commands.iter().map(|c|c.id).collect(),stopped_runtimes:proofs,context:serde_json::json!({"project_id":owner.project_id,"stream_id":owner.id,"goal":owner.goal,"ticket_ids":owner.ticket_ids,"branch":owner.branch,"predecessor_checkpoint":owner.checkpoint,"profile":project.profile,"knowledge":knowledge.text,"archives_may_be_incomplete":!commands.is_empty()}).to_string()};
     tx.execute(
-        "INSERT INTO checkpoints(command_id,data) VALUES(?1,?2)",
+        "INSERT INTO checkpoints(command_id,data) VALUES($1,$2)",
         params![cmd.id.to_string(), serde_json::to_string(&spec)?],
     )?;
     event(tx, "checkpoint.requested", cmd.id.to_string(), &spec)
@@ -76,7 +76,7 @@ pub(super) fn create(
 pub(super) fn mark_committed_only(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     let mut spec = load(tx, id)?.ok_or(StoreError::Internal)?;
     spec.committed_only = true;
-    tx.execute("UPDATE checkpoints SET data=?1 WHERE command_id=?2",
+    tx.execute("UPDATE checkpoints SET data=$1 WHERE command_id=$2",
         params![serde_json::to_string(&spec)?, id.to_string()])?;
     Ok(())
 }
@@ -86,10 +86,10 @@ pub(super) fn automatic_baseline(
 ) -> Result<Option<RunnerCommand>> {
     let raw: Option<String> = tx.query_row("SELECT c.data FROM commands c
         JOIN checkpoints p ON p.command_id=c.id
-        WHERE c.stream_id=?1 AND c.state='succeeded'
-        AND json_extract(c.data,'$.ownership_epoch')=?2
-        AND json_extract(p.data,'$.committed_only')=1
-        AND json_extract(p.data,'$.project_result') IS NULL ORDER BY c.rowid DESC LIMIT 1",
+        WHERE c.stream_id=$1 AND c.state='succeeded'
+        AND (((c.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2
+        AND (((p.data)::jsonb #>> ARRAY['committed_only'])::boolean::integer)=1
+        AND ((p.data)::jsonb #>> ARRAY['project_result']) IS NULL ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
         params![owner.id.to_string(), owner.ownership_epoch], |row| row.get(0)).optional()?;
     raw.map(|value| serde_json::from_str(&value).map_err(Into::into)).transpose()
 }
@@ -109,26 +109,26 @@ fn offline_project_seed_except(
         "SELECT c.data FROM commands c
          JOIN streams s ON s.id=c.stream_id
          JOIN checkpoints spec ON spec.command_id=c.id
-         JOIN checkpoint_bundles blob ON blob.command_id=c.id
+         JOIN checkpoint_bundles BYTEA ON BYTEA.command_id=c.id
          JOIN events uploaded ON uploaded.aggregate_id=c.id AND uploaded.kind='checkpoint.bundle'
-         WHERE s.project_id=?1 AND c.state='succeeded'
-           AND json_extract(spec.data,'$.committed_only')=1
+         WHERE s.project_id=$1 AND c.state='succeeded'
+           AND (((spec.data)::jsonb #>> ARRAY['committed_only'])::boolean::integer)=1
            AND (
-               (c.runner_id=?2 AND json_extract(c.data,'$.workspace_spec.setup.repository_source')=?3
-                AND json_extract(c.data,'$.workspace_spec.base_branch')=?4
-                AND json_extract(c.data,'$.workspace_spec.setup.repository_path')=?5)
-               OR (json_extract(spec.data,'$.project_result.runner_id')=?2
-                   AND json_extract(spec.data,'$.project_result.repository')=?3
-                   AND json_extract(spec.data,'$.project_result.base_branch')=?4
-                   AND json_extract(spec.data,'$.project_result.repository_path')=?5)
+               (c.runner_id=$2 AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
+                AND ((c.data)::jsonb #>> ARRAY['workspace_spec','base_branch'])=$4
+                AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_path'])=$5)
+               OR (((spec.data)::jsonb #>> ARRAY['project_result','runner_id'])=$2
+                   AND ((spec.data)::jsonb #>> ARRAY['project_result','repository'])=$3
+                   AND ((spec.data)::jsonb #>> ARRAY['project_result','base_branch'])=$4
+                   AND ((spec.data)::jsonb #>> ARRAY['project_result','repository_path'])=$5)
            )
            AND NOT EXISTS(
                SELECT 1 FROM commands writer JOIN streams w ON w.id=writer.stream_id
-                WHERE w.project_id=s.project_id AND writer.id<>?6
+                WHERE w.project_id=s.project_id AND writer.id<>$6
                AND (
-                   json_extract(writer.data,'$.kind')='target_git'
-                   OR (json_extract(writer.data,'$.kind')='run_agent'
-                       AND COALESCE(json_extract(writer.data,'$.agent_spec.read_only'),0)=0)
+                   ((writer.data)::jsonb #>> ARRAY['kind'])='target_git'
+                   OR (((writer.data)::jsonb #>> ARRAY['kind'])='run_agent'
+                       AND COALESCE((((writer.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0)
                )
                AND (writer.state='accepted' OR (writer.state='succeeded' AND EXISTS(
                    SELECT 1 FROM events changed
@@ -136,7 +136,7 @@ fn offline_project_seed_except(
                    AND changed.sequence>uploaded.sequence
                )))
            )
-         ORDER BY uploaded.sequence DESC LIMIT 1",
+         ORDER BY uploaded.sequence DESC NULLS LAST LIMIT 1",
         params![project.id.to_string(), source.runner_id.to_string(), source.repository_source,
             project.base_branch, source.repository_path, completed.map_or_else(String::new, |id| id.to_string())], |row| row.get(0),
     ).optional()?;
@@ -182,7 +182,7 @@ pub(super) fn portable_result_origin(
     {
         return Ok(None);
     }
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
         [owner.project_id.to_string()], |row| row.get(0))?;
     let project: Project = serde_json::from_str(&raw)?;
     let Some(source) = &project.setup else { return Ok(None); };
@@ -202,17 +202,17 @@ pub(super) fn has_unreturned_portable_result(
 ) -> Result<bool> {
     Ok(tx.query_row("SELECT COALESCE((
         SELECT NOT EXISTS(SELECT 1 FROM commands returned
-            WHERE returned.runner_id=?2 AND returned.state='succeeded'
-              AND json_extract(returned.data,'$.workspace_spec.checkpoint.command_id')=c.id
-              AND json_extract(returned.data,'$.workspace_spec.setup.repository_source')=?6)
+            WHERE returned.runner_id=$2 AND returned.state='succeeded'
+              AND ((returned.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])=c.id
+              AND ((returned.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$6)
         FROM checkpoints cp JOIN commands c ON c.id=cp.command_id
-        JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1
-          AND json_extract(cp.data,'$.project_result.runner_id')=?2
-          AND json_extract(cp.data,'$.project_result.repository')=?3
-          AND json_extract(cp.data,'$.project_result.base_branch')=?4
-          AND json_extract(cp.data,'$.project_result.repository_path')=?5
-        ORDER BY c.rowid DESC LIMIT 1
-    ),0)", params![project.id.to_string(), source.runner_id.to_string(),
+        JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1
+          AND ((cp.data)::jsonb #>> ARRAY['project_result','runner_id'])=$2
+          AND ((cp.data)::jsonb #>> ARRAY['project_result','repository'])=$3
+          AND ((cp.data)::jsonb #>> ARRAY['project_result','base_branch'])=$4
+          AND ((cp.data)::jsonb #>> ARRAY['project_result','repository_path'])=$5
+        ORDER BY c.rowid DESC NULLS LAST LIMIT 1
+    ),false)", params![project.id.to_string(), source.runner_id.to_string(),
         source.repository_source, project.base_branch, source.repository_path, CHECKPOINT_RETURN], |row| row.get(0))?)
 }
 
@@ -229,7 +229,7 @@ pub(super) fn offline_seed_is_current(tx: &Transaction<'_>, owner: &Workstream) 
         // A same-stream ownership transfer intentionally resumes its own checkpoint.
         return Ok(true);
     };
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
         [owner.project_id.to_string()], |row| row.get(0))?;
     let project: Project = serde_json::from_str(&raw)?;
     let Some(source) = &project.setup else { return Ok(false); };
@@ -238,7 +238,7 @@ pub(super) fn offline_seed_is_current(tx: &Transaction<'_>, owner: &Workstream) 
 }
 
 pub(super) fn portable_return_is_current(tx: &Transaction<'_>, owner: &Workstream, path: &str) -> Result<bool> {
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
         [owner.project_id.to_string()], |row| row.get(0))?;
     let project: Project = serde_json::from_str(&raw)?;
     if project.repository == "factory:managed" {
@@ -257,7 +257,7 @@ pub(super) fn portable_return_is_current(tx: &Transaction<'_>, owner: &Workstrea
 }
 
 fn native_boot(tx: &Transaction<'_>, runner: RunnerId) -> Result<Option<NativeRunnerBoot>> {
-    let raw: Option<String> = tx.query_row("SELECT data FROM native_runner_boots WHERE runner_id=?1",
+    let raw: Option<String> = tx.query_row("SELECT data FROM native_runner_boots WHERE runner_id=$1",
         [runner.to_string()], |row| row.get(0)).optional()?;
     raw.map(|value| serde_json::from_str(&value).map_err(Into::into)).transpose()
 }
@@ -265,7 +265,7 @@ fn native_boot(tx: &Transaction<'_>, runner: RunnerId) -> Result<Option<NativeRu
 pub(super) fn pin_native_start(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     let Some(boot) = native_boot(tx, command.runner_id)? else { return Ok(()); };
     let already_pinned: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events
-        WHERE aggregate_id=?1 AND kind='agent.native_start_boot')",
+        WHERE aggregate_id=$1 AND kind='agent.native_start_boot')",
         [command.id.to_string()], |row| row.get(0))?;
     if !already_pinned {
         let owner = super::work::stream(tx, command.stream_id)?;
@@ -288,14 +288,14 @@ pub(super) fn native_reboot_stopped(tx: &Transaction<'_>, command: &RunnerComman
     {
         return Ok(false);
     }
-    let scheduled: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=?1)",
+    let scheduled: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=$1)",
         [command.id.to_string()], |row| row.get(0))?;
     if !scheduled {
         return Ok(false);
     }
     let Some(current) = native_boot(tx, command.runner_id)? else { return Ok(false); };
     let raw: Option<String> = tx.query_row("SELECT payload FROM events
-        WHERE aggregate_id=?1 AND kind='agent.native_start_boot' ORDER BY sequence LIMIT 1",
+        WHERE aggregate_id=$1 AND kind='agent.native_start_boot' ORDER BY sequence NULLS FIRST LIMIT 1",
         [command.id.to_string()], |row| row.get(0)).optional()?;
     let Some(raw) = raw else { return Ok(false); };
     let original: NativeRunnerBoot = serde_json::from_str(&raw)?;
@@ -304,13 +304,13 @@ pub(super) fn native_reboot_stopped(tx: &Transaction<'_>, command: &RunnerComman
 
 impl Store {
     pub(crate) fn observe_native_runner_boot(&self, runner: RunnerId, boot: Option<NativeRunnerBoot>) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
         if let Some(boot) = boot {
-            db.execute("INSERT INTO native_runner_boots VALUES(?1,?2)
+            db.execute("INSERT INTO native_runner_boots VALUES($1,$2)
                 ON CONFLICT(runner_id) DO UPDATE SET data=excluded.data",
                 params![runner.to_string(), serde_json::to_string(&boot)?])?;
         } else {
-            db.execute("DELETE FROM native_runner_boots WHERE runner_id=?1", [runner.to_string()])?;
+            db.execute("DELETE FROM native_runner_boots WHERE runner_id=$1", [runner.to_string()])?;
         }
         self.wake_scheduler();
         Ok(())
@@ -324,13 +324,13 @@ impl Store {
         supported: bool,
         automatic: bool,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let command = super::work::command(&tx, id, runner, epoch)?;
         if native_reboot_stopped(&tx, &command)? {
             let owner = super::work::stream(&tx, command.stream_id)?;
-            let automatic_project: bool = tx.query_row("SELECT COALESCE(json_extract(data,'$.runner_mapping')='automatic',0)
-                FROM active_projects WHERE id=?1", [owner.project_id.to_string()], |row| row.get(0))?;
+            let automatic_project: bool = tx.query_row("SELECT COALESCE(((data)::jsonb #>> ARRAY['runner_mapping'])='automatic',false)
+                FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |row| row.get(0))?;
             if automatic_project && automatic_baseline(&tx, &owner)?.is_some() {
                 return Err(StoreError::WorkConflict);
             }
@@ -369,11 +369,11 @@ impl Store {
             sha256: format!("{:x}", Sha256::digest(&bytes)),
             bytes: bytes.len() as u64,
         };
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let data: Option<String> = tx
             .query_row(
-                "SELECT data FROM commands WHERE id=?1",
+                "SELECT data FROM commands WHERE id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -388,7 +388,7 @@ impl Store {
         }
         let previous: Option<(String, u64)> = tx
             .query_row(
-                "SELECT sha256,size FROM checkpoint_bundles WHERE command_id=?1",
+                "SELECT sha256,size FROM checkpoint_bundles WHERE command_id=$1",
                 [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -407,7 +407,7 @@ impl Store {
         // handoff. New writes still require the current ownership epoch.
         super::work::command(&tx, id, runner, epoch)?;
         tx.execute(
-            "INSERT INTO checkpoint_bundles(command_id,sha256,size,content) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO checkpoint_bundles(command_id,sha256,size,content) VALUES($1,$2,$3,$4)",
             params![id.to_string(), receipt.sha256, receipt.bytes, bytes],
         )?;
         event(&tx, "checkpoint.bundle", id.to_string(), &receipt)?;
@@ -420,8 +420,8 @@ impl Store {
         id: CommandId,
         epoch: u64,
     ) -> Result<Vec<u8>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let c = super::work::command(&tx, id, runner, epoch)?;
         if !matches!(
             c.kind,
@@ -441,7 +441,7 @@ impl Store {
                 .ok_or(StoreError::WorkConflict)?
         };
         let bytes: Vec<u8> = tx.query_row(
-            "SELECT content FROM checkpoint_bundles WHERE command_id=?1 AND sha256=?2 AND size=?3",
+            "SELECT content FROM checkpoint_bundles WHERE command_id=$1 AND sha256=$2 AND size=$3",
             params![
                 import.command_id.to_string(),
                 import.bundle_sha256,
@@ -471,7 +471,7 @@ impl Store {
                     return Err(StoreError::WorkConflict);
                 }
                 let fixed_runner: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM supervisor_policies WHERE stream_id=?1 UNION ALL SELECT 1 FROM directs WHERE stream_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM supervisor_policies WHERE stream_id=$1 UNION ALL SELECT 1 FROM directs WHERE stream_id=$1)",
                     [id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -480,7 +480,7 @@ impl Store {
                 }
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+                        "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -523,8 +523,8 @@ impl Store {
         )
     }
     pub fn checkpoint(&self, id: CommandId) -> Result<Option<CheckpointSpec>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         load(&tx, id)
     }
     pub fn runner_checkpoint(
@@ -533,8 +533,8 @@ impl Store {
         id: CommandId,
         epoch: u64,
     ) -> Result<CheckpointSpec> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let c = super::work::command(&tx, id, runner, epoch)?;
         if c.kind != CommandKind::Checkpoint || c.state != CommandState::Accepted {
             return Err(StoreError::WorkConflict);
@@ -543,7 +543,7 @@ impl Store {
     }
 }
 pub(super) fn verify_bundle(tx: &Transaction<'_>, id: CommandId, c: &GitCheckpoint) -> Result<()> {
-    let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM checkpoint_bundles WHERE command_id=?1 AND sha256=?2 AND size=?3)",params![id.to_string(),c.bundle_sha256,c.bundle_bytes],|r|r.get(0))?;
+    let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM checkpoint_bundles WHERE command_id=$1 AND sha256=$2 AND size=$3)",params![id.to_string(),c.bundle_sha256,c.bundle_bytes],|r|r.get(0))?;
     if !valid {
         return Err(StoreError::WorkConflict);
     }

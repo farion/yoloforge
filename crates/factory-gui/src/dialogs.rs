@@ -813,6 +813,10 @@ impl TaskDialog {
     }
 
     fn restore_submission(&mut self, app: &App) {
+        if self.request.is_some_and(|id| app.responses.get(&id)
+            .is_some_and(|result| result.as_ref().is_err_and(|error| !error.uncertain))) {
+            self.request = None;
+        }
         if self.read_only || self.request.is_some() || self.session_prompt || self.local_task.is_some() {
             return;
         }
@@ -1518,17 +1522,6 @@ impl TaskDialog {
         }).inner;
         if let Some(error) = self.error.as_ref().filter(|_| !self.session_prompt) {
             ui.colored_label(RED, error);
-        }
-        if let Some(id) = self.request.filter(|id| !self.session_prompt && !app.in_flight.contains(id)) {
-            request_status(ui, app, id);
-            if app
-                .responses
-                .get(&id)
-                .is_some_and(|v| v.as_ref().is_err_and(|e| !e.uncertain))
-                && design::button(ui, egui::Button::new(crate::tr!("Entwurf korrigieren")), None).clicked()
-            {
-                self.request = None;
-            }
         }
         submit_from_prompt
     }
@@ -2874,7 +2867,6 @@ impl FormDialog {
         }
         if let Some(id) = self.request {
             if !self.is_project_update() || app.settings.pending.iter().any(|r| r.id == id) {
-                request_status(ui, app, id);
             }
             if let Some(Ok(result)) = app.responses.get(&id) {
                 if project_editor {
@@ -3185,18 +3177,6 @@ fn local_project_branch(path: &str) -> Result<String, String> {
         Ok(branch.into())
     } else {
         Err(crate::tr!("Git konnte keinen ausgecheckten Branch lesen. Bitte den Branch und den Zugriff auf das Repository prüfen.").into())
-    }
-}
-
-pub fn request_status(ui: &mut egui::Ui, app: &App, id: u64) {
-    if app.in_flight.contains(&id) {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label(crate::tr!("Wird übertragen …"));
-        });
-    } else if app.settings.pending.iter().any(|r| r.id == id) {
-        ui.label(if app.online { crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.") }
-            else { crate::tr!("Wartet auf Verbindung zu dieser Factory.") });
     }
 }
 

@@ -23,7 +23,7 @@ enum Decision {
 
 fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
     let raw: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=?1",
+        "SELECT data FROM commands WHERE id=$1",
         [id.to_string()],
         |r| r.get(0),
     )?;
@@ -32,7 +32,7 @@ fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
 
 fn save(tx: &Transaction<'_>, c: CommandId, t: TicketId, e: &Evaluation) -> Result<()> {
     tx.execute(
-        "INSERT INTO workspace_recoveries(command_id,ticket_id,data) VALUES(?1,?2,?3)
+        "INSERT INTO workspace_recoveries(command_id,ticket_id,data) VALUES($1,$2,$3)
         ON CONFLICT(command_id) DO UPDATE SET data=excluded.data",
         params![c.to_string(), t.to_string(), serde_json::to_string(e)?],
     )?;
@@ -48,7 +48,7 @@ pub(super) fn resume_after_clarification(
     tx: &Transaction<'_>, ticket: &mut Ticket, source: CommandId, controller: CommandId,
 ) -> Result<()> {
     let raw: String = tx.query_row(
-        "SELECT data FROM workspace_recoveries WHERE command_id=?1 AND ticket_id=?2",
+        "SELECT data FROM workspace_recoveries WHERE command_id=$1 AND ticket_id=$2",
         params![source.to_string(), ticket.id.to_string()], |r| r.get(0),
     ).optional()?.ok_or(StoreError::WorkConflict)?;
     let mut e: Evaluation = serde_json::from_str(&raw)?;
@@ -82,7 +82,7 @@ impl Store {
         let result = self.mutate(body.request_id, &format!("task.accept_solution/{id}"), &body, |tx| {
             let raw: String = tx.query_row(
                 "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-                 WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::NotFound)?;
             let mut ticket: Ticket = serde_json::from_str(&raw)?;
@@ -93,8 +93,8 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
             let raw: String = tx.query_row(
-                "SELECT payload FROM events WHERE kind=?1 AND aggregate_id=?2
-                    AND json_extract(payload,'$.command_id')=?3 ORDER BY sequence DESC LIMIT 1",
+                "SELECT payload FROM events WHERE kind=$1 AND aggregate_id=$2
+                    AND ((payload)::jsonb #>> ARRAY['command_id'])=$3 ORDER BY sequence DESC NULLS LAST LIMIT 1",
                 params![INTENT_ATTENTION_EVENT, id.to_string(), body.previous_command.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::WorkConflict)?;
             let problem: IntentProblem = serde_json::from_str(&raw)?;
@@ -106,7 +106,7 @@ impl Store {
                 ticket.requested_session = None;
                 ticket.session_prompt_request = None;
                 ticket.routing_note = "Wartet auf Orchestrator".into();
-                tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+                tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
                 super::scheduler::save_ticket(tx, &mut ticket)?;
                 event(tx, "intent.solution_accepted", id.to_string(), &problem)?;
                 return Ok(ticket);
@@ -194,7 +194,7 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
         )?;
         return Ok(false);
     }
-    tx.execute("UPDATE scheduler_runs SET prepare_id=?1 WHERE ticket_id=?2 AND prepare_id=?3 AND agent_id IS NULL",
+    tx.execute("UPDATE scheduler_runs SET prepare_id=$1 WHERE ticket_id=$2 AND prepare_id=$3 AND agent_id IS NULL",
         params![next.id.to_string(), t.id.to_string(), failed.id.to_string()])?;
     t.execution_command = Some(next.id);
     super::routing::note(
@@ -212,20 +212,20 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     }
     let mut stmt = tx.prepare(
         "SELECT t.data,c.data,e.data FROM tickets t
-         JOIN commands c ON c.id=json_extract(t.data,'$.execution_command')
+         JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
          LEFT JOIN scheduler_runs r ON r.ticket_id=t.id
          LEFT JOIN workspace_recoveries e ON e.command_id=c.id
-         WHERE t.project_id=?1 AND c.state='failed'
+         WHERE t.project_id=$1 AND c.state='failed'
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          AND ((c.id=COALESCE(r.agent_id,r.prepare_id) AND (
-                json_extract(c.data,'$.kind')='target_git' OR
-                (r.agent_id IS NULL AND json_extract(c.data,'$.kind')='prepare_workspace')))
-           OR (json_extract(c.data,'$.kind')='run_agent'
-               AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'')=''
-               AND json_extract(c.data,'$.result.agent.phase')='failed'
-               AND (json_extract(c.data,'$.result.agent.summary') IN (?2,?3)
+                ((c.data)::jsonb #>> ARRAY['kind'])='target_git' OR
+                (r.agent_id IS NULL AND ((c.data)::jsonb #>> ARRAY['kind'])='prepare_workspace')))
+           OR (((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
+               AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')=''
+               AND ((c.data)::jsonb #>> ARRAY['result','agent','phase'])='failed'
+               AND (((c.data)::jsonb #>> ARRAY['result','agent','summary']) IN ($2,$3)
                     OR EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=c.id
-                    AND json_extract(a.data,'$.final_scan_complete')=1)))) ORDER BY c.rowid",
+                    AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)))) ORDER BY c.rowid NULLS FIRST",
     )?;
     let rows = stmt
         .query_map(params![p.project_id.to_string(), WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE], |r| {
@@ -267,7 +267,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             continue;
         }
         let latest: String = tx.query_row(
-            "SELECT id FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+            "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             [owner.id.to_string()],
             |r| r.get(0),
         )?;
@@ -288,7 +288,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             }
             if let Some(id) = e.repair {
                 let raw: String = tx.query_row(
-                    "SELECT data FROM tickets WHERE id=?1",
+                    "SELECT data FROM tickets WHERE id=$1",
                     [id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -367,7 +367,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         e.outcome = if applied {
                             format!("continued: {why}")
                         } else {
-                            let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=?1", [t.id.to_string()], |r| r.get(0))?;
+                            let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=$1", [t.id.to_string()], |r| r.get(0))?;
                             t = serde_json::from_str(&raw)?;
                             escalate_agent(tx, &mut t, "Die bisherige Session kann nicht sicher fortgesetzt werden.")?;
                             "escalated: session continuation was not safe".into()
@@ -405,7 +405,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         repair.created_unix_ms = super::super::unix_ms();
                         repair.updated_unix_ms = repair.created_unix_ms;
                         tx.execute(
-                            "INSERT INTO tickets(id,project_id,revision,data) VALUES(?1,?2,1,?3)",
+                            "INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,1,$3)",
                             params![
                                 repair.id.to_string(),
                                 repair.project_id.to_string(),
@@ -414,7 +414,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         )?;
                         // Preserve the original explicit model/skill/MCP scope.
                         for table in ["task_models", "task_skills", "task_local_mcps"] {
-                            tx.execute(&format!("INSERT INTO {table}(ticket_id,data) SELECT ?1,data FROM {table} WHERE ticket_id=?2"),
+                            tx.execute(&format!("INSERT INTO {table}(ticket_id,data) SELECT $1,data FROM {table} WHERE ticket_id=$2"),
                                 params![repair.id.to_string(),t.id.to_string()])?;
                         }
                         event(tx, "ticket.created", repair.id.to_string(), &repair)?;
@@ -457,7 +457,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             save(tx, failed.id, t.id, &e)?;
             continue;
         }
-        if agent && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=?1 AND kind='task.session_recovered')",
+        if agent && tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.session_recovered')",
             [t.id.to_string()], |r| r.get::<_, bool>(0))?
         {
             escalate_agent(tx, &mut t, "Die automatische Fortsetzung ist fehlgeschlagen. Es wird kein weiterer Versuch gestartet.")?;
@@ -466,8 +466,8 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         // No recursive repair storms, and at most three evaluated failures per intent.
         let blocked: bool = tx.query_row(
             "SELECT
-            (SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=?1)>=3 OR
-            EXISTS(SELECT 1 FROM workspace_recoveries WHERE json_extract(data,'$.repair')=?1)",
+            (SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1)>=3 OR
+            EXISTS(SELECT 1 FROM workspace_recoveries WHERE ((data)::jsonb #>> ARRAY['repair'])=$1)",
             [t.id.to_string()],
             |r| r.get(0),
         )?;
@@ -488,10 +488,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         }
         let pins = super::models::ticket(tx, t.id)?;
         let evidence = serde_json::json!({"ticket":t.key,"task":t.prompt.as_ref().map(|s| s.chars().take(4000).collect::<String>()),"failed_command":failed,
-            "stream":owner,"prior_attempts":tx.query_row("SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=?1",
+            "stream":owner,"prior_attempts":tx.query_row("SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1",
              [t.id.to_string()], |r| r.get::<_,u32>(0))?});
         let prompt = if agent {
-            let excerpt: Option<String> = tx.query_row("SELECT data FROM excerpts WHERE command_id=?1", [failed.id.to_string()], |r| r.get(0)).optional()?;
+            let excerpt: Option<String> = tx.query_row("SELECT data FROM excerpts WHERE command_id=$1", [failed.id.to_string()], |r| r.get(0)).optional()?;
             let excerpt = excerpt.map(|raw| serde_json::from_str::<SessionExcerpt>(&raw)).transpose()?;
             let recent: Vec<_> = excerpt.iter().flat_map(|e| e.messages.iter().rev()).take(4)
                 .map(|m| m.text.chars().take(750).collect::<String>()).collect();

@@ -78,7 +78,10 @@ Supervisor samt autonomer Compaction/Sessionbeendigung, automatische Wissensextr
 Checkpoint-Transfer und Android folgen. Aktueller
 [Umsetzungsstand](docs/implementation-status.md).
 
-Server, Runner und Desktop-GUI laufen; Projekte und Tickets werden mit SQLite persistiert:
+Die Factory persistiert Projekte, Tickets und Events in PostgreSQL 16+.
+Runner behalten ihre lokalen SQLite-Journale. Mit `DATABASE_URL` nutzt die Factory
+die konfigurierte Datenbank; ohne diese Variable startet sie das im Binary
+mitgelieferte PostgreSQL lokal:
 [Build, Startanleitung und Tests](docs/development.md).
 
 ```sh

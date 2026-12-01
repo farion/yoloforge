@@ -2,7 +2,7 @@ use super::*;
 #[test]
 fn checkpoint_requires_stopped_writer_and_atomically_pins_context() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd, c) = uncertain_thaw(&store);
     let enqueue = |store: &Store| EnqueueCommand {
         request_id: RequestId::new(),
@@ -83,11 +83,11 @@ fn checkpoint_requires_stopped_writer_and_atomically_pins_context() {
         target_runner: next,
         reason: "Continue on laptop".into(),
     };
-    let db = rusqlite::Connection::open(dir.path().join("db")).unwrap();
-    db.execute_batch("CREATE TRIGGER fail_handoff BEFORE INSERT ON events WHEN NEW.kind='stream.handoff' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+    let db = factoryd::database::Connection::open_test(dir.path().join("db")).unwrap();
+    db.execute_batch("CREATE FUNCTION fail_handoff_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER fail_handoff BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='stream.handoff') EXECUTE FUNCTION fail_handoff_fn();").unwrap();
     assert!(store.handoff(cmd.stream_id, body.clone()).is_err());
     assert_eq!(store.snapshot().unwrap().streams[0].runner_id, runner);
-    db.execute_batch("DROP TRIGGER fail_handoff").unwrap();
+    db.execute_batch("DROP TRIGGER fail_handoff ON events").unwrap();
     let moved = store.handoff(cmd.stream_id, body.clone()).unwrap();
     assert_eq!(moved.ownership_epoch, 2);
     assert_eq!(moved.runner_id, next);
@@ -171,7 +171,7 @@ fn checkpoint_requires_stopped_writer_and_atomically_pins_context() {
 fn central_binding_is_immutable_and_authorizes_removal_without_freezer_history() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&store);
     let bound = RuntimeBinding {
         command_id: cmd.id,
@@ -201,7 +201,7 @@ fn central_binding_is_immutable_and_authorizes_removal_without_freezer_history()
         .report_runtime_binding(runner, cmd.id, changed)
         .is_err());
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store
             .report_runtime_binding(runner, cmd.id, bound.clone())
@@ -237,7 +237,7 @@ fn central_binding_is_immutable_and_authorizes_removal_without_freezer_history()
 async fn termination_http_client_roundtrip_requires_current_runner_registration() {
     use factory_protocol::client::FactoryClient;
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd, c) = uncertain_thaw(&store);
     let body = request(&store, &c);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -320,7 +320,7 @@ fn stopped(t: &RuntimeTermination) -> ReportTermination {
 fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd, c) = uncertain_thaw(&store);
     store.report_archive(runner,cmd.id,ReportArchive {ownership_epoch:1,batch:ArchiveBatch {session_id:cmd.session_id(),revision:1,captured_unix_ms:1000,final_scan_complete:false,messages:vec![json!({"id":"message_preserved","text":"Important decision before termination"})]}}).unwrap();
     let q = sync(&store, runner, cmd.id, vec![external(cmd.id)])
@@ -371,8 +371,8 @@ fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
     let mut wrong = report.clone();
     wrong.proof.as_mut().unwrap().runtime.started_at = "new incarnation".into();
     assert!(store.report_termination(runner, cmd.id, wrong).is_err());
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TRIGGER fail_termination BEFORE INSERT ON events WHEN NEW.kind='runtime.termination' AND json_extract(NEW.payload,'$.state')='stopped' BEGIN SELECT RAISE(ABORT,'test rollback'); END;").unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE FUNCTION fail_termination_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER fail_termination BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='runtime.termination' AND ((NEW.payload)::jsonb #>> ARRAY['state'])='stopped') EXECUTE FUNCTION fail_termination_fn();").unwrap();
     assert!(store
         .report_termination(runner, cmd.id, report.clone())
         .is_err());
@@ -388,7 +388,7 @@ fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
             .state,
         CommandState::Accepted
     );
-    db.execute_batch("DROP TRIGGER fail_termination").unwrap();
+    db.execute_batch("DROP TRIGGER fail_termination ON events").unwrap();
     let confirmed = store
         .report_termination(runner, cmd.id, report.clone())
         .unwrap();
@@ -414,7 +414,7 @@ fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
     );
     assert_eq!(snapshot.controls[0].state, PauseState::Released);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.report_termination(runner, cmd.id, report).unwrap(),
         confirmed
@@ -440,7 +440,7 @@ fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
 #[test]
 fn unknown_removal_can_only_be_superseded_explicitly_with_same_runtime() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd, c) = uncertain_thaw(&store);
     let body = request(&store, &c);
     let old = store.request_termination(cmd.id, body.clone()).unwrap();
@@ -480,7 +480,7 @@ fn unknown_removal_can_only_be_superseded_explicitly_with_same_runtime() {
 #[test]
 fn no_container_evidence_means_no_removal_and_no_forced_release() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (_, cmd) = setup(&store);
     assert!(store
         .request_termination(
