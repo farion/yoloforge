@@ -3875,8 +3875,10 @@ fn task_actions_wait_for_confirmation_then_toast_and_close_or_start_fresh() {
             assert!(!closed);
             let mut text = vec![];
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-            assert!(text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
-            assert!(app.notices.is_empty());
+            assert!(!text.iter().any(|t| t == crate::tr!("Gespeicherte Anfrage wird automatisch abgeglichen.")));
+            assert_eq!(app.notices.len(), 1);
+            assert_eq!(app.notices[0].2, crate::app::ToastKind::Error);
+            app.notices.clear();
             assert!(matches!(&dialog, Dialog::Task(task) if task.draft.prompt == "Erste Aufgabe\n"));
         }
         let (response, queued_notice) = if action == "queue" {

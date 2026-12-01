@@ -32,6 +32,8 @@
   "Wartet auf Runner-Verbindung": ["Wartet auf Runner-Verbindung", "Waiting for Runner connection"],
   "Von dieser GUI verwalteter lokaler Runner.": ["Von dieser GUI verwalteter lokaler Runner.", "Local Runner managed by this desktop app."],
   "Gespeicherte Anfrage wird automatisch abgeglichen.": ["Gespeicherte Anfrage wird automatisch abgeglichen.", "The app is checking the saved request automatically."],
+  "Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.": ["Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.", "Confirmation is missing. The request will be checked again; please do not submit it twice."],
+  "Intent konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten. Details stehen im Log.": ["Intent konnte nicht gespeichert werden. Dein Entwurf bleibt erhalten. Details stehen im Log.", "The intent could not be saved. Your draft is preserved. Details are in the log."],
   "Wartet auf Verbindung zu dieser Factory.": ["Wartet auf Verbindung zu dieser Factory.", "Waiting for a connection to this Factory."],
   "Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.": ["Bearbeitungsanfrage gespeichert. Die App gleicht sie automatisch ab.", "Edit request saved. The app will check it automatically."],
   "Änderung der Projektpause gespeichert. Die App gleicht sie automatisch ab.": ["Änderung der Projektpause gespeichert. Die App gleicht sie automatisch ab.", "Project pause change saved. The app will check it automatically."],
