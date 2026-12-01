@@ -675,10 +675,11 @@ impl App {
                     .show(ui, |ui| {
                         if delta != 0.0 { ui.scroll_with_delta(egui::vec2(delta, 0.0)); }
                         ui.horizontal(|ui| {
-                            for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
-                                ui.push_id(tab.root, |ui| {
+                             for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
+                                 ui.push_id(tab.root, |ui| {
+                                    let title = tab.display_title(self.snapshot.as_deref());
                                     let (response, closed) = design::tab_with_icon_blocked(
-                                        ui, Some(TERMINAL_WINDOW), &tab.title, self.active_tab == index + 1, TAB_WIDTH, true, design::offline(self.online),
+                                        ui, Some(TERMINAL_WINDOW), &title, self.active_tab == index + 1, TAB_WIDTH, true, design::offline(self.online),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -2252,13 +2253,14 @@ impl App {
             (egui_phosphor::regular::APP_WINDOW, crate::tr!("Als Dialog öffnen"))
         };
         let more_action = (egui_phosphor::regular::DOTS_THREE, crate::tr!("Weitere OpenCode-Aktionen"));
+        let title = tab.display_title(snapshot.as_deref());
         let controls = |ui: &mut egui::Ui| {
             if tab.direct_id.is_none() {
-                let (close, [more, switch, sidebar]) = design::content_header(ui, &tab.title,
+                let (close, [more, switch, sidebar]) = design::content_header(ui, &title,
                     [more_action, switch_action, sidebar_action], status, true, dialog);
                 (close, switch, Some(sidebar), Some(more))
             } else {
-                let (close, [switch]) = design::content_header(ui, &tab.title, [switch_action], status, true, dialog);
+                let (close, [switch]) = design::content_header(ui, &title, [switch_action], status, true, dialog);
                 (close, switch, None, None)
             }
         };

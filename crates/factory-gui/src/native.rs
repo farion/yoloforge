@@ -39,7 +39,7 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
     }
     attr.set_double_buffer(true);
     let mut window = video
-        .window("YoloForge", 1360, 900)
+        .window(crate::app::WINDOW_TITLE, 1360, 900)
         .opengl()
         .resizable()
         .high_pixel_density()
@@ -132,6 +132,10 @@ pub fn run(server: String, screenshot: Option<PathBuf>, exit_after_ms: Option<u6
             .or_default()
             .native_pixels_per_point = Some(scale);
         let output = ctx.run(input.raw.take(), |ctx| app.update(ctx));
+        let title = app.window_title();
+        if window.title() != title.as_ref() {
+            let _ = window.set_title(&title);
+        }
         input.raw.hovered_files = if input.dragging {
             vec![egui::HoveredFile::default()]
         } else {

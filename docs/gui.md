@@ -208,6 +208,9 @@ Der Factory-Tab bleibt fest stehen. Session-Tabs nutzen die gesamte restliche
 Breite und scrollen bei Überlauf weich und pixelweise über Pfeile, Mausrad oder
 Trackpad. Am Rand angeschnittene Tabs zeigen, dass die Leiste weitergeht; es
 werden keine ganzen Tabs seitenweise ausgetauscht.
+Bei zugeordneten OpenCode-Sessions beginnt der Tabtitel mit der Intent-Nummer
+und dem Intent-Titel (`YOLO-123: …`). Ist die Session aktiv, steht derselbe
+Titel auch im Fenstertitel.
 Das Zahnrad rechts im Footer öffnet **Factory-Einstellungen** als Dialog mit
 derselben Kopfzeilenstruktur, Schließen-X und Bereichsnavigation wie die
 Projekteinstellungen:

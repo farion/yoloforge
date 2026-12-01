@@ -10,6 +10,7 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, VecDeque},
     time::{Duration, Instant},
 };
@@ -18,6 +19,7 @@ pub const BLUE: Color32 = Color32::from_rgb(54, 139, 231);
 pub const GREEN: Color32 = Color32::from_rgb(93, 203, 137);
 pub const RED: Color32 = Color32::from_rgb(248, 116, 107);
 pub const MUTED: Color32 = Color32::from_rgb(173, 180, 192);
+pub(crate) const WINDOW_TITLE: &str = "YoloForge";
 
 fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
     if request.method != "POST" { return None; }
@@ -85,6 +87,40 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
+    fn intent_title(&self, snapshot: &Snapshot) -> Option<String> {
+        let tickets = || snapshot.tickets.iter().filter(|ticket| ticket.project_id == self.project);
+        // A tab opened from an Intent keeps that context even when several
+        // Intents have run in the same OpenCode session.
+        let ticket = self.intent.and_then(|id| tickets().find(|ticket| ticket.id == id)).or_else(|| {
+            let commands = || snapshot.commands.iter().filter(|command|
+                command.kind == CommandKind::RunAgent && command.session_root() == self.root);
+            let command = self.selected_execution.and_then(|id| commands().find(|command| command.id == id))
+                .or_else(|| commands().next())?;
+            merger_ticket(snapshot, command)
+                .or_else(|| tickets().filter(|ticket|
+                    snapshot.intent_routing_commands.get(&ticket.id) == Some(&command.id))
+                    .max_by_key(|ticket| (ticket.created_unix_ms, ticket.id)))
+                .or_else(|| session_last_task(snapshot, command))
+                .filter(|ticket| ticket.project_id == self.project)
+        })?;
+        let title = if ticket.title.trim().is_empty() {
+            Cow::Owned(task_intent_text(ticket))
+        } else {
+            Cow::Borrowed(ticket.title.trim())
+        };
+        match (ticket.key.is_empty(), title.is_empty()) {
+            (true, true) => None,
+            (true, false) => Some(title.into_owned()),
+            (false, true) => Some(ticket.key.clone()),
+            (false, false) => Some(format!("{}: {title}", ticket.key)),
+        }
+    }
+
+    pub(crate) fn display_title(&self, snapshot: Option<&Snapshot>) -> Cow<'_, str> {
+        snapshot.and_then(|snapshot| self.intent_title(snapshot))
+            .map_or_else(|| Cow::Borrowed(self.title.as_str()), Cow::Owned)
+    }
+
     fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
         let mut commands = snapshot.commands.iter().rev().filter(|c|
             c.kind == CommandKind::RunAgent && c.session_root() == self.root
@@ -2893,6 +2929,16 @@ impl App {
                 self.notice_error(crate::tr!("Could not save language. Please try again."));
             }
         }
+    }
+
+    pub(crate) fn window_title(&self) -> Cow<'static, str> {
+        let tab = if let Some(Dialog::IntentView(root)) = &self.dialog {
+            self.tabs.iter().find(|tab| tab.root == *root)
+        } else {
+            self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
+        };
+        tab.and_then(|tab| tab.intent_title(self.snapshot.as_deref()?))
+            .map_or(Cow::Borrowed(WINDOW_TITLE), Cow::Owned)
     }
 
     pub fn update(&mut self, ctx: &egui::Context) {

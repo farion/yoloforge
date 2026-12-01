@@ -292,6 +292,9 @@ mod tests {
         snapshot.questions.truncate(1);
         snapshot.directs.push(direct.clone());
         assert_eq!(question_task_groups(snapshot, direct.project_id, false).len(), 1);
+        // The proposed Intent is not an assignment to this manual session.
+        snapshot.tickets[0].execution_command = None;
+        snapshot.streams[0].ticket_ids.clear();
         app.open_direct(&direct);
         let title = app.tabs[app.active_tab - 1].title.clone();
         let ctx = app.backend.context().clone();

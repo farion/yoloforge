@@ -3296,7 +3296,9 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let project = app.settings.project.unwrap();
     let command = app.snapshot.as_ref().unwrap().commands[0].clone();
     app.open_session(project, command.session_root());
-    app.tabs[0].title = "Ein sehr langer OpenCode-Sessiontitel ".repeat(12);
+    let intent = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    intent.title = "Ein sehr langer Intent-Titel ".repeat(12);
+    intent.key = "YOLO-123".into();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
         egui::RawInput {
@@ -3716,6 +3718,54 @@ fn assignment_hides_closed_sessions_and_uses_opencode_titles() {
     assert_eq!(sessions(snapshot, project, false).len(), 1);
     app.open_session(project, command.session_root());
     assert_eq!(app.tabs[0].title, "Dateiimport und Vorschau verbessern");
+}
+
+#[test]
+fn opencode_tab_and_window_start_with_the_assigned_intent() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let command = snapshot.commands[0].clone();
+    let intent = snapshot.tickets[0].id;
+    let title = "Bildvergrößerung und Vorschau für sehr große Bilder verbessern";
+    let expected = format!("YOLO-123: {title}");
+    snapshot.tickets[0].key = "YOLO-123".into();
+    snapshot.tickets[0].title = title.into();
+    snapshot.tickets[0].execution_command = None;
+    snapshot.streams[0].ticket_ids.clear();
+    snapshot.session_titles.insert(command.session_id(), "OpenCode-Vorschau".into());
+
+    app.open_session(project, command.session_root());
+    assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), "OpenCode-Vorschau");
+    assert_eq!(app.window_title(), "YoloForge");
+
+    // A snapshot update applies the assignment without reopening the tab.
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(command.id);
+    assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected.as_str());
+    assert_eq!(app.window_title(), expected.as_str());
+
+    app.active_tab = 0;
+    assert_eq!(app.window_title(), "YoloForge");
+    let ctx = app.backend.context().clone();
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let title = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == expected => Some(text),
+            _ => None,
+        }).expect("The background tab must keep the Intent title");
+        let visible: String = title.galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
+        assert!(visible.starts_with("YOLO-123: ") && visible.ends_with('…'), "{visible}");
+    }
+
+    app.tabs.clear();
+    app.view_intent(intent);
+    assert!(matches!(app.dialog, Some(Dialog::IntentView(root)) if root == command.session_root()));
+    assert_eq!(app.window_title(), expected.as_str());
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].title = "Bildvorschau aktualisieren".into();
+    assert_eq!(app.window_title(), "YOLO-123: Bildvorschau aktualisieren");
 }
 
 #[test]
