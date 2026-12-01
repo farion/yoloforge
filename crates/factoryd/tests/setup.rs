@@ -5,7 +5,7 @@ use factoryd::store::Store;
 fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let b = SetupProject {
         key: Some("wiz".into()),
         request_id: RequestId::new(),
@@ -27,11 +27,11 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
             harness: Some(serde_json::json!({"mcp":{"servers":{}},"instructions":["AGENTS.md"]})),
         },
     };
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TRIGGER setup_failure BEFORE INSERT ON commands BEGIN SELECT RAISE(ABORT,'test'); END").unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE FUNCTION setup_failure_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE TRIGGER setup_failure BEFORE INSERT ON commands FOR EACH ROW EXECUTE FUNCTION setup_failure_fn();").unwrap();
     assert!(s.setup_project(b.clone()).is_err());
     assert!(s.snapshot().unwrap().projects.is_empty());
-    db.execute_batch("DROP TRIGGER setup_failure").unwrap();
+    db.execute_batch("DROP TRIGGER setup_failure ON commands").unwrap();
     let first = s.setup_project(b.clone()).unwrap();
     assert_eq!(first.project.max_sessions, 2);
     assert_eq!(first.project.key,"WIZ");
@@ -49,7 +49,7 @@ fn project_setup_is_atomic_replayable_and_pins_host_and_harness() {
         .require_setup_support(b.setup.runner_id, first.command.id, 1, false)
         .is_err());
     drop(s);
-    let s = Store::open(&path).unwrap();
+    let s = Store::open_test(&path).unwrap();
     let replay = s.setup_project(b.clone()).unwrap();
     assert_eq!(first.project.id, replay.project.id);
     assert_eq!(first.command.id, replay.command.id);

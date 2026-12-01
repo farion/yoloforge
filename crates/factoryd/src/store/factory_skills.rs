@@ -3,7 +3,7 @@ use factory_protocol::skills::*;
 
 pub(super) fn exists(db: &Connection, skill: &FactorySkillRef) -> Result<bool> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM factory_skill_versions WHERE id=?1 AND version=?2)",
+        "SELECT EXISTS(SELECT 1 FROM factory_skill_versions WHERE id=$1 AND version=$2)",
         params![skill.id, skill.version],
         |row| row.get(0),
     )?)
@@ -17,7 +17,7 @@ mod tests {
     fn imports_are_immutable_and_project_approval_pins_an_exact_version() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let p = store
             .create_project(CreateProject {
                 logo: None,
@@ -91,9 +91,9 @@ mod tests {
         );
         grant(1, v2.reference.clone());
         drop(store);
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         assert_eq!(store.factory_skill_catalog().unwrap(), [v2, v1.clone()]);
-        let db = store.0.lock().unwrap();
+        let db = store.0.get().unwrap();
         assert_eq!(
             super::super::skills::for_ticket(&db, ticket.id, p.id)
                 .unwrap()
@@ -105,9 +105,9 @@ mod tests {
 
 impl Store {
     pub fn factory_skill_catalog(&self) -> Result<Vec<FactorySkillSummary>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut statement =
-            db.prepare("SELECT summary FROM factory_skill_versions ORDER BY id,version DESC")?;
+            db.prepare("SELECT summary FROM factory_skill_versions ORDER BY id NULLS FIRST,version DESC NULLS LAST")?;
         let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
     }
@@ -122,7 +122,7 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Skill braucht eine gültige ID, Name, Beschreibung und sichere UTF-8-Dateien einschließlich SKILL.md"));
             }
-            let version: u32 = tx.query_row("SELECT COALESCE(MAX(version),0) FROM factory_skill_versions WHERE id=?1",
+            let version: u32 = tx.query_row("SELECT COALESCE(MAX(version),0) FROM factory_skill_versions WHERE id=$1",
                 [&body.id], |r| r.get(0))?;
             if body.current_version != version {
                 return Err(StoreError::RevisionConflict(Revision(u64::from(version))));
@@ -132,7 +132,7 @@ impl Store {
                 return Err(StoreError::Invalid("Maximal 32 Factory-Skills mit je 32 Versionen"));
             }
             let files = serde_json::to_string(&body.files)?;
-            let bytes: u64 = tx.query_row("SELECT COALESCE(SUM(length(CAST(files AS BLOB))),0) FROM factory_skill_versions",
+            let bytes: u64 = tx.query_row("SELECT COALESCE(SUM(octet_length(files)),0) FROM factory_skill_versions",
                 [], |row| row.get(0))?;
             if bytes.saturating_add(files.len() as u64) > 16 * 1024 * 1024 {
                 return Err(StoreError::Invalid("Der Factory-Skill-Katalog hat das 16-MiB-Limit erreicht"));
@@ -141,7 +141,7 @@ impl Store {
                 reference:FactorySkillRef {id:body.id.clone(),version:version + 1},
                 name:body.name.clone(), description:body.description.clone(), files:body.files.keys().cloned().collect(),
             };
-            tx.execute("INSERT INTO factory_skill_versions(id,version,summary,files) VALUES(?1,?2,?3,?4)",
+            tx.execute("INSERT INTO factory_skill_versions(id,version,summary,files) VALUES($1,$2,$3,$4)",
                 params![skill.reference.id,skill.reference.version,serde_json::to_string(&skill)?,files])?;
             event(tx, "skills.factory.imported", skill.reference.id.clone(), &skill)?;
             Ok(skill)
@@ -154,10 +154,10 @@ impl Store {
         id: CommandId,
         skill: FactorySkillRef,
     ) -> Result<FactorySkillBundle> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let pair: Option<(String,String)> = db.query_row(
             "SELECT c.data, s.data FROM commands c JOIN streams s ON s.id=c.stream_id
-             JOIN active_projects p ON p.id=s.project_id WHERE c.id=?1 AND c.runner_id=?2 AND c.state='accepted'",
+             JOIN active_projects p ON p.id=s.project_id WHERE c.id=$1 AND c.runner_id=$2 AND c.state='accepted'",
             params![id.to_string(),runner.to_string()], |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
         let (command, stream) = pair.ok_or(StoreError::NotFound)?;
@@ -174,7 +174,7 @@ impl Store {
         }
         let (summary, files): (String, String) = db
             .query_row(
-                "SELECT summary,files FROM factory_skill_versions WHERE id=?1 AND version=?2",
+                "SELECT summary,files FROM factory_skill_versions WHERE id=$1 AND version=$2",
                 params![skill.id, skill.version],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )

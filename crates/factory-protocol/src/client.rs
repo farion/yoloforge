@@ -1653,6 +1653,7 @@ impl FactoryClient {
         Self::decode(
             self.http
                 .post(format!("{}/v1/runners/{id}/heartbeat", self.base))
+                .timeout(Duration::from_secs(15))
                 .json(body)
                 .send()
                 .await,

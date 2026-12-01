@@ -6,7 +6,7 @@ impl Store {
         id: CommandId,
         body: ReportArchive,
     ) -> Result<ArchiveStatus> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         if super::termination::load(&tx, id)?.is_some_and(|t| t.state == TerminationState::Stopped)
@@ -32,7 +32,7 @@ impl Store {
         let fingerprint = format!("{:x}", Sha256::digest(&encoded));
         let previous: Option<(String, String)> = tx
             .query_row(
-                "SELECT fingerprint,data FROM archive_status WHERE command_id=?1",
+                "SELECT fingerprint,data FROM archive_status WHERE command_id=$1",
                 [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -66,9 +66,9 @@ impl Store {
             }
             let data = serde_json::to_string(message)?;
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
-            let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=?1 AND message_id=?2 ORDER BY sequence DESC LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
+            let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=$1 AND message_id=$2 ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
             if latest.as_ref() != Some(&hash) {
-                tx.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data) VALUES(?1,?2,?3,?4,?5,?6)",params![id.to_string(),message_id,hash,batch.revision,batch.captured_unix_ms,data])?;
+                tx.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data) VALUES($1,$2,$3,$4,$5,$6)",params![id.to_string(),message_id,hash,batch.revision,batch.captured_unix_ms,data])?;
             }
         }
         let status = ArchiveStatus {
@@ -77,7 +77,7 @@ impl Store {
             captured_unix_ms: batch.captured_unix_ms,
             final_scan_complete: batch.final_scan_complete,
         };
-        tx.execute("INSERT INTO archive_status(command_id,fingerprint,data) VALUES(?1,?2,?3) ON CONFLICT(command_id) DO UPDATE SET fingerprint=excluded.fingerprint,data=excluded.data",params![id.to_string(),fingerprint,serde_json::to_string(&status)?])?;
+        tx.execute("INSERT INTO archive_status(command_id,fingerprint,data) VALUES($1,$2,$3) ON CONFLICT(command_id) DO UPDATE SET fingerprint=excluded.fingerprint,data=excluded.data",params![id.to_string(),fingerprint,serde_json::to_string(&status)?])?;
         tx.commit()?;
         if status.final_scan_complete { self.wake_scheduler(); }
         Ok(status)
@@ -86,10 +86,10 @@ impl Store {
         if after > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid archive cursor"));
         }
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
             |r| r.get(0),
         )?;
@@ -98,7 +98,7 @@ impl Store {
         }
         let status: Option<String> = tx
             .query_row(
-                "SELECT data FROM archive_status WHERE command_id=?1",
+                "SELECT data FROM archive_status WHERE command_id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -109,7 +109,7 @@ impl Store {
             return Err(StoreError::Invalid("Invalid archive revision"));
         }
         // A page contains at most one raw message (each <=8 MiB), keeping reads bounded.
-        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,data FROM archive_messages WHERE command_id=?1 AND sequence>?2 AND sample_revision<=?3 ORDER BY sequence LIMIT 1")?;
+        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,data FROM archive_messages WHERE command_id=$1 AND sequence>$2 AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT 1")?;
         let rows = stmt.query_map(params![id.to_string(), after, ceiling], |r| {
             Ok((
                 r.get::<_, u64>(0)?,

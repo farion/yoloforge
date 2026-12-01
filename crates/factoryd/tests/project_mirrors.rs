@@ -4,7 +4,7 @@ use factoryd::store::{Store, StoreError};
 
 #[test]
 fn factory_projects_register_independent_revision_guarded_runner_mirrors() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {
         logo: None,
         runner_mapping: Some(ProjectRunnerMapping::Automatic),

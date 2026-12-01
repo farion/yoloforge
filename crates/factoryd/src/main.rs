@@ -6,12 +6,13 @@ mod managed_opencode;
 #[derive(Parser)]
 #[command(
     version,
-    about = "Factory control service with SQLite project and ticket storage"
+    about = "Factory control service with PostgreSQL project and ticket storage"
 )]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:7432")]
     listen: SocketAddr,
-    #[arg(long, default_value = ".factory-data/factory.sqlite3")]
+    /// Local state prefix, including bundled PostgreSQL when DATABASE_URL is absent.
+    #[arg(long, default_value = ".factory-data/factory")]
     database: PathBuf,
     /// Permit a container interface bind. Publish its port on host loopback only.
     #[arg(long)]
@@ -177,10 +178,15 @@ async fn main() -> Result<()> {
         _ = opencode.supervise() => unreachable!("OpenCode supervisor never returns"),
     };
     opencode.shutdown().await;
-    supervisor.abort();
+    stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+    // Let an in-flight blocking store operation finish before dropping its pool.
+    // Aborting only the async wrapper would leave a database-owning worker alive.
+    let _ = supervisor.await;
     android_push.abort();
+    let _ = android_push.await;
     if let Some(push) = push {
         push.abort();
+        let _ = push.await;
     }
     Ok(result?)
 }

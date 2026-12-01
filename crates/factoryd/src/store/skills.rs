@@ -3,7 +3,7 @@ use super::*;
 fn settings(db: &Connection, project: ProjectId) -> Result<Option<ProjectSkills>> {
     let row: Option<String> = db
         .query_row(
-            "SELECT data FROM project_skills WHERE project_id=?1",
+            "SELECT data FROM project_skills WHERE project_id=$1",
             [project.to_string()],
             |r| r.get(0),
         )
@@ -13,7 +13,7 @@ fn settings(db: &Connection, project: ProjectId) -> Result<Option<ProjectSkills>
 
 pub(super) fn check_project(db: &Connection, project: ProjectId) -> Result<()> {
     if db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
         [project.to_string()],
         |r| r.get(0),
     )? {
@@ -32,8 +32,8 @@ impl Store {
         supported: bool,
     ) -> Result<()> {
         if !supported {
-            let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-            let tx = db.transaction()?;
+            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let tx = db.read_transaction()?;
             if super::work::command(&tx, id, runner, epoch)?
                 .agent_spec
                 .as_ref()
@@ -53,8 +53,8 @@ impl Store {
         supported: bool,
     ) -> Result<()> {
         if !supported {
-            let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-            let tx = db.transaction()?;
+            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let tx = db.read_transaction()?;
             let command = super::work::command(&tx, id, runner, epoch)?;
             if command
                 .agent_spec
@@ -68,7 +68,7 @@ impl Store {
     }
 
     pub fn project_skills(&self, project: ProjectId) -> Result<ProjectSkills> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         check_project(&db, project)?;
         Ok(settings(&db, project)?.unwrap_or(ProjectSkills {
             revision: Revision(0),
@@ -128,7 +128,7 @@ impl Store {
                     factory_skills: imports,
                 };
                 tx.execute(
-                    "INSERT INTO project_skills(project_id,data) VALUES(?1,?2)
+                    "INSERT INTO project_skills(project_id,data) VALUES($1,$2)
                  ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
                     params![project.to_string(), serde_json::to_string(&saved)?],
                 )?;
@@ -184,7 +184,7 @@ pub(super) fn selected(db: &Connection, project: ProjectId) -> Result<SkillProfi
 
 pub(super) fn pin(tx: &Transaction<'_>, ticket: TicketId, skills: &SkillProfile) -> Result<()> {
     tx.execute(
-        "INSERT INTO task_skills(ticket_id,data) VALUES(?1,?2)
+        "INSERT INTO task_skills(ticket_id,data) VALUES($1,$2)
          ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
         params![ticket.to_string(), serde_json::to_string(skills)?],
     )?;
@@ -198,7 +198,7 @@ pub(super) fn for_ticket(
 ) -> Result<SkillProfile> {
     let row: Option<String> = db
         .query_row(
-            "SELECT data FROM task_skills WHERE ticket_id=?1",
+            "SELECT data FROM task_skills WHERE ticket_id=$1",
             [ticket.to_string()],
             |r| r.get(0),
         )
@@ -225,8 +225,8 @@ mod tests {
     #[test]
     fn approvals_are_sorted_revisioned_and_pinned_at_submission() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("factory.sqlite");
-        let store = Store::open(&path).unwrap();
+        let path = dir.path().join("factory.state");
+        let store = Store::open_test(&path).unwrap();
         let project = store
             .create_project(CreateProject {
                 logo: None,
@@ -287,8 +287,8 @@ mod tests {
         ));
         set(1, &[]).unwrap();
         drop(store);
-        let store = Store::open(&path).unwrap();
-        let db = store.0.lock().unwrap();
+        let store = Store::open_test(&path).unwrap();
+        let db = store.0.get().unwrap();
         assert_eq!(selected(&db, project.id).unwrap().repo, Some(vec![]));
         assert_eq!(
             for_ticket(&db, ticket.id, project.id).unwrap().repo,

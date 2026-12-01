@@ -3,7 +3,7 @@ use factory_protocol::*;
 use factoryd::store::Store;
 
 fn fixture(path: &std::path::Path) -> (Store, RunnerCommand) {
-    let store = Store::open(path).unwrap();
+    let store = Store::open_test(path).unwrap();
     let project = store
         .create_project(CreateProject {
             request_id: RequestId::new(),
@@ -81,7 +81,7 @@ fn restart_hold_fences_queued_work_survives_server_restart_and_does_not_remove_i
         .is_err());
     assert_eq!(store.pending(command.runner_id).unwrap()[0].id, command.id);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert!(store
         .acknowledge(command.runner_id, command.id, ack(&command))
         .is_err());
@@ -116,7 +116,7 @@ fn expired_hold_recovers_from_a_desktop_crash_and_stale_release_cannot_clear_a_n
     assert!(store
         .hold_runner_restart(command.runner_id, RequestId::new())
         .is_err());
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute("UPDATE runner_restart_holds SET expires_ms=0", [])
         .unwrap();
     let new = RequestId::new();
@@ -140,7 +140,7 @@ fn concurrent_claim_and_restart_hold_have_exactly_one_winner() {
     let path = dir.path().join("db");
     let (store, command) = fixture(&path);
     let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
-    let other = Store::open(&path).unwrap();
+    let other = Store::open_test(&path).unwrap();
     let c = command.clone();
     let gate = barrier.clone();
     let claim = std::thread::spawn(move || {

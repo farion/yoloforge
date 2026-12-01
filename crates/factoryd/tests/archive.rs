@@ -6,8 +6,8 @@ use serde_json::json;
 #[test]
 fn snapshot_uses_the_durable_failure_event_for_archive_age() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("archive-age.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("archive-age.state");
+    let store = Store::open_test(&path).unwrap();
     let c = command(&store);
     assert!(store.desktop_snapshot().unwrap().command_failed_unix_ms.is_empty());
     store.complete(c.runner_id, c.id, CommandResult {
@@ -20,24 +20,24 @@ fn snapshot_uses_the_durable_failure_event_for_archive_age() {
             summary: "Failed archive test".into(),
         } },
     }).unwrap();
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     let failed_at = c.created_unix_ms + 7_200_000;
     assert_eq!(db.execute(
-        "UPDATE events SET created_unix_ms=?1 WHERE aggregate_id=?2
-         AND kind='command.updated' AND json_extract(payload,'$.state')='failed'",
-        rusqlite::params![failed_at, c.id.to_string()],
+        "UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2
+         AND kind='command.updated' AND ((payload)::jsonb #>> ARRAY['state'])='failed'",
+        factoryd::database::params![failed_at, c.id.to_string()],
     ).unwrap(), 1);
     assert_eq!(store.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id], failed_at);
     drop(store);
-    let reopened = Store::open(&path).unwrap();
+    let reopened = Store::open_test(&path).unwrap();
     assert_eq!(reopened.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id], failed_at);
 }
 
 #[test]
 fn snapshot_session_activity_uses_durable_changes_not_snapshot_poll_time() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("activity.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("activity.state");
+    let store = Store::open_test(&path).unwrap();
     let command = command(&store);
     store
         .observe_agent(
@@ -55,11 +55,11 @@ fn snapshot_session_activity_uses_durable_changes_not_snapshot_poll_time() {
         )
         .unwrap();
     let time = command.created_unix_ms + 1000;
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     assert!(
         db.execute(
-            "UPDATE events SET created_unix_ms=?1 WHERE aggregate_id=?2 AND kind='command.updated'",
-            rusqlite::params![time, command.id.to_string()]
+            "UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2 AND kind='command.updated'",
+            factoryd::database::params![time, command.id.to_string()]
         )
         .unwrap()
             > 0
@@ -75,7 +75,7 @@ fn snapshot_session_activity_uses_durable_changes_not_snapshot_poll_time() {
     );
     drop(db);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.snapshot().unwrap().session_activity_unix_ms[&command.session_id()],
         time
@@ -85,7 +85,7 @@ fn snapshot_session_activity_uses_durable_changes_not_snapshot_poll_time() {
 #[test]
 fn conversation_window_does_not_confuse_streaming_revisions_with_distinct_messages() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let c = command(&store);
     for revision in 1..=40 {
         let mut messages = vec![
@@ -136,7 +136,7 @@ fn conversation_window_does_not_confuse_streaming_revisions_with_distinct_messag
 #[test]
 fn conversation_history_uses_first_appearance_not_latest_revision_as_its_cursor() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let c = command(&store);
     for revision in 1..=3 {
         let messages = (0..16).map(|i|json!({"id":format!("msg_{}",(revision-1)*16+i),"type":"assistant","content":[{"type":"text","text":"Version 1"}]})).collect();
@@ -185,7 +185,7 @@ fn conversation_history_uses_first_appearance_not_latest_revision_as_its_cursor(
 #[test]
 fn desktop_archive_starts_at_current_tail_and_pages_history_and_updates_without_gaps() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let c = command(&store);
     for revision in 1..=5 {
         let messages = (0..16).map(|i| { let n = (revision - 1) * 16 + i; json!({"id":format!("msg_window_{n}"),"sessionID":c.session_id(),"type":"assistant","text":format!("Grüße 界 {n}")}) }).collect();
@@ -260,7 +260,7 @@ fn desktop_archive_starts_at_current_tail_and_pages_history_and_updates_without_
 #[test]
 fn desktop_archive_bounds_bytes_by_whole_messages_not_text_truncation() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let c = command(&store);
     let text = "x".repeat(5 * 1024 * 1024);
     for revision in 1..=2 {
@@ -301,7 +301,7 @@ fn desktop_archive_bounds_bytes_by_whole_messages_not_text_truncation() {
 #[test]
 fn supervisor_context_and_extracted_memory_use_the_target_branch_not_its_own_worktree() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);
     finish_agent(&store, &target, "done".into());
     let target_stream = store
@@ -375,10 +375,10 @@ fn supervisor_context_and_extracted_memory_use_the_target_branch_not_its_own_wor
 }
 
 #[test]
-fn migration_retires_unscoped_legacy_supervisor_observations_without_deleting_provenance() {
+fn imported_retired_supervisor_observations_keep_their_provenance() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let target = command(&store);
     finish_agent(&store, &target, "done".into());
     let p = supervisor(&store, &target);
@@ -412,16 +412,16 @@ fn migration_retires_unscoped_legacy_supervisor_observations_without_deleting_pr
         .notes
         .is_empty());
     drop(store);
-    let db = rusqlite::Connection::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute(
-        "UPDATE knowledge SET data=json_remove(data,'$.branch') WHERE id=?1",
+        "UPDATE knowledge SET data=((data)::jsonb #- ARRAY['branch'])::text WHERE id=$1",
         [note.id.to_string()],
     )
     .unwrap();
-    db.execute_batch("DROP TABLE scheduler_runs; DROP TABLE scheduler_policies; DROP TABLE reviews; DROP TABLE checkpoint_bundles; DROP TABLE checkpoints; DROP TABLE runtime_bindings; DROP TABLE runtime_terminations; DROP INDEX knowledge_branch_scope; PRAGMA user_version=11;")
-        .unwrap();
+    // Fixture represents an externally imported, already upgraded record.
+    db.execute("UPDATE knowledge SET retired=1,data=(data::jsonb || '{\"retired\":true,\"revision\":2}'::jsonb)::text WHERE id=$1", [note.id.to_string()]).unwrap();
     drop(db);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let retired = store.knowledge(p.project_id).unwrap().pop().unwrap();
     assert!(retired.retired);
     assert_eq!(retired.revision, Revision(2));
@@ -436,20 +436,17 @@ fn migration_retires_unscoped_legacy_supervisor_observations_without_deleting_pr
         .unwrap()
         .notes
         .is_empty());
-    assert!(store
-        .events(0, 200)
-        .unwrap()
-        .events
-        .iter()
-        .any(|e| e.kind == "knowledge.retired_for_scope_migration"
-            && e.aggregate_id == note.id.to_string()));
+    // Opening an already upgraded PostgreSQL store must not synthesize another
+    // SQLite scope-migration event; imported history remains unchanged.
+    assert!(!store.events(0, 200).unwrap().events.iter().any(|e|
+        e.kind == "knowledge.retired_for_scope_migration" && e.aggregate_id == note.id.to_string()));
 }
 
 #[tokio::test]
 async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
     for capability in [SESSION_LIFECYCLE_CAPABILITY, CONTEXT_PLANNING_CAPABILITY] {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let first = command(&store);
         finish_agent(&store, &first, "done".into());
         let follow = if capability == CONTEXT_PLANNING_CAPABILITY {
@@ -627,7 +624,7 @@ fn finish_agent(store: &Store, c: &RunnerCommand, summary: String) {
 #[test]
 fn cleanup_after_success_preserves_result_archive_and_unlocks_checkpoint_only_after_proof() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);
     let binding = RuntimeBinding {
         command_id: target.id,
@@ -823,7 +820,7 @@ fn supervisor(store: &Store, target: &RunnerCommand) -> SupervisorPolicy {
 #[test]
 fn pending_followup_fences_an_already_running_supervisor_close_decision() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);
     store
         .complete(
@@ -900,7 +897,7 @@ fn autonomous_supervisor_applies_once_with_memory_and_durable_budget() {
     for action in ["compact", "close", "terminate"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let target = command(&store);
         let image =
             PromptImage::from_bytes("evidence.png".into(), b"\x89PNG\r\n\x1a\nfixture").unwrap();
@@ -908,11 +905,11 @@ fn autonomous_supervisor_applies_once_with_memory_and_durable_budget() {
         // supervisor transaction and subsequent runner acknowledgement.
         let mut persisted_target = target.clone();
         persisted_target.agent_spec.as_mut().unwrap().images = vec![image.clone()];
-        rusqlite::Connection::open(&path)
+        factoryd::database::Connection::open_test(&path)
             .unwrap()
             .execute(
-                "UPDATE commands SET data=?1 WHERE id=?2",
-                rusqlite::params![
+                "UPDATE commands SET data=$1 WHERE id=$2",
+                factoryd::database::params![
                     serde_json::to_string(&persisted_target).unwrap(),
                     target.id.to_string()
                 ],
@@ -978,7 +975,7 @@ fn autonomous_supervisor_applies_once_with_memory_and_durable_budget() {
         assert_eq!(worker.agent_spec.as_ref().unwrap().images, vec![image]);
         finish_agent(&store,&worker,json!({"action":action,"reason":"Context and goal assessed","memory":"Unverified observation: tests reported passing; retain the source archive."}).to_string());
         drop(store);
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         store.supervisor_tick(policy.next_unix_ms).unwrap();
         store.supervisor_tick(policy.next_unix_ms).unwrap();
         let evaluations = store.supervisor_evaluations(policy.project_id).unwrap();
@@ -1058,15 +1055,15 @@ fn supervisor_followup_is_once_in_same_session_and_yields_to_budget_and_intervie
     for mode in ["continue", "conflict", "budget", "interview"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let mut target = command(&store);
         if mode == "interview" {
             target.agent_spec.as_mut().unwrap().prompt = "Grill me before implementing".into();
-            rusqlite::Connection::open(&path)
+            factoryd::database::Connection::open_test(&path)
                 .unwrap()
                 .execute(
-                    "UPDATE commands SET data=?1 WHERE id=?2",
-                    rusqlite::params![
+                    "UPDATE commands SET data=$1 WHERE id=$2",
+                    factoryd::database::params![
                         serde_json::to_string(&target).unwrap(),
                         target.id.to_string()
                     ],
@@ -1145,7 +1142,7 @@ fn supervisor_followup_is_once_in_same_session_and_yields_to_budget_and_intervie
             assert!(!next.agent_spec.as_ref().unwrap().read_only);
             assert!(resolved.knowledge_id.is_some());
             drop(store);
-            let store = Store::open(&path).unwrap();
+            let store = Store::open_test(&path).unwrap();
             store.supervisor_tick(policy.next_unix_ms + 2).unwrap();
             assert_eq!(
                 store
@@ -1177,7 +1174,7 @@ fn supervisor_followup_is_once_in_same_session_and_yields_to_budget_and_intervie
 #[test]
 fn supervisor_cannot_close_a_session_with_an_unpublished_parallel_conflict() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);
     finish_agent(
         &store,
@@ -1223,7 +1220,7 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
     for mode in ["stopped", "unverified", "fixed"] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let target = command(&store);
         let owner = store
             .snapshot()
@@ -1243,11 +1240,11 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
                 requested_session: None,
             })
             .unwrap();
-        let db = rusqlite::Connection::open(&path).unwrap();
-        db.execute("UPDATE tickets SET data=json_set(data,'$.execution_command',?2,'$.status','in_progress') WHERE id=?1",rusqlite::params![ticket.id.to_string(),target.id.to_string()]).unwrap();
+        let db = factoryd::database::Connection::open_test(&path).unwrap();
+        db.execute("UPDATE tickets SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['execution_command'],COALESCE(to_jsonb($2::text),'null'::jsonb),true),ARRAY['status'],COALESCE(to_jsonb('in_progress'::text),'null'::jsonb),true))::text WHERE id=$1",factoryd::database::params![ticket.id.to_string(),target.id.to_string()]).unwrap();
         db.execute(
-            "INSERT INTO stream_tickets(ticket_id,stream_id) VALUES(?1,?2)",
-            rusqlite::params![ticket.id.to_string(), target.stream_id.to_string()],
+            "INSERT INTO stream_tickets(ticket_id,stream_id) VALUES($1,$2)",
+            factoryd::database::params![ticket.id.to_string(), target.stream_id.to_string()],
         )
         .unwrap();
         let runtime = RuntimeRef {
@@ -1318,8 +1315,8 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
             .unwrap();
         if mode == "fixed" {
             db.execute(
-                "UPDATE tickets SET data=json_set(data,'$.requested_session',?2) WHERE id=?1",
-                rusqlite::params![ticket.id.to_string(), target.id.to_string()],
+                "UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['requested_session'],COALESCE(to_jsonb($2::text),'null'::jsonb),true))::text WHERE id=$1",
+                factoryd::database::params![ticket.id.to_string(), target.id.to_string()],
             )
             .unwrap();
         }
@@ -1358,7 +1355,7 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
                 })
                 .unwrap();
             drop(store);
-            let store = Store::open(&path).unwrap();
+            let store = Store::open_test(&path).unwrap();
             store.supervisor_tick(policy.next_unix_ms + 2).unwrap();
             assert_eq!(
                 store
@@ -1380,7 +1377,7 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
 #[test]
 fn supervisor_discards_decisions_after_policy_change() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);
     finish_agent(&store, &target, "done".into());
     let p = supervisor(&store, &target);
@@ -1429,7 +1426,7 @@ fn supervisor_discards_decisions_after_policy_change() {
 #[test]
 fn supervisor_rolls_back_memory_when_final_archive_prevents_compaction() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let target = command(&store);
     store
         .observe_agent(
@@ -1497,7 +1494,7 @@ fn supervisor_rolls_back_memory_when_final_archive_prevents_compaction() {
 fn supervisor_rejects_stale_and_invalid_model_decisions_without_actions() {
     for stale in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let target = command(&store);
         finish_agent(&store, &target, "done".into());
         let p = supervisor(&store, &target);
@@ -1562,7 +1559,7 @@ fn supervisor_rejects_stale_and_invalid_model_decisions_without_actions() {
 fn session_closure_prevents_continuation_and_preserves_archive_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let c = command(&store);
     let close = CloseSession {
         request_id: RequestId::new(),
@@ -1611,7 +1608,7 @@ fn session_closure_prevents_continuation_and_preserves_archive_after_restart() {
     };
     let closure = store.close_session(c.id, close.clone()).unwrap();
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.close_session(c.id, close).unwrap(), closure);
     assert_eq!(store.session_closure(c.id).unwrap(), Some(closure));
     assert_eq!(
@@ -1648,7 +1645,7 @@ fn session_closure_prevents_continuation_and_preserves_archive_after_restart() {
 fn continuation_keeps_root_session_and_rejects_stale_parent_or_missing_archive() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let first = command(&store);
     let result = CommandResult {
         request_id: RequestId::new(),
@@ -1701,7 +1698,7 @@ fn continuation_keeps_root_session_and_rejects_stale_parent_or_missing_archive()
         first.id
     );
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.continue_agent(first.stream_id, body).unwrap(), follow);
     let ack = AckCommand {
         request_id: RequestId::new(),
@@ -1800,7 +1797,7 @@ fn continuation_keeps_root_session_and_rejects_stale_parent_or_missing_archive()
 fn usage_deduplicates_continuation_snapshots_and_preserves_unknown_coverage() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let first = command(&store);
     let project = store.snapshot().unwrap().projects[0].id;
     let message = |input, cost| {
@@ -1969,7 +1966,7 @@ fn usage_deduplicates_continuation_snapshots_and_preserves_unknown_coverage() {
     assert_eq!(group.model_id.as_deref(), Some("test"));
     assert_eq!(group.role, "work");
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.project_usage(project).unwrap(), report);
     assert!(store.project_usage(ProjectId::new()).is_err());
     let totals = store.desktop_snapshot().unwrap().token_totals;
@@ -1996,7 +1993,7 @@ fn usage_deduplicates_continuation_snapshots_and_preserves_unknown_coverage() {
 fn interrupted_native_session_requires_confirmation_archive_and_explicit_release() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let first = command(&store);
     let result = CommandResult {
         request_id: RequestId::new(),
@@ -2060,7 +2057,7 @@ fn interrupted_native_session_requires_confirmation_archive_and_explicit_release
         StreamState::Paused
     );
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let continuation = |store: &Store| ContinueAgent {
         request_id: RequestId::new(),
         expected_revision: store.snapshot().unwrap().streams[0].revision,
@@ -2214,7 +2211,7 @@ fn command(store: &Store) -> RunnerCommand {
 fn compaction_is_durable_revision_fenced_and_blocks_terminal_command_until_resolved() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let c = command(&store);
     store
         .observe_agent(
@@ -2285,7 +2282,7 @@ fn compaction_is_durable_revision_fenced_and_blocks_terminal_command_until_resol
         .report_compaction(c.runner_id, c.id, report.clone())
         .unwrap();
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let admitted = store
         .runner_compaction(c.runner_id, c.id, 1)
         .unwrap()
@@ -2339,7 +2336,7 @@ fn compaction_is_durable_revision_fenced_and_blocks_terminal_command_until_resol
 fn archive_preserves_untruncated_versions_reverts_and_fenced_final_scan_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let c = command(&store);
     let text = "🛠".repeat(5000);
     let mut body = ReportArchive {
@@ -2392,7 +2389,7 @@ fn archive_preserves_untruncated_versions_reverts_and_fenced_final_scan_after_re
         .report_archive(c.runner_id, c.id, body.clone())
         .unwrap();
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store
             .report_archive(c.runner_id, c.id, body.clone())
@@ -2421,7 +2418,7 @@ fn large_archive_blob_is_hidden_until_verified_and_replays_chunks_after_restart(
     use sha2::{Digest, Sha256};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let c = command(&store);
     let bytes = vec![0x5a; 5 * 1024 * 1024 + 17];
     let file = ArchiveBlob {
@@ -2484,7 +2481,7 @@ fn large_archive_blob_is_hidden_until_verified_and_replays_chunks_after_restart(
         .report_archive_blob(RunnerId::new(), c.id, first.clone())
         .is_err());
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store
             .report_archive_blob(c.runner_id, c.id, first.clone())
@@ -2551,7 +2548,7 @@ fn large_archive_blob_is_hidden_until_verified_and_replays_chunks_after_restart(
 #[test]
 fn archive_rejects_partial_invalid_batches_and_revision_gaps_atomically() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let c = command(&store);
     let mut body = ReportArchive {
         ownership_epoch: 1,

@@ -1,14 +1,13 @@
-//! SQLite writes, request deduplication and event creation share one IMMEDIATE transaction.
+//! PostgreSQL writes, request deduplication and event creation share one transaction.
 use factory_core::*;
 use factory_protocol::*;
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use crate::database::{self as pg, params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
 pub(crate) mod releases;
 use sha2::{Digest, Sha256};
 use std::{
     path::Path,
-    sync::{Arc, Mutex},
-    time::Duration,
+    sync::Arc,
 };
 
 #[derive(Debug)]
@@ -21,9 +20,9 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 60;
-impl From<rusqlite::Error> for StoreError {
-    fn from(_: rusqlite::Error) -> Self {
+pub const SCHEMA_VERSION: u32 = 61;
+impl From<pg::Error> for StoreError {
+    fn from(_: pg::Error) -> Self {
         Self::Internal
     }
 }
@@ -34,7 +33,7 @@ impl From<serde_json::Error> for StoreError {
 }
 
 #[derive(Clone)]
-pub struct Store(Arc<Mutex<Connection>>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Arc<std::path::PathBuf>);
+pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
     pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
@@ -75,236 +74,39 @@ impl Store {
     }
 
     pub fn open(path: &Path) -> anyhow::Result<Self> {
+        Self::initialize(path, Connection::open(path)?)
+    }
+
+    #[doc(hidden)]
+    pub fn open_test(path: &Path) -> anyhow::Result<Self> {
+        Self::initialize(path, Connection::open_test(path)?)
+    }
+
+    fn initialize(path: &Path, mut db: Connection) -> anyhow::Result<Self> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
-        let mut db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_secs(3))?;
-        db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
-        )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        anyhow::ensure!(
-            version <= SCHEMA_VERSION,
-            "database schema is newer than this factoryd supports"
-        );
-        if version == 0 {
-            tx.execute_batch(include_str!("../migrations/001_initial.sql"))?;
+        let initialized: bool = tx.query_row(
+            "SELECT to_regclass('factory_schema') IS NOT NULL", [], |row| row.get(0))?;
+        if !initialized {
+            tx.execute_batch(include_str!("../postgres/001_initial.sql"))?;
         }
-        if version < 2 {
-            tx.execute_batch(include_str!("../migrations/002_work.sql"))?;
+        let mut version: u32 = tx.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
+        if version == 60 {
+            tx.execute_batch(include_str!("../postgres/061_read_indexes.sql"))?;
+            version = 61;
         }
-        if version < 3 {
-            tx.execute_batch(include_str!("../migrations/003_questions.sql"))?;
-        }
-        if version < 4 {
-            tx.execute_batch(include_str!("../migrations/004_controls.sql"))?;
-        }
-        if version < 5 {
-            tx.execute_batch(include_str!("../migrations/005_excerpts.sql"))?;
-        }
-        if version < 6 {
-            tx.execute_batch(include_str!("../migrations/006_devices.sql"))?;
-        }
-        if version < 7 {
-            tx.execute_batch(include_str!("../migrations/007_knowledge.sql"))?;
-        }
-        if version < 8 {
-            tx.execute_batch(include_str!("../migrations/008_archive.sql"))?;
-        }
-        if version < 9 {
-            tx.execute_batch(include_str!("../migrations/009_compaction.sql"))?;
-        }
-        if version < 10 {
-            tx.execute_batch(include_str!("../migrations/010_session_closures.sql"))?;
-        }
-        if version < 11 {
-            tx.execute_batch(include_str!("../migrations/011_supervisor.sql"))?;
-        }
-        if version < 12 {
-            tx.execute_batch(include_str!("../migrations/012_knowledge_scope.sql"))?;
-        }
-        if version < 13 {
-            tx.execute_batch(include_str!("../migrations/013_containment.sql"))?;
-        }
-        if version < 14 {
-            tx.execute_batch(include_str!("../migrations/014_control_recovery.sql"))?;
-        }
-        if version < 15 {
-            tx.execute_batch(include_str!("../migrations/015_runtime_termination.sql"))?;
-        }
-        if version < 16 {
-            tx.execute_batch(include_str!("../migrations/016_runtime_bindings.sql"))?;
-        }
-        if version < 17 {
-            tx.execute_batch(include_str!("../migrations/017_checkpoints.sql"))?;
-        }
-        if version < 18 {
-            tx.execute_batch(include_str!("../migrations/018_checkpoint_handoff.sql"))?;
-        }
-        if version < 19 {
-            tx.execute_batch(include_str!("../migrations/019_reviews.sql"))?;
-        }
-        if version < 20 {
-            tx.execute_batch(include_str!("../migrations/020_scheduler.sql"))?;
-        }
-        if version < 21 {
-            tx.execute_batch("PRAGMA user_version=21;")?;
-        }
-        if version < 22 {
-            tx.execute_batch("PRAGMA user_version=22;")?;
-        }
-        if version < 23 {
-            tx.execute_batch("PRAGMA user_version=23;")?;
-        }
-        if version < 24 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS local_project_recovery(command_id TEXT PRIMARY KEY,replacement_id TEXT);
-                INSERT OR IGNORE INTO local_project_recovery(command_id) SELECT id FROM commands WHERE state='failed' AND json_extract(data,'$.kind')='prepare_workspace' AND json_extract(data,'$.workspace_spec.setup.repository_source') LIKE '/%' AND json_extract(data,'$.result.workspace_error') LIKE 'Repository import failed;%';
-                PRAGMA user_version=24;")?;
-        }
-        if version < 25 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS orchestrators(project_id TEXT PRIMARY KEY,stream_id TEXT NOT NULL);
-                CREATE TABLE IF NOT EXISTS task_routing(ticket_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
-                UPDATE projects SET data=json_set(data,'$.max_sessions',COALESCE((SELECT json_extract(s.data,'$.max_parallel') FROM scheduler_policies s WHERE s.project_id=projects.id),1)) WHERE json_extract(data,'$.max_sessions') IS NULL;
-                UPDATE tickets SET data=json_set(data,'$.execution_command',(SELECT COALESCE(r.agent_id,r.prepare_id) FROM scheduler_runs r WHERE r.ticket_id=tickets.id)) WHERE EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=tickets.id);
-                PRAGMA user_version=25;")?;
-        }
-        if version < 26 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS question_evaluations(question_id TEXT PRIMARY KEY REFERENCES questions(id), data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=26;")?;
-        }
-        if version < 27 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS memory_evaluations(source_command_id TEXT PRIMARY KEY REFERENCES commands(id),data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=27;")?;
-        }
-        if version < 28 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS hosted_reviews(command_id TEXT PRIMARY KEY REFERENCES commands(id),data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=28;")?;
-        }
-        if version < 29 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS push_delivery(id INTEGER PRIMARY KEY CHECK(id=1), destination TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, next_attempt INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS events_question_push ON events(kind,sequence); PRAGMA user_version=29;")?;
-        }
-        if version < 30 {
-            tx.execute_batch(include_str!("../migrations/030_token_budgets.sql"))?;
-        }
-        if version < 31 {
-            tx.execute_batch(include_str!("../migrations/031_archive_blobs.sql"))?;
-        }
-        if version < 32 {
-            tx.execute_batch(include_str!("../migrations/032_desktop.sql"))?;
-        }
-        if version < 33 {
-            tx.execute_batch(include_str!("../migrations/033_task_edits.sql"))?;
-        }
-        if version < 34 {
-            tx.execute_batch(include_str!("../migrations/034_ticket_numbers.sql"))?;
-            numbering::migrate(&tx).map_err(|error| anyhow::anyhow!("Ticket numbering migration failed: {error:?}"))?;
-        }
-        if version < 35 {
-            tx.execute_batch(include_str!("../migrations/035_models.sql"))?;
-        }
-        if version < 36 {
-            tx.execute_batch(include_str!("../migrations/036_repo_skills.sql"))?;
-        }
-        if version < 37 {
-            tx.execute_batch(include_str!("../migrations/037_local_mcps.sql"))?;
-        }
-        if version < 38 {
-            tx.execute_batch(include_str!("../migrations/038_remote_mcps.sql"))?;
-        }
-        if version < 39 {
-            tx.execute_batch(include_str!("../migrations/039_factory_skills.sql"))?;
-        }
-        if version < 40 {
-            tx.execute_batch(include_str!("../migrations/040_remove_start_budget.sql"))?;
-        }
-        if version < 41 {
-            tx.execute_batch(include_str!("../migrations/041_workspace_recovery.sql"))?;
-        }
-        if version < 42 {
-            tx.execute_batch(include_str!("../migrations/042_runner_restart.sql"))?;
-        }
-        if version < 43 {
-            tx.execute_batch(include_str!("../migrations/043_directs.sql"))?;
-        }
-        if version < 44 {
-            tx.execute_batch(include_str!("../migrations/044_deleted_intents.sql"))?;
-        }
-        if version < 45 {
-            tx.execute_batch(include_str!("../migrations/045_validation.sql"))?;
-        }
-        if version < 46 {
-            tx.execute_batch(include_str!("../migrations/046_publication_recovery.sql"))?;
-        }
-        if version < 47 {
-            tx.execute_batch(include_str!("../migrations/047_draft_resets.sql"))?;
-        }
-        if version < 48 {
-            tx.execute_batch(include_str!("../migrations/048_remove_enrollment.sql"))?;
-        }
-        if version < 49 {
-            tx.execute_batch(include_str!("../migrations/049_android_push.sql"))?;
-        }
-        if version < 50 {
-            tx.execute_batch(include_str!("../migrations/050_delivery_retries.sql"))?;
-        }
-        if version < 51 {
-            tx.execute_batch(include_str!("../migrations/051_manual_sessions.sql"))?;
-        }
-        if version < 52 {
-            let has_discussion = tx.prepare("PRAGMA table_info(scheduler_runs)")?
-                .query_map([], |row| row.get::<_, String>(1))?
-                .collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|column| column == "discussion");
-            if has_discussion {
-                tx.execute_batch("PRAGMA user_version=52;")?;
-            } else {
-                tx.execute_batch(include_str!("../migrations/052_discussion.sql"))?;
-            }
-        }
-        if version < 53 {
-            tx.execute_batch(include_str!("../migrations/053_releases.sql"))?;
-        }
-        if version < 54 {
-            let has_expiry = tx.prepare("PRAGMA table_info(task_edits)")?
-                .query_map([], |row| row.get::<_, String>(1))?
-                .collect::<rusqlite::Result<Vec<_>>>()?.iter().any(|column| column == "expires_ms");
-            if has_expiry {
-                tx.execute_batch("PRAGMA user_version=54;")?;
-            } else {
-                tx.execute_batch(include_str!("../migrations/054_task_edit_expiry.sql"))?;
-            }
-        }
-        if version < 55 {
-            tx.execute_batch(include_str!("../migrations/055_model_credential_cleanup.sql"))?;
-        }
-        if version < 56 {
-            tx.execute_batch(include_str!("../migrations/056_oauth_completion.sql"))?;
-        }
-        if version < 58 {
-            // Version 57 existed on both parents with different tables.
-            tx.execute_batch(include_str!("../migrations/057_deferred_manual_turns.sql"))?;
-            tx.execute_batch(include_str!("../migrations/058_session_prompt_queue.sql"))?;
-        }
-        if version < 60 {
-            // Both parents used version 59; ensure both changes are applied.
-            tx.execute_batch(include_str!("../migrations/059_project_sync.sql"))?;
-            tx.execute_batch(include_str!("../migrations/060_delivery_retry_pacing.sql"))?;
-        }
+        anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
         tx.commit()?;
-        // Connection-local view centralizes fencing of removed projects without
-        // changing or discarding the historical rows or the database schema version.
-        db.execute_batch("CREATE TEMP VIEW active_projects AS SELECT rowid AS rowid,* FROM main.projects WHERE COALESCE(json_extract(data,'$.deleted'),0)=0;")?;
-        db.execute_batch("CREATE TEMP TABLE live_mcp_runners(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL, remote INTEGER NOT NULL);")?;
-        db.execute_batch("CREATE TEMP TABLE live_automatic_runners(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL, local_source INTEGER NOT NULL, checkpoint INTEGER NOT NULL, server_runner INTEGER NOT NULL);")?;
-        db.execute_batch("CREATE TEMP TABLE automatic_runner_contacts(runner_id TEXT PRIMARY KEY, seen_ms INTEGER NOT NULL);")?;
-        db.execute_batch("CREATE TEMP TABLE native_runner_boots(runner_id TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
-        db.execute_batch("CREATE TEMP TABLE project_sync_ready(project_id TEXT, runner_id TEXT, oid TEXT, seen_ms INTEGER,
-                PRIMARY KEY(project_id,runner_id));")?;
+        let pool = pg::Pool::new(db)?;
         let mut push_path = path.as_os_str().to_os_string();
         push_path.push(".android-push.json");
         let mut sync_path = path.as_os_str().to_os_string();
         sync_path.push(".project-sync");
-        Ok(Self(Arc::new(Mutex::new(db)), Arc::new(tokio::sync::Notify::new()), Arc::new(push_path.into()), Arc::new(sync_path.into())))
+        Ok(Self(Arc::new(pool), Arc::new(tokio::sync::Notify::new()), Arc::new(push_path.into()), Arc::new(sync_path.into())))
     }
 
     fn mutate<T: Serialize + DeserializeOwned>(
@@ -319,11 +121,11 @@ impl Store {
         hash.update([0]);
         hash.update(serde_json::to_vec(body)?);
         let fingerprint = format!("{:x}", hash.finalize());
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous: Option<(String, String)> = tx
             .query_row(
-                "SELECT fingerprint, response FROM requests WHERE id=?1",
+                "SELECT fingerprint, response FROM requests WHERE id=$1",
                 [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -336,7 +138,7 @@ impl Store {
         }
         let response = change(&tx)?;
         tx.execute(
-            "INSERT INTO requests(id,fingerprint,response) VALUES(?1,?2,?3)",
+            "INSERT INTO requests(id,fingerprint,response) VALUES($1,$2,$3)",
             params![
                 id.to_string(),
                 fingerprint,
@@ -375,7 +177,7 @@ impl Store {
                 scheduler::map_project_runner(tx, &mut project, mapping)?;
             }
             tx.execute(
-                "INSERT INTO projects(id,data) VALUES(?1,?2)",
+                "INSERT INTO projects(id,data) VALUES($1,$2)",
                 params![project.id.to_string(), serde_json::to_string(&project)?],
             )?;
             event(tx, "project.created", project.id.to_string(), &project)?;
@@ -393,7 +195,7 @@ impl Store {
                 body.priority,
             )?;
             let exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
                 [body.project_id.to_string()],
                 |r| r.get(0),
             )?;
@@ -424,7 +226,7 @@ impl Store {
                 updated_unix_ms: now,
             };
             tx.execute(
-                "INSERT INTO tickets(id,project_id,revision,data) VALUES(?1,?2,?3,?4)",
+                "INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,$3,$4)",
                 params![
                     ticket.id.to_string(),
                     ticket.project_id.to_string(),
@@ -447,7 +249,7 @@ impl Store {
                 if releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM active_projects WHERE id=?1",
+                        "SELECT data FROM active_projects WHERE id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -470,7 +272,7 @@ impl Store {
                         .is_some_and(|v| v != &project.base_branch)
                 {
                     let has_streams: bool = tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=?1)",
+                        "SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=$1)",
                         [id.to_string()],
                         |r| r.get(0),
                     )?;
@@ -517,7 +319,7 @@ impl Store {
                     .checked_add(1)
                     .ok_or(StoreError::Internal)?;
                 tx.execute(
-                    "UPDATE projects SET data=?1 WHERE id=?2",
+                    "UPDATE projects SET data=$1 WHERE id=$2",
                     params![serde_json::to_string(&project)?, id.to_string()],
                 )?;
                 event(tx, "project.updated", id.to_string(), &project)?;
@@ -529,7 +331,7 @@ impl Store {
         self.mutate(body.request_id, &format!("project.mirror/{id}"), &body, |tx| {
             tasks::require_no_publication_recovery(tx, id)?;
             let data: Option<String> = tx.query_row(
-                "SELECT data FROM active_projects WHERE id=?1",
+                "SELECT data FROM active_projects WHERE id=$1",
                 [id.to_string()],
                 |row| row.get(0),
             ).optional()?;
@@ -540,7 +342,7 @@ impl Store {
             update_mirror(&mut project, &body)?;
             project.revision.0 += 1;
             tx.execute(
-                "UPDATE projects SET data=?1 WHERE id=?2",
+                "UPDATE projects SET data=$1 WHERE id=$2",
                 params![serde_json::to_string(&project)?, id.to_string()],
             )?;
             event(tx, "project.mirror", id.to_string(), &project)?;
@@ -556,7 +358,7 @@ impl Store {
             |tx| {
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT t.data FROM tickets t WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                        "SELECT t.data FROM tickets t WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -582,7 +384,7 @@ impl Store {
                     if let Some(command) = ticket.execution_command {
                         let busy: bool = tx.query_row(
                             "SELECT EXISTS(SELECT 1 FROM commands active JOIN commands old ON old.stream_id=active.stream_id
-                              WHERE old.id=?1 AND active.state IN ('pending','accepted'))",
+                              WHERE old.id=$1 AND active.state IN ('pending','accepted'))",
                             [command.to_string()], |row| row.get(0),
                         )?;
                         if busy { return Err(StoreError::WorkConflict); }
@@ -631,7 +433,7 @@ impl Store {
                 )?;
                 ticket.updated_unix_ms = super::unix_ms();
                 let changed = tx.execute(
-                    "UPDATE tickets SET revision=?1,data=?2 WHERE id=?3 AND revision=?4",
+                    "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3 AND revision=$4",
                     params![
                         ticket.revision.0,
                         serde_json::to_string(&ticket)?,
@@ -657,35 +459,37 @@ impl Store {
     }
 
     fn snapshot_with_usage(&self, include_usage: bool) -> Result<DurableSnapshot> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut timing = DbTiming::new(if include_usage { "desktop_snapshot" } else { "snapshot" });
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        timing.acquired();
+        let tx = db.read_transaction()?;
         let cursor = tx.query_row("SELECT COALESCE(MAX(sequence),0) FROM events", [], |r| {
             r.get(0)
         })?;
-        let projects = records(&tx, "SELECT data FROM active_projects ORDER BY rowid")?;
-        let tickets: Vec<Ticket> = records(&tx, "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid")?;
+        let projects = records(&tx, "SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
+        let tickets: Vec<Ticket> = records(&tx, "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST")?;
         let intent_problems = desktop::intent_problems(&tx)?;
-        let draft_resets = records(&tx, "SELECT data FROM draft_resets WHERE completed=0 ORDER BY rowid")?;
+        let draft_resets = records(&tx, "SELECT data FROM draft_resets WHERE completed=0 ORDER BY rowid NULLS FIRST")?;
         let mut editable_tasks = std::collections::BTreeMap::new();
         for ticket in &tickets {
             if tasks::editable(&tx, ticket)? {
                 editable_tasks.insert(ticket.id, ticket.revision);
             }
         }
-        let streams = records(&tx, "SELECT data FROM streams ORDER BY rowid")?;
+        let streams = records(&tx, "SELECT data FROM streams ORDER BY rowid NULLS FIRST")?;
         let commands: Vec<RunnerCommand> =
-            records(&tx, "SELECT data FROM commands ORDER BY rowid")?;
-        let questions = records(&tx, "SELECT data FROM questions ORDER BY rowid")?;
-        let controls = records(&tx, "SELECT data FROM controls ORDER BY rowid")?;
+            records(&tx, "SELECT data FROM commands ORDER BY rowid NULLS FIRST")?;
+        let questions = records(&tx, "SELECT data FROM questions ORDER BY rowid NULLS FIRST")?;
+        let controls = records(&tx, "SELECT data FROM controls ORDER BY rowid NULLS FIRST")?;
         let scheduler_policies =
-            records(&tx, "SELECT data FROM scheduler_policies ORDER BY rowid")?;
-        let token_budgets = records(&tx, "SELECT data FROM token_budgets ORDER BY rowid")?;
-        let session_closures = records(&tx, "SELECT data FROM session_closures ORDER BY rowid")?;
-        let compactions = records(&tx, "SELECT data FROM compactions ORDER BY rowid")?;
+            records(&tx, "SELECT data FROM scheduler_policies ORDER BY rowid NULLS FIRST")?;
+        let token_budgets = records(&tx, "SELECT data FROM token_budgets ORDER BY rowid NULLS FIRST")?;
+        let session_closures = records(&tx, "SELECT data FROM session_closures ORDER BY rowid NULLS FIRST")?;
+        let compactions = records(&tx, "SELECT data FROM compactions ORDER BY rowid NULLS FIRST")?;
         let runtime_terminations =
-            records(&tx, "SELECT data FROM runtime_terminations ORDER BY rowid")?;
+            records(&tx, "SELECT data FROM runtime_terminations ORDER BY rowid NULLS FIRST")?;
         let session_titles = {
-            let mut stmt=tx.prepare("SELECT json_extract(e.data,'$.session_id'),json_extract(e.data,'$.session_title') FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE json_type(e.data,'$.session_title')='text' ORDER BY json_extract(c.data,'$.created_unix_ms'),json_extract(e.data,'$.captured_unix_ms')")?;
+            let mut stmt=tx.prepare("SELECT ((e.data)::jsonb #>> ARRAY['session_id']),((e.data)::jsonb #>> ARRAY['session_title']) FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE (CASE jsonb_typeof(((e.data)::jsonb #> ARRAY['session_title'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((e.data)::jsonb #> ARRAY['session_title']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((e.data)::jsonb #> ARRAY['session_title'])) END)='text' ORDER BY (((c.data)::jsonb #>> ARRAY['created_unix_ms'])::bigint) NULLS FIRST,(((e.data)::jsonb #>> ARRAY['captured_unix_ms'])::bigint) NULLS FIRST")?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
@@ -732,7 +536,7 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT c.id,MIN(e.created_unix_ms) FROM commands c
                  JOIN events e ON e.aggregate_id=c.id AND e.kind='command.updated'
-                 WHERE c.state='failed' AND json_extract(e.payload,'$.state')='failed'
+                 WHERE c.state='failed' AND ((e.payload)::jsonb #>> ARRAY['state'])='failed'
                  GROUP BY c.id",
             )?;
             let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
@@ -755,10 +559,10 @@ impl Store {
         };
         let directs = directs::list(&tx, None)?;
         let intent_routing_commands = {
-            let mut stmt = tx.prepare("SELECT r.ticket_id,json_extract(r.data,'$.command')
+            let mut stmt = tx.prepare("SELECT r.ticket_id,((r.data)::jsonb #>> ARRAY['command'])
                 FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
-                WHERE json_extract(r.data,'$.resolved')=0
-                AND json_extract(t.data,'$.status') IN ('backlog','ready')
+                WHERE (((r.data)::jsonb #>> ARRAY['resolved'])::boolean::integer)=0
+                AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
                 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             rows.map(|row| {
@@ -803,11 +607,23 @@ impl Store {
     }
 
     pub fn events(&self, after: u64, limit: u32) -> Result<EventPage> {
+        self.read_events(after, limit, false)
+    }
+
+    pub(crate) fn health_probe(&self) -> Result<EventPage> {
+        self.read_events(0, 1, true)
+    }
+
+    fn read_events(&self, after: u64, limit: u32, health: bool) -> Result<EventPage> {
         if after > i64::MAX as u64 || !(1..=500).contains(&limit) {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence>?1 ORDER BY sequence LIMIT ?2")?;
+        let mut timing = health.then(|| DbTiming::new("health"));
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        if let Some(timing) = &mut timing {
+            timing.acquired();
+        }
+        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2")?;
         let rows = stmt.query_map(params![after, limit], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
@@ -833,6 +649,32 @@ impl Store {
             events,
             next_cursor,
         })
+    }
+}
+struct DbTiming {
+    operation: &'static str,
+    started: std::time::Instant,
+    acquired: Option<std::time::Instant>,
+}
+
+impl DbTiming {
+    fn new(operation: &'static str) -> Self {
+        Self { operation, started: std::time::Instant::now(), acquired: None }
+    }
+    fn acquired(&mut self) {
+        self.acquired = Some(std::time::Instant::now());
+    }
+}
+
+impl Drop for DbTiming {
+    fn drop(&mut self) {
+        let finished = std::time::Instant::now();
+        if finished.duration_since(self.started).as_millis() >= 500 {
+            let acquired = self.acquired.unwrap_or(finished);
+            eprintln!("factory_db_timing operation={} pool_wait_ms={} work_ms={}",
+                self.operation, acquired.duration_since(self.started).as_millis(),
+                finished.duration_since(acquired).as_millis());
+        }
     }
 }
 mod models;
@@ -891,11 +733,11 @@ fn records<T: DeserializeOwned>(tx: &Transaction<'_>, sql: &str) -> Result<Vec<T
     Ok(result)
 }
 fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {
-    tx.execute(
-        "INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES(?1,?2,?3,?4)",
+    tx.query_row(
+        "INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES($1,$2,$3,$4) RETURNING sequence",
         params![kind, id, super::unix_ms(), serde_json::to_string(payload)?],
-    )?;
-    Ok(tx.last_insert_rowid() as u64)
+        |row| row.get(0),
+    ).map_err(StoreError::from)
 }
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
     let sequence = append_event(tx, kind, &id, payload)?;

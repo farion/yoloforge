@@ -11,10 +11,10 @@ fn secret() -> String {
 }
 impl Store {
     pub fn authenticate_device(&self, token: &str) -> Result<Option<Device>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let value: Option<String> = db
             .query_row(
-                "SELECT data FROM devices WHERE token_hash=?1 AND revoked=0",
+                "SELECT data FROM devices WHERE token_hash=$1 AND revoked=0",
                 [digest(token)],
                 |r| r.get(0),
             )
@@ -28,7 +28,7 @@ impl Store {
         if (body.role == DeviceRole::Runner) != body.runner_id.is_some() {
             return Err(StoreError::Invalid("Invalid device role or runner binding"));
         }
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let device = Device {
             id: DeviceId::new(),
@@ -40,7 +40,7 @@ impl Store {
         };
         let token = secret();
         tx.execute(
-            "INSERT INTO devices(id,token_hash,data) VALUES(?1,?2,?3)",
+            "INSERT INTO devices(id,token_hash,data) VALUES($1,$2,$3)",
             params![
                 device.id.to_string(),
                 digest(&token),
@@ -52,16 +52,16 @@ impl Store {
         Ok(DeviceCredential { device, token })
     }
     pub fn devices(&self) -> Result<Vec<Device>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
-        records(&tx, "SELECT data FROM devices ORDER BY rowid")
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        records(&tx, "SELECT data FROM devices ORDER BY rowid NULLS FIRST")
     }
     pub fn revoke_device(&self, id: DeviceId) -> Result<Device> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let data: Option<String> = tx
             .query_row(
-                "SELECT data FROM devices WHERE id=?1",
+                "SELECT data FROM devices WHERE id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -70,7 +70,7 @@ impl Store {
         if !device.revoked {
             device.revoked = true;
             tx.execute(
-                "UPDATE devices SET revoked=1,data=?1 WHERE id=?2",
+                "UPDATE devices SET revoked=1,data=$1 WHERE id=$2",
                 params![serde_json::to_string(&device)?, id.to_string()],
             )?;
             event(&tx, "device.revoked", id.to_string(), &device)?;

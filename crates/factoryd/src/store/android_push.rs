@@ -11,7 +11,7 @@ impl Store {
     }
 
     pub(crate) fn save_android_push(&self, update: SettingsUpdate) -> Result<serde_json::Value> {
-        let _db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let _db = self.0.get().map_err(|_| StoreError::Internal)?;
         let config = update.apply(self.android_push_config()?)?;
         use std::io::Write;
         let parent = self
@@ -36,7 +36,7 @@ impl Store {
         owner: &str,
         input: Registration,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let config = self
             .android_push_config()?
             .filter(|c| c.enabled)
@@ -51,27 +51,23 @@ impl Store {
         let tx = db.transaction()?;
         // Same app installation may return the same FCM token after a local re-login.
         tx.execute(
-            "DELETE FROM android_push_devices WHERE token=?1 AND owner=?2 AND id<>?3",
+            "DELETE FROM android_push_devices WHERE token=$1 AND owner=$2 AND id<>$3",
             params![input.token, owner, id],
         )?;
         let count = tx
             .execute(
-                "INSERT INTO android_push_devices(id,owner,sender,token) VALUES(?1,?2,?3,?4)
+                "INSERT INTO android_push_devices(id,owner,sender,token) VALUES($1,$2,$3,$4)
              ON CONFLICT(id) DO UPDATE SET sender=excluded.sender,token=excluded.token,retry_after=0
-             WHERE owner=excluded.owner AND (sender<>excluded.sender OR token<>excluded.token)",
+             WHERE android_push_devices.owner=excluded.owner AND (android_push_devices.sender<>excluded.sender OR android_push_devices.token<>excluded.token)",
                 params![id, owner, input.sender, input.token],
             )
-            .map_err(|e| match e {
-                rusqlite::Error::SqliteFailure(code, _)
-                    if code.code == rusqlite::ErrorCode::ConstraintViolation =>
-                {
-                    StoreError::WorkConflict
-                }
-                _ => StoreError::Internal,
+            .map_err(|e| {
+                if e.is_constraint_violation() { StoreError::WorkConflict }
+                else { StoreError::Internal }
             })?;
         if count == 0
             && !tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM android_push_devices WHERE id=?1 AND owner=?2)",
+                "SELECT EXISTS(SELECT 1 FROM android_push_devices WHERE id=$1 AND owner=$2)",
                 params![id, owner],
                 |r| r.get(0),
             )?
@@ -83,9 +79,9 @@ impl Store {
     }
 
     pub(crate) fn unregister_android_push(&self, id: &str, owner: &str) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
         db.execute(
-            "DELETE FROM android_push_devices WHERE id=?1 AND owner=?2",
+            "DELETE FROM android_push_devices WHERE id=$1 AND owner=$2",
             params![id, owner],
         )?;
         Ok(())
@@ -97,15 +93,15 @@ impl Store {
         bootstrap: &str,
         now: u64,
     ) -> Result<Vec<(Target, Entry)>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
         tx.execute(
-            "DELETE FROM android_push_devices WHERE (owner<>?1 OR owner='') AND NOT EXISTS
+            "DELETE FROM android_push_devices WHERE (owner<>$1 OR owner='') AND NOT EXISTS
             (SELECT 1 FROM devices WHERE id=owner AND revoked=0)",
             [bootstrap],
         )?;
         let targets = {
-            let mut stmt = tx.prepare("SELECT id,token FROM android_push_devices WHERE sender=?1 AND retry_after<=?2 ORDER BY rowid")?;
+            let mut stmt = tx.prepare("SELECT id,token FROM android_push_devices WHERE sender=$1 AND retry_after<=$2 ORDER BY rowid NULLS FIRST")?;
             let rows = stmt.query_map(params![sender, now], |r| {
                 Ok(Target {
                     id: r.get(0)?,
@@ -122,9 +118,9 @@ impl Store {
             &tx,
             "SELECT q.data FROM questions q JOIN commands c ON c.id=q.command_id
              JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
-             WHERE json_extract(q.data,'$.state') IN ('pending','rejected')
+             WHERE ((q.data)::jsonb #>> ARRAY['state']) IN ('pending','rejected')
              AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
-             ORDER BY q.rowid",
+             ORDER BY q.rowid NULLS FIRST",
         )?;
         let mut entries: Vec<Entry> = questions
             .into_iter()
@@ -144,7 +140,7 @@ impl Store {
         for problem in problems {
             let ticket: Option<String> = tx.query_row(
                 "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-                 WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [problem.ticket_id.to_string()], |r| r.get(0)).optional()?;
             let Some(ticket) = ticket else { continue };
             let t: Ticket = serde_json::from_str(&ticket)?;
@@ -170,7 +166,7 @@ impl Store {
         let mut batch = Vec::new();
         {
             let mut delivered = tx.prepare(
-                "SELECT EXISTS(SELECT 1 FROM android_push_delivered WHERE device=?1 AND entry=?2)",
+                "SELECT EXISTS(SELECT 1 FROM android_push_delivered WHERE device=$1 AND entry=$2)",
             )?;
             for target in targets {
                 for entry in &entries {
@@ -197,19 +193,19 @@ impl Store {
         result: crate::android_push::Delivery,
     ) -> Result<()> {
         use crate::android_push::Delivery;
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
         match result {
             Delivery::Sent => db.execute(
-                "INSERT OR IGNORE INTO android_push_delivered(device,entry)
-                 SELECT id,?3 FROM android_push_devices WHERE id=?1 AND token=?2",
+                "INSERT INTO android_push_delivered(device,entry)
+                 SELECT id,$3 FROM android_push_devices WHERE id=$1 AND token=$2 ON CONFLICT DO NOTHING",
                 params![target.id, target.token, entry.key],
             )?,
             Delivery::Unregistered => db.execute(
-                "DELETE FROM android_push_devices WHERE id=?1 AND token=?2",
+                "DELETE FROM android_push_devices WHERE id=$1 AND token=$2",
                 params![target.id, target.token],
             )?,
             Delivery::Retry => db.execute(
-                "UPDATE android_push_devices SET retry_after=?3 WHERE id=?1 AND token=?2",
+                "UPDATE android_push_devices SET retry_after=$3 WHERE id=$1 AND token=$2",
                 params![target.id, target.token, super::super::unix_ms() + 60_000],
             )?,
         };

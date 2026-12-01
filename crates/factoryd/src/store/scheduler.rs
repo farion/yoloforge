@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 fn tickets(tx: &Transaction<'_>, project: ProjectId) -> Result<BTreeMap<TicketId, Ticket>> {
-    let mut stmt = tx.prepare("SELECT data FROM tickets WHERE project_id=?1 ORDER BY rowid")?;
+    let mut stmt = tx.prepare("SELECT data FROM tickets WHERE project_id=$1 ORDER BY rowid NULLS FIRST")?;
     let rows = stmt.query_map([project.to_string()], |r| r.get::<_, String>(0))?;
     rows.map(|r| {
         let t: Ticket = serde_json::from_str(&r?)?;
@@ -12,7 +12,7 @@ fn tickets(tx: &Transaction<'_>, project: ProjectId) -> Result<BTreeMap<TicketId
 fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SchedulerPolicy>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM scheduler_policies WHERE project_id=?1",
+            "SELECT data FROM scheduler_policies WHERE project_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -21,7 +21,7 @@ fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SchedulerPolicy>
         .transpose()
 }
 fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
-    tx.execute("INSERT INTO scheduler_policies(project_id,data) VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![p.project_id.to_string(),serde_json::to_string(p)?])?;
+    tx.execute("INSERT INTO scheduler_policies(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![p.project_id.to_string(),serde_json::to_string(p)?])?;
     event(tx, "scheduler.policy", p.project_id.to_string(), p)
 }
 fn bind_project_runner(project: &mut Project, runner: RunnerId) {
@@ -77,7 +77,7 @@ pub(super) fn save_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
     tx.execute(
-        "UPDATE tickets SET revision=?1,data=?2 WHERE id=?3",
+        "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
         params![t.revision.0, serde_json::to_string(t)?, t.id.to_string()],
     )?;
     event(tx, "ticket.updated", t.id.to_string(), t)
@@ -88,7 +88,7 @@ fn done(t: &Ticket) -> bool {
 
 fn latest_command(tx: &Transaction<'_>, stream: StreamId) -> Result<RunnerCommand> {
     let data: String = tx.query_row(
-        "SELECT data FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+        "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
         [stream.to_string()], |row| row.get(0),
     )?;
     Ok(serde_json::from_str(&data)?)
@@ -96,7 +96,7 @@ fn latest_command(tx: &Transaction<'_>, stream: StreamId) -> Result<RunnerComman
 
 fn checkpoint_runner_ready(tx: &Transaction<'_>, runner: RunnerId, since: u64) -> Result<bool> {
     Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM live_automatic_runners
-        WHERE runner_id=?1 AND seen_ms>=?2 AND checkpoint=1)",
+        WHERE runner_id=$1 AND seen_ms>=$2 AND checkpoint=1)",
         params![runner.to_string(), since], |row| row.get(0))?)
 }
 
@@ -112,11 +112,11 @@ fn automatic_target(
         return Ok(None);
     }
     let mut query = tx.prepare("SELECT runner_id FROM live_automatic_runners
-        WHERE runner_id<>?1 AND seen_ms>=?2 AND checkpoint=1
-          AND (?4=0 OR server_runner=1)
+        WHERE runner_id<>$1 AND seen_ms>=$2 AND checkpoint=1
+          AND ($4=0 OR server_runner=1)
           AND NOT EXISTS(SELECT 1 FROM runner_restart_holds h
-                         WHERE h.runner_id=live_automatic_runners.runner_id AND h.expires_ms>?3)
-        ORDER BY server_runner DESC, runner_id")?;
+                         WHERE h.runner_id=live_automatic_runners.runner_id AND h.expires_ms>$3)
+        ORDER BY server_runner DESC NULLS LAST, runner_id NULLS FIRST")?;
     let rows = query.query_map(
         params![source.to_string(), since, super::super::unix_ms(), server_only],
         |row| row.get::<_, String>(0),
@@ -183,7 +183,7 @@ fn reassign_checkpoint_to(
         if native_stopped {
             super::questions::close(tx, old.id)?;
             super::compaction::terminate(tx, old.id)?;
-            tx.execute("UPDATE scheduler_runs SET prompt=prompt || ?1 WHERE ticket_id=?2", params![
+            tx.execute("UPDATE scheduler_runs SET prompt=prompt || $1 WHERE ticket_id=$2", params![
                 embedded_prompt!("implementer/recover-runner-reboot.md"),
                 ticket.id.to_string(),
             ])?;
@@ -199,7 +199,7 @@ fn reassign_checkpoint_to(
         request_id: RequestId::new(), expected_revision: owner.revision,
         kind: CommandKind::PrepareWorkspace, prompt: None,
     }, None, false)?;
-    tx.execute("UPDATE scheduler_runs SET prepare_id=?1, agent_id=NULL WHERE ticket_id=?2",
+    tx.execute("UPDATE scheduler_runs SET prepare_id=$1, agent_id=NULL WHERE ticket_id=$2",
         params![prepare.id.to_string(), ticket.id.to_string()])?;
     let mut ticket = ticket.clone();
     ticket.execution_command = Some(prepare.id);
@@ -216,14 +216,14 @@ fn reassign_checkpoint_to(
 fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<()> {
     let mut stmt = tx.prepare("SELECT c.data,t.data FROM scheduler_runs r
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
-        WHERE t.project_id=?1
+        WHERE t.project_id=$1
           AND (c.state IN ('pending','accepted') OR
             (c.state='failed' AND EXISTS(SELECT 1 FROM runtime_terminations rt
               WHERE rt.command_id=c.id AND rt.state='stopped'
-                AND json_extract(rt.data,'$.automatic_failover')=1)))
-          AND json_extract(c.data,'$.kind')='run_agent'")?;
+                AND (((rt.data)::jsonb #>> ARRAY['automatic_failover'])::boolean::integer)=1)))
+          AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'")?;
     let rows = stmt.query_map([project.to_string()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<pg::Result<Vec<_>>>()?;
     for (raw_command, raw_ticket) in rows {
         let command: RunnerCommand = serde_json::from_str(&raw_command)?;
         let ticket: Ticket = serde_json::from_str(&raw_ticket)?;
@@ -243,7 +243,7 @@ fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> 
                 stop.automatic_failover && stop.state == TerminationState::Stopped && stop.proof.is_some())
                 && reassign_from_checkpoint(tx, owner, &ticket, &checkpoint, None, since)?
             {
-                tx.execute("UPDATE scheduler_runs SET prompt=prompt || ?1 WHERE ticket_id=?2", params![
+                tx.execute("UPDATE scheduler_runs SET prompt=prompt || $1 WHERE ticket_id=$2", params![
                     embedded_prompt!("implementer/recover-stopped-runtime.md"),
                     ticket.id.to_string(),
                 ])?;
@@ -263,7 +263,7 @@ fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> 
                 // A missing registration after factoryd restarts isn't evidence
                 // of loss. Only act on an observed contact that has gone stale.
                 let contact_expired: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM automatic_runner_contacts
-                    WHERE runner_id=?1 AND seen_ms<=?2)",
+                    WHERE runner_id=$1 AND seen_ms<=$2)",
                     params![owner.runner_id.to_string(), missing_since], |row| row.get(0))?;
                 if contact_expired
                     && command.agent_progress.as_ref().is_some_and(|p|
@@ -294,14 +294,14 @@ fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> 
 fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<()> {
     let mut stmt = tx.prepare("SELECT c.data FROM scheduler_runs r
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
-        WHERE t.project_id=?1 AND c.state='succeeded'
-          AND json_extract(t.data,'$.status') NOT IN ('validating','rework_queued','blocked','cancelled')
-          AND json_extract(c.data,'$.kind')='run_agent'
-          AND json_extract(c.data,'$.workspace_spec.setup.repository_source') IN (?2,?3)
+        WHERE t.project_id=$1 AND c.state='succeeded'
+          AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('validating','rework_queued','blocked','cancelled')
+          AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
+          AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source']) IN ($2,$3)
           AND c.rowid=(SELECT MAX(latest.rowid) FROM commands latest WHERE latest.stream_id=c.stream_id)
-        ORDER BY c.rowid")?;
+        ORDER BY c.rowid NULLS FIRST")?;
     let rows = stmt.query_map(params![project.to_string(), CHECKPOINT_REPOSITORY, "factory:managed"], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<pg::Result<Vec<_>>>()?;
     for raw in rows {
         let completed: RunnerCommand = serde_json::from_str(&raw)?;
         let owner = super::work::stream(tx, completed.stream_id)?;
@@ -325,7 +325,7 @@ fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64)
 }
 
 fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u64) -> Result<()> {
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
         [project_id.to_string()], |row| row.get(0))?;
     let project: Project = serde_json::from_str(&raw)?;
     let Some(source) = &project.setup else { return Ok(()); };
@@ -342,12 +342,12 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     }
     let now = super::super::unix_ms();
     let mut stale = tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id
-        WHERE s.project_id=?1 AND c.runner_id=?2 AND c.state='pending'
-          AND json_extract(c.data,'$.workspace_spec.setup.repository_source')=?3
-          AND json_extract(c.data,'$.workspace_spec.checkpoint.command_id')<>?4")?;
+        WHERE s.project_id=$1 AND c.runner_id=$2 AND c.state='pending'
+          AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
+          AND ((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])<>$4")?;
     let obsolete = stale.query_map(params![project.id.to_string(), source.runner_id.to_string(),
         CHECKPOINT_RETURN, seed.command_id.to_string()], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<pg::Result<Vec<_>>>()?;
     drop(stale);
     for raw in obsolete {
         let mut command: RunnerCommand = serde_json::from_str(&raw)?;
@@ -358,12 +358,12 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     }
     let already_scheduled: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-           WHERE s.project_id=?1 AND c.runner_id=?2
-             AND json_extract(c.data,'$.workspace_spec.setup.repository_source')=?3
+           WHERE s.project_id=$1 AND c.runner_id=$2
+             AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
              AND (c.state IN ('pending','accepted') OR
-                  (json_extract(c.data,'$.workspace_spec.checkpoint.command_id')=?4
+                  (((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])=$4
                    AND (c.state='succeeded' OR EXISTS(SELECT 1 FROM events e
-                      WHERE e.aggregate_id=c.id AND e.kind='command.updated' AND e.created_unix_ms>?5)))))",
+                      WHERE e.aggregate_id=c.id AND e.kind='command.updated' AND e.created_unix_ms>$5)))))",
         params![project.id.to_string(), source.runner_id.to_string(), CHECKPOINT_RETURN,
             seed.command_id.to_string(), now.saturating_sub(300_000)], |row| row.get(0),
     )?;
@@ -379,7 +379,7 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     event(tx, "scheduler.project_return", project.id.to_string(), &command)
 }
 fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u64) -> Result<()> {
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
         [project_id.to_string()], |row| row.get(0))?;
     let project: Project = serde_json::from_str(&raw)?;
     if project.repository != "factory:managed" || project.mirrors.is_empty() {
@@ -394,20 +394,20 @@ fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     for (runner, mirror) in &project.mirrors {
         let ready: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM live_automatic_runners
-             WHERE runner_id=?1 AND seen_ms>=?2 AND local_source=1 AND checkpoint=1)",
+             WHERE runner_id=$1 AND seen_ms>=$2 AND local_source=1 AND checkpoint=1)",
             params![runner.to_string(), since], |row| row.get(0),
         )?;
         if !ready || !super::work::absolute_runner_path(&mirror.path) {
             continue;
         }
         let mut stale = tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id
-            WHERE s.project_id=?1 AND c.runner_id=?2 AND c.state='pending'
-              AND json_extract(c.data,'$.workspace_spec.setup.repository_source')=?3
-              AND json_extract(c.data,'$.workspace_spec.setup.repository_path')=?4
-              AND json_extract(c.data,'$.workspace_spec.checkpoint.command_id')<>?5")?;
+            WHERE s.project_id=$1 AND c.runner_id=$2 AND c.state='pending'
+              AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
+              AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_path'])=$4
+              AND ((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])<>$5")?;
         let obsolete = stale.query_map(params![project.id.to_string(), runner.to_string(),
             CHECKPOINT_RETURN, mirror.path, seed.command_id.to_string()], |row| row.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            .collect::<pg::Result<Vec<_>>>()?;
         drop(stale);
         for raw in obsolete {
             let mut command: RunnerCommand = serde_json::from_str(&raw)?;
@@ -418,12 +418,12 @@ fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u6
         }
         let scheduled: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-             WHERE s.project_id=?1 AND c.runner_id=?2
-               AND json_extract(c.data,'$.workspace_spec.setup.repository_source')=?3
-               AND json_extract(c.data,'$.workspace_spec.setup.repository_path')=?4
-               AND json_extract(c.data,'$.workspace_spec.checkpoint.command_id')=?5
+             WHERE s.project_id=$1 AND c.runner_id=$2
+               AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
+               AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_path'])=$4
+               AND ((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])=$5
                AND (c.state IN ('pending','accepted','succeeded')
-                    OR (c.state='failed' AND json_extract(c.data,'$.created_unix_ms')>?6)))",
+                    OR (c.state='failed' AND (((c.data)::jsonb #>> ARRAY['created_unix_ms'])::bigint)>$6)))",
             params![project.id.to_string(), runner.to_string(), CHECKPOINT_RETURN,
                 mirror.path, seed.command_id.to_string(), now.saturating_sub(300_000)],
             |row| row.get(0),
@@ -465,7 +465,7 @@ pub(super) fn has_runner_repository_source(
         return Ok(true);
     }
     let registration: Option<(bool, bool)> = tx.query_row(
-        "SELECT local_source,server_runner FROM live_automatic_runners WHERE runner_id=?1",
+        "SELECT local_source,server_runner FROM live_automatic_runners WHERE runner_id=$1",
         [runner.to_string()], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
     Ok(match registration {
@@ -478,7 +478,7 @@ pub(super) fn has_runner_repository_source(
 
 fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, ticket: &Ticket) -> Result<()> {
     let data: String = tx.query_row(
-        "SELECT data FROM active_projects WHERE id=?1",
+        "SELECT data FROM active_projects WHERE id=$1",
         [policy.project_id.to_string()], |row| row.get(0),
     )?;
     let mut project: Project = serde_json::from_str(&data)?;
@@ -490,10 +490,10 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     }
     let now = super::super::unix_ms().saturating_sub(30_000);
     let mut query = tx.prepare(
-        "SELECT runner_id,local_source FROM live_automatic_runners WHERE seen_ms >= ?1 ORDER BY runner_id",
+        "SELECT runner_id,local_source FROM live_automatic_runners WHERE seen_ms >= $1 ORDER BY runner_id NULLS FIRST",
     )?;
     let candidates = query.query_map([now], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<pg::Result<Vec<_>>>()?;
     let local_repository = is_local_repository(&project.repository);
     let mcps = super::mcp::for_ticket(tx, ticket.id, project.id)?;
     if !super::mcp::allowed(tx, project.id, &mcps)? {
@@ -518,7 +518,7 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     bind_project_runner(&mut project, id);
     project.runner_mapping = Some(ProjectRunnerMapping::Automatic);
     project.revision.0 += 1;
-    tx.execute("UPDATE projects SET data=?1 WHERE id=?2",
+    tx.execute("UPDATE projects SET data=$1 WHERE id=$2",
         params![serde_json::to_string(&project)?, project.id.to_string()])?;
     event(tx, "project.automatic_setup", project.id.to_string(), &project)?;
     policy.runner_ids = vec![id];
@@ -527,19 +527,19 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
 }
 
 fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<Option<(Project, ProjectSetup, bool)>> {
-    let data: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+    let data: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
         [project.to_string()], |row| row.get(0))?;
     let project: Project = serde_json::from_str(&data)?;
     let Some(source) = project.setup.clone().filter(|source| {
         source.repository_source == project.repository && super::work::absolute_runner_path(&project.repository)
     }) else { return Ok(None); };
     let offline: bool = tx.query_row(
-        "SELECT NOT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=?1 AND seen_ms>=?2)
-           AND (EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=?1)
+        "SELECT NOT EXISTS(SELECT 1 FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms>=$2)
+           AND (EXISTS(SELECT 1 FROM automatic_runner_contacts WHERE runner_id=$1)
                 OR EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                           JOIN checkpoints cp ON cp.command_id=c.id
-                          WHERE s.project_id=?3 AND c.runner_id=?1
-                          AND json_extract(cp.data,'$.committed_only')=1))",
+                          WHERE s.project_id=$3 AND c.runner_id=$1
+                          AND (((cp.data)::jsonb #>> ARRAY['committed_only'])::boolean::integer)=1))",
         params![source.runner_id.to_string(), since, project.id.to_string()], |row| row.get(0),
     )?;
     if offline || super::checkpoints::has_unreturned_portable_result(tx, &project, &source)? {
@@ -555,7 +555,7 @@ mod automatic_runner_tests {
 
     #[test]
     fn server_runner_does_not_inherit_a_desktop_path_from_an_empty_binding() {
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         let runner = RunnerId::new();
         let mut project = store.create_project(CreateProject {
             request_id: RequestId::new(), name: "Remote source".into(), key: None, logo: None,
@@ -563,7 +563,7 @@ mod automatic_runner_tests {
             runner_mapping: Some(ProjectRunnerMapping::Runner(runner)),
         }).unwrap();
         store.observe_automatic_runner_location(runner, true, true, true, true).unwrap();
-        let mut db = store.0.lock().unwrap();
+        let mut db = store.0.get().unwrap();
         let tx = db.transaction().unwrap();
         assert!(!has_runner_repository_source(&tx, &project, runner).unwrap());
         project.runner_bindings.get_mut(&runner).unwrap().repository_path = "/data/repos/worldofai".into();
@@ -577,7 +577,7 @@ mod automatic_runner_tests {
             (true, true, false, false, false), (true, true, true, false, false),
             (true, true, false, true, false), (false, false, false, false, true),
         ] {
-            let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+            let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
             let source = RunnerId::new();
             let target = RunnerId::new();
             let project = store.create_project(CreateProject {
@@ -607,7 +607,7 @@ mod automatic_runner_tests {
             assert!(prepare.workspace_spec.as_ref().unwrap().setup.is_some());
             assert_eq!(store.snapshot().unwrap().projects[0].runner_mapping, Some(ProjectRunnerMapping::Automatic));
             {
-                let mut db = store.0.lock().unwrap();
+                let mut db = store.0.get().unwrap();
                 let tx = db.transaction().unwrap();
                 assert!(checkpoint_runner_ready(&tx, source, 0).unwrap());
             }
@@ -736,8 +736,8 @@ mod automatic_runner_tests {
             if started {
                 assert!(store.pending(target).unwrap().is_empty());
                 assert!(store.termination(agent.id).unwrap().is_none());
-                store.0.lock().unwrap().execute(
-                    "UPDATE automatic_runner_contacts SET seen_ms=0 WHERE runner_id=?1",
+                store.0.get().unwrap().execute(
+                    "UPDATE automatic_runner_contacts SET seen_ms=0 WHERE runner_id=$1",
                     [source.to_string()],
                 ).unwrap();
                 store.scheduler_tick().unwrap();
@@ -894,7 +894,7 @@ mod automatic_runner_tests {
                 assert!(!store.pending(source).unwrap().iter().any(|command|
                     command.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                         .is_some_and(|setup| setup.repository_source == CHECKPOINT_RETURN)));
-                let mut db = store.0.lock().unwrap();
+                let mut db = store.0.get().unwrap();
                 let tx = db.transaction().unwrap();
                 let outdated = super::super::work::stream(&tx, work.stream_id).unwrap();
                 assert!(!super::super::checkpoints::offline_seed_is_current(&tx, &outdated).unwrap());
@@ -906,7 +906,7 @@ mod automatic_runner_tests {
 
     #[test]
     fn managed_results_fan_out_to_each_reachable_mirror_and_offline_devices_catch_up() {
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         let source = RunnerId::new();
         let first = RunnerId::new();
         let second = RunnerId::new();
@@ -975,7 +975,7 @@ mod automatic_runner_tests {
 
         let result = |parent: char, commit: char, bytes: &[u8]| {
             let checkpoint = {
-                let mut db = store.0.lock().unwrap();
+                let mut db = store.0.get().unwrap();
                 let tx = db.transaction().unwrap();
                 let owner = super::super::work::stream(&tx, setup.stream.id).unwrap();
                 let checkpoint = Store::enqueue_portable_result(&tx, &owner, ProjectCheckpointOrigin {
@@ -1052,7 +1052,7 @@ mod automatic_runner_tests {
     }
 
     fn assert_automatic_runner_replacement(repository: &str) {
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         let project = store.create_project(CreateProject {
             request_id: RequestId::new(), key: None, logo: None,
             name: "Automatic runner".into(),
@@ -1106,24 +1106,26 @@ impl Store {
     pub(crate) fn observe_automatic_runner_location(
         &self, id: RunnerId, ready: bool, local_source: bool, checkpoint: bool, server_runner: bool,
     ) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
         let now = super::super::unix_ms();
-        db.execute("INSERT INTO automatic_runner_contacts VALUES(?1,?2)
+        db.execute("INSERT INTO automatic_runner_contacts VALUES($1,$2)
             ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
             params![id.to_string(), now])?;
         let previously_ready: Option<(bool, bool, bool)> = db.query_row(
-            "SELECT local_source,checkpoint,server_runner FROM live_automatic_runners WHERE runner_id=?1 AND seen_ms >= ?2",
+            "SELECT local_source,checkpoint,server_runner FROM live_automatic_runners WHERE runner_id=$1 AND seen_ms >= $2",
             params![id.to_string(), now.saturating_sub(30_000)], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         ).optional()?;
-        db.execute("DELETE FROM live_automatic_runners WHERE seen_ms < ?1", [now.saturating_sub(60_000)])?;
+        db.execute("DELETE FROM live_automatic_runners WHERE seen_ms < $1", [now.saturating_sub(60_000)])?;
         if ready {
-            db.execute("INSERT INTO live_automatic_runners VALUES(?1,?2,?3,?4,?5)
+            db.execute("INSERT INTO live_automatic_runners VALUES($1,$2,$3,$4,$5)
                 ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,local_source=excluded.local_source,
                     checkpoint=excluded.checkpoint,server_runner=excluded.server_runner",
                 params![id.to_string(), now, local_source, checkpoint, server_runner])?;
         } else {
-            db.execute("DELETE FROM live_automatic_runners WHERE runner_id=?1", [id.to_string()])?;
+            db.execute("DELETE FROM live_automatic_runners WHERE runner_id=$1", [id.to_string()])?;
         }
+        db.commit()?;
         if previously_ready != ready.then_some((local_source, checkpoint, server_runner)) {
             self.wake_scheduler();
         }
@@ -1131,10 +1133,10 @@ impl Store {
     }
 
     pub fn recover_local_projects(&self, runner: RunnerId) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let commands: Vec<RunnerCommand> = {
-            let mut stmt=tx.prepare("SELECT c.data FROM local_project_recovery r JOIN commands c ON c.id=r.command_id WHERE r.replacement_id IS NULL AND c.runner_id=?1")?;
+            let mut stmt=tx.prepare("SELECT c.data FROM local_project_recovery r JOIN commands c ON c.id=r.command_id WHERE r.replacement_id IS NULL AND c.runner_id=$1")?;
             let rows = stmt.query_map([runner.to_string()], |r| r.get::<_, String>(0))?;
             rows.map(|r| Ok(serde_json::from_str(&r?)?))
                 .collect::<Result<Vec<_>>>()?
@@ -1142,7 +1144,7 @@ impl Store {
         for old in commands {
             let owner = super::work::stream(&tx, old.stream_id)?;
             let latest: String = tx.query_row(
-                "SELECT id FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+                "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
                 [owner.id.to_string()],
                 |r| r.get(0),
             )?;
@@ -1170,8 +1172,8 @@ impl Store {
                     if new.workspace_spec != old.workspace_spec {
                         tx.execute_batch("ROLLBACK TO local_project_retry")?;
                     } else {
-                        tx.execute("UPDATE local_project_recovery SET replacement_id=?1 WHERE command_id=?2",params![new.id.to_string(),old.id.to_string()])?;
-                        tx.execute("UPDATE scheduler_runs SET prepare_id=?1 WHERE prepare_id=?2 AND agent_id IS NULL",params![new.id.to_string(),old.id.to_string()])?;
+                        tx.execute("UPDATE local_project_recovery SET replacement_id=$1 WHERE command_id=$2",params![new.id.to_string(),old.id.to_string()])?;
+                        tx.execute("UPDATE scheduler_runs SET prepare_id=$1 WHERE prepare_id=$2 AND agent_id IS NULL",params![new.id.to_string(),old.id.to_string()])?;
                         event(
                             &tx,
                             "project.folder_retry",
@@ -1199,14 +1201,14 @@ impl Store {
     }
 
     pub(crate) fn autostart_runner_at(&self, runner: RunnerId, server_runner: bool) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let projects: Vec<Project> = records(&tx, "SELECT p.data FROM active_projects p
             LEFT JOIN scheduler_policies s ON s.project_id=p.id
             WHERE s.project_id IS NULL OR (
-                json_extract(p.data,'$.runner_mapping')='automatic'
-                AND json_array_length(s.data,'$.runner_ids')=0
-            ) ORDER BY p.rowid")?;
+                ((p.data)::jsonb #>> ARRAY['runner_mapping'])='automatic'
+                AND jsonb_array_length(((s.data)::jsonb #> ARRAY['runner_ids']))=0
+            ) ORDER BY p.rowid NULLS FIRST")?;
         for mut p in projects {
             let target = if let Some(ProjectRunnerMapping::Runner(target)) = p.runner_mapping {
                 target
@@ -1218,12 +1220,12 @@ impl Store {
                     continue;
                 }
                 let tasks: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM tickets WHERE project_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM tickets WHERE project_id=$1)",
                     [p.id.to_string()],
                     |r| r.get(0),
                 )?;
                 let used: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=$1)",
                     [p.id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1239,7 +1241,7 @@ impl Store {
                 bind_project_runner(&mut p, runner);
                 p.revision.0 += 1;
                 tx.execute(
-                    "UPDATE projects SET data=?1 WHERE id=?2",
+                    "UPDATE projects SET data=$1 WHERE id=$2",
                     params![serde_json::to_string(&p)?, p.id.to_string()],
                 )?;
                 event(&tx, "project.automatic_setup", p.id.to_string(), &p)?;
@@ -1267,8 +1269,8 @@ impl Store {
         Ok(())
     }
     pub fn scheduler_policy(&self, id: ProjectId) -> Result<Option<SchedulerPolicy>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         policy(&tx, id)
     }
     pub fn set_scheduler(&self, id: ProjectId, b: SetScheduler) -> Result<SchedulerPolicy> {
@@ -1278,7 +1280,7 @@ impl Store {
             &b,
             |tx| {
                 let exists: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",
                     [id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1287,7 +1289,7 @@ impl Store {
                 }
                 if b.enabled {
                     let data: String = tx.query_row(
-                        "SELECT data FROM active_projects WHERE id=?1",
+                        "SELECT data FROM active_projects WHERE id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )?;
@@ -1324,7 +1326,7 @@ impl Store {
                 };
                 save_policy(tx, &p)?;
                 let raw: String = tx.query_row(
-                    "SELECT data FROM active_projects WHERE id=?1",
+                    "SELECT data FROM active_projects WHERE id=$1",
                     [id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1333,7 +1335,7 @@ impl Store {
                     project.max_sessions = p.max_parallel;
                     project.revision.0 += 1;
                     tx.execute(
-                        "UPDATE projects SET data=?1 WHERE id=?2",
+                        "UPDATE projects SET data=$1 WHERE id=$2",
                         params![serde_json::to_string(&project)?, id.to_string()],
                     )?;
                     event(tx, "project.session_limit", id.to_string(), &project)?;
@@ -1350,7 +1352,7 @@ impl Store {
             |tx| {
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM tickets WHERE id=?1",
+                        "SELECT data FROM tickets WHERE id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -1365,7 +1367,7 @@ impl Store {
                     return Err(StoreError::Invalid("Invalid dependency count or duplicate"));
                 }
                 let assigned: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)",
                     [id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1394,11 +1396,11 @@ impl Store {
         )
     }
     pub fn scheduler_tick(&self) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
         super::manual_sessions::advance_deferred(&tx)?;
-        let mut stmt = tx.prepare("SELECT data FROM scheduler_policies ORDER BY rowid")?;
+        let mut stmt = tx.prepare("SELECT data FROM scheduler_policies ORDER BY rowid NULLS FIRST")?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1409,8 +1411,8 @@ impl Store {
                 continue;
             }
             let (paused, mapped, automatic): (bool, bool, bool) = tx.query_row(
-                "SELECT COALESCE(json_extract(data,'$.paused'),0), json_extract(data,'$.runner_mapping') IS NOT NULL,
-                 COALESCE(json_extract(data,'$.runner_mapping')='automatic',0) FROM active_projects WHERE id=?1",
+                "SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0), ((data)::jsonb #>> ARRAY['runner_mapping']) IS NOT NULL,
+                 COALESCE(((data)::jsonb #>> ARRAY['runner_mapping'])='automatic',false) FROM active_projects WHERE id=$1",
                 [p.project_id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
@@ -1427,11 +1429,11 @@ impl Store {
                 // acknowledgement is fenced in work::acknowledge.
                 let mut stmt = tx.prepare("SELECT t.data,c.data,r.prompt FROM scheduler_runs r
                     JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
-                    WHERE t.project_id=?1 AND c.state='pending'
-                      AND json_extract(c.data,'$.workspace_spec.setup.repository_source') LIKE 'factory:sync:%'")?;
+                    WHERE t.project_id=$1 AND c.state='pending'
+                      AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source']) COLLATE \"C\" ILIKE 'factory:sync:%'")?;
                 let rows = stmt.query_map([p.project_id.to_string()], |row| Ok((
                     row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                    .collect::<pg::Result<Vec<_>>>()?;
                 for (ticket, command, prompt) in rows {
                     let mut ticket: Ticket = serde_json::from_str(&ticket)?;
                     let mut command: RunnerCommand = serde_json::from_str(&command)?;
@@ -1502,7 +1504,7 @@ impl Store {
             // Recovery may update the execution command or commission a repair.
             all = tickets(&tx, p.project_id)?;
             // Advance only our own prepared streams; never adopt a manual assignment.
-            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=?1 AND r.agent_id IS NULL ORDER BY r.rowid")?;
+            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=$1 AND r.agent_id IS NULL ORDER BY r.rowid NULLS FIRST")?;
             let preparing = stmt
                 .query_map([p.project_id.to_string()], |r| {
                     Ok((
@@ -1568,7 +1570,7 @@ impl Store {
                     && target_git.is_none() && latest.state == CommandState::Succeeded
                 {
                     let source_is_server: bool = tx.query_row("SELECT server_runner FROM live_automatic_runners
-                        WHERE runner_id=?1", [owner.runner_id.to_string()], |row| row.get(0))?;
+                        WHERE runner_id=$1", [owner.runner_id.to_string()], |row| row.get(0))?;
                     if source_is_server { None } else { automatic_target(&tx, owner.runner_id, t, since, true)? }
                 } else {
                     None
@@ -1641,7 +1643,7 @@ impl Store {
                         ticket.execution_command = Some(c.id);
                         save_ticket(&tx, &mut ticket)?;
                         tx.execute(
-                            "UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2",
+                            "UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2",
                             params![c.id.to_string(), tid.to_string()],
                         )?;
                         event(&tx, "scheduler.started", tid.to_string(), &c)?;
@@ -1677,7 +1679,7 @@ impl Store {
                 }
                 continue;
             }
-            let mut stmt = tx.prepare("SELECT s.data FROM streams s WHERE s.project_id=?1 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)")?;
+            let mut stmt = tx.prepare("SELECT s.data FROM streams s WHERE s.project_id=$1 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)")?;
             let streams = stmt
                 .query_map([p.project_id.to_string()], |r| r.get::<_, String>(0))?
                 .map(|r| Ok(serde_json::from_str::<Workstream>(&r?)?))
@@ -1688,7 +1690,7 @@ impl Store {
             let mut active = 0;
             for s in &streams {
                 let controller: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=?1 UNION ALL SELECT 1 FROM supervisor_policies WHERE stream_id=?1 UNION ALL SELECT 1 FROM validation_controllers WHERE stream_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=$1 UNION ALL SELECT 1 FROM supervisor_policies WHERE stream_id=$1 UNION ALL SELECT 1 FROM validation_controllers WHERE stream_id=$1)",
                     [s.id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1696,17 +1698,17 @@ impl Store {
                     continue;
                 }
                 let (busy, merging): (bool, bool) = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted')
-                       AND COALESCE(json_extract(data,'$.agent_spec.role'),'')<>?2),
-                     EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted')
-                       AND json_extract(data,'$.agent_spec.role')=?2)",
+                    "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')
+                       AND COALESCE(((data)::jsonb #>> ARRAY['agent_spec','role']),'')<>$2),
+                     EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')
+                       AND ((data)::jsonb #>> ARRAY['agent_spec','role'])=$2)",
                     params![s.id.to_string(), MERGER_ROLE], |r| Ok((r.get(0)?, r.get(1)?)),
                 )?;
-                let finished:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id) WHERE r.stream_id=?1 AND (c.state IN ('failed','cancelled') OR (r.agent_id IS NOT NULL AND c.state='succeeded')))",[s.id.to_string()],|r|r.get(0))?;
+                let finished:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id) WHERE r.stream_id=$1 AND (c.state IN ('failed','cancelled') OR (r.agent_id IS NOT NULL AND c.state='succeeded')))",[s.id.to_string()],|r|r.get(0))?;
                 let assigned = if !finished && !merging {
-                    let mut links = tx.prepare("SELECT ticket_id FROM stream_tickets WHERE stream_id=?1")?;
+                    let mut links = tx.prepare("SELECT ticket_id FROM stream_tickets WHERE stream_id=$1")?;
                     let ids = links.query_map([s.id.to_string()], |row| row.get::<_, String>(0))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                        .collect::<pg::Result<Vec<_>>>()?;
                     ids.iter().any(|id| id.parse::<TicketId>().ok()
                         .and_then(|id| all.get(&id)).is_some_and(|t| !done(t)))
                 } else { false };
@@ -1736,7 +1738,7 @@ impl Store {
                     continue;
                 }
                 let assigned: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)",
                     [t.id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -1793,7 +1795,7 @@ impl Store {
                 }
                 let goal = t.title.chars().take(60).collect::<String>();
                 if seed.is_none() && sync.is_none() {
-                    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+                    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
                         [p.project_id.to_string()], |row| row.get(0))?;
                     let project: Project = serde_json::from_str(&raw)?;
                     if !has_runner_repository_source(&tx, &project, runner)? {
@@ -1858,7 +1860,7 @@ impl Store {
                     }
                     super::routing::Route::New | super::routing::Route::Discussion => {}
                     super::routing::Route::TargetGit { worktree_prompt, git } => {
-                        let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+                        let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
                             [t.project_id.to_string()], |r| r.get(0))?;
                         let project: Project = serde_json::from_str(&raw)?;
                         if seed.is_some()
@@ -1876,11 +1878,11 @@ impl Store {
                         super::routing::note(&tx, &mut t, "Orchestrator: Git-Schritte laufen im Ziel-Checkout")?;
                     }
                 }
-                let resumed_prompt: Option<String> = tx.query_row("SELECT json_extract(e.payload,'$.prompt')
-                    FROM events e WHERE e.aggregate_id=?1 AND e.kind='task.workspace_requeued'
+                let resumed_prompt: Option<String> = tx.query_row("SELECT ((e.payload)::jsonb #>> ARRAY['prompt'])
+                    FROM events e WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
                     AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
                     AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence)
-                    ORDER BY sequence DESC LIMIT 1", [t.id.to_string()], |row| row.get(0)).optional()?;
+                    ORDER BY sequence DESC NULLS LAST LIMIT 1", [t.id.to_string()], |row| row.get(0)).optional()?;
                 if let Some(resumed_prompt) = resumed_prompt { prompt = resumed_prompt; }
                 let context_kind = match t.routing_note.as_str() {
                     DISCUSSION_OPEN_NOTE => Some("discussion.restart"),
@@ -1925,7 +1927,7 @@ impl Store {
                     false,
                 )?;
                 let discussion = t.routing_note == DISCUSSION_OPEN_NOTE;
-                tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id,discussion) VALUES(?1,?2,?3,?4,?5,?6)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string()),discussion])?;
+                tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id,discussion) VALUES($1,$2,$3,$4,$5,$6)",params![t.id.to_string(),stream.id.to_string(),c.id.to_string(),prompt,direct.then(|| c.id.to_string()),discussion])?;
                 t.status = TicketState::InProgress;
                 t.execution_command = Some(c.id);
                 if seed.is_some() && t.routing_note != DISCUSSION_OPEN_NOTE {

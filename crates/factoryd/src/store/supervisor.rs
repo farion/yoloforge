@@ -3,7 +3,7 @@ use super::*;
 fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SupervisorPolicy>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM supervisor_policies WHERE project_id=?1",
+            "SELECT data FROM supervisor_policies WHERE project_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -12,7 +12,7 @@ fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SupervisorPolicy
         .transpose()
 }
 fn save_policy(tx: &Transaction<'_>, p: &SupervisorPolicy) -> Result<()> {
-    tx.execute("INSERT INTO supervisor_policies(project_id,stream_id,data) VALUES(?1,?2,?3) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![p.project_id.to_string(),p.stream_id.to_string(),serde_json::to_string(p)?])?;
+    tx.execute("INSERT INTO supervisor_policies(project_id,stream_id,data) VALUES($1,$2,$3) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![p.project_id.to_string(),p.stream_id.to_string(),serde_json::to_string(p)?])?;
     event(tx, "supervisor.policy", p.project_id.to_string(), p)
 }
 pub(super) fn ensure_automatic(
@@ -37,25 +37,25 @@ pub(super) fn ensure_automatic(
     Ok(())
 }
 fn waiting_work(tx: &Transaction<'_>, project: ProjectId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=?1 AND json_extract(t.data,'$.status') IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND json_extract(q.data,'$.state')='pending' AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND ((q.data)::jsonb #>> ARRAY['state'])='pending' AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
 }
 fn load_command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
     let data: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=?1",
+        "SELECT data FROM commands WHERE id=$1",
         [id.to_string()],
         |r| r.get(0),
     )?;
     Ok(serde_json::from_str(&data)?)
 }
 fn save_evaluation(tx: &Transaction<'_>, e: &SupervisorEvaluation) -> Result<()> {
-    tx.execute("INSERT INTO supervisor_evaluations(command_id,project_id,target_command_id,resolved,data) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(command_id) DO UPDATE SET resolved=excluded.resolved,data=excluded.data",params![e.command_id.to_string(),e.project_id.to_string(),e.target_command_id.to_string(),e.resolved,serde_json::to_string(e)?])?;
+    tx.execute("INSERT INTO supervisor_evaluations(command_id,project_id,target_command_id,resolved,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT(command_id) DO UPDATE SET resolved=excluded.resolved,data=excluded.data",params![e.command_id.to_string(),e.project_id.to_string(),e.target_command_id.to_string(),e.resolved,serde_json::to_string(e)?])?;
     event(tx, "supervisor.evaluation", e.command_id.to_string(), e)
 }
 impl Store {
     pub fn set_supervisor(&self, id: ProjectId, body: SetSupervisor) -> Result<SupervisorPolicy> {
         self.mutate(body.request_id,&format!("supervisor.configure/{id}"),&body,|tx| {
             let stream=super::work::stream(tx,body.stream_id)?;
-            let data:String=tx.query_row("SELECT data FROM active_projects WHERE id=?1",[id.to_string()],|r|r.get(0))?;
+            let data:String=tx.query_row("SELECT data FROM active_projects WHERE id=$1",[id.to_string()],|r|r.get(0))?;
             let project:Project=serde_json::from_str(&data)?;
             if body.enabled {
                 if let Some(model) = super::models::role_selection(tx, id, "supervisor")? {
@@ -69,35 +69,35 @@ impl Store {
             let old=policy(tx,id)?;let revision=old.as_ref().map_or(Revision(0),|p|p.revision);
             if revision!=body.expected_revision {return Err(StoreError::RevisionConflict(revision));}
             if old.as_ref().is_some_and(|p|p.stream_id!=body.stream_id) {return Err(StoreError::Invalid("Supervisor stream cannot be retargeted"));}
-            let manual:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND json_extract(data,'$.kind')='run_agent' AND COALESCE(json_extract(data,'$.agent_spec.read_only'),0)=0)",[stream.id.to_string()],|r|r.get(0))?;
+            let manual:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['kind'])='run_agent' AND COALESCE((((data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0)",[stream.id.to_string()],|r|r.get(0))?;
             if manual {return Err(StoreError::WorkConflict);}
             let p=SupervisorPolicy {project_id:id,stream_id:stream.id,revision:Revision(revision.0+1),enabled:body.enabled,remaining_evaluations:body.evaluation_budget,interval_seconds:body.interval_seconds,next_unix_ms:super::super::unix_ms()};
             save_policy(tx,&p)?;Ok(p)
         })
     }
     pub fn supervisor_policy(&self, id: ProjectId) -> Result<Option<SupervisorPolicy>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         policy(&tx, id)
     }
     pub fn supervisor_evaluations(&self, id: ProjectId) -> Result<Vec<SupervisorEvaluation>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let mut stmt=db.prepare("SELECT data FROM supervisor_evaluations WHERE project_id=?1 ORDER BY rowid DESC LIMIT 100")?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut stmt=db.prepare("SELECT data FROM supervisor_evaluations WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 100")?;
         let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
         rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
     }
     /// One transaction covers observation, knowledge, decision, and action enqueueing.
     pub fn supervisor_tick(&self, now: u64) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut stmt = tx.prepare("SELECT data FROM supervisor_policies ORDER BY rowid")?;
+        let mut stmt = tx.prepare("SELECT data FROM supervisor_policies ORDER BY rowid NULLS FIRST")?;
         let policies = stmt
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
         for data in policies {
             let mut p: SupervisorPolicy = serde_json::from_str(&data)?;
-            let pending:Option<String>=tx.query_row("SELECT data FROM supervisor_evaluations WHERE project_id=?1 AND resolved=0 ORDER BY rowid LIMIT 1",[p.project_id.to_string()],|r|r.get(0)).optional()?;
+            let pending:Option<String>=tx.query_row("SELECT data FROM supervisor_evaluations WHERE project_id=$1 AND resolved=0 ORDER BY rowid NULLS FIRST LIMIT 1",[p.project_id.to_string()],|r|r.get(0)).optional()?;
             if let Some(data) = pending {
                 let mut e: SupervisorEvaluation = serde_json::from_str(&data)?;
                 let command = load_command(&tx, e.command_id)?;
@@ -114,7 +114,7 @@ impl Store {
                 continue;
             }
             let automatic: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE project_id=?1 AND stream_id=?2)",
+                "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE project_id=$1 AND stream_id=$2)",
                 params![p.project_id.to_string(), p.stream_id.to_string()],
                 |r| r.get(0),
             )?;
@@ -122,17 +122,17 @@ impl Store {
                 continue;
             }
             let owner = super::work::stream(&tx, p.stream_id)?;
-            let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[p.stream_id.to_string()],|r|r.get(0))?;
+            let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[p.stream_id.to_string()],|r|r.get(0))?;
             if busy
                 || super::controls::load(&tx, p.stream_id)?
                     .is_some_and(|c| c.state != PauseState::Released)
             {
                 continue;
             }
-            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state='succeeded' AND json_extract(data,'$.kind')='prepare_workspace')",[p.stream_id.to_string()],|r|r.get(0))?;
+            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace')",[p.stream_id.to_string()],|r|r.get(0))?;
             if !prepared {
                 let attempted: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1)",
+                    "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1)",
                     [p.stream_id.to_string()],
                     |r| r.get(0),
                 )?;
@@ -157,7 +157,7 @@ impl Store {
             };
             let excerpt: Option<String> = tx
                 .query_row(
-                    "SELECT data FROM excerpts WHERE command_id=?1",
+                    "SELECT data FROM excerpts WHERE command_id=$1",
                     [target.id.to_string()],
                     |r| r.get(0),
                 )
@@ -257,7 +257,7 @@ fn candidate(
     tx: &Transaction<'_>,
     p: &SupervisorPolicy,
 ) -> Result<Option<(RunnerCommand, Workstream)>> {
-    let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND c.stream_id!=?2 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) AND json_extract(c.data,'$.kind')='run_agent' AND c.rowid=(SELECT MAX(x.rowid) FROM commands x WHERE x.stream_id=c.stream_id AND json_extract(x.data,'$.kind')='run_agent') ORDER BY COALESCE((SELECT MAX(e.rowid) FROM supervisor_evaluations e WHERE e.target_command_id=c.id),0),c.rowid LIMIT 256")?;
+    let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND c.stream_id!=$2 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent' AND c.rowid=(SELECT MAX(x.rowid) FROM commands x WHERE x.stream_id=c.stream_id AND ((x.data)::jsonb #>> ARRAY['kind'])='run_agent') ORDER BY COALESCE((SELECT MAX(e.rowid) FROM supervisor_evaluations e WHERE e.target_command_id=c.id),0) NULLS FIRST,c.rowid NULLS FIRST LIMIT 256")?;
     let rows = stmt.query_map(
         params![p.project_id.to_string(), p.stream_id.to_string()],
         |r| r.get::<_, String>(0),
@@ -297,19 +297,19 @@ fn candidate(
         }
         if c.state == CommandState::Succeeded {
             let automatic: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE project_id=?1 AND stream_id=?2)",
+                "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE project_id=$1 AND stream_id=$2)",
                 params![p.project_id.to_string(), p.stream_id.to_string()],
                 |r| r.get(0),
             )?;
             if automatic {
-                let captured:Option<u64>=tx.query_row("SELECT json_extract(data,'$.captured_unix_ms') FROM archive_status WHERE command_id=?1",[c.id.to_string()],|r|r.get(0)).optional()?;
+                let captured:Option<u64>=tx.query_row("SELECT (((data)::jsonb #>> ARRAY['captured_unix_ms'])::bigint) FROM archive_status WHERE command_id=$1",[c.id.to_string()],|r|r.get(0)).optional()?;
                 if captured
                     .is_none_or(|time| super::super::unix_ms().saturating_sub(time) < 900_000)
                 {
                     continue;
                 }
             }
-            let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",[c.id.to_string()],|r|r.get(0))?;
+            let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[c.id.to_string()],|r|r.get(0))?;
             if !archived {
                 continue;
             }
@@ -396,7 +396,7 @@ fn resolve(
         return Ok(());
     }
     let waiting_for_answer: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1 AND json_extract(data,'$.state') IN ('pending','answer_queued','rejected'))",
+        "SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND ((data)::jsonb #>> ARRAY['state']) IN ('pending','answer_queued','rejected'))",
         [target.id.to_string()],
         |r| r.get(0),
     )?;
@@ -430,7 +430,7 @@ fn resolve(
     }
     let request_id = RequestId::new();
     let paused: bool = tx.query_row(
-        "SELECT COALESCE(json_extract(data,'$.paused'),0) FROM active_projects WHERE id=?1",
+        "SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0) FROM active_projects WHERE id=$1",
         [p.project_id.to_string()],
         |r| r.get(0),
     )?;
@@ -553,7 +553,7 @@ fn resolve(
 }
 
 fn reallocation_tickets(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<Vec<Ticket>> {
-    let mut statement=tx.prepare("SELECT t.data FROM tickets t JOIN stream_tickets st ON st.ticket_id=t.id WHERE st.stream_id=?1 AND json_extract(t.data,'$.execution_command')=?2")?;
+    let mut statement=tx.prepare("SELECT t.data FROM tickets t JOIN stream_tickets st ON st.ticket_id=t.id WHERE st.stream_id=$1 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=$2")?;
     let rows = statement.query_map(
         params![target.stream_id.to_string(), target.id.to_string()],
         |r| r.get::<_, String>(0),
@@ -585,7 +585,7 @@ fn can_reallocate(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<bool> 
     {
         return Ok(false);
     }
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[target.stream_id.to_string()],|r|r.get(0))?;
+    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[target.stream_id.to_string()],|r|r.get(0))?;
     if busy {
         return Ok(false);
     }
@@ -623,7 +623,7 @@ fn reallocate(
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
         tx.execute(
-            "UPDATE tickets SET revision=?2,data=?3 WHERE id=?1",
+            "UPDATE tickets SET revision=$2,data=$3 WHERE id=$1",
             params![
                 ticket.id.to_string(),
                 ticket.revision.0,
@@ -631,15 +631,15 @@ fn reallocate(
             ],
         )?;
         tx.execute(
-            "DELETE FROM stream_tickets WHERE ticket_id=?1",
+            "DELETE FROM stream_tickets WHERE ticket_id=$1",
             [ticket.id.to_string()],
         )?;
         tx.execute(
-            "DELETE FROM scheduler_runs WHERE ticket_id=?1",
+            "DELETE FROM scheduler_runs WHERE ticket_id=$1",
             [ticket.id.to_string()],
         )?;
         tx.execute(
-            "DELETE FROM task_routing WHERE ticket_id=?1",
+            "DELETE FROM task_routing WHERE ticket_id=$1",
             [ticket.id.to_string()],
         )?;
         event(

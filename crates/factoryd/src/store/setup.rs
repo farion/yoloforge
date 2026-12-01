@@ -7,8 +7,8 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let c = super::work::command(&tx, id, runner, epoch)?;
         if !supported && c.agent_spec.as_ref().is_some_and(|s| !s.files.is_empty()) {
             return Err(StoreError::WorkConflict);
@@ -22,8 +22,8 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let c = super::work::command(&tx, id, runner, epoch)?;
         if !supported && c.agent_spec.as_ref().is_some_and(|s| !s.images.is_empty()) {
             return Err(StoreError::WorkConflict);
@@ -37,8 +37,8 @@ impl Store {
         epoch: u64,
         supported: bool,
     ) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let c = super::work::command(&tx, id, runner, epoch)?;
         if !supported && c.workspace_spec.as_ref().is_some_and(|s| s.setup.is_some()) {
             return Err(StoreError::WorkConflict);
@@ -61,12 +61,12 @@ impl Store {
             if let Some(config)=&b.setup.harness {if !config.is_object() || serde_json::to_vec(config)?.len()>32768 {return Err(StoreError::Invalid("Harness must be a JSON object up to 32 KiB"));}}
             let mut project=if let Some(id)=b.project_id {
                 if super::releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
-                let data:Option<String>=tx.query_row("SELECT data FROM active_projects WHERE id=?1",[id.to_string()],|r|r.get(0)).optional()?;
+                let data:Option<String>=tx.query_row("SELECT data FROM active_projects WHERE id=$1",[id.to_string()],|r|r.get(0)).optional()?;
                 let mut p:Project=serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
                 if p.revision!=b.expected_revision{return Err(StoreError::RevisionConflict(p.revision));}
                 // Existing stream plans stay pinned; project setup applies to new preparations.
                 if p.repository!=b.repository || p.base_branch!=b.base_branch {
-                    let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=?1)",[id.to_string()],|r|r.get(0))?;
+                    let used:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM streams WHERE project_id=$1)",[id.to_string()],|r|r.get(0))?;
                     if used {return Err(StoreError::WorkConflict);}p.repository=b.repository.clone();p.base_branch=b.base_branch.clone();
                 }
                 p.name=b.name.clone();p.profile=b.profile.clone();p.setup=Some(b.setup.clone());p.revision.0+=1;p
@@ -84,7 +84,7 @@ impl Store {
                 }
             }
             project.runner_bindings.insert(b.setup.runner_id,ProjectLocation {repository_path:b.setup.repository_path.clone(),service_registration:b.setup.service_registration.clone()});
-            tx.execute("INSERT INTO projects(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![project.id.to_string(),serde_json::to_string(&project)?])?;
+            tx.execute("INSERT INTO projects(id,data) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![project.id.to_string(),serde_json::to_string(&project)?])?;
             super::numbering::reserve_key(tx,project.id,&project.key)?;
             event(tx,"project.setup",project.id.to_string(),&project)?;
             let stream=Self::create_stream_in(tx,&CreateStream {request_id:b.request_id,project_id:project.id,runner_id:b.setup.runner_id,goal:"Projekt einrichten und OpenCode pruefen".into(),ticket_ids:vec![]})?;

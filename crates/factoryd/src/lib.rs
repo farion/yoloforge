@@ -1,3 +1,4 @@
+pub mod database;
 use axum::{
     extract::{rejection::JsonRejection, Path, Query, Request, State},
     http::{HeaderMap, StatusCode},
@@ -827,35 +828,35 @@ async fn heartbeat(
     entry.unix_ms = unix_ms();
     entry.ip = addresses.for_runner(entry.input.location);
     entry.input.opencode = body.opencode;
-    if entry
-        .input
+    let input = entry.input.clone();
+    registry.revision.0 += 1;
+    // Presence must stay available while database/recovery work is queued.
+    drop(registry);
+    if input
         .capabilities
         .iter()
         .any(|c| c == TASK_IMAGES_CAPABILITY)
     {
         let store = app.store.clone();
-        let local = entry
-            .input
+        let local = input
             .capabilities
             .iter()
             .any(|c| c == LOCAL_PROJECT_CAPABILITY);
-        let remote = entry
-            .input
+        let remote = input
             .capabilities
             .iter()
             .any(|c| c == mcp::REMOTE_MCP_CAPABILITY);
         let mcp_ready = (remote
-            || entry
-                .input
+            || input
                 .capabilities
                 .iter()
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
-            && matches!(entry.input.opencode, OpenCodeStatus::Ready { .. });
-        let ready = matches!(entry.input.opencode, OpenCodeStatus::Ready { .. });
+            && matches!(input.opencode, OpenCodeStatus::Ready { .. });
+        let ready = matches!(input.opencode, OpenCodeStatus::Ready { .. });
         let local_source =
-            local_project_source(&principal, id, entry.input.location, local, addresses.peer);
-        let checkpoint = entry.input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
-        let server_runner = entry.input.location == RunnerLocation::Server;
+            local_project_source(&principal, id, input.location, local, addresses.peer);
+        let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
+        let server_runner = input.location == RunnerLocation::Server;
         if !matches!(
             tokio::task::spawn_blocking(move || {
                 store.autostart_runner_at(id, server_runner)?;
@@ -872,7 +873,6 @@ async fn heartbeat(
             return db_error(StoreError::Internal, RequestId::new());
         }
     }
-    registry.revision.0 += 1;
     registration(&app, body.registration_id).into_response()
 }
 async fn snapshot(State(app): State<App>) -> Response {
@@ -900,7 +900,12 @@ async fn desktop_snapshot(State(app): State<App>) -> Response {
 }
 async fn snapshot_response(app: App, compact: bool) -> Response {
     let store = app.store.clone();
+    let queued = Instant::now();
     let durable = match tokio::task::spawn_blocking(move || {
+        let queue_ms = queued.elapsed().as_millis();
+        if queue_ms >= 500 {
+            eprintln!("factory_db_timing operation=snapshot compact={compact} blocking_queue_ms={queue_ms}");
+        }
         let mut snapshot = if compact {
             store.desktop_snapshot()?
         } else {

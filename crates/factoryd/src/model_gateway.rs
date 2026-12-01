@@ -1163,7 +1163,7 @@ mod tests {
             Json(json!({"data":[{"id":"big-pickle","providerID":"opencode","type":"chat","enabled":true,
                 "capabilities":{"tools":true},"cost":[{"input":0,"output":0}]}]}))
         }))).await;
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         store.enable_model_settings().unwrap();
         let key = "factory-model-gateway-test-key-only";
         let admin = "factory-admin-test-key-at-least-thirty-two";
@@ -1240,7 +1240,7 @@ mod tests {
                 StatusCode::NO_CONTENT
             }))
         ).await;
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         store.enable_model_settings().unwrap();
         let key = "factory-model-gateway-test-key-only";
         let admin = "factory-admin-test-key-at-least-thirty-two";
@@ -1282,7 +1282,7 @@ mod tests {
     async fn runner_model_access_is_revocable_and_does_not_accept_control_credentials() {
         use factory_core::{DeviceRole, RunnerId};
         use factory_protocol::CreateDevice;
-        let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
         let gateway = Gateway::managed("http://127.0.0.1:1".into(), "p".repeat(40), "k".repeat(40)).unwrap();
         let headers = |token: &str| {
             let mut headers = HeaderMap::new();
@@ -1435,7 +1435,7 @@ mod tests {
             .with_state(Login::default());
         let (mock, mock_task) = serve(fake).await;
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("factory.sqlite")).unwrap();
+        let store = Store::open_test(&dir.path().join("factory.state")).unwrap();
         store
             .set_factory_models(SetFactoryModels {
                 request_id: RequestId::new(),
@@ -1621,7 +1621,7 @@ mod tests {
         assert_eq!(receipt["access_id"], alias);
         assert_eq!(receipt["attempt_id"], attempt);
         assert_eq!(receipt["outcome"]["connected"], true);
-        let reopened = Store::open(&dir.path().join("factory.sqlite")).unwrap();
+        let reopened = Store::open_test(&dir.path().join("factory.state")).unwrap();
         assert_eq!(reopened.oauth_completion(&alias, attempt).unwrap().flatten(), Some(receipt["outcome"].clone()));
         assert!(!reopened.begin_oauth_completion(&alias, attempt).unwrap());
         let saved = store

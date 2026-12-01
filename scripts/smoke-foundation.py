@@ -84,9 +84,20 @@ def main():
         def cli(*args):
             result = subprocess.run([str(profile_dir() / "factory"), "--server", url, *args],
                                     env=env, capture_output=True, text=True, timeout=10)
-            check(result.returncode == 0, "CLI mutation failed")
+            check(result.returncode == 0, f"CLI mutation failed: {result.stderr}")
             return json.loads(result.stdout)
-        project = cli("project", "create", "--name", "smoke-project", "--repository", "git@example.org:factory.git")
+        repository = Path(temporary.name) / "source"
+        repository.mkdir()
+        def git(*arguments):
+            result = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True, timeout=10)
+            check(result.returncode == 0, "test Git setup failed")
+        git("init", "-b", "main")
+        git("config", "user.name", "Factory Smoke")
+        git("config", "user.email", "factory@example.invalid")
+        (repository / "file.txt").write_text("initial\n")
+        git("add", "file.txt")
+        git("commit", "-m", "initial")
+        project = cli("project", "create", "--name", "smoke-project", "--repository", str(repository))
         request_id = str(uuid.uuid4())
         create = ("ticket", "create", "--project", project["id"], "--title", "smoke-ticket", "--request-id", request_id)
         ticket = cli(*create)
@@ -142,17 +153,26 @@ def main():
             check(client.returncode == 0 and len(json.loads(output)["runners"]) == 2, "CLI snapshot failed")
         print("PASS two independent clients see both runners")
         check(local.poll() is None and remote.poll() is None, "closing CLI clients stopped a runner")
+        # Freeze writers before measuring the durable restart boundary. Runner
+        # reconciliation may append events after the first completed snapshot.
+        stop(local)
+        stop(remote)
+        completed = snapshot()
+        cursor = completed["event_cursor"]
         stop(server)
         _, same_address = daemon(address)
         check(same_address == address, "restart changed bind address")
-        wait_for(lambda: len(snapshot()["runners"]) == 2)
         after = snapshot()
         check(after["boot_id"] != before["boot_id"], "server boot identity did not change")
-        check({r["id"] for r in after["runners"]} == {r["id"] for r in before["runners"]}, "runner identity changed")
-        check(after["projects"] == [project] and after["tickets"] == [changed] and after["event_cursor"] == cursor,
-              "project/ticket state did not survive restart")
+        for field in ("projects", "tickets", "event_cursor"):
+            check(after[field] == completed[field],
+                  f"{field} did not survive restart: before={completed[field]!r}, after={after[field]!r}")
         check(cli(*create) == ticket and snapshot()["event_cursor"] == cursor, "post-restart request replay failed")
         check(after["streams"] == completed["streams"] and after["commands"] == completed["commands"], "work state lost on restart")
+        local = spawn("factory-runner", *local_args)
+        remote = spawn(*remote.args)
+        wait_for(lambda: len(snapshot()["runners"]) == 2)
+        check({r["id"] for r in snapshot()["runners"]} == {r["id"] for r in before["runners"]}, "runner identity changed")
         # Queue work while its owner is stopped, then restart both processes.
         stop(local)
         cli("stream", "check", stream["id"], "--expected-revision", str(after["streams"][0]["revision"]))
@@ -164,19 +184,8 @@ def main():
         wait_for(lambda: len(snapshot()["commands"]) == 2 and snapshot()["commands"][1]["state"] == expected_state)
         check(snapshot()["commands"][0] == completed["commands"][0], "completed work changed during restart")
         print("PASS queued command survives daemon and runner restart with the same journal")
-        print("PASS SQLite project/ticket state, event cursor and request journal survive restart")
+        print("PASS PostgreSQL project/ticket state, event cursor and request journal survive restart")
         print("PASS daemon restart: both runners re-register with stable IDs")
-        repository = Path(temporary.name) / "source"
-        repository.mkdir()
-        def git(*arguments):
-            result = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True, timeout=10)
-            check(result.returncode == 0, "test Git setup failed")
-        git("init", "-b", "main")
-        git("config", "user.name", "Factory Smoke")
-        git("config", "user.email", "factory@example.invalid")
-        (repository / "file.txt").write_text("initial\n")
-        git("add", "file.txt")
-        git("commit", "-m", "initial")
         (repository / "file.txt").write_text("user changes\n")
         cli("repository", "register", "--project", project["id"], "--directory", str(repository), "--repositories", str(mapping))
         second_stream = cli("stream", "create", "--project", project["id"], "--goal", "second workspace", "--runner", local_id)

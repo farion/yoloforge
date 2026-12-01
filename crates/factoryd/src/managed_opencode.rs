@@ -294,8 +294,8 @@ mod tests {
     fn reports_external_config_and_how_to_resolve_it() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join(".opencode");
-        let database = dir.path().join("data/factory.sqlite3");
-        let workspace = dir.path().join("data/factory.sqlite3.opencode/workspace");
+        let database = dir.path().join("data/factory.state");
+        let workspace = dir.path().join("data/factory.state.opencode/workspace");
         fs::create_dir(&config).unwrap();
         fs::create_dir_all(&workspace).unwrap();
 
@@ -318,9 +318,9 @@ mod tests {
     async fn owns_and_restarts_only_its_opencode_and_keeps_its_state() {
         let binary = PathBuf::from(std::env::var_os("FACTORY_TEST_OPENCODE").unwrap());
         let dir = tempfile::tempdir().unwrap();
-        let db = dir.path().join("test.sqlite3");
+        let db = dir.path().join("test.state");
         let (mut runtime, _) = Runtime::start(&db, Some(&binary)).await.unwrap();
-        let key_path = dir.path().join("test.sqlite3.opencode/model.key");
+        let key_path = dir.path().join("test.state.opencode/model.key");
         let first_key = fs::read(&key_path).unwrap();
         let url = runtime.url();
         let password = runtime.password.clone();

@@ -1,0 +1,103 @@
+# PostgreSQL-Verifikation und Rollout auf rs9tm
+
+Stand: 2026-12-01. Die Prüfungen liefen mit isolierten Datenbanken und
+Testprozessen. Die produktive Factory und der native Runner auf `rs9tm`
+blieben aktiv; die produktive SQLite-Datei wurde nur über die Backup-API gelesen.
+
+## Nachgewiesen
+
+- Factory: **226 Tests bestanden**; Runner: **87 Tests bestanden**.
+  Je drei Tests sind standardmäßig ignoriert. Der ignorierte Import-Lesetest
+  wurde zusätzlich explizit erfolgreich ausgeführt.
+- Linux x86-64: eingebettetes PostgreSQL startet ohne Installation/Download,
+  hält die Besitzsperre, erhält Daten bei Neustarts und beendet sich mit der
+  Factory. Nach `SIGKILL` wird der verwaiste Server kontrolliert ersetzt.
+- Leere, ungültige und unerreichbare `DATABASE_URL` führen zum Startfehler,
+  ohne eine lokale Datenbank anzulegen.
+- Prozess-Smoke mit eingebetteter **und** externer Datenbank: zwei Runner,
+  CLI-Clients, Request-Replay, Ereignisse, Knowledge, Neustarts und zwei
+  voneinander getrennte Git-Workspaces einschließlich erhaltener Dirty-Dateien.
+- MVCC-/Pool-Tests: Leser blockieren nicht an uncommitteten Schreibvorgängen,
+  Snapshots bleiben konsistent und Live-Zustand bleibt instanzgebunden.
+- Konsistentes `rs9tm`-Backup (SQLite-Schema 59): **102.124 Zeilen** aus
+  72 Quelltabellen nach Schema 61 importiert; Inhaltsprüfsummen, Zeilenzahlen,
+  Fremdschlüssel und Event-High-Water-Mark **41979** geprüft.
+- Derselbe Import funktioniert mit dem Python/psycopg aus dem tatsächlich
+  gebauten Server-Container. Das importierte Store öffnet sich auch über die
+  Rust-Store-Schnittstelle; Snapshot, Historie, Modellkonfiguration und Knowledge
+  sind lesbar.
+- Ein nicht leeres Ziel wird unverändert abgewiesen. Ein unterbrochener Import
+  rollt sowohl DDL als auch Daten zurück.
+- Serverpaket und Docker-Image gebaut; Container mit nicht privilegiertem Benutzer,
+  schreibgeschütztem Root-Dateisystem und eingebettetem PostgreSQL wird healthy.
+- Die Ansible-Rolle besteht Syntaxprüfung und 18 Konfigurationstests.
+
+Die Tests fanden und behoben einen JSON-Objekt/Array-Portierungsfehler beim
+Entfernen eines Modellzugangs sowie ein Shutdown-Problem mit noch laufenden
+Hintergrundtasks. PostgreSQL-Testfixtures und der Prozess-Smoke wurden an
+typisierte JSON-Werte, bereits migrierte Quelldaten und einen ruhenden
+Persistenz-Prüfpunkt angepasst. Ein Gesamtlauf erschöpfte Dockers standardmäßige
+64 MiB Shared Memory und löste einen PostgreSQL-Neustart aus. Die Container-
+Konfiguration wurde deshalb auf 256 MiB angehoben; der Factory-Gesamtlauf
+bestand anschließend. Ein paralleler Runner-Locktest modelliert das Ende der
+OS-Lease jetzt explizit, statt von der fork/exec-Zeit anderer Tests abzuhängen;
+die Runner-Suite bestand danach ebenfalls vollständig.
+
+## Ansible-Änderungen
+
+Direkt im bestehenden, uncommitteten Arbeitsstand unter
+`rs9tm:/opt/install/ansible`:
+
+- `roles/yoloforge/templates/docker-compose.yml.j2`: `DATABASE_URL`,
+  256 MiB Shared Memory für PostgreSQL und 60 Sekunden Shutdown-Frist.
+- `roles/yoloforge/tasks/main.yml`: Paketprüfung vor Änderung der Compose-Datei,
+  Sicherung der vorherigen Compose-Datei, Migration vor dem Factory-Start.
+- `roles/yoloforge/tasks/postgres.yml`: Runner/Factory stoppen, finales
+  SQLite-Backup erstellen, atomar importieren, Commit-Receipt ablegen.
+  Wiederholungen prüfen das bereits migrierte Schema. Fehler lassen Writer
+  gestoppt und nennen Wiederanlauf-/Rückfallmöglichkeiten.
+- `roles/yoloforge/tests/test_release_config.py`: Variablen- und Ablaufprüfungen.
+- `group_vars/backups.yml`: YoloForge-PostgreSQL in die bestehenden DB-Backups
+  aufgenommen.
+
+Das Releasepaket enthält jetzt das eigenständige Migrationstool; die Images
+enthalten psycopg und die TLS-Laufzeitbibliothek. Die alte SQLite-Datei und der
+bisherige `/data/factory.sqlite3`-Hilfsdateipräfix bleiben erhalten.
+
+## Produktionswechsel
+
+Release **0.2.0** wird auf dem eigenen Release-Branch vorbereitet. Der bisherige
+produktive Stand ist **0.1.68**. Dessen fachliche Fixes sind enthalten; zusätzlich
+wurden Heartbeat-Entkopplung und -Timeouts, kompakte Android-Snapshots und
+Laufzeitdiagnosen für den PostgreSQL-Pool übernommen. Der Hauptbranch wird durch
+die Release-Vorbereitung nicht verändert.
+
+Server-/Runner-Pakete werden aus dem markierten Commit gebaut und über den
+bestehenden lokalen Paketkanal bereitgestellt. Die Rolle weist Pakete
+ohne PostgreSQL-Migrationstool ab, bevor sie die Compose-Konfiguration wechselt.
+
+Vor dem ersten produktiven PostgreSQL-Schreibzugriff kann durch Wiederherstellen
+der gesicherten Compose-Datei/des alten Images auf die unveränderte SQLite-Datei
+zurückgegangen werden. Nach neuen PostgreSQL-Schreibzugriffen ist die SQLite-Datei
+kein aktueller Rückfallstand mehr.
+
+Native Laufzeittests für macOS, Windows und ARM64 sowie der tatsächliche
+Produktions-Cutover sind damit nicht nachgewiesen.
+
+## Wiederholbare Prüfungen
+
+```sh
+# Ausschließlich eine eigene Testdatenbank verwenden:
+TEST_DATABASE_URL=postgresql://... cargo test -p factoryd -p factory-runner --locked
+python3 scripts/smoke-foundation.py
+DATABASE_URL=postgresql://... python3 scripts/smoke-foundation.py
+
+# Ausschließlich auf einer eigens importierten Kopie:
+FACTORY_VERIFY_IMPORTED_STORE=1 DATABASE_URL=postgresql://... \
+  cargo test -p factoryd --test imported_store -- --ignored
+
+# Auf rs9tm, ohne Services auszurollen:
+cd /opt/install/ansible
+ansible-playbook --syntax-check -i inventory.ini playbook.yml
+python3 -m unittest discover -s roles/yoloforge/tests
+```

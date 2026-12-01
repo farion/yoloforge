@@ -1,0 +1,6 @@
+# PostgreSQL binaries 16.16.0 from theseus-rs/postgresql-binaries.
+f668fbc685cdcb71d6a82f57035bed7d97b059e2d8a1d3adf317ec36c5e861d2 postgresql-16.16.0-x86_64-unknown-linux-gnu.tar.gz
+05f13472e1da9df11e801fc7b1ad92408ba02fb6af7f7cbaffd346934a5e5b0a postgresql-16.16.0-aarch64-unknown-linux-gnu.tar.gz
+b7f002d554cd8a916d189e24b8f885d088b7909bb6d2de092f82c10274cb8251 postgresql-16.16.0-aarch64-apple-darwin.tar.gz
+6bcc3f98c76fdb4b52bf4e59781308ea996058941566579a0961b3a25626b6bb postgresql-16.16.0-x86_64-apple-darwin.tar.gz
+4557b8251bb967c1c09eab57439fb2f1179d35c70debfc692fe637bb08d2f20c postgresql-16.16.0-x86_64-pc-windows-msvc.tar.gz

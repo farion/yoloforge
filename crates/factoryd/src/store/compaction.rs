@@ -5,7 +5,7 @@ pub(super) fn terminate(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
         v.revision.0 += 1;
         v.summary = "Runtime removed; native compaction outcome not established".into();
         tx.execute(
-            "UPDATE compactions SET data=?1 WHERE request_id=?2",
+            "UPDATE compactions SET data=$1 WHERE request_id=$2",
             params![serde_json::to_string(&v)?, v.request_id.to_string()],
         )?;
         event(tx, "session.compaction", id.to_string(), &v)?;
@@ -15,7 +15,7 @@ pub(super) fn terminate(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
 pub(super) fn latest(tx: &Transaction<'_>, id: CommandId) -> Result<Option<Compaction>> {
     let data: Option<String> = tx
         .query_row(
-            "SELECT data FROM compactions WHERE command_id=?1 ORDER BY rowid DESC LIMIT 1",
+            "SELECT data FROM compactions WHERE command_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -40,7 +40,7 @@ impl Store {
         line(&body.reason, 512)?;
         let data: Option<String> = tx
             .query_row(
-                "SELECT data FROM commands WHERE id=?1",
+                "SELECT data FROM commands WHERE id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -64,7 +64,7 @@ impl Store {
         {
             return Err(StoreError::WorkConflict);
         }
-        let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=?1 AND json_extract(data,'$.final_scan_complete')=1)",[id.to_string()],|r|r.get(0))?;
+        let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[id.to_string()],|r|r.get(0))?;
         if archived {
             return Err(StoreError::WorkConflict);
         }
@@ -79,7 +79,7 @@ impl Store {
             summary: "Awaiting owning runner".into(),
         };
         tx.execute(
-            "INSERT INTO compactions(request_id,command_id,data) VALUES(?1,?2,?3)",
+            "INSERT INTO compactions(request_id,command_id,data) VALUES($1,$2,$3)",
             params![
                 body.request_id.to_string(),
                 id.to_string(),
@@ -92,10 +92,10 @@ impl Store {
         Ok(value)
     }
     pub fn compaction(&self, id: CommandId) -> Result<Option<Compaction>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let exists: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
             |r| r.get(0),
         )?;
@@ -110,8 +110,8 @@ impl Store {
         id: CommandId,
         epoch: u64,
     ) -> Result<Option<Compaction>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         super::work::command(&tx, id, runner, epoch)?;
         latest(&tx, id)
     }
@@ -121,7 +121,7 @@ impl Store {
         id: CommandId,
         body: ReportCompaction,
     ) -> Result<Compaction> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         let mut value = latest(&tx, id)?.ok_or(StoreError::NotFound)?;
@@ -151,7 +151,7 @@ impl Store {
         value.summary = body.summary;
         value.revision.0 += 1;
         tx.execute(
-            "UPDATE compactions SET data=?1 WHERE request_id=?2",
+            "UPDATE compactions SET data=$1 WHERE request_id=$2",
             params![serde_json::to_string(&value)?, value.request_id.to_string()],
         )?;
         event(&tx, "session.compaction", id.to_string(), &value)?;

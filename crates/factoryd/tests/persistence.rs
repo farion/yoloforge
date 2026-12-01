@@ -40,7 +40,7 @@ fn update(title: &str) -> UpdateTicket {
 fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("metadata.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = store.create_project(project()).unwrap();
     assert_eq!(p.max_sessions, 2);
     let body = UpdateProject {
@@ -57,7 +57,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
     assert_eq!(edited.revision, Revision(2));
     assert_eq!(edited.profile, p.profile);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.update_project(p.id, body.clone()).unwrap(), edited);
     let stream = store
         .create_stream(CreateStream {
@@ -140,7 +140,7 @@ fn project_metadata_is_durable_validated_and_cannot_retarget_existing_streams() 
 #[test]
 fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("automatic.db")).unwrap();
+    let store = Store::open_test(&dir.path().join("automatic.db")).unwrap();
     let mut create = project();
     create.repository = "/path/to/local/project".into();
     create.base_branch = "develop".into();
@@ -165,7 +165,7 @@ fn a_local_project_gets_a_runner_only_when_automatic_setup_is_needed() {
 fn project_runner_selection_persists_and_can_return_to_automatic() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mapping.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let manual = RunnerId::new();
     let automatic = RunnerId::new();
     let mut body = project();
@@ -179,7 +179,7 @@ fn project_runner_selection_persists_and_can_return_to_automatic() {
     assert_eq!(store.scheduler_policy(project.id).unwrap().unwrap().runner_ids, [manual]);
     drop(store);
 
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.snapshot().unwrap().projects[0].runner_mapping, Some(ProjectRunnerMapping::Runner(manual)));
     let change = UpdateProject {
         logo: None,
@@ -210,8 +210,8 @@ fn project_runner_selection_persists_and_can_return_to_automatic() {
 fn profile_and_metadata_share_one_project_revision() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("race.db");
-    let first = Store::open(&path).unwrap();
-    let second = Store::open(&path).unwrap();
+    let first = Store::open_test(&path).unwrap();
+    let second = Store::open_test(&path).unwrap();
     let p = first.create_project(project()).unwrap();
     let gate = Arc::new(Barrier::new(2));
     let other = gate.clone();
@@ -258,7 +258,7 @@ fn profile_and_metadata_share_one_project_revision() {
 fn durable_replay_and_cursor_survive_reopening_database() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("factory.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let create = project();
     let p = store.create_project(create.clone()).unwrap();
     let create_ticket = ticket(p.id);
@@ -269,7 +269,7 @@ fn durable_replay_and_cursor_survive_reopening_database() {
     let snap = store.snapshot().unwrap();
     assert_eq!(snap.cursor, 3);
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.create_project(create.clone()).unwrap(), p);
     assert_eq!(store.create_ticket(create_ticket.clone()).unwrap(), t);
     // Old expected_revision remains valid for an identical replay of an already committed request.
@@ -299,8 +299,8 @@ fn durable_replay_and_cursor_survive_reopening_database() {
 fn independent_connections_serialize_simultaneous_edits_and_same_request_retries() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("factory.db");
-    let first = Store::open(&path).unwrap();
-    let second = Store::open(&path).unwrap();
+    let first = Store::open_test(&path).unwrap();
+    let second = Store::open_test(&path).unwrap();
     let request = project();
     let retry = request.clone();
     let gate = Arc::new(Barrier::new(2));
@@ -335,9 +335,9 @@ fn independent_connections_serialize_simultaneous_edits_and_same_request_retries
 fn failed_event_write_rolls_back_entity_and_request_journal() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("factory.db");
-    let store = Store::open(&path).unwrap();
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    connection.execute_batch("CREATE TRIGGER fail_event BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'injected failure'); END;").unwrap();
+    let store = Store::open_test(&path).unwrap();
+    let connection = factoryd::database::Connection::open_test(&path).unwrap();
+    connection.execute_batch("CREATE FUNCTION fail_event_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$; CREATE TRIGGER fail_event BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION fail_event_fn();").unwrap();
     let request = project();
     assert!(matches!(
         store.create_project(request.clone()),
@@ -348,7 +348,7 @@ fn failed_event_write_rolls_back_entity_and_request_journal() {
         .query_row("SELECT COUNT(*) FROM requests", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 0);
-    connection.execute_batch("DROP TRIGGER fail_event").unwrap();
+    connection.execute_batch("DROP TRIGGER fail_event ON events").unwrap();
     store.create_project(request).unwrap();
     assert_eq!(store.snapshot().unwrap().cursor, 1);
 }
@@ -357,10 +357,10 @@ fn failed_event_write_rolls_back_entity_and_request_journal() {
 fn rejects_newer_schema_missing_project_and_embedded_http_credentials() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("future.db");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("PRAGMA user_version=99").unwrap();
-    assert!(Store::open(&path).is_err());
-    let store = Store::open(&dir.path().join("valid.db")).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE TABLE factory_schema(version BIGINT); INSERT INTO factory_schema VALUES(99)").unwrap();
+    assert!(Store::open_test(&path).is_err());
+    let store = Store::open_test(&dir.path().join("valid.db")).unwrap();
     assert!(matches!(
         store.create_ticket(ticket(ProjectId::new())),
         Err(StoreError::NotFound)

@@ -32,7 +32,7 @@ pub(super) fn catalog(db: &Connection) -> Result<LocalMcpCatalog> {
 pub(super) fn project(db: &Connection, id: ProjectId) -> Result<ProjectLocalMcps> {
     let raw: Option<String> = db
         .query_row(
-            "SELECT data FROM project_local_mcps WHERE project_id=?1",
+            "SELECT data FROM project_local_mcps WHERE project_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -53,7 +53,7 @@ fn clean(value: &str, max: usize) -> bool {
 
 impl Store {
     pub fn local_mcp_catalog(&self) -> Result<LocalMcpCatalog> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         catalog(&db)
     }
 
@@ -97,7 +97,7 @@ impl Store {
             }
             saved.entries.sort_by(|a, b| a.id.cmp(&b.id));
             saved.revision.0 += 1;
-            tx.execute("INSERT INTO local_mcp_catalog(id,data) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            tx.execute("INSERT INTO local_mcp_catalog(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                        [serde_json::to_string(&saved)?])?;
             // Do not send commands or arguments through the general event feed.
             event(tx, "mcp.catalog", "local".into(), &saved.revision)?;
@@ -106,7 +106,7 @@ impl Store {
     }
 
     pub fn project_local_mcps(&self, id: ProjectId) -> Result<ProjectLocalMcps> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         super::skills::check_project(&db, id)?;
         project(&db, id)
     }
@@ -135,7 +135,7 @@ impl Store {
                 return Err(StoreError::Invalid("Maximal acht unterschiedliche MCPs aus dem Factory-Katalog wählen"));
             }
             saved.revision.0 += 1;
-            tx.execute("INSERT INTO project_local_mcps(project_id,data) VALUES(?1,?2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
+            tx.execute("INSERT INTO project_local_mcps(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
                        params![id.to_string(), serde_json::to_string(&saved)?])?;
             event(tx, "project.mcp.local", id.to_string(), &saved)?;
             Ok(saved)
@@ -148,21 +148,23 @@ impl Store {
         available: bool,
         remote: bool,
     ) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
         let now = super::super::unix_ms();
         db.execute(
-            "DELETE FROM live_mcp_runners WHERE seen_ms < ?1",
+            "DELETE FROM live_mcp_runners WHERE seen_ms < $1",
             [now.saturating_sub(60_000)],
         )?;
         if available {
-            db.execute("INSERT INTO live_mcp_runners VALUES(?1,?2,?3) ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,remote=excluded.remote",
+            db.execute("INSERT INTO live_mcp_runners VALUES($1,$2,$3) ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms,remote=excluded.remote",
                         params![id.to_string(), now, remote])?;
         } else {
             db.execute(
-                "DELETE FROM live_mcp_runners WHERE runner_id=?1",
+                "DELETE FROM live_mcp_runners WHERE runner_id=$1",
                 [id.to_string()],
             )?;
         }
+        db.commit()?;
         Ok(())
     }
 
@@ -174,8 +176,8 @@ impl Store {
         supported: bool,
     ) -> Result<()> {
         if !supported {
-            let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-            let tx = db.transaction()?;
+            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let tx = db.read_transaction()?;
             let command = super::work::command(&tx, id, runner, epoch)?;
             if command
                 .agent_spec
@@ -196,8 +198,8 @@ impl Store {
         supported: bool,
     ) -> Result<()> {
         if !supported {
-            let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-            let tx = db.transaction()?;
+            let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let tx = db.read_transaction()?;
             if super::work::command(&tx, id, runner, epoch)?
                 .agent_spec
                 .as_ref()
@@ -257,7 +259,7 @@ pub(super) fn pin(
     profile: McpProfile,
     optional: Vec<String>,
 ) -> Result<()> {
-    tx.execute("INSERT INTO task_local_mcps(ticket_id,data) VALUES(?1,?2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
+    tx.execute("INSERT INTO task_local_mcps(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
                params![ticket.to_string(), serde_json::to_string(&TaskMcps {entries:profile.local, remote:profile.remote, optional})?])?;
     Ok(())
 }
@@ -265,7 +267,7 @@ pub(super) fn pin(
 fn task(db: &Connection, ticket: TicketId) -> Result<Option<TaskMcps>> {
     let raw: Option<String> = db
         .query_row(
-            "SELECT data FROM task_local_mcps WHERE ticket_id=?1",
+            "SELECT data FROM task_local_mcps WHERE ticket_id=$1",
             [ticket.to_string()],
             |r| r.get(0),
         )
@@ -328,7 +330,7 @@ pub(super) fn runner_ready(db: &Connection, runner: RunnerId, pinned: &McpProfil
         return Ok(false);
     }
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM live_mcp_runners WHERE runner_id=?1 AND seen_ms >= ?2 AND (NOT ?3 OR remote))",
+        "SELECT EXISTS(SELECT 1 FROM live_mcp_runners WHERE runner_id=$1 AND seen_ms >= $2 AND (NOT $3 OR remote<>0))",
         params![
             runner.to_string(),
             super::super::unix_ms().saturating_sub(30_000),
@@ -349,15 +351,15 @@ mod tests {
 
     #[test]
     fn catalog_defaults_to_all_runners_and_persists_explicit_exclusions() {
-        let store = Store::open(Path::new(":memory:")).unwrap();
+        let store = Store::open_test(Path::new(":memory:")).unwrap();
         let first = RunnerId::new();
         let future = RunnerId::new();
         let old = serde_json::json!({
             "revision": 0,
             "entries": [{"id":"test","name":"Test","command":[fixture_program()],"runners":[first]}]
         });
-        store.0.lock().unwrap().execute(
-            "INSERT INTO local_mcp_catalog(id,data) VALUES(1,?1)", [old.to_string()]
+        store.0.get().unwrap().execute(
+            "INSERT INTO local_mcp_catalog(id,data) VALUES(1,$1)", [old.to_string()]
         ).unwrap();
         let mut catalog = store.local_mcp_catalog().unwrap();
         assert!(catalog.entries[0].enabled_on(first));
@@ -379,7 +381,7 @@ mod tests {
 
     #[test]
     fn automatic_runner_policy_is_used_by_scheduling_and_respects_explicit_exclusions() {
-        let store = Store::open(Path::new(":memory:")).unwrap();
+        let store = Store::open_test(Path::new(":memory:")).unwrap();
         let runner = RunnerId::new();
         store.observe_mcp_runner(runner, true, false).unwrap();
         let mut pinned = McpProfile {
@@ -389,7 +391,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let db = store.0.lock().unwrap();
+        let db = store.0.get().unwrap();
         assert!(runner_ready(&db, runner, &pinned).unwrap());
         pinned.local[0].excluded_runners.push(runner);
         assert!(!runner_ready(&db, runner, &pinned).unwrap());
@@ -399,7 +401,7 @@ mod tests {
     fn optional_mcp_selection_stays_draft_scoped_and_waits_for_its_runner() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("db");
-        let store = Store::open(&path).unwrap();
+        let store = Store::open_test(&path).unwrap();
         let project = store
             .create_project(CreateProject {
                 logo: None,
@@ -494,7 +496,7 @@ mod tests {
         let default_draft = save(None, None, true, None).unwrap();
         let empty_draft = save(None, None, true, Some(vec![])).unwrap();
         {
-            let db = store.0.lock().unwrap();
+            let db = store.0.get().unwrap();
             assert_eq!(task_optional(&db, default_draft.id).unwrap(), ["blender"]);
             assert_eq!(for_ticket(&db, default_draft.id, project.id).unwrap().local, [blender.clone()]);
             assert!(for_ticket(&db, empty_draft.id, project.id).unwrap().is_empty(),
@@ -515,7 +517,7 @@ mod tests {
         assert_eq!(edit.local_mcps, ["blender"]);
         let task = save(Some(&edit.ticket), Some(edit.edit_token), false, None).unwrap();
         {
-            let db = store.0.lock().unwrap();
+            let db = store.0.get().unwrap();
             assert!(selected(&db, project.id).unwrap().is_empty());
             assert_eq!(
                 for_ticket(&db, task.id, project.id).unwrap(),
@@ -643,8 +645,8 @@ mod tests {
             phase: AgentPhase::Failed, summary: format!("{MCP_EXECUTABLE_BLOCKER}blender"),
         }});
         drop(store);
-        let store = Store::open(&path).unwrap();
-        let db = store.0.lock().unwrap();
+        let store = Store::open_test(&path).unwrap();
+        let db = store.0.get().unwrap();
         let profile = McpProfile {
             local: vec![blender],
             remote: vec![],
@@ -671,6 +673,6 @@ mod tests {
         assert_eq!(queued.status, TicketState::Backlog);
         assert!(queued.execution_command.is_none());
         assert_eq!(store.skip_blocked_mcp(task.id, request).unwrap().revision, queued.revision);
-        assert!(for_ticket(&store.0.lock().unwrap(), task.id, project.id).unwrap().is_empty());
+        assert!(for_ticket(&store.0.get().unwrap(), task.id, project.id).unwrap().is_empty());
     }
 }

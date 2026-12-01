@@ -11,6 +11,7 @@ import org.json.JSONTokener;
 
 final class Api {
     static final int PROTOCOL_VERSION=1;
+    static final String SNAPSHOT_PATH="/v1/desktop/snapshot";
     static final String CLIENT_ID=java.util.UUID.randomUUID().toString();
     final String base;
     private final String token;

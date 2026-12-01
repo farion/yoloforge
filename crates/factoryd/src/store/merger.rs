@@ -12,8 +12,8 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
     } else if spec.role == MERGER_ROLE {
         let Some(parent) = spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
             .and_then(|id| id.parse::<CommandId>().ok()) else { return Ok(None) };
-        let raw: Option<String> = tx.query_row("SELECT data FROM commands WHERE id=?1 AND stream_id=?2
-                AND json_extract(data,'$.agent_spec.role')=?3 AND instr(json_extract(data,'$.agent_spec.prompt'),?4)=1",
+        let raw: Option<String> = tx.query_row("SELECT data FROM commands WHERE id=$1 AND stream_id=$2
+                AND ((data)::jsonb #>> ARRAY['agent_spec','role'])=$3 AND strpos(((data)::jsonb #>> ARRAY['agent_spec','prompt']),$4)=1",
             params![parent.to_string(), command.stream_id.to_string(), MERGER_ROLE, DIRECT_MERGE_PREFIX], |r| r.get(0)).optional()?;
         let Some(raw) = raw else { return Ok(None) };
         serde_json::from_str(&raw)?
@@ -22,17 +22,17 @@ pub(super) fn reviewed_source(tx: &Connection, command: &RunnerCommand) -> Resul
         return Ok(None);
     };
     let raw: Option<String> = tx.query_row("SELECT source.data FROM commands source
-        WHERE source.id=?1 AND source.stream_id=?2 AND source.state='succeeded'
+        WHERE source.id=$1 AND source.stream_id=$2 AND source.state='succeeded'
           AND (EXISTS(SELECT 1 FROM validations v JOIN commands reviewer ON reviewer.id=v.reviewer_id
             WHERE v.source_id=source.id AND v.retired=0 AND reviewer.state='succeeded'
-            AND (json_extract(CASE WHEN json_valid(json_extract(reviewer.data,'$.result.agent.summary'))
-              THEN json_extract(reviewer.data,'$.result.agent.summary') ELSE '{}' END,'$.action')='approve'
+            AND (((CASE WHEN (((reviewer.data)::jsonb #>> ARRAY['result','agent','summary']) IS JSON)
+              THEN ((reviewer.data)::jsonb #>> ARRAY['result','agent','summary']) ELSE '{}' END)::jsonb #>> ARRAY['action'])='approve'
             OR EXISTS(SELECT 1 FROM events e WHERE e.kind='validation.rework_limit_reached'
-               AND e.aggregate_id=v.ticket_id AND json_extract(e.payload,'$.source_command_id')=source.id
-               AND json_extract(e.payload,'$.reviewer_id')=reviewer.id)))
+               AND e.aggregate_id=v.ticket_id AND ((e.payload)::jsonb #>> ARRAY['source_command_id'])=source.id
+               AND ((e.payload)::jsonb #>> ARRAY['reviewer_id'])=reviewer.id)))
             OR EXISTS(SELECT 1 FROM events e WHERE e.kind='publication.manually_approved'
-              AND json_extract(e.payload,'$.source_command_id')=source.id
-              AND json_extract(e.payload,'$.command_id')=?3))",
+              AND ((e.payload)::jsonb #>> ARRAY['source_command_id'])=source.id
+              AND ((e.payload)::jsonb #>> ARRAY['command_id'])=$3))",
         params![source.to_string(), command.stream_id.to_string(), approval.id.to_string()], |r| r.get(0)).optional()?;
     Ok(raw.map(|raw| serde_json::from_str(&raw).map(|s| (approval, s))).transpose()?)
 }
@@ -41,18 +41,18 @@ fn failed_merger_attempts(tx: &Connection, stream: StreamId, source: CommandId) 
     let prefix = format!("{DIRECT_MERGE_PREFIX}{source}");
     Ok(tx.query_row(
         "SELECT COUNT(*) FROM commands m JOIN commands approval ON approval.stream_id=m.stream_id
-         WHERE m.stream_id=?1 AND m.state IN ('succeeded','failed')
+         WHERE m.stream_id=$1 AND m.state IN ('succeeded','failed')
            AND m.rowid > COALESCE((
              SELECT MAX(start.rowid) FROM events e JOIN commands start
-               ON start.id=json_extract(e.payload,'$.command_id')
-             WHERE e.kind='publication.manually_approved' AND start.stream_id=?1
-               AND json_extract(e.payload,'$.source_command_id')=?6
-               AND json_type(e.payload,'$.retry_of') IS NULL
+               ON start.id=((e.payload)::jsonb #>> ARRAY['command_id'])
+             WHERE e.kind='publication.manually_approved' AND start.stream_id=$1
+               AND ((e.payload)::jsonb #>> ARRAY['source_command_id'])=$6
+               AND (CASE jsonb_typeof(((e.payload)::jsonb #> ARRAY['retry_of'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((e.payload)::jsonb #> ARRAY['retry_of']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((e.payload)::jsonb #> ARRAY['retry_of'])) END) IS NULL
            ),0)
-           AND json_extract(m.data,'$.agent_spec.role')=?2
-           AND json_extract(approval.data,'$.agent_spec.prompt')=?3
-           AND instr(json_extract(m.data,'$.agent_spec.prompt'),?4 || approval.id || char(10))=1
-           AND COALESCE(instr(json_extract(m.data,'$.result.agent.summary'),?5),0)<>1",
+           AND ((m.data)::jsonb #>> ARRAY['agent_spec','role'])=$2
+           AND ((approval.data)::jsonb #>> ARRAY['agent_spec','prompt'])=$3
+           AND strpos(((m.data)::jsonb #>> ARRAY['agent_spec','prompt']),$4 || approval.id || chr(10))=1
+           AND COALESCE(strpos(((m.data)::jsonb #>> ARRAY['result','agent','summary']),$5),0)<>1",
         params![stream.to_string(), MERGER_ROLE, prefix, MERGE_PARENT_PREFIX, PUBLICATION_CONFIRMED_PREFIX, source.to_string()],
         |r| r.get(0),
     )?)
@@ -60,14 +60,14 @@ fn failed_merger_attempts(tx: &Connection, stream: StreamId, source: CommandId) 
 
 #[test]
 fn counts_failed_agent_merges_not_direct_integration_or_confirmed_merges() {
-    let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE commands(id TEXT, stream_id TEXT, state TEXT, data TEXT);
+    let db = Connection::open_test(":memory:").unwrap();
+    db.execute_batch("CREATE TABLE commands(rowid BIGINT GENERATED BY DEFAULT AS IDENTITY, id TEXT, stream_id TEXT, state TEXT, data TEXT);
         CREATE TABLE events(kind TEXT, payload TEXT)").unwrap();
     let stream = StreamId::new();
     let source = CommandId::new();
     let approval = CommandId::new();
     let insert = |id: CommandId, state, prompt: String, summary: &str| {
-        db.execute("INSERT INTO commands VALUES (?1,?2,?3,?4)", params![id.to_string(),
+        db.execute("INSERT INTO commands(id,stream_id,state,data) VALUES ($1,$2,$3,$4)", params![id.to_string(),
             stream.to_string(), state, serde_json::json!({
                 "agent_spec": {"role": MERGER_ROLE, "prompt": prompt},
                 "result": {"agent": {"summary": summary}}
@@ -83,7 +83,7 @@ fn counts_failed_agent_merges_not_direct_integration_or_confirmed_merges() {
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 2);
     let retry = CommandId::new();
     insert(retry, "succeeded", format!("{DIRECT_MERGE_PREFIX}{source}"), PUBLICATION_CONFLICT_PREFIX);
-    db.execute("INSERT INTO events VALUES ('publication.manually_approved',?1)",
+    db.execute("INSERT INTO events VALUES ('publication.manually_approved',$1)",
         [serde_json::json!({"command_id": retry, "source_command_id": source}).to_string()]).unwrap();
     assert_eq!(failed_merger_attempts(&db, stream, source).unwrap(), 0);
     insert(CommandId::new(), "failed", format!("{MERGE_PARENT_PREFIX}{retry}\nResolve conflict"), "Git operation failed");
@@ -93,16 +93,16 @@ fn counts_failed_agent_merges_not_direct_integration_or_confirmed_merges() {
 fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
     let rows = {
         let mut stmt = tx.prepare("SELECT t.data,c.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-            JOIN commands c ON c.id=json_extract(t.data,'$.execution_command')
-            WHERE json_extract(t.data,'$.status') IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
-              AND COALESCE(json_extract(p.data,'$.paused'),0)=0 AND COALESCE(json_extract(t.data,'$.draft'),0)=0
+            JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
+            WHERE ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
+              AND COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0 AND COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
               AND NOT EXISTS(SELECT 1 FROM commands n WHERE n.stream_id=c.stream_id AND n.rowid>c.rowid
-                  AND (n.state IN ('pending','accepted') OR json_extract(n.data,'$.kind')='run_agent'))
-            ORDER BY c.rowid")?;
+                  AND (n.state IN ('pending','accepted') OR ((n.data)::jsonb #>> ARRAY['kind'])='run_agent'))
+            ORDER BY c.rowid NULLS FIRST")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
+        rows.collect::<pg::Result<Vec<_>>>()?
     };
     for (ticket, latest) in rows {
         let mut ticket: Ticket = serde_json::from_str(&ticket)?;
@@ -111,7 +111,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let summary = match &latest.result { Some(CommandOutput::Agent { agent }) => agent.summary.as_str(), _ => "" };
         if is_implementer(&latest)
             && !latest.requires_target_git() && latest.state == CommandState::Succeeded && publication_was_blocked(summary)
-            && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=?1 AND r.agent_id=?2)",
+            && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=$1 AND r.agent_id=$2)",
                 params![ticket.id.to_string(), latest.id.to_string()], |r| r.get::<_, bool>(0))?
         {
             // The source command is the durable recovery job. Its eligibility
@@ -183,8 +183,8 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                     // A direct retry has a new command ID. Carry forward only
                     // an approval already bound to the same immutable source.
                     let prior: Option<String> = tx.query_row("SELECT payload FROM events
-                        WHERE kind='publication.manually_approved' AND aggregate_id=?1
-                          AND json_extract(payload,'$.command_id')=?2 AND json_extract(payload,'$.source_command_id')=?3",
+                        WHERE kind='publication.manually_approved' AND aggregate_id=$1
+                          AND ((payload)::jsonb #>> ARRAY['command_id'])=$2 AND ((payload)::jsonb #>> ARRAY['source_command_id'])=$3",
                         params![ticket.id.to_string(), approval.id.to_string(), source.id.to_string()], |r| r.get(0)).optional()?;
                     if let Some(prior) = prior {
                         let mut evidence: serde_json::Value = serde_json::from_str(&prior)?;
@@ -200,7 +200,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 if merge {
                     super::work::save_command(tx, &next, "pending")?;
                 }
-                tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2 AND agent_id=?3",
+                tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                     params![next.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                 ticket.execution_command = Some(next.id);
                 ticket.routing_note = if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
@@ -226,10 +226,10 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
 fn retire_removed_pending_commands(tx: &Transaction<'_>) -> Result<()> {
     let rows = {
         let mut stmt = tx.prepare("SELECT data FROM commands WHERE state='pending'
-            AND (json_extract(data,'$.agent_spec.role')=?1
-                 OR json_extract(data,'$.kind') IN ('review_checkpoint','integrate_review'))")?;
+            AND (((data)::jsonb #>> ARRAY['agent_spec','role'])=$1
+                 OR ((data)::jsonb #>> ARRAY['kind']) IN ('review_checkpoint','integrate_review'))")?;
         let rows = stmt.query_map([APPROVED_PUBLICATION_ROLE], |row| row.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
+        rows.collect::<pg::Result<Vec<_>>>()?
     };
     for raw in rows {
         let mut command: RunnerCommand = serde_json::from_str(&raw)?;
@@ -272,7 +272,7 @@ pub(super) fn can_recover(tx: &Transaction<'_>, command: &RunnerCommand) -> Resu
         return Ok(true);
     }
     if agent.summary == OLD_MERGER_PREFLIGHT {
-        return Ok(!tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_bindings WHERE command_id=?1)",
+        return Ok(!tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_bindings WHERE command_id=$1)",
             [command.id.to_string()], |row| row.get::<_, bool>(0))?);
     }
     Ok(false)
@@ -297,33 +297,33 @@ fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
     // Never backfill an inferred problem from a missing success confirmation alone.
     let mut query = tx.prepare(
         "SELECT t.data,c.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-         JOIN commands c ON c.id=json_extract(t.data,'$.execution_command')
-         WHERE json_extract(t.data,'$.status') IN ('in_progress','blocked')
-           AND COALESCE(json_extract(t.data,'$.draft'),0)=0 AND COALESCE(json_extract(p.data,'$.paused'),0)=0
+         JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
+         WHERE ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked')
+           AND COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0 AND COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0
            AND c.state IN ('succeeded','failed')
            AND (c.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
-                OR (instr(json_extract(c.data,'$.result.agent.summary'),?5)=1
+                OR (strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$5)=1
                     AND EXISTS(SELECT 1 FROM commands m WHERE m.stream_id=c.stream_id AND m.rowid>c.rowid
                         AND m.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
-                        AND m.state IN ('succeeded','failed') AND json_extract(m.data,'$.agent_spec.role')=?1)))
-           AND (json_extract(c.data,'$.agent_spec.role')=?1 OR instr(json_extract(c.data,'$.result.agent.summary'),?2)=1
-                OR instr(json_extract(c.data,'$.result.agent.summary'),?3)>0
-                OR instr(json_extract(c.data,'$.result.agent.summary'),?5)=1)
+                        AND m.state IN ('succeeded','failed') AND ((m.data)::jsonb #>> ARRAY['agent_spec','role'])=$1)))
+           AND (((c.data)::jsonb #>> ARRAY['agent_spec','role'])=$1 OR strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$2)=1
+                OR strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$3)>0
+                OR strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$5)=1)
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-           AND NOT EXISTS(SELECT 1 FROM events e WHERE e.kind=?4 AND e.aggregate_id=t.id
-                AND json_extract(e.payload,'$.command_id')=c.id)",
+           AND NOT EXISTS(SELECT 1 FROM events e WHERE e.kind=$4 AND e.aggregate_id=t.id
+                AND ((e.payload)::jsonb #>> ARRAY['command_id'])=c.id)",
     )?;
     let rows = query.query_map(params![MERGER_ROLE, PUBLICATION_BLOCKED_PREFIX,
         "Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:", INTENT_ATTENTION_EVENT,
         PUBLICATION_CONFLICT_PREFIX],
         |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<pg::Result<Vec<_>>>()?;
     for (ticket, command) in rows {
         let command: RunnerCommand = serde_json::from_str(&command)?;
         let superseded_conflict = matches!(&command.result, Some(CommandOutput::Agent { agent })
             if agent.summary.starts_with(PUBLICATION_CONFLICT_PREFIX))
             && tx.query_row("SELECT EXISTS(SELECT 1 FROM commands m JOIN commands c ON c.stream_id=m.stream_id
-                WHERE c.id=?1 AND m.rowid>c.rowid AND json_extract(m.data,'$.agent_spec.role')=?2)",
+                WHERE c.id=$1 AND m.rowid>c.rowid AND ((m.data)::jsonb #>> ARRAY['agent_spec','role'])=$2)",
                 params![command.id.to_string(), MERGER_ROLE], |r| r.get::<_, bool>(0))?;
         let reason = if superseded_conflict {
             Some("Die Übernahme ist blockiert. Nicht integrierte Änderungen bleiben erhalten.")
@@ -365,7 +365,7 @@ impl Store {
     /// A real merge conflict is attempted once, with a bounded recovery for
     /// an old checkout preflight failure or an uncommitted Merger result.
     pub fn merger_tick(&self) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         retire_removed_pending_commands(&tx)?;
         reviewed_delivery(&tx)?;
@@ -373,39 +373,39 @@ impl Store {
             let mut query = tx.prepare(
                 "SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id
                  JOIN active_projects p ON p.id=s.project_id
-                 WHERE COALESCE(json_extract(p.data,'$.paused'),0)=0
-                    AND json_extract(c.data,'$.kind')='run_agent'
+                 WHERE COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0
+                    AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
                     AND c.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
                     AND (
                         (c.state='succeeded'
-                         AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'') NOT IN (?1,'direct')
-                         AND instr(json_extract(c.data,'$.result.agent.summary'),?2)=1
+                         AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'') NOT IN ($1,'direct')
+                         AND strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$2)=1
                           AND EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=
-                              CASE WHEN json_extract(c.data,'$.agent_spec.role')=?5
-                                   THEN json_extract(c.data,'$.agent_spec.prompt') ELSE c.id END
-                              AND json_extract(a.data,'$.final_scan_complete')=1))
+                              CASE WHEN ((c.data)::jsonb #>> ARRAY['agent_spec','role'])=$5
+                                   THEN ((c.data)::jsonb #>> ARRAY['agent_spec','prompt']) ELSE c.id END
+                              AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1))
                         OR (c.state='succeeded'
-                            AND json_extract(c.data,'$.agent_spec.role')=?1
-                            AND instr(json_extract(c.data,'$.result.agent.summary'),?4)=1
-                            AND EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=c.id AND json_extract(a.data,'$.final_scan_complete')=1))
-                        OR (c.state='failed' AND json_extract(c.data,'$.agent_spec.role')=?1
-                            AND json_extract(c.data,'$.result.agent.phase')='failed'
-                            AND json_extract(c.data,'$.result.agent.summary')=?3
+                            AND ((c.data)::jsonb #>> ARRAY['agent_spec','role'])=$1
+                            AND strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$4)=1
+                            AND EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=c.id AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1))
+                        OR (c.state='failed' AND ((c.data)::jsonb #>> ARRAY['agent_spec','role'])=$1
+                            AND ((c.data)::jsonb #>> ARRAY['result','agent','phase'])='failed'
+                            AND ((c.data)::jsonb #>> ARRAY['result','agent','summary'])=$3
                             AND NOT EXISTS(SELECT 1 FROM runtime_bindings r WHERE r.command_id=c.id))
                     )
-                 ORDER BY c.rowid"
+                 ORDER BY c.rowid NULLS FIRST"
             )?;
             let rows = query
                 .query_map(params![MERGER_ROLE, PUBLICATION_CONFLICT_PREFIX,
                      OLD_MERGER_PREFLIGHT, uncommitted_result_prefix(), APPROVED_PUBLICATION_ROLE], |row| {
                     row.get::<_, String>(0)
                 })?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
+            rows.collect::<pg::Result<Vec<_>>>()?
         };
         for row in rows {
             let latest: RunnerCommand = serde_json::from_str(&row)?;
             if reviewed_source(&tx, &latest)?.is_some() { continue; }
-            if tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=?1)",
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=$1)",
                 [latest.id.to_string()], |r| r.get::<_, bool>(0))? { continue; }
             let recovery = latest.agent_spec.as_ref().is_some_and(|spec| spec.role == MERGER_ROLE);
             let original = if recovery {
@@ -417,10 +417,10 @@ impl Store {
                     .and_then(|id| id.parse::<CommandId>().ok()) else { continue; };
                 let raw: Option<String> = tx.query_row(
                     "SELECT c.data FROM commands c JOIN archive_status a ON a.command_id=
-                         CASE WHEN json_extract(c.data,'$.agent_spec.role')=?3
-                              THEN json_extract(c.data,'$.agent_spec.prompt') ELSE c.id END
-                     WHERE c.id=?1 AND c.stream_id=?2 AND c.state='succeeded'
-                          AND json_extract(a.data,'$.final_scan_complete')=1",
+                         CASE WHEN ((c.data)::jsonb #>> ARRAY['agent_spec','role'])=$3
+                              THEN ((c.data)::jsonb #>> ARRAY['agent_spec','prompt']) ELSE c.id END
+                     WHERE c.id=$1 AND c.stream_id=$2 AND c.state='succeeded'
+                          AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1",
                     params![parent.to_string(), latest.stream_id.to_string(), APPROVED_PUBLICATION_ROLE], |row| row.get(0),
                 ).optional()?;
                 let Some(raw) = raw else { continue; };
@@ -439,7 +439,7 @@ impl Store {
             let mut tickets = Vec::new();
             for id in &owner.ticket_ids {
                 let raw: String = tx.query_row(
-                    "SELECT data FROM tickets WHERE id=?1",
+                    "SELECT data FROM tickets WHERE id=$1",
                     [id.to_string()],
                     |row| row.get(0),
                 )?;
@@ -494,14 +494,14 @@ impl Store {
                             "Merger zur Wiederaufnahme eingereiht; ursprünglicher Snapshot bleibt erhalten."
                         } else { "Merger bearbeitet einen Git-Konflikt." }.into();
                         tx.execute(
-                            "UPDATE tickets SET revision=?1,data=?2 WHERE id=?3",
+                            "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
                             params![
                                 ticket.revision.0,
                                 serde_json::to_string(&ticket)?,
                                 ticket.id.to_string()
                             ],
                         )?;
-                        tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2 AND agent_id=?3",
+                        tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                             params![merge.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                         if recovery {
                             event(&tx, "task.merger_recovered", ticket.id.to_string(), &serde_json::json!({
@@ -562,7 +562,7 @@ mod tests {
 
     fn check_merger_recovery(success: bool, block: MergerBlock) {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("factory.db")).unwrap();
+        let store = Store::open_test(&dir.path().join("factory.db")).unwrap();
         let runner = RunnerId::new();
         let project = store
             .create_project(CreateProject {
@@ -705,10 +705,10 @@ mod tests {
             ticket.execution_command = Some(work.id);
             store
                 .0
-                .lock()
+                .get()
                 .unwrap()
                 .execute(
-                    "UPDATE tickets SET data=?1 WHERE id=?2",
+                    "UPDATE tickets SET data=$1 WHERE id=$2",
                     params![
                         serde_json::to_string(&ticket).unwrap(),
                         ticket.id.to_string()
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         let merge = &pending[0];
         {
-            let mut db = store.0.lock().unwrap();
+            let mut db = store.0.get().unwrap();
             let tx = db.transaction().unwrap();
             let other = super::super::work::stream(&tx, sources[0].1.stream_id).unwrap();
             assert_ne!(other.id, merge.stream_id);
@@ -789,11 +789,11 @@ mod tests {
         occupant.id = CommandId::new();
         occupant.state = CommandState::Accepted;
         {
-            let db = store.0.lock().unwrap();
-            db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES(?1,?2,?3,'accepted',?4)",
+            let db = store.0.get().unwrap();
+            db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'accepted',$4)",
                 params![occupant.id.to_string(), occupant.stream_id.to_string(), runner.to_string(),
                     serde_json::to_string(&occupant).unwrap()]).unwrap();
-            db.execute("UPDATE projects SET data=json_set(data,'$.max_sessions',1) WHERE id=?1",
+            db.execute("UPDATE projects SET data=(jsonb_set((data)::jsonb,ARRAY['max_sessions'],COALESCE(to_jsonb(1),'null'::jsonb),true))::text WHERE id=$1",
                 [project.id.to_string()]).unwrap();
         }
         store
@@ -806,7 +806,7 @@ mod tests {
                 },
             )
             .unwrap();
-        store.0.lock().unwrap().execute("DELETE FROM commands WHERE id=?1",
+        store.0.get().unwrap().execute("DELETE FROM commands WHERE id=$1",
             [occupant.id.to_string()]).unwrap();
         if block != MergerBlock::OldPreflight {
             store.report_archive(runner, merge.id, ReportArchive {
@@ -897,12 +897,12 @@ mod tests {
                 description: "Keep this prompt".into(), acceptance_criteria: String::new(), priority: 1,
             }).unwrap();
             let relink = |ticket: &mut Ticket, status| {
-                let mut db = store.0.lock().unwrap();
+                let mut db = store.0.get().unwrap();
                 let tx = db.transaction().unwrap();
                 let mut stream = super::super::work::stream(&tx, source.stream_id).unwrap();
                 if !stream.ticket_ids.contains(&ticket.id) {
                     stream.ticket_ids.push(ticket.id);
-                    tx.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES(?1,?2)",
+                    tx.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
                         params![stream.id.to_string(), ticket.id.to_string()]).unwrap();
                     super::super::work::save_stream(&tx, &mut stream, StreamState::Blocked).unwrap();
                 }
@@ -923,7 +923,7 @@ mod tests {
             other.execution_command = Some(retry.id);
             other.status = TicketState::Done;
             {
-                let mut db = store.0.lock().unwrap();
+                let mut db = store.0.get().unwrap();
                 let tx = db.transaction().unwrap();
                 super::super::scheduler::save_ticket(&tx, &mut other).unwrap();
                 tx.commit().unwrap();

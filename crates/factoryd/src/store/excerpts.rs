@@ -4,19 +4,19 @@ use super::*;
 /// assigned to the ticket, not the latest activity in the workspace/session.
 pub(super) fn intent_activity(tx: &Transaction<'_>) -> Result<std::collections::BTreeMap<TicketId, String>> {
     let mut stmt = tx.prepare(
-        "SELECT t.id, COALESCE(json_extract(e.data,'$.activity'),'') FROM tickets t
+        "SELECT t.id, COALESCE(((e.data)::jsonb #>> ARRAY['activity']),'') FROM tickets t
          LEFT JOIN task_routing r ON r.ticket_id=t.id
          JOIN excerpts e ON e.command_id=COALESCE(
              (SELECT v.reviewer_id FROM validations v WHERE v.ticket_id=t.id AND v.retired=0
-                AND v.source_id=json_extract(t.data,'$.execution_command')
-                AND json_extract(t.data,'$.status')='validating' LIMIT 1),
-             CASE WHEN json_extract(r.data,'$.resolved')=0
-                AND json_extract(t.data,'$.status') IN ('backlog','ready')
-                AND json_extract(t.data,'$.execution_command') IS NULL
-                THEN json_extract(r.data,'$.command') END,
-             json_extract(t.data,'$.execution_command'))
-         WHERE COALESCE(json_extract(t.data,'$.draft'),0)=0
-            AND json_extract(t.data,'$.status')<>'cancelled'
+                AND v.source_id=((t.data)::jsonb #>> ARRAY['execution_command'])
+                AND ((t.data)::jsonb #>> ARRAY['status'])='validating' LIMIT 1),
+             CASE WHEN (((r.data)::jsonb #>> ARRAY['resolved'])::boolean::integer)=0
+                AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
+                AND ((t.data)::jsonb #>> ARRAY['execution_command']) IS NULL
+                THEN ((r.data)::jsonb #>> ARRAY['command']) END,
+             ((t.data)::jsonb #>> ARRAY['execution_command']))
+         WHERE COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0
+            AND ((t.data)::jsonb #>> ARRAY['status'])<>'cancelled'
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"
     )?;
     let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
@@ -28,9 +28,9 @@ pub(super) fn intent_activity(tx: &Transaction<'_>) -> Result<std::collections::
 
 impl Store {
     pub fn excerpt(&self, id: CommandId) -> Result<Option<SessionExcerpt>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let exists: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM commands WHERE id=$1)",
             [id.to_string()],
             |r| r.get(0),
         )?;
@@ -39,7 +39,7 @@ impl Store {
         }
         let data: Option<String> = db
             .query_row(
-                "SELECT data FROM excerpts WHERE command_id=?1",
+                "SELECT data FROM excerpts WHERE command_id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -53,7 +53,7 @@ impl Store {
         id: CommandId,
         body: ReportExcerpt,
     ) -> Result<SessionExcerpt> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let command = super::work::command(&tx, id, runner, body.ownership_epoch)?;
         let value = body.excerpt;
@@ -90,7 +90,7 @@ impl Store {
         }
         let old: Option<String> = tx
             .query_row(
-                "SELECT data FROM excerpts WHERE command_id=?1",
+                "SELECT data FROM excerpts WHERE command_id=$1",
                 [id.to_string()],
                 |r| r.get(0),
             )
@@ -104,7 +104,7 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
         }
-        tx.execute("INSERT INTO excerpts(command_id,data) VALUES(?1,?2) ON CONFLICT(command_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(&value)?])?;
+        tx.execute("INSERT INTO excerpts(command_id,data) VALUES($1,$2) ON CONFLICT(command_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(&value)?])?;
         tx.commit()?;
         Ok(value)
     }

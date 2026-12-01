@@ -188,7 +188,7 @@ mod client_tests {
             registry: Arc::default(),
             token_hash: None,
             boot_id: BootId::new(),
-            store: Store::open(std::path::Path::new(":memory:")).unwrap(),
+            store: Store::open_test(std::path::Path::new(":memory:")).unwrap(),
             stopping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             mcp_probes: Default::default(),
         };

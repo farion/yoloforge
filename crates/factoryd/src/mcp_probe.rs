@@ -247,7 +247,7 @@ mod tests {
     #[tokio::test]
     async fn only_the_assigned_registration_can_take_and_finish_a_probe_once() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("db")).unwrap();
+        let store = Store::open_test(&dir.path().join("db")).unwrap();
         let runner = RunnerId::new();
         let other = RunnerId::new();
         let program = std::env::current_exe().unwrap();

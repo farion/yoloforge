@@ -3,6 +3,7 @@ services:
     build: .
     image: yoloforge-server:${YOLOFORGE_VERSION:?Set YOLOFORGE_VERSION to the extracted release tag}
     restart: unless-stopped
+    shm_size: 256m
     ports:
       - "127.0.0.1:${FACTORY_PORT:-7432}:7432"
     environment:
@@ -17,7 +18,7 @@ services:
       - /tmp:size=16m,mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    stop_grace_period: 15s
+    stop_grace_period: 60s
     init: true
 secrets:
   bootstrap:

@@ -1,2 +1,0 @@
-ALTER TABLE task_edits ADD COLUMN expires_ms INTEGER NOT NULL DEFAULT 0;
-PRAGMA user_version=54;

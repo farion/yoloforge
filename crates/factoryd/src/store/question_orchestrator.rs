@@ -21,7 +21,7 @@ enum Decision {
     },
 }
 fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
-    tx.execute("INSERT INTO question_evaluations(question_id,data) VALUES(?1,?2) ON CONFLICT(question_id) DO UPDATE SET data=excluded.data",params![e.question_id.to_string(),serde_json::to_string(e)?])?;
+    tx.execute("INSERT INTO question_evaluations(question_id,data) VALUES($1,$2) ON CONFLICT(question_id) DO UPDATE SET data=excluded.data",params![e.question_id.to_string(),serde_json::to_string(e)?])?;
     if e.outcome != "pending" {
         let mut q = super::questions::load(tx, e.question_id)?;
         q.orchestration_note = e.outcome.clone();
@@ -31,7 +31,7 @@ fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
 }
 fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
     let raw: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=?1",
+        "SELECT data FROM commands WHERE id=$1",
         [id.to_string()],
         |r| r.get(0),
     )?;
@@ -86,8 +86,8 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
     let enabled = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM streams s JOIN active_projects p ON p.id=s.project_id
             JOIN scheduler_policies policy ON policy.project_id=p.id
-            WHERE s.id=?1 AND json_extract(policy.data,'$.enabled')=1
-            AND COALESCE(json_extract(p.data,'$.paused'),0)=0
+            WHERE s.id=$1 AND (((policy.data)::jsonb #>> ARRAY['enabled'])::boolean::integer)=1
+            AND COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0
             AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id))",
         [target.stream_id.to_string()], |row| row.get::<_, bool>(0),
     )?;
@@ -102,11 +102,11 @@ pub(super) fn can_check_form(target: &RunnerCommand, payload: &serde_json::Value
 pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64) -> Result<()> {
     let mut query = tx.prepare(
         "SELECT q.data FROM questions q JOIN events e ON e.kind='question.created' AND e.aggregate_id=q.id
-          WHERE json_extract(q.data,'$.state')='pending' AND json_extract(q.data,'$.orchestration_note')=?1
-            AND e.created_unix_ms<=?2",
+          WHERE ((q.data)::jsonb #>> ARRAY['state'])='pending' AND ((q.data)::jsonb #>> ARRAY['orchestration_note'])=$1
+            AND e.created_unix_ms<=$2",
     )?;
     let rows = query.query_map(params![QUESTION_AUTOMATION_PENDING, now.saturating_sub(120_000)],
-        |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     for raw in rows {
         let mut q: Question = serde_json::from_str(&raw)?;
         q.orchestration_note = "human: automatic question evaluation timed out".into();
@@ -128,7 +128,7 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
     {
         return Ok(());
     }
-    let mut active = tx.prepare("SELECT data FROM tickets WHERE project_id=?1 AND json_extract(data,'$.execution_command')=?2")?;
+    let mut active = tx.prepare("SELECT data FROM tickets WHERE project_id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$2")?;
     let tickets = active.query_map(params![owner.project_id.to_string(), target.id.to_string()], |row| row.get::<_, String>(0))?;
     for row in tickets {
         let ticket: Ticket = serde_json::from_str(&row?)?;
@@ -137,17 +137,17 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
         }
     }
     let mut query = tx.prepare(
-        "SELECT data FROM knowledge WHERE project_id=?1 AND retired=0
-            AND json_extract(data,'$.source')=?2
-            AND json_extract(data,'$.source_command') IS NULL
-            AND (json_extract(data,'$.branch') IS NULL OR json_extract(data,'$.branch')=?3)
+        "SELECT data FROM knowledge WHERE project_id=$1 AND retired=0
+            AND ((data)::jsonb #>> ARRAY['source'])=$2
+            AND ((data)::jsonb #>> ARRAY['source_command']) IS NULL
+            AND (((data)::jsonb #>> ARRAY['branch']) IS NULL OR ((data)::jsonb #>> ARRAY['branch'])=$3)
             AND (ticket_id IS NULL OR ticket_id IN (
-                SELECT id FROM tickets WHERE project_id=?1 AND json_extract(data,'$.execution_command')=?4
+                SELECT id FROM tickets WHERE project_id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$4
             )) LIMIT 65",
     )?;
     let rows = query.query_map(params![owner.project_id.to_string(), APPROVED_FAQ_SOURCE,
         target.workspace_spec.as_ref().map(|s| s.base_branch.as_str()).unwrap_or(&owner.branch),
-        target.id.to_string()], |row| row.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        target.id.to_string()], |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     if rows.len() > 64 {
         return Ok(());
     }
@@ -177,7 +177,7 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
 }
 
 pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
-    let mut stmt=tx.prepare("SELECT q.data,e.data FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id LEFT JOIN question_evaluations e ON e.question_id=q.id WHERE s.project_id=?1 AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0 AND COALESCE(json_extract(c.data,'$.agent_spec.role'),'')<>'merger' AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) ORDER BY q.rowid")?;
+    let mut stmt=tx.prepare("SELECT q.data,e.data FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id LEFT JOIN question_evaluations e ON e.question_id=q.id WHERE s.project_id=$1 AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')<>'merger' AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) ORDER BY q.rowid NULLS FIRST")?;
     let rows = stmt
         .query_map([p.project_id.to_string()], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -346,7 +346,7 @@ fn clip(s: &str, max: usize) -> String {
 pub(super) fn controller(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<Option<Workstream>> {
     let id: Option<String> = tx
         .query_row(
-            "SELECT stream_id FROM orchestrators WHERE project_id=?1",
+            "SELECT stream_id FROM orchestrators WHERE project_id=$1",
             [p.project_id.to_string()],
             |r| r.get(0),
         )
@@ -365,22 +365,22 @@ pub(super) fn controller(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<Op
             },
         )?;
         tx.execute(
-            "INSERT INTO orchestrators(project_id,stream_id) VALUES(?1,?2)",
+            "INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
             params![p.project_id.to_string(), owner.id.to_string()],
         )?;
         owner
     };
-    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
+    let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
     super::supervisor::ensure_automatic(tx, p.project_id, owner.id)?;
     if busy {
         return Ok(None);
     }
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1 AND state='succeeded' AND json_extract(data,'$.kind')='prepare_workspace' AND json_extract(data,'$.ownership_epoch')=?2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
     if prepared {
         return Ok(Some(owner));
     }
     let attempted: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1)",
         [owner.id.to_string()],
         |r| r.get(0),
     )?;

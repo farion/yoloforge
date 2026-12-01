@@ -34,7 +34,7 @@ fn submission(project: ProjectId, draft: bool) -> SubmitTask {
 
 #[test]
 fn opening_a_queued_editor_does_not_block_the_scheduler_or_change_the_revision() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let p = project(&store);
     let original = store.submit_task(submission(p.id, false)).unwrap();
     let request = BeginTaskEdit { request_id: RequestId::new(), expected_revision: original.revision,
@@ -57,8 +57,8 @@ fn opening_a_queued_editor_does_not_block_the_scheduler_or_change_the_revision()
 #[test]
 fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("edit.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("edit.state");
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let original = store.submit_task(submission(p.id, false)).unwrap();
     assert!(store
@@ -110,7 +110,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
         })
         .is_err());
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store
             .begin_task_edit(original.id, begin)
@@ -141,7 +141,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
 #[test]
 fn tasks_cannot_be_edited_after_orchestrator_processing_even_without_a_work_session() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("routing.sqlite")).unwrap();
+    let store = Store::open_test(&dir.path().join("routing.state")).unwrap();
     let p = project(&store);
     let original = store.submit_task(submission(p.id, false)).unwrap();
     store.autostart_runner(RunnerId::new()).unwrap();
@@ -177,7 +177,7 @@ fn tasks_cannot_be_edited_after_orchestrator_processing_even_without_a_work_sess
 
 #[test]
 fn a_draft_can_be_edited_again_after_saving_without_releasing_work() {
-    let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let p = project(&store);
     let original = store.submit_task(submission(p.id, true)).unwrap();
     let edit = store
@@ -216,8 +216,8 @@ fn a_draft_can_be_edited_again_after_saving_without_releasing_work() {
 #[test]
 fn project_deletion_requires_confirmation_is_replay_safe_and_preserves_history() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("delete.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = directory.path().join("delete.state");
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let ticket = store.submit_task(submission(p.id, true)).unwrap();
     let body = DeleteProject {
@@ -265,7 +265,7 @@ fn project_deletion_requires_confirmation_is_replay_safe_and_preserves_history()
         Err(StoreError::NotFound)
     ));
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.delete_project(p.id, body).unwrap(), deleted);
     assert!(store.snapshot().unwrap().projects.is_empty());
     assert_eq!(store.snapshot().unwrap().tickets[0], ticket);
@@ -277,7 +277,7 @@ fn project_deletion_requires_confirmation_is_replay_safe_and_preserves_history()
 #[test]
 fn project_deletion_never_stops_or_hides_queued_work() {
     let directory = tempfile::tempdir().unwrap();
-    let store = Store::open(&directory.path().join("busy.sqlite")).unwrap();
+    let store = Store::open_test(&directory.path().join("busy.state")).unwrap();
     let p = project(&store);
     let stream = store
         .create_stream(CreateStream {
@@ -319,7 +319,7 @@ fn project_deletion_never_stops_or_hides_queued_work() {
 fn drafts_survive_restart_cannot_be_scheduled_or_manually_assigned_and_release_is_idempotent() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let runner = RunnerId::new();
     let draft = submission(p.id, true);
@@ -340,7 +340,7 @@ fn drafts_survive_restart_cannot_be_scheduled_or_manually_assigned_and_release_i
         Err(StoreError::Invalid(_))
     ));
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.snapshot().unwrap().tickets[0], ticket);
     let mut release = submission(p.id, false);
     release.task.id = Some(ticket.id);
@@ -354,7 +354,7 @@ fn drafts_survive_restart_cannot_be_scheduled_or_manually_assigned_and_release_i
 #[test]
 fn explicit_scheduler_pause_is_not_undone_by_desktop_task_submission() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let runner = RunnerId::new();
     store
@@ -378,7 +378,7 @@ fn explicit_scheduler_pause_is_not_undone_by_desktop_task_submission() {
 #[test]
 fn legacy_task_replay_and_new_submission_have_distinct_fingerprints() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     let body = submission(p.id, false).task;
     let old = store.save_task(body.clone()).unwrap();
@@ -397,7 +397,7 @@ fn legacy_task_replay_and_new_submission_have_distinct_fingerprints() {
 #[test]
 fn history_pages_are_complete_stable_and_newest_first_without_cursor_gaps() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let p = project(&store);
     for i in 0..121 {
         store
@@ -430,7 +430,7 @@ fn history_pages_are_complete_stable_and_newest_first_without_cursor_gaps() {
 #[tokio::test]
 async fn presence_is_registration_fenced_scoped_and_not_recovered_as_live_after_server_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let token = "desktop-test-token-at-least-thirty-two-bytes";
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();

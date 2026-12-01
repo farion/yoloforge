@@ -4,13 +4,13 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
     const REASON: &str = "Der Runner konnte den Worktree nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet.";
     for id in &owner.ticket_ids {
         let raw: Option<(String, String)> = tx.query_row("SELECT t.data,r.prompt FROM tickets t JOIN scheduler_runs r ON r.ticket_id=t.id
-            WHERE t.id=?1 AND r.agent_id=?2 AND json_extract(t.data,'$.execution_command')=?2
-            AND json_extract(t.data,'$.status')='in_progress'",
+            WHERE t.id=$1 AND r.agent_id=$2 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=$2
+            AND ((t.data)::jsonb #>> ARRAY['status'])='in_progress'",
             params![id.to_string(), command.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         let Some((raw, prompt)) = raw else { continue; };
         let mut ticket: Ticket = serde_json::from_str(&raw)?;
         let retried: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events
-            WHERE kind='task.workspace_requeued' AND aggregate_id=?1)", [id.to_string()], |row| row.get(0))?;
+            WHERE kind='task.workspace_requeued' AND aggregate_id=$1)", [id.to_string()], |row| row.get(0))?;
         if !retried && ticket.requested_session.is_none() && ticket.session_prompt_request.is_none() {
             queue_fresh_worktree(tx, &mut ticket, command.id, &prompt)?;
         } else {
@@ -24,8 +24,8 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
 }
 
 pub(super) fn queue_fresh_worktree(tx: &Transaction<'_>, ticket: &mut Ticket, failed: CommandId, prompt: &str) -> Result<()> {
-    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [ticket.id.to_string()])?;
-    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [ticket.id.to_string()])?;
+    tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [ticket.id.to_string()])?;
+    tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [ticket.id.to_string()])?;
     ticket.execution_command = None;
     ticket.requested_session = None;
     ticket.session_prompt_request = None;
@@ -49,28 +49,28 @@ fn tombstone_intent(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     ticket.status = TicketState::Cancelled;
     ticket.routing_note = "Intent gelöscht".into();
     super::scheduler::save_ticket(tx, ticket)?;
-    tx.execute("INSERT INTO deleted_intents(ticket_id) VALUES(?1)", [&id])?;
+    tx.execute("INSERT INTO deleted_intents(ticket_id) VALUES($1)", [&id])?;
     event(tx, "task.deleted", id, ticket)
 }
 
 pub(super) fn deletion_stop_requested(tx: &Connection, command: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=?1 AND kind='task.delete_stop_requested')",
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.delete_stop_requested')",
         [command.to_string()], |row| row.get(0))?)
 }
 
 pub(super) fn stop_deleted_intent(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
     let rows = {
         let mut stmt = tx.prepare("SELECT c.data FROM commands c JOIN stream_tickets st ON st.stream_id=c.stream_id
-            WHERE st.ticket_id=?1 AND c.state IN ('pending','accepted')
-              AND (c.id=?2 OR ?2 IS NULL)
+            WHERE st.ticket_id=$1 AND c.state IN ('pending','accepted')
+              AND (c.id=$2 OR $2 IS NULL)
               AND NOT EXISTS(SELECT 1 FROM stream_tickets linked JOIN tickets t ON t.id=linked.ticket_id
-                   WHERE linked.stream_id=c.stream_id AND t.id<>?1
-                     AND json_extract(t.data,'$.status') NOT IN ('done','cancelled')
-                     AND (json_extract(t.data,'$.execution_command')=c.id
-                          OR json_extract(t.data,'$.execution_command') IS NULL))")?;
+                   WHERE linked.stream_id=c.stream_id AND t.id<>$1
+                     AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('done','cancelled')
+                     AND (((t.data)::jsonb #>> ARRAY['execution_command'])=c.id
+                          OR ((t.data)::jsonb #>> ARRAY['execution_command']) IS NULL))")?;
         let rows = stmt.query_map(params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string())],
             |row| row.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
+        rows.collect::<pg::Result<Vec<_>>>()?
     };
     for raw in rows {
         let mut command: RunnerCommand = serde_json::from_str(&raw)?;
@@ -95,7 +95,7 @@ pub(super) fn stop_deleted_intent(tx: &Transaction<'_>, ticket: &Ticket) -> Resu
 
 pub(super) fn require_no_publication_recovery(tx: &Connection, project: ProjectId) -> Result<()> {
     let busy = tx.query_row("SELECT EXISTS(SELECT 1 FROM publication_recovery_holds
-        WHERE project_id=?1 AND expires_ms>?2)",
+        WHERE project_id=$1 AND expires_ms>$2)",
         params![project.to_string(), super::super::unix_ms()], |row| row.get::<_, bool>(0))?;
     if busy { return Err(StoreError::WorkConflict); }
     Ok(())
@@ -116,7 +116,7 @@ pub(super) fn set_publication_state(
     tx: &Transaction<'_>, owner: &Workstream, command: CommandId, state: TicketState, note: &str,
 ) -> Result<()> {
     for id in &owner.ticket_ids {
-        let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=?1",
+        let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=$1",
             [id.to_string()], |row| row.get(0))?;
         let mut ticket: Ticket = serde_json::from_str(&raw)?;
         if ticket.execution_command != Some(command) || ticket.status == TicketState::Cancelled {
@@ -126,7 +126,7 @@ pub(super) fn set_publication_state(
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
         ticket.routing_note = note.into();
-        tx.execute("UPDATE tickets SET revision=?1,data=?2 WHERE id=?3",
+        tx.execute("UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
             params![ticket.revision.0, serde_json::to_string(&ticket)?, id.to_string()])?;
         event(tx, "ticket.updated", id.to_string(), &ticket)?;
     }
@@ -137,23 +137,23 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     let row: Option<(String, String, String)> = tx.query_row(
         "SELECT c.data,s.data,p.data FROM commands c JOIN streams s ON s.id=c.stream_id
          JOIN active_projects p ON p.id=s.project_id
-         WHERE c.id=?1 AND c.runner_id=?2 AND c.state='succeeded'
+         WHERE c.id=$1 AND c.runner_id=$2 AND c.state='succeeded'
             AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=s.id)
-           AND COALESCE(json_extract(p.data,'$.paused'),0)=0
+           AND COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0
             AND NOT EXISTS(SELECT 1 FROM commands n WHERE n.stream_id=c.stream_id AND n.rowid>c.rowid
-                AND (n.state IN ('pending','accepted') OR json_extract(n.data,'$.kind')='run_agent' OR ?4=0))
+                AND (n.state IN ('pending','accepted') OR ((n.data)::jsonb #>> ARRAY['kind'])='run_agent' OR $4=0))
            AND EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=
-                 CASE WHEN json_extract(c.data,'$.agent_spec.role')=?3
-                      THEN json_extract(c.data,'$.agent_spec.prompt') ELSE c.id END
-                 AND json_extract(a.data,'$.final_scan_complete')=1)
+                 CASE WHEN ((c.data)::jsonb #>> ARRAY['agent_spec','role'])=$3
+                      THEN ((c.data)::jsonb #>> ARRAY['agent_spec','prompt']) ELSE c.id END
+                 AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)
          AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
-                WHERE st.stream_id=c.stream_id AND json_extract(t.data,'$.execution_command')=c.id
-                  AND json_extract(t.data,'$.status') IN ('in_progress','blocked')
-                  AND COALESCE(json_extract(t.data,'$.routing_note'),'')<>?5
+                WHERE st.stream_id=c.stream_id AND ((t.data)::jsonb #>> ARRAY['execution_command'])=c.id
+                  AND ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked')
+                  AND COALESCE(((t.data)::jsonb #>> ARRAY['routing_note']),'')<>$5
                   AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
             AND NOT EXISTS(SELECT 1 FROM commands n JOIN streams w ON w.id=n.stream_id
                  WHERE n.state IN ('pending','accepted')
-                   AND (n.stream_id=s.id OR (?4=0 AND w.project_id=s.project_id)))",
+                   AND (n.stream_id=s.id OR ($4=0 AND w.project_id=s.project_id)))",
          params![id.to_string(), runner.to_string(), APPROVED_PUBLICATION_ROLE, review_snapshot, MERGER_ATTEMPTS_EXHAUSTED_NOTE],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
@@ -185,10 +185,10 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     }
     if review_snapshot && !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         WHERE r.agent_id=?1 AND json_extract(t.data,'$.execution_command')=?1
-          AND json_extract(t.data,'$.status') IN ('blocked','in_progress')
+         WHERE r.agent_id=$1 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=$1
+          AND ((t.data)::jsonb #>> ARRAY['status']) IN ('blocked','in_progress')
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-         AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=?1 AND v.retired=0))",
+         AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=$1 AND v.retired=0))",
         [id.to_string()], |row| row.get::<_, bool>(0),
     )? {
         return Ok(None);
@@ -199,10 +199,10 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
         return Ok(None);
     }
     if !review_snapshot && is_implementer(&command)
-        && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=?1)",
+        && tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE agent_id=$1)",
             [id.to_string()], |row| row.get::<_, bool>(0))?
         && !tx.query_row("SELECT EXISTS(SELECT 1 FROM publication_recovery_holds
-                WHERE command_id=?1 AND expires_ms>?2)",
+                WHERE command_id=$1 AND expires_ms>$2)",
             params![id.to_string(), super::super::unix_ms()], |row| row.get::<_, bool>(0))?
     {
         return Ok(None);
@@ -216,11 +216,11 @@ pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
         return Ok(false);
     }
     Ok(!db.query_row(
-        "SELECT NOT EXISTS(SELECT 1 FROM active_projects WHERE id=?2)
-        OR EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=?1)
-        OR EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=?1)
-        OR EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=?1)
-        OR EXISTS(SELECT 1 FROM events WHERE aggregate_id=?1 AND kind='task.routing')",
+        "SELECT NOT EXISTS(SELECT 1 FROM active_projects WHERE id=$2)
+        OR EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)
+        OR EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=$1)
+        OR EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=$1)
+        OR EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.routing')",
         params![t.id.to_string(), t.project_id.to_string()],
         |r| r.get::<_, bool>(0),
     )?)
@@ -228,10 +228,10 @@ pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
 impl Store {
     pub fn delete_task(&self, id: TicketId, body: DeleteTask) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.delete/{id}"), &body, |tx| {
-            let raw: Option<String> = tx.query_row("SELECT data FROM tickets WHERE id=?1",
+            let raw: Option<String> = tx.query_row("SELECT data FROM tickets WHERE id=$1",
                 [id.to_string()], |row| row.get(0)).optional()?;
             let mut ticket: Ticket = serde_json::from_str(&raw.ok_or(StoreError::NotFound)?)?;
-            let already_deleted = tx.query_row("SELECT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=?1)",
+            let already_deleted = tx.query_row("SELECT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=$1)",
                 [id.to_string()], |row| row.get::<_, bool>(0))?;
             if !already_deleted {
                 tombstone_intent(tx, &mut ticket)?;
@@ -260,20 +260,20 @@ impl Store {
     }
 
     fn pending_result_recoveries(&self, runner: RunnerId, review_snapshot: bool) -> Result<Vec<CommandId>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        let tx = db.transaction()?;
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
         let ids = {
             let mut query = tx.prepare(
                 "SELECT c.id FROM tickets t
-                 JOIN commands c ON c.id=json_extract(t.data,'$.execution_command')
-                 WHERE c.runner_id=?1 AND c.state='succeeded'
-                   AND json_extract(t.data,'$.status') IN ('in_progress','blocked')
-                   AND COALESCE(json_extract(t.data,'$.draft'),0)=0
-                   AND (?2=0 OR EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=t.id AND r.agent_id=c.id))
-                 GROUP BY c.id ORDER BY MIN(c.rowid)",
+                 JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
+                 WHERE c.runner_id=$1 AND c.state='succeeded'
+                   AND ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked')
+                   AND COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0
+                   AND ($2=0 OR EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=t.id AND r.agent_id=c.id))
+                 GROUP BY c.id ORDER BY MIN(c.rowid) NULLS FIRST",
             )?;
             let rows = query.query_map(params![runner.to_string(), review_snapshot], |row| row.get::<_, String>(0))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
+            rows.collect::<pg::Result<Vec<_>>>()?
         };
         let mut pending = Vec::new();
         for id in ids {
@@ -286,25 +286,25 @@ impl Store {
     }
 
     fn claim_result_recovery(&self, runner: RunnerId, id: CommandId, grant: RequestId, review_snapshot: bool) -> Result<bool> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let Some((_, owner)) = recoverable_publication(&tx, runner, id, review_snapshot)? else { return Ok(false); };
         let now = super::super::unix_ms();
-        if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=?1 AND expires_ms>?2)",
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)",
             params![runner.to_string(), now], |row| row.get::<_, bool>(0))? {
             return Ok(false);
         }
-        tx.execute("DELETE FROM publication_recovery_holds WHERE expires_ms<=?1", [now])?;
-        let acquired = tx.execute("INSERT OR IGNORE INTO publication_recovery_holds
-            (project_id,command_id,runner_id,grant_id,expires_ms) VALUES(?1,?2,?3,?4,?5)",
+        tx.execute("DELETE FROM publication_recovery_holds WHERE expires_ms<=$1", [now])?;
+        let acquired = tx.execute("INSERT INTO publication_recovery_holds
+            (project_id,command_id,runner_id,grant_id,expires_ms) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
             params![owner.project_id.to_string(), id.to_string(), runner.to_string(), grant.to_string(), now.saturating_add(120_000)])? == 1;
         tx.commit()?;
         Ok(acquired)
     }
 
     pub fn release_publication_recovery(&self, runner: RunnerId, id: CommandId, grant: RequestId) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-        db.execute("DELETE FROM publication_recovery_holds WHERE command_id=?1 AND runner_id=?2 AND grant_id=?3",
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        db.execute("DELETE FROM publication_recovery_holds WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3",
             params![id.to_string(), runner.to_string(), grant.to_string()])?;
         self.wake_scheduler();
         Ok(())
@@ -324,7 +324,7 @@ impl Store {
             if command.ownership_epoch != body.ownership_epoch
                 || command.workspace_spec.as_ref().is_none_or(|s| s.base_branch != body.base_branch)
                 || tx.execute("DELETE FROM publication_recovery_holds
-                      WHERE command_id=?1 AND runner_id=?2 AND grant_id=?3 AND expires_ms>?4",
+                      WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3 AND expires_ms>$4",
                     params![id.to_string(), runner.to_string(), body.grant_id.to_string(), super::super::unix_ms()])? != 1
             {
                 return Err(StoreError::WorkConflict);
@@ -361,7 +361,7 @@ impl Store {
                 .ok_or(StoreError::WorkConflict)?;
             if command.ownership_epoch != body.ownership_epoch
                 || tx.execute("DELETE FROM publication_recovery_holds
-                      WHERE command_id=?1 AND runner_id=?2 AND grant_id=?3 AND expires_ms>?4",
+                      WHERE command_id=$1 AND runner_id=$2 AND grant_id=$3 AND expires_ms>$4",
                     params![id.to_string(), runner.to_string(), body.grant_id.to_string(), super::super::unix_ms()])? != 1
             {
                 return Err(StoreError::WorkConflict);
@@ -399,7 +399,7 @@ impl Store {
         self.mutate(body.request_id, &format!("task.reconcile_publication/{id}"), &body, |tx| {
             let raw: String = tx.query_row(
                 "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-                 WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::NotFound)?;
             let mut ticket: Ticket = serde_json::from_str(&raw)?;
@@ -413,12 +413,12 @@ impl Store {
             {
                 return Err(StoreError::WorkConflict);
             }
-            let raw: String = tx.query_row("SELECT data FROM commands WHERE id=?1",
+            let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1",
                 [body.command_id.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::NotFound)?;
             let mut command: RunnerCommand = serde_json::from_str(&raw)?;
             let mut owner = super::work::stream(tx, command.stream_id)?;
-            let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=?1",
+            let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
                 [ticket.project_id.to_string()], |row| row.get(0))?;
             let project: Project = serde_json::from_str(&raw)?;
             if owner.project_id != ticket.project_id || !owner.ticket_ids.contains(&id)
@@ -449,7 +449,7 @@ impl Store {
             ticket.status = TicketState::Done;
             ticket.routing_note = "Nachträgliche Übernahme auf dem Zielbranch bestätigt.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
-            let latest: bool = tx.query_row("SELECT id=?1 FROM commands WHERE stream_id=?2 ORDER BY rowid DESC LIMIT 1",
+            let latest: bool = tx.query_row("SELECT id=$1 FROM commands WHERE stream_id=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",
                 params![command.id.to_string(), owner.id.to_string()], |row| row.get(0))?;
             if latest && owner.status == StreamState::Blocked {
                 super::work::save_stream(tx, &mut owner, StreamState::Review)?;
@@ -462,7 +462,7 @@ impl Store {
     pub fn delete_failed_task(&self, id: TicketId, body: DeleteFailedTask) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.delete_failed/{id}"), &body, |tx| {
             let raw: String = tx.query_row(
-                "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id WHERE t.id=?1",
+                "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id WHERE t.id=$1",
                 [id.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::NotFound)?;
             let mut ticket: Ticket = serde_json::from_str(&raw)?;
@@ -475,7 +475,7 @@ impl Store {
                 return Err(StoreError::WorkConflict);
             }
             let raw: String = tx.query_row(
-                "SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1 AND s.project_id=?2",
+                "SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1 AND s.project_id=$2",
                 params![body.failed_command.to_string(), ticket.project_id.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::WorkConflict)?;
             let failed: RunnerCommand = serde_json::from_str(&raw)?;
@@ -495,7 +495,7 @@ impl Store {
         let result = self.mutate(body.request_id, &format!("task.delete_inactive/{id}"), &body, |tx| {
             let raw: String = tx.query_row(
                 "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-                 WHERE t.id=?1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()], |row| row.get(0),
             ).optional()?.ok_or(StoreError::NotFound)?;
             let mut ticket: Ticket = serde_json::from_str(&raw)?;
@@ -508,7 +508,7 @@ impl Store {
             if let Some(command) = ticket.execution_command {
                 let state: Option<String> = tx.query_row(
                     "SELECT c.state FROM commands c JOIN streams s ON s.id=c.stream_id
-                     WHERE c.id=?1 AND s.project_id=?2",
+                     WHERE c.id=$1 AND s.project_id=$2",
                     params![command.to_string(), ticket.project_id.to_string()], |row| row.get(0),
                 ).optional()?;
                 if !matches!(state.as_deref(), Some("succeeded" | "failed")) {
@@ -516,7 +516,7 @@ impl Store {
                 }
             } else if tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM commands c JOIN stream_tickets st ON st.stream_id=c.stream_id
-                 WHERE st.ticket_id=?1 AND c.state IN ('pending','accepted'))",
+                 WHERE st.ticket_id=$1 AND c.state IN ('pending','accepted'))",
                 [id.to_string()], |row| row.get::<_, bool>(0),
             )? {
                 return Err(StoreError::WorkConflict);
@@ -537,10 +537,10 @@ impl Store {
     pub fn skip_blocked_mcp(&self, id: TicketId, body: SkipBlockedMcp) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.skip_mcp/{id}"), &body, |tx| {
             super::draft_resets::require_not_resetting(tx, id)?;
-            let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=?1", [id.to_string()], |r| r.get(0))?;
+            let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0))?;
             let mut ticket: Ticket = serde_json::from_str(&raw)?;
             if ticket.revision != body.expected_revision { return Err(StoreError::RevisionConflict(ticket.revision)); }
-            let raw: String = tx.query_row("SELECT data FROM commands WHERE id=?1", [body.previous_command.to_string()], |r| r.get(0))?;
+            let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [body.previous_command.to_string()], |r| r.get(0))?;
             let failed: RunnerCommand = serde_json::from_str(&raw)?;
             if ticket.status != TicketState::Blocked || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
                 return Err(StoreError::Invalid("MCP ist erforderlich oder dieser Start kann nicht mehr geändert werden"));
@@ -549,9 +549,9 @@ impl Store {
             selected.retain(|mcp| mcp != &body.mcp_id);
             let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
             super::mcp::pin(tx, id, profile, selected)?;
-            let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2",
+            let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
                 params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
-            tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+            tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
             queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
             Ok(ticket)
         });
@@ -560,7 +560,7 @@ impl Store {
     }
     pub fn begin_task_edit(&self, id: TicketId, body: BeginTaskEdit) -> Result<TaskEdit> {
         self.mutate(body.request_id,&format!("task.edit/{id}"),&body,|tx| {
-            let raw:Option<String>=tx.query_row("SELECT data FROM tickets WHERE id=?1",[id.to_string()],|r|r.get(0)).optional()?;
+            let raw:Option<String>=tx.query_row("SELECT data FROM tickets WHERE id=$1",[id.to_string()],|r|r.get(0)).optional()?;
             let mut ticket:Ticket=serde_json::from_str(&raw.ok_or(StoreError::NotFound)?)?;
             if ticket.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(ticket.revision));}
             if !editable(tx,&ticket)? {return Err(StoreError::Invalid("Die Factory hat diese Aufgabe bereits übernommen. Bearbeiten ist nicht mehr möglich"));}
@@ -569,19 +569,19 @@ impl Store {
                 return Ok(TaskEdit { ticket, edit_token: body.request_id, local_mcps });
             }
             let now = super::super::unix_ms();
-            tx.execute("DELETE FROM task_edits WHERE ticket_id=?1 AND expires_ms<=?2", params![id.to_string(), now])?;
-            let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=?1",[id.to_string()],|r|r.get(0)).optional()?;
+            tx.execute("DELETE FROM task_edits WHERE ticket_id=$1 AND expires_ms<=$2", params![id.to_string(), now])?;
+            let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=$1",[id.to_string()],|r|r.get(0)).optional()?;
             let token=if let Some(held)=held {
                 if body.edit_token.map(|id|id.to_string()).as_deref()!=Some(&held) {return Err(StoreError::Invalid("Diese Aufgabe wird bereits in einem anderen Entwurf bearbeitet"));}
                 body.edit_token.ok_or(StoreError::Internal)?
             } else {
                 let token=body.edit_token.unwrap_or(body.request_id);
-                tx.execute("INSERT INTO task_edits(ticket_id,token,expires_ms) VALUES(?1,?2,?3)",params![id.to_string(),token.to_string(),now.saturating_add(60_000)])?;
+                tx.execute("INSERT INTO task_edits(ticket_id,token,expires_ms) VALUES($1,$2,$3)",params![id.to_string(),token.to_string(),now.saturating_add(60_000)])?;
                 ticket.draft=true;
                 ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
                 ticket.updated_unix_ms=super::super::unix_ms();
                 ticket.routing_note="In Bearbeitung als Entwurf — nicht zur Ausführung freigegeben".into();
-                tx.execute("UPDATE tickets SET revision=?1,data=?2 WHERE id=?3",params![ticket.revision.0,serde_json::to_string(&ticket)?,id.to_string()])?;
+                tx.execute("UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",params![ticket.revision.0,serde_json::to_string(&ticket)?,id.to_string()])?;
                 event(tx,"task.edit_started",id.to_string(),&ticket)?;
                 token
             };
@@ -591,20 +591,20 @@ impl Store {
     }
     pub fn delete_project(&self, id: ProjectId, body: DeleteProject) -> Result<Project> {
         self.mutate(body.request_id,&format!("project.delete/{id}"),&body,|tx| {
-            let raw:Option<String>=tx.query_row("SELECT data FROM active_projects WHERE id=?1",[id.to_string()],|row|row.get(0)).optional()?;
+            let raw:Option<String>=tx.query_row("SELECT data FROM active_projects WHERE id=$1",[id.to_string()],|row|row.get(0)).optional()?;
             let mut project:Project=serde_json::from_str(&raw.ok_or(StoreError::NotFound)?)?;
             require_no_publication_recovery(tx, id)?;
             if project.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(project.revision));}
             if body.confirm_name!=project.name {return Err(StoreError::Invalid("Zum Löschen den vollständigen Projektnamen bestätigen"));}
-            let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND c.state IN ('pending','accepted'))",[id.to_string()],|row|row.get(0))?;
-            let resetting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=?1 AND d.completed=0)",[id.to_string()],|row|row.get(0))?;
+            let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND c.state IN ('pending','accepted'))",[id.to_string()],|row|row.get(0))?;
+            let resetting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=$1 AND d.completed=0)",[id.to_string()],|row|row.get(0))?;
             if busy || resetting || super::releases::locked(tx, id)? {return Err(StoreError::Invalid("Projekt hat noch laufende oder eingereihte Aufträge und kann nicht gelöscht werden"));}
             project.deleted=true;
             project.paused=true;
             project.revision.0=project.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-            tx.execute("UPDATE projects SET data=?1 WHERE id=?2",params![serde_json::to_string(&project)?,id.to_string()])?;
+            tx.execute("UPDATE projects SET data=$1 WHERE id=$2",params![serde_json::to_string(&project)?,id.to_string()])?;
             for table in ["scheduler_policies","supervisor_policies"] {
-                tx.execute(&format!("UPDATE {table} SET data=json_set(data,'$.enabled',json('false'),'$.revision',json_extract(data,'$.revision')+1) WHERE project_id=?1"),[id.to_string()])?;
+                tx.execute(&format!("UPDATE {table} SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['enabled'],COALESCE(to_jsonb(('false')::jsonb),'null'::jsonb),true),ARRAY['revision'],COALESCE(to_jsonb((((data)::jsonb #>> ARRAY['revision'])::bigint)+1),'null'::jsonb),true))::text WHERE project_id=$1"),[id.to_string()])?;
             }
             event(tx,"project.deleted",id.to_string(),&project)?;
             Ok(project)
@@ -623,7 +623,7 @@ impl Store {
                 }
                 let data: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM active_projects WHERE id=?1",
+                        "SELECT data FROM active_projects WHERE id=$1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
@@ -635,7 +635,7 @@ impl Store {
                 p.max_sessions = b.max_sessions;
                 p.revision.0 += 1;
                 tx.execute(
-                    "UPDATE projects SET data=?1 WHERE id=?2",
+                    "UPDATE projects SET data=$1 WHERE id=$2",
                     params![serde_json::to_string(&p)?, id.to_string()],
                 )?;
                 super::scheduler::set_limit(tx, id, b.max_sessions)?;
@@ -649,7 +649,7 @@ impl Store {
             require_no_publication_recovery(tx, id)?;
             let data: Option<String> = tx
                 .query_row(
-                    "SELECT data FROM active_projects WHERE id=?1",
+                    "SELECT data FROM active_projects WHERE id=$1",
                     [id.to_string()],
                     |r| r.get(0),
                 )
@@ -661,7 +661,7 @@ impl Store {
             p.paused = b.paused;
             p.revision.0 += 1;
             tx.execute(
-                "UPDATE projects SET data=?1 WHERE id=?2",
+                "UPDATE projects SET data=$1 WHERE id=$2",
                 params![serde_json::to_string(&p)?, id.to_string()],
             )?;
             event(tx, "project.paused", id.to_string(), &p)?;
@@ -690,8 +690,8 @@ impl Store {
     }
     pub fn prompt_session(&self, root: CommandId, body: PromptSession) -> Result<Ticket> {
         let project = {
-            let db = self.0.lock().map_err(|_| StoreError::Internal)?;
-            db.query_row("SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1",
+            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            db.query_row("SELECT s.project_id FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",
                 [root.to_string()], |r| r.get::<_, String>(0)).optional()?.ok_or(StoreError::NotFound)?
                 .parse().map_err(|_| StoreError::Internal)?
         };
@@ -733,28 +733,28 @@ impl Store {
             }
             validate_images(&b.images).map_err(StoreError::Invalid)?;
             validate_files(&submission.files).map_err(StoreError::Invalid)?;
-            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=?1)",[b.project_id.to_string()],|r|r.get(0))?;if !exists{return Err(StoreError::NotFound);}
+            let exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM active_projects WHERE id=$1)",[b.project_id.to_string()],|r|r.get(0))?;if !exists{return Err(StoreError::NotFound);}
             let now=super::super::unix_ms();
              let session = if let Some(root)=b.requested_session {
-                let data:Option<String>=tx.query_row("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=?1 AND s.project_id=?2",params![root.to_string(),b.project_id.to_string()],|r|r.get(0)).optional()?;
+                let data:Option<String>=tx.query_row("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1 AND s.project_id=$2",params![root.to_string(),b.project_id.to_string()],|r|r.get(0)).optional()?;
                  let c:RunnerCommand=serde_json::from_str(&data.ok_or(StoreError::Invalid("Session gehoert nicht zu diesem Projekt"))?)?;
                  if super::manual_sessions::held(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
                  if super::draft_resets::retired(tx, c.stream_id)? { return Err(StoreError::WorkConflict); }
                  if c.kind!=CommandKind::RunAgent || c.session_root()!=root || c.agent_spec.as_ref().is_none_or(|a|a.read_only || factory_protocol::directs::is_manual_role(&a.role)){return Err(StoreError::Invalid("Keine auswaehlbare Arbeitssession"));}
                  if direct && tx.query_row(
-                     "SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=?1)",
+                     "SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=$1)",
                      [c.stream_id.to_string()], |r| r.get::<_, bool>(0))? {
                      return Err(StoreError::Invalid("Session-Laufzeit wurde beendet oder wird beendet"));
                  }
                  c.agent_spec
              } else { None };
             let mut t=if let Some(id)=b.id {
-                let data:Option<String>=tx.query_row("SELECT data FROM tickets WHERE id=?1",[id.to_string()],|r|r.get(0)).optional()?;let t:Ticket=serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let data:Option<String>=tx.query_row("SELECT data FROM tickets WHERE id=$1",[id.to_string()],|r|r.get(0)).optional()?;let t:Ticket=serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
                 if t.project_id!=b.project_id{return Err(StoreError::WorkConflict);}
                 if legacy && !t.files.is_empty() { return Err(StoreError::Invalid("Dieser Client kann Datei-Anhänge nicht bearbeiten; Desktop-Aufgabendialog verwenden")); }
                 if t.revision!=b.expected_revision{return Err(StoreError::RevisionConflict(t.revision));}
                 if !editable(tx,&t)? {return Err(StoreError::Invalid("Aufgabe bereits verarbeitet; neuen Prompt als Folgeaufgabe speichern"));}
-                let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=?1 AND expires_ms>?2",params![id.to_string(),now],|r|r.get(0)).optional()?;
+                let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2",params![id.to_string(),now],|r|r.get(0)).optional()?;
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
             }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
@@ -805,7 +805,7 @@ impl Store {
                      return Err(StoreError::Invalid("Gewähltes Modell oder Zugang passt nicht zur ausgewählten Session; neue Session wählen"));
                  }
              }
-              tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES(?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",params![t.id.to_string(),t.project_id.to_string(),t.revision.0,serde_json::to_string(&t)?])?;
+              tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",params![t.id.to_string(),t.project_id.to_string(),t.revision.0,serde_json::to_string(&t)?])?;
               if !t.draft {
                   super::skills::pin(tx, t.id, &repo_skills)?;
                }
@@ -813,7 +813,7 @@ impl Store {
              if let Some(models) = models {
                  super::models::save_ticket(tx, t.id, &models)?;
              }
-            tx.execute("DELETE FROM task_edits WHERE ticket_id=?1",[t.id.to_string()])?;
+            tx.execute("DELETE FROM task_edits WHERE ticket_id=$1",[t.id.to_string()])?;
             if !t.draft && legacy { super::scheduler::activate_prompts(tx,t.project_id)?; }
              if direct {
                  super::sessions::reopen_for_prompt(tx, b.requested_session.ok_or(StoreError::Internal)?, t.id)?;
@@ -832,21 +832,21 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
     const UNSENT: &str = "OpenCode continuation stopped before sending the prompt;";
     let candidates = {
         let mut query = tx.prepare(
-            "SELECT t.data FROM tickets t JOIN commands c ON c.id=json_extract(t.data,'$.execution_command')
+            "SELECT t.data FROM tickets t JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
              LEFT JOIN archive_status a ON a.command_id=c.id
-             WHERE t.project_id=?1 AND json_extract(t.data,'$.status') IN ('in_progress','blocked')
-               AND c.state='failed' AND json_extract(c.data,'$.kind')='run_agent'
-               AND instr(json_extract(c.data,'$.result.agent.summary'),?2)=1
-               AND (json_extract(a.data,'$.final_scan_complete')=1
-                    OR (json_extract(c.data,'$.agent_spec.continuation.root_command_id') IS NOT NULL
-                        AND instr(json_extract(c.data,'$.result.agent.summary'),?3)=1))
+             WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked')
+               AND c.state='failed' AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
+               AND strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$2)=1
+               AND ((((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1
+                    OR (((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']) IS NOT NULL
+                        AND strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$3)=1))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
-             ORDER BY c.rowid",
+             ORDER BY c.rowid NULLS FIRST",
         )?;
         let rows = query.query_map(params![project.to_string(), SESSION_STOPPED_PREFIX,
             format!("{SESSION_STOPPED_PREFIX}\n{UNSENT}")], |row| row.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
+        rows.collect::<pg::Result<Vec<_>>>()?
     };
     for raw in candidates {
         let ticket: Ticket = serde_json::from_str(&raw)?;
@@ -884,10 +884,10 @@ fn can_restart_mcp(tx: &Transaction<'_>, ticket: &Ticket, failed: &RunnerCommand
         || !is_implementer(failed) || failed.agent_spec.as_ref().is_none_or(|spec| spec.read_only || spec.continuation.is_some())
         || blocked_mcp(failed).is_none()
         || super::manual_sessions::held(tx, failed.stream_id)? { return Ok(false); }
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2)
-        AND (SELECT id FROM commands WHERE stream_id=?3 ORDER BY rowid DESC LIMIT 1)=?2
-        AND NOT EXISTS(SELECT 1 FROM commands WHERE stream_id=?3 AND state IN ('pending','accepted'))
-        AND NOT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=?1)",
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2)
+        AND (SELECT id FROM commands WHERE stream_id=$3 ORDER BY rowid DESC NULLS LAST LIMIT 1)=$2
+        AND NOT EXISTS(SELECT 1 FROM commands WHERE stream_id=$3 AND state IN ('pending','accepted'))
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents WHERE ticket_id=$1)",
         params![ticket.id.to_string(), failed.id.to_string(), failed.stream_id.to_string()], |r| r.get(0))?)
 }
 
@@ -910,9 +910,9 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
         || failed.requires_target_git()
         || failed.agent_spec.as_ref().is_none_or(|s| s.read_only || !s.role.is_empty())
         || !matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)
-        || !tx.query_row("SELECT id=?1 FROM commands WHERE stream_id=?2 ORDER BY rowid DESC LIMIT 1",
+        || !tx.query_row("SELECT id=$1 FROM commands WHERE stream_id=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",
             params![failed.id.to_string(), owner.id.to_string()], |r| r.get::<_, bool>(0))?
-        || tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1 AND json_extract(data,'$.state')<>'answered')",
+        || tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND ((data)::jsonb #>> ARRAY['state'])<>'answered')",
             [failed.id.to_string()], |r| r.get::<_, bool>(0))?
     {
         return Err(StoreError::WorkConflict);
@@ -928,7 +928,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
         return Err(StoreError::WorkConflict);
     }
     super::validation::defer_publication(tx, &mut next)?;
-    tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2 AND agent_id=?3",
+    tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
         params![next.id.to_string(), ticket.id.to_string(), failed.id.to_string()])?;
     ticket.execution_command = Some(next.id);
     ticket.status = TicketState::InProgress;
@@ -940,7 +940,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
 
 fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, automatic: bool) -> Result<Ticket> {
     super::draft_resets::require_not_resetting(tx, id)?;
-    let raw: Option<String> = tx.query_row("SELECT data FROM tickets WHERE id=?1", [id.to_string()], |r| r.get(0)).optional()?;
+    let raw: Option<String> = tx.query_row("SELECT data FROM tickets WHERE id=$1", [id.to_string()], |r| r.get(0)).optional()?;
     let mut ticket: Ticket = serde_json::from_str(&raw.ok_or(StoreError::NotFound)?)?;
     if ticket.revision != body.expected_revision {
         return Err(StoreError::RevisionConflict(ticket.revision));
@@ -949,13 +949,13 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         || ticket.execution_command != Some(body.previous_command) {
         return Err(StoreError::Invalid("Intent hat keinen erneut einreihbaren fehlgeschlagenen Auftrag"));
     }
-    let raw: String = tx.query_row("SELECT data FROM commands WHERE id=?1", [body.previous_command.to_string()], |r| r.get(0))?;
+    let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [body.previous_command.to_string()], |r| r.get(0))?;
     let failed: RunnerCommand = serde_json::from_str(&raw)?;
     if !automatic && super::validation::retry(tx, &mut ticket, &failed)? {
         return Ok(ticket);
     }
     let owner = super::work::stream(tx, failed.stream_id)?;
-    let latest: String = tx.query_row("SELECT id FROM commands WHERE stream_id=?1 ORDER BY rowid DESC LIMIT 1",
+    let latest: String = tx.query_row("SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
         [owner.id.to_string()], |r| r.get(0))?;
     if failed.state != CommandState::Failed || latest != failed.id.to_string()
         || failed.agent_spec.as_ref().is_some_and(|s| s.role == MERGER_ROLE)
@@ -965,7 +965,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     {
         return Err(StoreError::WorkConflict);
     }
-    if tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=?1 AND json_extract(data,'$.state')<>'answered')",
+    if tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND ((data)::jsonb #>> ARRAY['state'])<>'answered')",
         [failed.id.to_string()], |r| r.get::<_,bool>(0))?
     {
         return Err(StoreError::Invalid("Offene oder ungeklärte Fragen zuerst klären"));
@@ -975,9 +975,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
             let selected = super::mcp::task_optional(tx, id)?;
             let profile = super::mcp::resolve(tx, ticket.project_id, &selected)?;
             super::mcp::pin(tx, id, profile, selected)?;
-            let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2",
+            let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
                 params![id.to_string(), failed.id.to_string()], |r| r.get(0))?;
-            tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+            tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
             queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
             return Ok(ticket);
         }
@@ -986,7 +986,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         && !super::manual_sessions::held(tx, owner.id)?
         && matches!(&failed.result, Some(CommandOutput::Agent { agent }) if workspace_identity_failure(&agent.summary))
     {
-        let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=?1 AND agent_id=?2",
+        let prompt: String = tx.query_row("SELECT prompt FROM scheduler_runs WHERE ticket_id=$1 AND agent_id=$2",
             params![id.to_string(), failed.id.to_string()], |row| row.get(0))?;
         queue_fresh_worktree(tx, &mut ticket, failed.id, &prompt)?;
         return Ok(ticket);
@@ -1000,9 +1000,9 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only)
         && !super::manual_sessions::held(tx, owner.id)?
     {
-        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=?1", [id.to_string()])?;
-        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=?1", [id.to_string()])?;
-        tx.execute("DELETE FROM task_routing WHERE ticket_id=?1", [id.to_string()])?;
+        tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [id.to_string()])?;
+        tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [id.to_string()])?;
+        tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
         ticket.execution_command = None;
         ticket.requested_session = None;
         ticket.session_prompt_request = None;
@@ -1058,10 +1058,10 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     }
     super::validation::defer_publication(tx, &mut next)?;
     if failed.kind == CommandKind::PrepareWorkspace {
-        tx.execute("UPDATE scheduler_runs SET prepare_id=?1 WHERE ticket_id=?2 AND prepare_id=?3 AND agent_id IS NULL",
+        tx.execute("UPDATE scheduler_runs SET prepare_id=$1 WHERE ticket_id=$2 AND prepare_id=$3 AND agent_id IS NULL",
             params![next.id.to_string(),id.to_string(),failed.id.to_string()])?;
     } else {
-        tx.execute("UPDATE scheduler_runs SET agent_id=?1 WHERE ticket_id=?2 AND agent_id=?3",
+        tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
             params![next.id.to_string(),id.to_string(),failed.id.to_string()])?;
     }
     ticket.execution_command = Some(next.id);
@@ -1073,7 +1073,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     } else {
         "Intent erneut eingereiht; vorhandene Ergebnisse werden vor Wiederholung geprüft"
     }.into();
-    tx.execute("UPDATE tickets SET revision=?1,data=?2 WHERE id=?3",
+    tx.execute("UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
         params![ticket.revision.0,serde_json::to_string(&ticket)?,id.to_string()])?;
     event(tx, if automatic { "task.session_recovered" } else { "task.retried" }, id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id

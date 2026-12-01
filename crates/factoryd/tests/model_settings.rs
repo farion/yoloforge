@@ -109,7 +109,7 @@ fn prepare(store: &Store, c: &RunnerCommand) {
 fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqueue() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("factory.db");
-    let store = Store::open(&db).unwrap();
+    let store = Store::open_test(&db).unwrap();
     let project = project(&store);
     set(&store, settings(0, Some(selection("a"))));
     store
@@ -162,7 +162,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         settings,
     }).unwrap();
     drop(store);
-    let store = Store::open(&db).unwrap();
+    let store = Store::open_test(&db).unwrap();
     assert_eq!(store.task_models(ticket.id).unwrap(), Some(models));
     store.scheduler_tick().unwrap();
     let workspace = store.pending(runner).unwrap().pop().unwrap();
@@ -293,7 +293,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
 #[test]
 fn format_migration_backfills_old_queue_once_and_missing_default_blocks_new_release() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("factory.db")).unwrap();
+    let store = Store::open_test(&dir.path().join("factory.db")).unwrap();
     let p = project(&store);
     let old = store
         .save_task(submit(p.id, "Enqueued before a model existed"))

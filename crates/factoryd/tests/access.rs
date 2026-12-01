@@ -8,7 +8,7 @@ const ROOT: &str = "admin-test-token-0123456789abcdef";
 #[tokio::test]
 async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = factoryd::router(ROOT, store.clone());
@@ -177,10 +177,10 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
 }
 
 #[test]
-fn migration_removes_old_codes_without_invalidating_device_keys() {
+fn restart_preserves_device_keys_without_legacy_enrollment_table() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let credential = store
         .create_device(CreateDevice {
             name: "admin".into(),
@@ -189,13 +189,8 @@ fn migration_removes_old_codes_without_invalidating_device_keys() {
         })
         .unwrap();
     drop(store);
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "CREATE TABLE enrollments (code_hash TEXT PRIMARY KEY, expires_unix_ms INTEGER, data TEXT);
-         INSERT INTO enrollments VALUES ('old-code-hash', 9999999999999, '{}');
-         PRAGMA user_version = 47;",
-    ).unwrap();
-    let store = Store::open(&path).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.authenticate_device(&credential.token).unwrap(),
         Some(credential.device)
@@ -205,7 +200,7 @@ fn migration_removes_old_codes_without_invalidating_device_keys() {
         .unwrap();
     assert!(!stored.contains(&credential.token));
     assert_eq!(
-        db.query_row("SELECT count(*) FROM sqlite_master WHERE name = 'enrollments'", [], |r| r.get::<_, u32>(0)).unwrap(),
+        db.query_row("SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name='enrollments'", [], |r| r.get::<_, u32>(0)).unwrap(),
         0,
     );
 }

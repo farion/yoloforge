@@ -13,7 +13,7 @@ impl Store {
             validate_images(&body.images).map_err(StoreError::Invalid)?;
             validate_files(&body.files).map_err(StoreError::Invalid)?;
             let direct: Option<String> = tx.query_row(
-                "SELECT data FROM directs WHERE json_extract(data,'$.root_command_id')=?1",
+                "SELECT data FROM directs WHERE ((data)::jsonb #>> ARRAY['root_command_id'])=$1",
                 [root.to_string()], |row| row.get(0),
             ).optional()?;
             let (command, owner) = if let Some(direct) = direct {
@@ -44,7 +44,7 @@ impl Store {
                 || super::termination::active(tx, owner.id)?
                 || super::tasks::deletion_stop_requested(tx, command.id)?
                 || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
-                || tx.query_row("SELECT COALESCE(json_extract(data,'$.paused'),0) FROM active_projects WHERE id=?1",
+                || tx.query_row("SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0) FROM active_projects WHERE id=$1",
                     [owner.project_id.to_string()], |row| row.get::<_, bool>(0))?
                 || sealed(tx, command.id)?
             {
@@ -58,7 +58,7 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Use the discussion handoff after OpenCode finishes the current answer"));
             }
-            tx.execute("INSERT INTO session_prompt_queue(command_id,data) VALUES(?1,?2)",
+            tx.execute("INSERT INTO session_prompt_queue(command_id,data) VALUES($1,$2)",
                 params![command.id.to_string(), serde_json::to_string(&body)?])?;
             Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root })
         })
@@ -67,7 +67,7 @@ impl Store {
     pub fn poll_session_prompt_queue(
         &self, runner: RunnerId, id: CommandId, poll: SessionPromptQueuePoll,
     ) -> Result<Option<QueuedSessionPrompt>> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction()?;
         let command = super::work::command(&tx, id, runner, poll.ownership_epoch)?;
         if command.state != CommandState::Accepted || command.kind != CommandKind::RunAgent
@@ -77,18 +77,18 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if poll.after != 0 && !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=?1 AND sequence=?2)",
+            "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1 AND sequence=$2)",
             params![id.to_string(), i64::try_from(poll.after).map_err(|_| StoreError::WorkConflict)?],
             |row| row.get::<_, bool>(0),
         )? {
             return Err(StoreError::WorkConflict);
         }
         let next = tx.query_row(
-            "SELECT sequence,data FROM session_prompt_queue WHERE command_id=?1 AND sequence>?2 ORDER BY sequence LIMIT 1",
+            "SELECT sequence,data FROM session_prompt_queue WHERE command_id=$1 AND sequence>$2 ORDER BY sequence NULLS FIRST LIMIT 1",
             params![id.to_string(), poll.after], |row| Ok((row.get::<_, u64>(0)?, row.get::<_, String>(1)?)),
         ).optional()?;
         if next.is_none() && poll.seal {
-            tx.execute("INSERT OR IGNORE INTO session_prompt_queue_seals VALUES(?1)", [id.to_string()])?;
+            tx.execute("INSERT INTO session_prompt_queue_seals(command_id) VALUES($1) ON CONFLICT DO NOTHING", [id.to_string()])?;
         }
         tx.commit()?;
         next.map(|(sequence, data)| Ok(QueuedSessionPrompt { sequence, input: serde_json::from_str(&data)? })).transpose()
@@ -96,13 +96,13 @@ impl Store {
 }
 
 fn sealed(tx: &Connection, id: CommandId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue_seals WHERE command_id=?1)",
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM session_prompt_queue_seals WHERE command_id=$1)",
         [id.to_string()], |row| row.get(0))?)
 }
 
 pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
     if !sealed(tx, id)? && tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM session_prompt_queue WHERE command_id=$1)",
         [id.to_string()], |row| row.get::<_, bool>(0),
     )? {
         return Err(StoreError::WorkConflict);
@@ -111,9 +111,9 @@ pub(super) fn require_drained(tx: &Connection, id: CommandId) -> Result<()> {
 }
 
 pub(super) fn directions(tx: &Connection, id: &str) -> Result<Vec<String>> {
-    let mut query = tx.prepare("SELECT substr(json_extract(data,'$.prompt'),1,3000)
-        FROM session_prompt_queue WHERE command_id=?1 ORDER BY sequence DESC LIMIT 6")?;
-    let mut prompts = query.query_map([id], |row| row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut query = tx.prepare("SELECT substr(((data)::jsonb #>> ARRAY['prompt']),1,3000)
+        FROM session_prompt_queue WHERE command_id=$1 ORDER BY sequence DESC NULLS LAST LIMIT 6")?;
+    let mut prompts = query.query_map([id], |row| row.get(0))?.collect::<pg::Result<Vec<_>>>()?;
     prompts.reverse();
     Ok(prompts)
 }

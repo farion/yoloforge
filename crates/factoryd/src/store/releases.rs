@@ -6,7 +6,7 @@ const LEASE_MS: u64 = 7_000;
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
     let raw: String = db
         .query_row(
-            "SELECT data FROM active_projects WHERE id=?1",
+            "SELECT data FROM active_projects WHERE id=$1",
             [id.to_string()],
             |r| r.get(0),
         )
@@ -37,15 +37,15 @@ pub(super) fn checkout(project: &Project, runner: RunnerId) -> Option<Checkout> 
 
 pub(super) fn locked(db: &Connection, id: ProjectId) -> Result<bool> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM project_releases WHERE project_id=?1 AND active=1)",
+        "SELECT EXISTS(SELECT 1 FROM project_releases WHERE project_id=$1 AND active=1)",
         [id.to_string()],
         |r| r.get(0),
     )?)
 }
 
 pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
-    let mut stmt = db.prepare("SELECT sequence, json_extract(payload,'$.project') FROM events
-        WHERE kind='release.finished' AND json_extract(payload,'$.status')='failed' ORDER BY sequence DESC LIMIT 40")?;
+    let mut stmt = db.prepare("SELECT sequence, ((payload)::jsonb #>> ARRAY['project']) FROM events
+        WHERE kind='release.finished' AND ((payload)::jsonb #>> ARRAY['status'])='failed' ORDER BY sequence DESC NULLS LAST LIMIT 40")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?;
     rows.map(|row| {
         let (sequence, project) = row?;
@@ -60,19 +60,19 @@ pub(super) fn failure_notices(db: &Connection) -> Result<Vec<FailureNotice>> {
 fn busy(db: &Connection, id: ProjectId) -> Result<bool> {
     Ok(locked(db, id)? || db.query_row(
         "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-         WHERE s.project_id=?1 AND (c.state IN ('pending','accepted') OR
-            COALESCE(json_extract(c.data,'$.result.agent.phase'),json_extract(c.data,'$.agent_progress.phase'))='unknown'))
-         OR EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=?1 AND d.completed=0)
-         OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=?1 AND r.state<>'stopped')",
+         WHERE s.project_id=$1 AND (c.state IN ('pending','accepted') OR
+            COALESCE(((c.data)::jsonb #>> ARRAY['result','agent','phase']),((c.data)::jsonb #>> ARRAY['agent_progress','phase']))='unknown'))
+         OR EXISTS(SELECT 1 FROM draft_resets d JOIN streams s ON s.id=d.stream_id WHERE s.project_id=$1 AND d.completed=0)
+         OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN streams s ON s.id=r.stream_id WHERE s.project_id=$1 AND r.state<>'stopped')",
         [id.to_string()], |r| r.get(0))?)
 }
 
 impl Store {
     pub(crate) fn release_checkouts(&self, runner: RunnerId) -> Result<Vec<Checkout>> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let mut stmt =
-            db.prepare("SELECT data FROM active_projects WHERE json_extract(data,?1) IS NOT NULL")?;
-        let rows = stmt.query_map([format!("$.runner_bindings.\"{runner}\"")], |r| {
+            db.prepare("SELECT data FROM active_projects WHERE (data::jsonb #>> ARRAY['runner_bindings',$1::text]) IS NOT NULL")?;
+        let rows = stmt.query_map([runner.to_string()], |r| {
             r.get::<_, String>(0)
         })?;
         rows.filter_map(|row| {
@@ -92,10 +92,10 @@ impl Store {
         id: ProjectId,
         runners: Vec<AvailableRunner>,
     ) -> Result<Overview> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let mut stmt = db
-            .prepare("SELECT data, active AND cancelled FROM project_releases WHERE project_id=?1 ORDER BY rowid DESC")?;
+            .prepare("SELECT data, active<>0 AND cancelled<>0 FROM project_releases WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST")?;
         let rows = stmt.query_map([id.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?;
         Ok(Overview {
             busy: p.paused || busy(&db, id)?,
@@ -113,7 +113,7 @@ impl Store {
     }
 
     pub(crate) fn release_detail(&self, project_id: ProjectId, id: RequestId) -> Result<Detail> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         project(&db, project_id)?;
         detail(&db, project_id, id)
     }
@@ -144,14 +144,14 @@ impl Store {
                 p.setup.as_ref().is_none_or(|s| s.runner_id != *runner), *runner,
             ));
             for (runner, registration, definition, checkout) in candidates {
-                let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=?1 AND expires_ms>?2)",
+                let held: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)",
                     params![runner.to_string(), crate::unix_ms()], |r| r.get(0))?;
                 if held { continue; }
                 definition.manifest.validate().map_err(StoreError::Invalid)?;
                 let run = Release { id: body.request_id, project: id, runner, status: Status::Running, cancel_requested: false,
                     started_unix_ms: crate::unix_ms(), script: definition.script.clone(), checkout_commit: None,
                     checkout_dirty: None, attributes: definition.manifest.values(body.attributes.clone()).map_err(StoreError::Invalid)? };
-                tx.execute("INSERT INTO project_releases(id,project_id,registration,active,lease_until,data) VALUES(?1,?2,?3,1,?4,?5)",
+                tx.execute("INSERT INTO project_releases(id,project_id,registration,active,lease_until,data) VALUES($1,$2,$3,1,$4,$5)",
                     params![run.id.to_string(), id.to_string(), registration.to_string(), run.started_unix_ms + LEASE_MS, serde_json::to_string(&run)?])?;
                 event(tx, "release.started", run.id.to_string(), &run)?;
                 dispatch = Some((registration, Job { run: run.clone(), checkout, definition }));
@@ -163,11 +163,11 @@ impl Store {
     }
 
     pub(crate) fn cancel_release(&self, project_id: ProjectId, id: RequestId) -> Result<()> {
-        let db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let db = self.0.get().map_err(|_| StoreError::Internal)?;
         project(&db, project_id)?;
         detail(&db, project_id, id)?;
         db.execute(
-            "UPDATE project_releases SET cancelled=1 WHERE project_id=?1 AND id=?2 AND active=1",
+            "UPDATE project_releases SET cancelled=1 WHERE project_id=$1 AND id=$2 AND active=1",
             params![project_id.to_string(), id.to_string()],
         )?;
         Ok(())
@@ -189,10 +189,10 @@ impl Store {
         {
             return Err(StoreError::Invalid("Invalid release update"));
         }
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row: Option<(String, String, bool)> = tx.query_row(
-            "SELECT data,log,cancelled FROM project_releases WHERE id=?1 AND registration=?2 AND active=1 AND lease_until>?3",
+            "SELECT data,log,cancelled FROM project_releases WHERE id=$1 AND registration=$2 AND active=1 AND lease_until>$3",
             params![id.to_string(), registration.to_string(), crate::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         ).optional()?;
         let Some((raw, mut log, cancel)) = row else {
@@ -228,7 +228,7 @@ impl Store {
     }
 
     pub fn expire_releases(&self) -> Result<()> {
-        let mut db = self.0.lock().map_err(|_| StoreError::Internal)?;
+        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = fail_active(&tx, Some(crate::unix_ms()))?;
         tx.commit()?;
@@ -241,13 +241,13 @@ impl Store {
 
 pub(super) fn fail_active(tx: &Transaction<'_>, expired_at: Option<u64>) -> Result<bool> {
     let mut stmt = tx.prepare(
-        "SELECT data,log FROM project_releases WHERE active=1 AND (?1 IS NULL OR lease_until<=?1)",
+        "SELECT data,log FROM project_releases WHERE active=1 AND ($1::bigint IS NULL OR lease_until<=$1)",
     )?;
     let rows = stmt
         .query_map([expired_at], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+        .collect::<pg::Result<Vec<_>>>()?;
     let changed = !rows.is_empty();
     for (release, mut log) in rows {
         let mut release: Release = serde_json::from_str(&release)?;
@@ -273,7 +273,7 @@ pub(crate) fn valid_object(s: &str) -> bool {
 fn detail(db: &Connection, project: ProjectId, id: RequestId) -> Result<Detail> {
     let (raw, log, cancel_requested): (String, _, bool) = db
         .query_row(
-            "SELECT data,log,active AND cancelled FROM project_releases WHERE project_id=?1 AND id=?2",
+            "SELECT data,log,active<>0 AND cancelled<>0 FROM project_releases WHERE project_id=$1 AND id=$2",
             params![project.to_string(), id.to_string()],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -306,7 +306,7 @@ fn append(log: &mut String, chunk: &str) {
 fn save(tx: &Transaction<'_>, run: &Release, log: &str) -> Result<()> {
     let active = run.status == Status::Running;
     tx.execute(
-        "UPDATE project_releases SET active=?1,lease_until=?2,data=?3,log=?4 WHERE id=?5",
+        "UPDATE project_releases SET active=$1,lease_until=$2,data=$3,log=$4 WHERE id=$5",
         params![
             active,
             crate::unix_ms() + LEASE_MS,
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn releases_fence_project_work_and_never_redispatch() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("factory.db")).unwrap();
+        let store = Store::open_test(&dir.path().join("factory.db")).unwrap();
         let runner = RunnerId::new();
         let registration = RegistrationId::new();
         let project = store
@@ -472,10 +472,10 @@ mod tests {
         let (retry, _) = store.start_release(project.id, &start(), candidates()).unwrap();
         store
             .0
-            .lock()
+            .get()
             .unwrap()
             .execute(
-                "UPDATE project_releases SET lease_until=0 WHERE id=?1",
+                "UPDATE project_releases SET lease_until=0 WHERE id=$1",
                 [retry.id.to_string()],
             )
             .unwrap();
@@ -502,7 +502,7 @@ mod tests {
     #[test]
     fn release_agent_reuses_its_session_and_rotates_only_after_missing_receipt() {
         use factory_protocol::directs::{DirectSelection, PromptDirect};
-        let store = Store::open(Path::new(":memory:")).unwrap();
+        let store = Store::open_test(Path::new(":memory:")).unwrap();
         let runner = RunnerId::new();
         let project = store
             .create_project(CreateProject {

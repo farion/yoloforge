@@ -1,0 +1,303 @@
+//! Bounded pools with reserved read capacity, sharing one instance-local live schema.
+use super::{Connection, Error, Result};
+use std::{sync::Arc, time::Duration};
+
+struct Runtime {
+    url: String,
+    schema: String,
+    setup: String,
+    // Outlives every pooled connection and runtime-schema cleanup.
+    _embedded: Option<Arc<super::embedded::Server>>,
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // All leases/managers have gone away. Never touch another instance's schema.
+        if let Ok(connection) = Connection::connect(self.url.clone()) {
+            let _ = connection.execute_batch(&format!("DROP SCHEMA {} CASCADE", self.schema));
+        }
+    }
+}
+
+pub struct Manager(Arc<Runtime>, bool);
+impl r2d2::ManageConnection for Manager {
+    type Connection = Connection;
+    type Error = Error;
+
+    fn connect(&self) -> Result<Connection> {
+        let connection = Connection::connect(self.0.url.clone())?;
+        connection.execute_batch(&self.0.setup)?;
+        if self.1 {
+            connection.execute_batch("SET default_transaction_read_only=on")?;
+        }
+        Ok(connection)
+    }
+
+    fn is_valid(&self, connection: &mut Connection) -> Result<()> {
+        connection.execute_batch("SELECT 1")
+    }
+
+    fn has_broken(&self, connection: &mut Connection) -> bool {
+        connection.broken.get()
+            || connection.in_transaction.get()
+            || connection
+                .call(|client| Ok(client.is_closed()))
+                .unwrap_or(true)
+    }
+}
+
+pub struct Lease {
+    connection: r2d2::PooledConnection<Manager>,
+    writer: bool,
+}
+
+impl std::ops::Deref for Lease {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        &self.connection
+    }
+}
+impl std::ops::DerefMut for Lease {
+    fn deref_mut(&mut self) -> &mut Connection {
+        &mut self.connection
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if self.connection.in_transaction.get() {
+            if self.connection.execute_batch("ROLLBACK").is_err() {
+                self.connection.broken.set(true);
+            }
+            self.connection.in_transaction.set(false);
+        }
+        if self.writer
+            && self
+                .connection
+                .execute_batch("SELECT pg_advisory_unlock(74320001)")
+                .is_err()
+        {
+            self.connection.broken.set(true);
+        }
+    }
+}
+
+pub struct Pool {
+    general: r2d2::Pool<Manager>,
+    readers: r2d2::Pool<Manager>,
+}
+
+impl Pool {
+    pub fn new(connection: Connection) -> Result<Self> {
+        let size: u32 = match std::env::var("FACTORY_DB_POOL_SIZE") {
+            Ok(value) => value.parse().map_err(|_| {
+                Error::Configuration(
+                    "FACTORY_DB_POOL_SIZE must be an integer between 2 and 64".into(),
+                )
+            })?,
+            Err(std::env::VarError::NotPresent) => 8,
+            Err(_) => return Err(Error::Configuration("Invalid FACTORY_DB_POOL_SIZE".into())),
+        };
+        if !(2..=64).contains(&size) {
+            return Err(Error::Configuration(
+                "FACTORY_DB_POOL_SIZE must be between 2 and 64".into(),
+            ));
+        }
+        let durable: String = connection.query_row("SELECT current_schema()", [], |r| r.get(0))?;
+        let schema = format!(
+            "factory_runtime_{}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|_| Error::Conversion)?
+                .as_nanos(),
+            super::NEXT_TEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let setup = format!(
+            "SET search_path TO {schema},\"{}\";",
+            durable.replace('"', "\"\"")
+        );
+        connection.execute_batch(&format!("CREATE SCHEMA {schema}"))?;
+        let runtime = Arc::new(Runtime {
+            url: connection.url.clone(),
+            schema,
+            setup,
+            _embedded: connection.embedded.clone(),
+        });
+        connection.execute_batch(&runtime.setup)?;
+        connection.execute_batch(include_str!("../../postgres/runtime.sql"))?;
+        drop(connection);
+        let build = |capacity, read_only| {
+            r2d2::Pool::builder()
+                .max_size(capacity)
+                .min_idle(Some(0))
+                .connection_timeout(Duration::from_secs(30))
+                .idle_timeout(Some(Duration::from_secs(300)))
+                .build(Manager(runtime.clone(), read_only))
+                .map_err(|_| {
+                    Error::Configuration("Cannot initialize PostgreSQL connection pool".into())
+                })
+        };
+        let readers = build(size / 2, true)?;
+        let general = build(size - size / 2, false)?;
+        let pool = Self { general, readers };
+        // Fail startup rather than discover unusable session setup on first request.
+        drop(pool.get()?);
+        drop(pool.read()?);
+        Ok(pool)
+    }
+
+    pub fn get(&self) -> Result<Lease> {
+        let connection = self.general.get().map_err(|_| {
+            Error::Configuration(
+                "PostgreSQL connection pool unavailable (30-second acquisition limit)".into(),
+            )
+        })?;
+        // Retain the former critical section for read/modify/write helpers that
+        // span multiple statements (including auxiliary-file updates). Readers
+        // use their reserved pool and never acquire this writer-only lock.
+        if let Err(error) = connection.execute_batch(
+            "SET lock_timeout='30s'; SELECT pg_advisory_lock(74320001); RESET lock_timeout",
+        ) {
+            connection.broken.set(true);
+            return Err(error);
+        }
+        Ok(Lease {
+            connection,
+            writer: true,
+        })
+    }
+
+    pub fn read(&self) -> Result<Lease> {
+        let connection = self.readers.get().map_err(|_| {
+            Error::Configuration(
+                "PostgreSQL read pool unavailable (30-second acquisition limit)".into(),
+            )
+        })?;
+        let lease = Lease {
+            connection,
+            writer: false,
+        };
+        lease.execute_batch("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")?;
+        lease.in_transaction.set(true);
+        Ok(lease)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pool() -> Arc<Pool> {
+        let connection = Connection::open_test(":memory:").unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE projects(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+             CREATE TABLE probe(id INTEGER PRIMARY KEY,value INTEGER NOT NULL);
+             INSERT INTO probe VALUES(1,10);",
+            )
+            .unwrap();
+        Arc::new(Pool::new(connection).unwrap())
+    }
+
+    #[test]
+    fn reader_finishes_while_writer_has_uncommitted_changes() {
+        let pool = pool();
+        let mut writer = pool.get().unwrap();
+        let tx = writer.transaction().unwrap();
+        tx.execute("UPDATE probe SET value=20 WHERE id=1", [])
+            .unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let readers = pool.clone();
+        let thread = std::thread::spawn(move || {
+            let reader = readers.read().unwrap();
+            let value: i64 = reader
+                .query_row("SELECT value FROM probe WHERE id=1", [], |r| r.get(0))
+                .unwrap();
+            send.send(value).unwrap();
+        });
+        assert_eq!(receive.recv_timeout(Duration::from_secs(5)).unwrap(), 10);
+        tx.commit().unwrap();
+        drop(writer);
+        thread.join().unwrap();
+    }
+
+    #[test]
+    fn snapshot_is_consistent_and_returned_lease_has_no_stale_transaction() {
+        let pool = pool();
+        let read = |db: &Connection| {
+            db.query_row("SELECT value FROM probe WHERE id=1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let reader = pool.read().unwrap();
+        assert_eq!(read(&reader), 10);
+        {
+            let writer = pool.get().unwrap();
+            writer
+                .execute("UPDATE probe SET value=20 WHERE id=1", [])
+                .unwrap();
+        }
+        assert_eq!(read(&reader), 10);
+        drop(reader);
+        let next = pool.read().unwrap();
+        assert_eq!(read(&next), 20);
+        assert!(next
+            .execute("UPDATE probe SET value=30 WHERE id=1", [])
+            .is_err());
+        drop(next);
+        assert_eq!(read(&pool.read().unwrap()), 20);
+    }
+
+    #[test]
+    fn live_state_is_shared_across_connections_and_isolated_between_instances() {
+        let pool = pool();
+        let writer = pool.get().unwrap();
+        let url = writer.url.clone();
+        writer
+            .execute(
+                "INSERT INTO live_mcp_runners(runner_id,seen_ms,remote) VALUES('runner',1,1)",
+                [],
+            )
+            .unwrap();
+        let writer_pid: i64 = writer
+            .query_row("SELECT pg_backend_pid()", [], |r| r.get(0))
+            .unwrap();
+        let reader = pool.read().unwrap();
+        let reader_pid: i64 = reader
+            .query_row("SELECT pg_backend_pid()", [], |r| r.get(0))
+            .unwrap();
+        assert_ne!(writer_pid, reader_pid);
+        let count: i64 = reader
+            .query_row("SELECT count(*) FROM live_mcp_runners", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1);
+        let durable: String = reader
+            .query_row(
+                "SELECT table_schema FROM information_schema.tables
+             WHERE table_name='probe' AND table_schema=ANY(current_schemas(false))",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        drop(reader);
+        drop(writer);
+        let connection = Connection::connect(url).unwrap();
+        connection
+            .execute_batch(&format!(
+                "SET search_path TO \"{}\"",
+                durable.replace('"', "\"\"")
+            ))
+            .unwrap();
+        let other = Pool::new(connection).unwrap();
+        let reader = other.read().unwrap();
+        let count: i64 = reader
+            .query_row("SELECT count(*) FROM live_mcp_runners", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+        let value: i64 = reader
+            .query_row("SELECT value FROM probe WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(value, 10);
+    }
+}

@@ -114,8 +114,8 @@ fn external(command: CommandId) -> ExternalQuestion {
 #[test]
 fn desktop_notifications_are_deduplicated_persistent_and_read_per_identity() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("notifications.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("notifications.state");
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&store);
     let body = QuestionSnapshot {
         ownership_epoch: 1,
@@ -143,7 +143,7 @@ fn desktop_notifications_are_deduplicated_persistent_and_read_per_identity() {
         .entries
         .is_empty());
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert!(store.notifications("desktop-a", None).unwrap().entries[0].read);
     assert_eq!(store.notifications("desktop-b", None).unwrap().unread, 1);
 }
@@ -151,8 +151,8 @@ fn desktop_notifications_are_deduplicated_persistent_and_read_per_identity() {
 #[test]
 fn excerpts_survive_restart_and_reject_stale_foreign_and_oversized_samples() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("excerpt.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("excerpt.state");
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&store);
     let body = ReportExcerpt {
         ownership_epoch: 1,
@@ -179,7 +179,7 @@ fn excerpts_survive_restart_and_reject_stale_foreign_and_oversized_samples() {
         body.excerpt
     );
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.excerpt(cmd.id).unwrap(), Some(body.excerpt.clone()));
     assert_eq!(
         store
@@ -218,8 +218,8 @@ fn excerpts_survive_restart_and_reject_stale_foreign_and_oversized_samples() {
 #[test]
 fn durable_pause_blocks_answers_and_requires_pre_execution_hold_for_resume() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("controls.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("controls.state");
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&store);
     let q = sync(&store, runner, cmd.id, vec![external(cmd.id)]).remove(0);
     let body = SetControl {
@@ -242,7 +242,7 @@ fn durable_pause_blocks_answers_and_requires_pre_execution_hold_for_resume() {
         Err(StoreError::WorkConflict)
     ));
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.runner_control(runner, cmd.id, 1).unwrap(),
         Some(control.clone())
@@ -340,8 +340,8 @@ fn durable_pause_blocks_answers_and_requires_pre_execution_hold_for_resume() {
 #[test]
 fn freezer_control_requires_same_incarnation_and_confirmed_thaw_after_restart() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("freezer.sqlite");
-    let store = Store::open(&path).unwrap();
+    let path = dir.path().join("freezer.state");
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&store);
     let pause = store
         .set_control(
@@ -405,7 +405,7 @@ fn freezer_control_requires_same_incarnation_and_confirmed_thaw_after_restart() 
         Err(StoreError::WorkConflict)
     ));
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.runner_control(runner, cmd.id, 1).unwrap(),
         Some(frozen)
@@ -456,7 +456,7 @@ fn freezer_control_requires_same_incarnation_and_confirmed_thaw_after_restart() 
         StreamState::Running
     );
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.report_control(runner, cmd.id, thaw).unwrap(),
         released
@@ -466,7 +466,7 @@ fn freezer_control_requires_same_incarnation_and_confirmed_thaw_after_restart() 
 #[test]
 fn uncertain_thaw_preserves_identity_and_cannot_be_reclassified_as_pre_execution_hold() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd) = setup(&store);
     let pause = store
         .set_control(
@@ -559,7 +559,7 @@ fn uncertain_thaw_preserves_identity_and_cannot_be_reclassified_as_pre_execution
 fn fresh_freezer_observations_do_not_invalidate_a_pending_operator_resume() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&store);
     let pause = store
         .set_control(
@@ -592,7 +592,7 @@ fn fresh_freezer_observations_do_not_invalidate_a_pending_operator_resume() {
         operator_revision
     );
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store
             .runner_control(runner, cmd.id, 1)
@@ -684,7 +684,7 @@ fn retry_body(store: &Store, unknown: &StreamControl) -> RetryControl {
 fn concurrent_control_recovery_has_one_winner_and_replays_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd, unknown) = uncertain_thaw(&store);
     let body = retry_body(&store, &unknown);
     let barrier = Arc::new(Barrier::new(2));
@@ -695,7 +695,7 @@ fn concurrent_control_recovery_has_one_winner_and_replays_after_restart() {
             let mut body = body.clone();
             body.request_id = RequestId::new();
             std::thread::spawn(move || {
-                let store = Store::open(&path).unwrap();
+                let store = Store::open_test(&path).unwrap();
                 barrier.wait();
                 let result = store.retry_control(cmd.stream_id, body.clone());
                 (body, result)
@@ -752,7 +752,7 @@ fn concurrent_control_recovery_has_one_winner_and_replays_after_restart() {
         )
         .is_err());
     drop(store);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(
         store.retry_control(cmd.stream_id, body.clone()).unwrap(),
         requested
@@ -797,7 +797,7 @@ fn concurrent_control_recovery_has_one_winner_and_replays_after_restart() {
 fn control_recovery_rejects_changed_evidence_and_rolls_back_on_event_failure() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     let (runner, cmd, unknown) = uncertain_thaw(&store);
     let body = retry_body(&store, &unknown);
     let mut wrong = body.clone();
@@ -809,8 +809,8 @@ fn control_recovery_rejects_changed_evidence_and_rolls_back_on_event_failure() {
     let mut wrong = body.clone();
     wrong.reason = "\n".into();
     assert!(store.retry_control(cmd.stream_id, wrong).is_err());
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("CREATE TRIGGER fail_retry BEFORE INSERT ON events WHEN NEW.kind='stream.control.retry' BEGIN SELECT RAISE(ABORT,'test rollback'); END;").unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("CREATE FUNCTION fail_retry_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER fail_retry BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='stream.control.retry') EXECUTE FUNCTION fail_retry_fn();").unwrap();
     assert!(store.retry_control(cmd.stream_id, body.clone()).is_err());
     assert_eq!(
         store.runner_control(runner, cmd.id, 1).unwrap(),
@@ -820,14 +820,14 @@ fn control_recovery_rejects_changed_evidence_and_rolls_back_on_event_failure() {
         store.snapshot().unwrap().streams[0].revision,
         body.expected_revision
     );
-    db.execute_batch("DROP TRIGGER fail_retry").unwrap();
+    db.execute_batch("DROP TRIGGER fail_retry ON events").unwrap();
     store.retry_control(cmd.stream_id, body).unwrap();
 }
 
 #[test]
 fn native_interrupt_without_container_evidence_cannot_be_retried() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd) = setup(&store);
     let pause = store
         .set_control(
@@ -874,7 +874,7 @@ fn native_interrupt_without_container_evidence_cannot_be_retried() {
 #[tokio::test]
 async fn control_recovery_http_round_trip_is_authenticated_and_deduplicated() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (_, cmd, unknown) = uncertain_thaw(&store);
     let body = retry_body(&store, &unknown);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -949,8 +949,8 @@ fn sync(
 fn first_answer_wins_without_revision_check_and_replay_survives_restart() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
-    let a = Store::open(&path).unwrap();
-    let b = Store::open(&path).unwrap();
+    let a = Store::open_test(&path).unwrap();
+    let b = Store::open_test(&path).unwrap();
     let (runner, cmd) = setup(&a);
     let question = sync(&a, runner, cmd.id, vec![external(cmd.id)])[0].clone();
     let input = AnswerQuestion {
@@ -990,7 +990,7 @@ fn first_answer_wins_without_revision_check_and_replay_survives_restart() {
     assert_eq!(a.snapshot().unwrap().cursor, cursor);
     drop(a);
     drop(b);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open_test(&path).unwrap();
     assert_eq!(store.snapshot().unwrap().questions, vec![queued.clone()]);
     let delivery = AnswerDelivery {
         request_id: RequestId::new(),
@@ -1016,7 +1016,7 @@ fn first_answer_wins_without_revision_check_and_replay_survives_restart() {
 #[test]
 fn missing_or_changed_questions_remain_unknown_and_are_not_recreated() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd) = setup(&store);
     let original = external(cmd.id);
     let question = sync(&store, runner, cmd.id, vec![original.clone()])[0].clone();
@@ -1050,7 +1050,7 @@ fn missing_or_changed_questions_remain_unknown_and_are_not_recreated() {
 #[test]
 fn queued_answer_missing_after_reply_can_be_confirmed_and_rejected_answer_can_be_corrected() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::open(&dir.path().join("db")).unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
     let (runner, cmd) = setup(&store);
     let question = sync(&store, runner, cmd.id, vec![external(cmd.id)])[0].clone();
     let queued = store

@@ -23,14 +23,14 @@ struct Extraction {
 }
 fn load(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
     let raw: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=?1",
+        "SELECT data FROM commands WHERE id=$1",
         [id.to_string()],
         |r| r.get(0),
     )?;
     Ok(serde_json::from_str(&raw)?)
 }
 fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
-    tx.execute("INSERT INTO memory_evaluations(source_command_id,data) VALUES(?1,?2) ON CONFLICT(source_command_id) DO UPDATE SET data=excluded.data",params![e.source_command_id.to_string(),serde_json::to_string(e)?])?;
+    tx.execute("INSERT INTO memory_evaluations(source_command_id,data) VALUES($1,$2) ON CONFLICT(source_command_id) DO UPDATE SET data=excluded.data",params![e.source_command_id.to_string(),serde_json::to_string(e)?])?;
     event(tx, "memory.evaluation", e.source_command_id.to_string(), e)
 }
 fn clip(s: &str, max: usize) -> String {
@@ -41,7 +41,7 @@ fn clip(s: &str, max: usize) -> String {
     s[..end].into()
 }
 pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
-    let mut stmt=tx.prepare("SELECT e.data FROM memory_evaluations e JOIN commands c ON c.id=e.source_command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND json_extract(e.data,'$.outcome')='pending' ORDER BY e.rowid")?;
+    let mut stmt=tx.prepare("SELECT e.data FROM memory_evaluations e JOIN commands c ON c.id=e.source_command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND ((e.data)::jsonb #>> ARRAY['outcome'])='pending' ORDER BY e.rowid NULLS FIRST")?;
     let pending = stmt
         .query_map([p.project_id.to_string()], |r| r.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -73,7 +73,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                                 let candidate = e.candidates.iter().find(|n| n.id == id);
                                 let raw: Option<String> = tx
                                     .query_row(
-                                        "SELECT data FROM knowledge WHERE id=?1",
+                                        "SELECT data FROM knowledge WHERE id=$1",
                                         [id.to_string()],
                                         |r| r.get(0),
                                     )
@@ -107,23 +107,23 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         save(tx, &e)?;
     }
     // New prompts and pending questions get the shared controller first.
-    let waiting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=?1 AND json_extract(t.data,'$.status') IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND json_extract(q.data,'$.state')='pending')",[p.project_id.to_string()],|r|r.get(0))?;
+    let waiting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND ((q.data)::jsonb #>> ARRAY['state'])='pending')",[p.project_id.to_string()],|r|r.get(0))?;
     if waiting {
         return Ok(());
     }
-    let working:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=?1 AND c.state IN ('pending','accepted') AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[p.project_id.to_string()],|r|r.get(0))?;
+    let working:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND c.state IN ('pending','accepted') AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[p.project_id.to_string()],|r|r.get(0))?;
     if working {
         return Ok(());
     }
-    let source:Option<String>=tx.query_row("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id JOIN archive_status a ON a.command_id=c.id LEFT JOIN memory_evaluations e ON e.source_command_id=c.id WHERE s.project_id=?1 AND c.state='succeeded' AND json_extract(c.data,'$.kind')='run_agent' AND COALESCE(json_extract(c.data,'$.agent_spec.read_only'),0)=0 AND json_extract(a.data,'$.final_scan_complete')=1 AND e.source_command_id IS NULL
-         AND NOT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.agent_id=c.id AND json_extract(t.data,'$.status') IN ('in_progress','validating','rework_queued','blocked','cancelled'))
+    let source:Option<String>=tx.query_row("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id JOIN archive_status a ON a.command_id=c.id LEFT JOIN memory_evaluations e ON e.source_command_id=c.id WHERE s.project_id=$1 AND c.state='succeeded' AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent' AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1 AND e.source_command_id IS NULL
+         AND NOT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.agent_id=c.id AND ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','validating','rework_queued','blocked','cancelled'))
          AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.rework_id IS NOT NULL)
          AND NOT EXISTS(SELECT 1 FROM validations v JOIN tickets t ON t.id=v.ticket_id
-             WHERE v.source_id=c.id AND v.retired=0 AND json_extract(t.data,'$.status')<>'done')
+             WHERE v.source_id=c.id AND v.retired=0 AND ((t.data)::jsonb #>> ARRAY['status'])<>'done')
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
         AND NOT EXISTS(SELECT 1 FROM manual_sessions m LEFT JOIN commands source ON source.id=m.review_source
             WHERE m.stream_id=c.stream_id AND (m.held=1 OR c.rowid<source.rowid))
-        ORDER BY c.rowid LIMIT 1",[p.project_id.to_string()],|r|r.get(0)).optional()?;
+        ORDER BY c.rowid NULLS FIRST LIMIT 1",[p.project_id.to_string()],|r|r.get(0)).optional()?;
     let Some(raw) = source else {
         return Ok(());
     };
@@ -136,7 +136,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         Some(CommandOutput::Agent { agent }) => agent.summary.as_str(),
         _ => return Ok(()),
     };
-    let mut stmt=tx.prepare("SELECT k.data FROM knowledge k WHERE k.project_id=?1 AND k.ticket_id IS NULL AND k.priority=1 AND json_extract(k.data,'$.branch')=?2 AND json_extract(k.data,'$.retired')=0 AND json_extract(k.data,'$.superseded_by') IS NULL AND EXISTS(SELECT 1 FROM memory_evaluations e WHERE json_extract(e.data,'$.knowledge_id')=k.id AND json_extract(e.data,'$.outcome')='stored_branch_observation') ORDER BY k.rowid DESC LIMIT 8")?;
+    let mut stmt=tx.prepare("SELECT k.data FROM knowledge k WHERE k.project_id=$1 AND k.ticket_id IS NULL AND k.priority=1 AND ((k.data)::jsonb #>> ARRAY['branch'])=$2 AND (((k.data)::jsonb #>> ARRAY['retired'])::boolean::integer)=0 AND ((k.data)::jsonb #>> ARRAY['superseded_by']) IS NULL AND EXISTS(SELECT 1 FROM memory_evaluations e WHERE ((e.data)::jsonb #>> ARRAY['knowledge_id'])=k.id AND ((e.data)::jsonb #>> ARRAY['outcome'])='stored_branch_observation') ORDER BY k.rowid DESC NULLS LAST LIMIT 8")?;
     let candidates = stmt
         .query_map(params![p.project_id.to_string(), owner.branch], |r| {
             r.get::<_, String>(0)
