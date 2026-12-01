@@ -1,6 +1,6 @@
 # Build context is the extracted YoloForge SERVER release archive.
 FROM ubuntu:24.04@sha256:2198e4c65076e9cb0b3d695219df667c0e3b0072da64ca3c2648aca17dcecaf5
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl python3 python3-psycopg libssl3t64 && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git python3 python3-psycopg libssl3t64 && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 factory && useradd --uid 10001 --gid factory --no-create-home factory \
     && install -d -o factory -g factory -m 0700 /data
 COPY --chmod=0755 factoryd /usr/local/bin/factoryd

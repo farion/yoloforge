@@ -34,9 +34,9 @@ except ImportError:
 
 
 SOURCE_VERSIONS = (59, 60)
-TARGET_VERSION = 61
+TARGET_VERSION = 62
 METADATA_TABLES = {"factory_schema", "factory_event_cursor"}
-# Standalone DDL snapshot: 001_initial.sql + 061_read_indexes.sql.
+# Standalone DDL snapshot: 001_initial.sql + 061_read_indexes.sql + 062_scheduler_indexes.sql.
 # This constant is embedded at authoring time, never read from a checkout.
 SCHEMA_SQL = r"""-- PostgreSQL 16+. Fresh Factory schema; legacy import is an external operation.
 
@@ -837,8 +837,17 @@ CREATE INDEX events_aggregate_kind_order
 DROP INDEX events_aggregate_kind;
 CREATE INDEX events_kind_activity ON events(kind,aggregate_id,created_unix_ms);
 UPDATE factory_schema SET version=61;
+
+-- Avoid correlated full scans while the scheduler holds the writer lease.
+-- IF NOT EXISTS also accepts the online indexes installed on rs9tm.
+CREATE INDEX IF NOT EXISTS commands_agent_stream_order
+    ON commands(stream_id,rowid DESC)
+    WHERE (data::jsonb #>> ARRAY['kind'])='run_agent';
+CREATE INDEX IF NOT EXISTS supervisor_target_order
+    ON supervisor_evaluations(target_command_id,rowid DESC);
+UPDATE factory_schema SET version=62;
 """
-SCHEMA_SHA256 = "cf53385a3fb1e930739cba2ea995073ffccf95f0300a8d808f3b9c03dc34dc42"
+SCHEMA_SHA256 = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
 
 
 def source_identifier(name):

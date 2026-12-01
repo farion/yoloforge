@@ -3,6 +3,32 @@ use factory_protocol::*;
 use factoryd::store::{Store, StoreError};
 use std::sync::{Arc, Barrier};
 
+#[test]
+fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scheduler-upgrade");
+    let store = Store::open_test(&path).unwrap();
+    let project = store.create_project(project()).unwrap();
+    drop(store);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    for existing_online_index in [false, true] {
+        db.execute_batch("UPDATE factory_schema SET version=61").unwrap();
+        if !existing_online_index {
+            db.execute_batch("DROP INDEX commands_agent_stream_order; DROP INDEX supervisor_target_order").unwrap();
+        }
+        let store = Store::open_test(&path).unwrap();
+        assert_eq!(store.snapshot().unwrap().projects, vec![project.clone()]);
+        let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
+        assert_eq!(version, 62);
+        let indexes: i64 = db.query_row(
+            "SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname IN ('commands_agent_stream_order','supervisor_target_order')",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(indexes, 2);
+        drop(store);
+    }
+}
+
 fn project() -> CreateProject {
     CreateProject {
         logo: None,
