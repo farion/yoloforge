@@ -19,7 +19,6 @@ struct SessionPromptState {
     show_composer: bool,
     send_blocked: Option<&'static str>,
     finishing_factory_turn: bool,
-    show_handoff: bool,
 }
 
 pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
@@ -2607,14 +2606,13 @@ impl App {
         let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
         let resume_discussion = !manual && self.discussion_ticket(root, false).is_some();
         let legacy = !self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY));
-        let handoff = legacy && manual && self.discussion_ticket(root, true).is_none();
         let takeover = legacy && !manual && self.snapshot.as_ref().is_some_and(|s| can_take_over_session(s, project, root));
         if let Some(ticket) = discussion {
             if intent.is_some() { ui.separator(); }
             self.discussion_menu_actions(ui, root, ticket);
-        } else if takeover || handoff || resume_discussion {
+        } else if takeover || manual || resume_discussion {
             if intent.is_some() { ui.separator(); }
-            self.manual_session_action(ui, root, manual, true);
+            self.manual_session_action(ui, root, manual);
         } else if intent.is_none() {
             ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
         }
@@ -2644,7 +2642,7 @@ impl App {
         } else {
             (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))
         };
-        SessionPromptState { show_composer, send_blocked, finishing_factory_turn, show_handoff: discussion.is_none() && chat && manual }
+        SessionPromptState { show_composer, send_blocked, finishing_factory_turn }
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -2656,7 +2654,7 @@ impl App {
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
-        let SessionPromptState { show_composer, send_blocked, finishing_factory_turn, show_handoff } =
+        let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
         if finishing_factory_turn {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
@@ -2690,16 +2688,6 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut new_prompt = None;
-        if show_handoff {
-            egui::TopBottomPanel::bottom(egui::Id::new(("session-handoff", root)))
-                .show_separator_line(false)
-                .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
-                .show_inside(ui, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        self.manual_session_action(ui, root, true, false);
-                    });
-                });
-        }
         if show_composer {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
                 .show_separator_line(false)
@@ -2896,7 +2884,9 @@ impl App {
         });
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
-        if empty && (archive_loading || !archive_failed) {
+        // After a failure the toast reports the retry. Don't flash the initial
+        // loading indicator on and off on each automatic retry.
+        if empty && !archive_failed {
             let mut status = ui.new_child(egui::UiBuilder::new()
                 .max_rect(scroll.inner_rect.shrink(12.0)));
             status.set_clip_rect(ui.clip_rect().intersect(scroll.inner_rect));
@@ -2953,7 +2943,7 @@ impl App {
         }
     }
 
-    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool, in_menu: bool) {
+    fn manual_session_action(&mut self, ui: &mut egui::Ui, root: CommandId, manual: bool) {
         if let Some(ticket) = (!manual).then(|| self.discussion_ticket(root, false)).flatten() {
             let path = format!("/v1/tasks/{}/discussion", ticket);
             let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
@@ -2978,8 +2968,7 @@ impl App {
             .or_else(|| self.session_chat_blocker(root))
             .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
             .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")));
-        let button = if in_menu { session_menu_item(ui, label, blocked) }
-            else { design::button(ui, egui::Button::new(label), blocked) };
+        let button = session_menu_item(ui, label, blocked);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-manual-session-action", root)),
             (button.rect, button.enabled())));

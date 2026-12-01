@@ -1024,7 +1024,7 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
 }
 
 #[test]
-fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible() {
+fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box() {
     for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
         let mut app = fixture();
         app.online = true;
@@ -1045,13 +1045,21 @@ fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible()
 
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events, ..Default::default() }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
+            let mut text = Vec::new();
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
         };
         let submit = || ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let enabled = || ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))).unwrap();
         let handoff = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-manual-session-action", root)))).unwrap();
+        let geometry = || ctx.data(|d| (
+            d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root))).unwrap(),
+            d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll")).unwrap().1,
+        ));
         for _ in 0..3 { draw(&mut app, vec![]); }
+        let initial_geometry = geometry();
         assert!(enabled());
         app.session_prompts.get_mut(&root).unwrap().draft.prompt = "Bitte berücksichtige auch Umlaute.".into();
         draw(&mut app, vec![]);
@@ -1065,13 +1073,22 @@ fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible()
             command: turn.clone(), waiting_for_previous: true,
         }))));
         app.receive();
-        for _ in 0..3 { draw(&mut app, vec![]); }
+        for _ in 0..3 {
+            let text = draw(&mut app, vec![]);
+            assert!(!text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
+            assert_eq!(geometry(), initial_geometry);
+        }
         assert!(!enabled(), "Only one chat prompt can wait behind a running turn");
-        assert!(!handoff().1);
-        assert!(handoff().0.top() >= submit().bottom());
-        assert!(handoff().0.bottom() <= size.y);
         assert!(app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
         assert_eq!(app.submitted_session_prompts(0).len(), 1, "Show the queued prompt exactly once");
+
+        // The handoff can be disabled, but it may only be rendered inside the opened menu.
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        draw(&mut app, click_events(more.center()));
+        let text = draw(&mut app, vec![]);
+        assert!(text.iter().any(|label| label == crate::tr!("An Factory übergeben")));
+        assert!(!handoff().1);
+        assert_eq!(geometry(), initial_geometry);
 
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.deferred_manual_turns.clear();
@@ -1085,6 +1102,7 @@ fn sending_chat_takes_over_a_running_implementer_and_keeps_the_handoff_visible()
         s.commands.push(turn);
         draw(&mut app, vec![]);
         assert!(enabled() && handoff().1);
+        assert_eq!(geometry(), initial_geometry);
         draw(&mut app, click_events(handoff().0.center()));
         let [request] = app.settings.pending.as_slice() else { panic!("Expected direct handoff"); };
         assert_eq!(request.path, format!("/v1/commands/{root}/manual"));
@@ -3106,6 +3124,52 @@ fn opencode_pages_history_without_moving_the_transcript() {
 #[test]
 fn opencode_dialog_pages_history_without_moving_the_transcript() {
     assert_stable_opencode_history(egui::vec2(1360.0, 900.0), true);
+}
+
+#[test]
+fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
+    use crate::backend::{ArchiveRead, Event};
+
+    let mut app = fixture();
+    app.online = true;
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.commands[0].state = CommandState::Succeeded;
+    let root = snapshot.commands[0].session_root();
+    app.open_session(app.settings.project.unwrap(), root);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App| {
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = Vec::new();
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        text
+    };
+    let loading = crate::tr!("OpenCode-Verlauf wird geladen …");
+    app.poll_tabs();
+    assert!(draw(&mut app).iter().any(|label| label == loading));
+    for _ in 0..2 {
+        let (request, mode) = app.tabs[0].loading[&root];
+        assert_eq!(mode, ArchiveRead::Latest);
+        app.backend.emit_for_test(Event::Archive(root, request, mode, Err("HTTP failure".into())));
+        app.receive();
+        assert!(!draw(&mut app).iter().any(|label| label == loading));
+
+        app.tabs[0].next_poll = std::time::Instant::now();
+        app.poll_tabs();
+        assert!(app.tabs[0].loading.contains_key(&root), "Background retries must continue");
+        assert!(!draw(&mut app).iter().any(|label| label == loading));
+    }
+    let (request, mode) = app.tabs[0].loading[&root];
+    app.backend.emit_for_test(Event::Archive(root, request, mode, Ok(Box::new(ArchiveWindow {
+        status: None, latest_sequence: 0, next_after: 0, next_before: None, more_newer: false,
+        positions: Default::default(), entries: vec![],
+    }))));
+    app.receive();
+    let text = draw(&mut app);
+    assert!(text.iter().any(|label| label == crate::tr!("Noch keine archivierten Nachrichten verfügbar.")));
 }
 
 fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {

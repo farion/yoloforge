@@ -151,8 +151,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    sichtbar. Erst das Absenden übernimmt die Session; ein bereits laufender
    Turn wird nicht abgebrochen. Prompts mit Anhängen gehen danach in dieselbe
    OpenCode-Session, ohne einen neuen Intent zu erzeugen. Runner,
-   MCPs und Modell werden geerbt. „An Factory übergeben“ startet den Review
-   beim nächsten Scheduler-Lauf ohne Bestätigungsdialog.
+   MCPs und Modell werden geerbt. Keine Aktionszeile unter der Promptbox.
+   „An Factory übergeben“ steht nur im Kopfmenü und startet den Review beim
+   nächsten Scheduler-Lauf ohne Bestätigungsdialog.
   Gesendete Prompts sofort als Nutzernachricht im Verlauf anzeigen; ihren
   Zustellstatus kenntlich machen und sie durch die echte Archivnachricht ersetzen.
   CLI-Zeilen ohne zusätzlichen vertikalen Widgetabstand rendern. Keine vertikalen
