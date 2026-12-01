@@ -15,6 +15,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Spinner;
+import android.widget.Toolbar;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import org.junit.Test;
@@ -477,7 +478,7 @@ public final class AppFlowTest {
             assertLabel("Projektlogo: Logoprojekt");
             instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"LOGO")));
             selectProject("LOGO · Logoprojekt","Testprojekt");assertLabel("DEMO");
-            click("Neuer Intent");assertLabel("Prompt");assertLabel("DEMO");
+            click("Neuer Intent");assertLabel("neuer Intent");assertLabel("DEMO");
             assertFalse(controlExists("Navigation öffnen"));assertFalse(controlExists("Entwurf schließen"));
             View back=windowControl("Zurück",false);
             instrument.runOnMainSync(()->assertSame(back,((ViewGroup)back.getParent()).getChildAt(0)));
@@ -855,14 +856,18 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");click("Neuer Intent");
             EditText first=(EditText)windowControl("Was soll bearbeitet werden?",true);
-            View more=windowControl("Anhänge und Session-Zuordnung",false);
-            View mode=windowControl("Einreichmodus wählen",false);
+            View title=waitLabel("neuer Intent");
+            Toolbar more=intentComposerToolbar(title);
+            Button mode=intentModePicker(),send=(Button)windowControl("Senden",false);
             instrument.runOnMainSync(()->{
                 var row=(ViewGroup)mode.getParent();
-                assertSame(row,more.getParent());
-                assertEquals(1,java.util.stream.IntStream.range(0,row.getChildCount()).filter(i->row.getChildAt(i) instanceof Button).count());
-                assertTrue(more.getRight()<mode.getLeft());
-                assertEquals(mode.getRight(),row.getChildAt(row.getChildCount()-1).getLeft());
+                assertSame(title.getParent(),more.getParent());
+                assertTrue(title.getRight()<=more.getLeft());
+                assertNotNull(more.getOverflowIcon());
+                assertSame(row,send.getParent());
+                assertSame(mode,row.getChildAt(0));
+                assertSame(send,row.getChildAt(row.getChildCount()-1));
+                assertTrue(mode.getRight()<send.getLeft());
                 assertEquals(android.view.Gravity.TOP,first.getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);
                 assertEquals(first.getPaddingTop(),first.getTotalPaddingTop());
                 assertEquals(first.getPaddingTop(),first.getPaddingBottom());
@@ -874,20 +879,21 @@ public final class AppFlowTest {
                 assertEquals(background.getBounds().height(),marker.getBounds().height());
                 assertNull(spinner(activity.getWindow().getDecorView()));
             });
-            click("Anhänge und Session-Zuordnung");
+            tap(center(more));
             dialogNode("Anhang auswählen");
-            tap(center(windowControl("Session-Zuordnung",false)));
-            tap(center(windowControl("Zurück",false,true)));
-            tap(center(windowControl("Session-Zuordnung",false)));
-            tap(center(windowControl("Testsession",false)));
+            clickMenuItem("Session-Zuordnung");
+            clickMenuItem("Testsession");
 
             String route="POST /v1/tasks/submit";
             for(String choice:new String[]{"Entwurf & neu","Einreihen & neu","Entwurf","Einreihen"}){
                 EditText current=(EditText)windowControl("Was soll bearbeitet werden?",true);
                 fill("Was soll bearbeitet werden?",choice+" testen");
                 selectIntentMode(choice);
-                Button submit=(Button)waitView(choice,false);
-                instrument.runOnMainSync(()->assertEquals(choice,submit.getText().toString()));
+                Button submit=(Button)waitView("Senden",false),picker=intentModePicker();
+                instrument.runOnMainSync(()->{
+                    assertEquals(choice,picker.getText().toString());
+                    assertEquals("Senden",submit.getText().toString());
+                });
                 try(var gate=factory.hold(route,200,"{}")){
                     instrument.runOnMainSync(submit::performClick);gate.await();
                     JSONObject submitted=new JSONObject(gate.body);
@@ -900,7 +906,11 @@ public final class AppFlowTest {
                 if(choice.endsWith("& neu")){
                     waitForDetach(current);
                     EditText next=(EditText)windowControl("Was soll bearbeitet werden?",true);
-                    instrument.runOnMainSync(()->assertEquals("",next.getText().toString()));
+                    Button nextPicker=intentModePicker();
+                    instrument.runOnMainSync(()->{
+                        assertEquals("",next.getText().toString());
+                        assertEquals(choice,nextPicker.getText().toString());
+                    });
                 }else{
                     waitLabel("Intents");
                     if(choice.equals("Entwurf")){click("Navigation öffnen");click("Neuer Intent");}
@@ -918,8 +928,26 @@ public final class AppFlowTest {
         assertTrue("Previous composer stayed attached after confirmation",detached[0]);
     }
 
+    private Toolbar intentComposerToolbar(View title){
+        Toolbar[] toolbar={null};
+        instrument.runOnMainSync(()->{
+            ViewGroup header=(ViewGroup)title.getParent();
+            toolbar[0]=(Toolbar)header.getChildAt(header.getChildCount()-1);
+        });
+        return toolbar[0];
+    }
+
+    private Button intentModePicker(){
+        Button[] picker={null};
+        instrument.runOnMainSync(()->picker[0]=activity.findViewById(R.id.intent_submit_mode));
+        assertNotNull(picker[0]);
+        return picker[0];
+    }
+
     private void selectIntentMode(String label)throws Exception{
-        click("Einreichmodus wählen");clickMenuItem(label);
+        Button picker=intentModePicker();
+        instrument.runOnMainSync(picker::performClick);
+        clickMenuItem(label);
     }
 
     private void clickMenuItem(String label)throws Exception{
@@ -1792,7 +1820,7 @@ public final class AppFlowTest {
             click("Navigation öffnen");click("Releases");waitLabel("Noch keine Releases.");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Android draft parity");
             View composer=waitView("Was soll bearbeitet werden?",true);
-            selectIntentMode("Entwurf");click("Entwurf");waitForDetach(composer);
+            selectIntentMode("Entwurf");click("Senden");waitForDetach(composer);
             click("Entwurf");click("Android draft parity");click("Entwurf bearbeiten");
             EditText edited=(EditText)waitView("Was soll bearbeitet werden?",true);
             instrument.runOnMainSync(()->{
@@ -1913,18 +1941,19 @@ public final class AppFlowTest {
             waitLabel("Antwort gespeichert – wartet auf OpenCode");click("Zurück");
             waitLabel("Inbox");
             click("Navigation öffnen");click("Neuer Intent");fill("Was soll bearbeitet werden?","Prompt from Android UI");
-            instrument.runOnMainSync(()->spinner(activity.getWindow().getDecorView()).setSelection(1));
+            tap(center(intentComposerToolbar(waitLabel("neuer Intent"))));
+            clickMenuItem("Session-Zuordnung");clickMenuItem("Android UI acceptance");
             click("Zurück");click("Navigation öffnen");click("Neuer Intent");
             EditText restored=(EditText)waitView("Was soll bearbeitet werden?",true);
-            instrument.runOnMainSync(()->{assertEquals("Prompt from Android UI",restored.getText().toString());assertEquals(1,spinner(activity.getWindow().getDecorView()).getSelectedItemPosition());});
+            instrument.runOnMainSync(()->assertEquals("Prompt from Android UI",restored.getText().toString()));
             android.app.Instrumentation.ActivityMonitor monitor=instrument.addMonitor(MainActivity.class.getName(),null,false);
             instrument.runOnMainSync(()->activity.recreate());
             Activity replacement=instrument.waitForMonitorWithTimeout(monitor,10000);instrument.removeMonitor(monitor);
             assertNotNull("Activity must be recreated",replacement);activity=replacement;
             EditText rotated=(EditText)waitView("Was soll bearbeitet werden?",true);
-            instrument.runOnMainSync(()->{assertEquals("Prompt from Android UI",rotated.getText().toString());assertEquals(1,spinner(activity.getWindow().getDecorView()).getSelectedItemPosition());});
-            click("Senden");
-            waitView("Queue",false);
+            instrument.runOnMainSync(()->assertEquals("Prompt from Android UI",rotated.getText().toString()));
+            selectIntentMode("Einreihen");click("Senden");
+            waitLabel("Intents");
             JSONObject credential=vault.get("credentials");Api api=new Api(credential.getString("base"),credential.getString("token"));JSONObject snapshot=api.request("GET","/v1/snapshot",null);
             boolean answered=false,created=false;
             for(int i=0;i<snapshot.getJSONArray("questions").length();i++){JSONObject q=snapshot.getJSONArray("questions").getJSONObject(i);if(q.optJSONObject("answer")!=null && "Android UI proof".equals(q.getJSONObject("answer").optString("name")))answered=true;}
