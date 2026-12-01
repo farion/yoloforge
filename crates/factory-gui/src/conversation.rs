@@ -1371,6 +1371,63 @@ pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId,
     lines.join("\n")
 }
 
+fn reviewer_decision(parts: &[Part<'_>]) -> Option<(usize, ReviewerDecision)> {
+    let mut texts = parts.iter().enumerate().filter_map(|(index, part)| match part {
+        Part::Text(text) => Some((index, *text)),
+        _ => None,
+    });
+    let (first, text) = texts.next()?;
+    let text = if let Some((_, next)) = texts.next() {
+        // The Runner joins the assistant's text parts with newlines as well.
+        let mut joined = format!("{text}\n{next}");
+        for (_, text) in texts {
+            joined.push('\n');
+            joined.push_str(text);
+        }
+        std::borrow::Cow::Owned(joined)
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    Some((first, serde_json::from_str(text.trim()).ok()?))
+}
+
+fn show_reviewer_decision(ui: &mut egui::Ui, decision: &ReviewerDecision) {
+    use egui_phosphor::regular::{CHECK_CIRCLE, WARNING_CIRCLE};
+    let (label, icon, color) = match decision {
+        ReviewerDecision::Approve { .. } => (crate::tr!("Freigegeben"), CHECK_CIRCLE, GREEN),
+        ReviewerDecision::ApproveDecision { .. } => (crate::tr!("Entscheidung freigegeben"), CHECK_CIRCLE, GREEN),
+        ReviewerDecision::Rework { .. } => (crate::tr!("Nacharbeit erforderlich"), WARNING_CIRCLE, AMBER),
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(icon).size(15.0).color(color));
+        ui.label(RichText::new(label).monospace().strong().color(color));
+    });
+    let nonblank = |text: &&str| !text.trim().is_empty();
+    match decision {
+        ReviewerDecision::Approve { no_change_reason } => {
+            if let Some(reason) = no_change_reason.as_deref().filter(nonblank) {
+                read_text(ui, reason, true);
+            }
+        }
+        ReviewerDecision::ApproveDecision { no_change_reason } => {
+            if !no_change_reason.trim().is_empty() {
+                read_text(ui, no_change_reason, true);
+            }
+        }
+        ReviewerDecision::Rework { problem, evidence, followup } => {
+            if let Some(problem) = problem.as_deref().filter(nonblank) {
+                ui.push_id("problem", |ui| read_text(ui, problem, true));
+            }
+            if let Some(evidence) = evidence.as_deref().filter(nonblank) {
+                ui.push_id("evidence", |ui| read_text(ui, &crate::tr!("Beleg: {}", evidence), true));
+            }
+            if !followup.trim().is_empty() {
+                ui.push_id("followup", |ui| read_text(ui, &crate::tr!("Gewünschte Änderung: {}", followup), true));
+            }
+        }
+    }
+}
+
 fn message_content(
     ui: &mut egui::Ui,
     app: &mut App,
@@ -1387,9 +1444,12 @@ fn message_content(
         .or(value["role"].as_str())
         .unwrap_or("unknown");
     let user = role == "user";
-    let snapshot = if user { app.snapshot.clone() } else { None };
-    let prompt_spec = snapshot.as_ref().and_then(|s| s.commands.iter()
+    let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
+        && value["finish"].as_str().is_none_or(|finish| finish == "stop");
+    let snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
+    let agent_spec = snapshot.as_ref().and_then(|s| s.commands.iter()
         .find(|c| c.id == command)).and_then(|c| c.agent_spec.as_ref());
+    let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
         return publication_notice(ui, app, command, value);
@@ -1428,7 +1488,7 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    let (factory, user_text) = prompt_spec.map_or_else(|| (vec![], Some(text)),
+                    let (factory, user_text) = agent_spec.map_or_else(|| (vec![], Some(text)),
                         |spec| prompt_layers(text, spec));
                     if !factory.is_empty() {
                         egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).color(MUTED))
@@ -1447,6 +1507,7 @@ fn message_content(
                 }
             }
             let content = parts(value);
+            let decision = review_reply.then(|| reviewer_decision(&content)).flatten();
             for index in range.unwrap_or(0..content.len()) {
                 let part = &content[index];
                 ui.push_id(("content", index), |ui| match part {
@@ -1457,7 +1518,11 @@ fn message_content(
                             egui::Frame::new()
                                 .inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
                                 .show(ui, |ui| {
-                                    markdown(ui, app, text);
+                                    match &decision {
+                                        Some((first, decision)) if index == *first => show_reviewer_decision(ui, decision),
+                                        Some(_) => {},
+                                        None => markdown(ui, app, text),
+                                    }
                                 });
                         }
                     }
@@ -2199,6 +2264,95 @@ mod tests {
             .any(|s| s.format.color == EMPHASIS));
         assert!(app.settings.pending.is_empty());
     }
+    #[test]
+    fn reviewer_decision_reads_split_text_and_legacy_followup() {
+        let content = [
+            Part::Reasoning("Reviewing the report"),
+            Part::Text("{\"action\":\"rework\","),
+            Part::Text("\"followup\":\"Preserve the draft.\"}"),
+        ];
+        let Some((1, ReviewerDecision::Rework { problem: None, evidence: None, followup })) = reviewer_decision(&content) else {
+            panic!("Expected a legacy rework decision at the first text part");
+        };
+        assert_eq!(followup, "Preserve the draft.");
+    }
+
+    #[test]
+    fn reviewer_transcript_paints_status_and_details_before_the_model_footer() {
+        use egui_phosphor::regular::{CHECK_CIRCLE, WARNING_CIRCLE};
+        let mut app = crate::tests::fixture();
+        let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        command.agent_spec.as_mut().unwrap().role = "reviewer".into();
+        let id = command.id;
+        let ctx = app.backend.context().clone();
+        for width in [340.0, 1000.0] {
+            for (reply, status, icon, color, details) in [
+                (r#"{"action":"approve"}"#, crate::tr!("Freigegeben"), CHECK_CIRCLE, GREEN, vec![]),
+                (r#"{"action":"approve_decision","no_change_reason":"Discussion complete."}"#,
+                    crate::tr!("Entscheidung freigegeben"), CHECK_CIRCLE, GREEN, vec!["Discussion complete."]),
+                (r#"{"action":"rework","problem":"The preview loses the draft.","evidence":"Closing clears it.","followup":"Preserve the draft."}"#,
+                    crate::tr!("Nacharbeit erforderlich"), WARNING_CIRCLE, AMBER,
+                    vec!["The preview loses the draft.", "Closing clears it.", "Preserve the draft."]),
+            ] {
+                let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                    message: json!({"id":"review", "type":"assistant", "finish":"stop",
+                        "content":[{"type":"text", "text":reply}],
+                        "model":{"id":"test-model"}, "time":{"created":1000, "completed":2000}}) };
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let available = ui.available_width();
+                        assert!(message(ui, &mut app, id, &entry, false).rect.width() <= available + 1.0);
+                    });
+                });
+                let painted: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text),
+                    _ => None,
+                }).collect();
+                let find = |needle: &str| painted.iter().copied()
+                    .find(|t| t.galley.job.text.contains(needle)).unwrap_or_else(|| panic!("Missing {needle}"));
+                let status = find(status);
+                let icon = find(icon);
+                for text in [status, icon] {
+                    assert!(text.galley.job.sections.iter().any(|s| s.format.color == color));
+                }
+                assert!((status.pos.y - icon.pos.y).abs() <= 2.0);
+                let mut last_y = status.pos.y;
+                for detail in details {
+                    let y = find(detail).pos.y;
+                    assert!(y > last_y);
+                    last_y = y;
+                }
+                assert!(find("test-model · 1.0s").pos.y > last_y);
+                assert!(!painted.iter().any(|t| t.galley.job.text.contains("\"action\"")));
+            }
+        }
+    }
+
+    #[test]
+    fn reviewer_transcript_keeps_unrecognized_replies_and_other_roles_as_text() {
+        let mut app = crate::tests::fixture();
+        let id = app.snapshot.as_ref().unwrap().commands[0].id;
+        let ctx = app.backend.context().clone();
+        for (role, finish, reply) in [
+            ("implementer", "stop", r#"{"action":"approve"}"#),
+            ("reviewer", "length", r#"{"action":"approve"}"#),
+            ("reviewer", "stop", r#"{"action":"future_result","reason":"Keep this"}"#),
+            ("reviewer", "stop", r#"{"action":"rework""#),
+        ] {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_spec.as_mut().unwrap().role = role.into();
+            let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":"review", "type":"assistant", "finish":finish, "content":reply}) };
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, id, &entry, false); });
+            });
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::Shape::Text(text) if text.galley.job.text.contains(reply))), "Missing {reply}");
+        }
+    }
+
     #[test]
     fn factory_prompt_starts_collapsed_without_hiding_the_user_prompt() {
         let mut app = crate::tests::fixture();
