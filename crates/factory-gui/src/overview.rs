@@ -50,6 +50,7 @@ pub(crate) enum FactoryAttention {
 
 pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<FactoryAttention> {
     let mut questions = s.questions.iter().any(crate::model::inbox_question);
+    let mut discussion_needs_reply = false;
     let mut waiting = false;
     let mut completed = false;
     for card in flow_cards(s, state, None) {
@@ -58,13 +59,14 @@ pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<Facto
         } else if card.failed {
             return Some(FactoryAttention::Blocked);
         } else {
-            let needs_reply = card.waiting
-                || card.status(s) == crate::tr!("Diskussion: Antwort benötigt");
-            questions |= needs_reply;
-            waiting |= !needs_reply;
+            let needs_discussion_reply = card.status(s) == crate::tr!("Diskussion: Antwort benötigt");
+            discussion_needs_reply |= needs_discussion_reply;
+            questions |= card.waiting || needs_discussion_reply;
+            waiting |= !card.waiting && !needs_discussion_reply;
         }
     }
-    if waiting {
+    // A reply in the discussion composer must not be hidden by a queued Intent.
+    if waiting && !discussion_needs_reply {
         Some(FactoryAttention::Waiting)
     } else if (questions || completed)
         // Neither a question nor a completed card should mask a separate Inbox blocker.

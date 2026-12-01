@@ -2193,17 +2193,23 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 
     let mut app = fixture();
     let ctx = app.backend.context().clone();
-    let status_icons = |app: &mut App| {
-        let output = ctx.run(egui::RawInput {
+    let draw = |app: &mut App, events| {
+        ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(1360.0, 1000.0),
             )),
+            events,
             ..Default::default()
-        }, |ctx| app.draw_shell(ctx));
-        let row: egui::Rect = ctx.data_mut(|d| d.get_temp(
+        }, |ctx| app.draw_shell(ctx))
+    };
+    let overview_row = || -> egui::Rect {
+        ctx.data(|d| d.get_temp(
             egui::Id::new(("test-factory-navigation", Page::Overview)),
-        )).unwrap();
+        )).unwrap()
+    };
+    let status_icons = |output: egui::FullOutput| {
+        let row = overview_row();
         output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::epaint::Shape::Text(text)
                 if matches!(text.galley.job.text.as_str(), CLOCK | QUESTION | WARNING)
@@ -2215,7 +2221,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         }).collect::<Vec<_>>()
     };
 
-    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let mut other = s.tickets[0].clone();
@@ -2223,17 +2229,17 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     other.execution_command = None;
     other.status = TicketState::Backlog;
     s.tickets.push(other);
-    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
-    assert_eq!(status_icons(&mut app), [(WARNING.to_owned(), RED)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING.to_owned(), RED)]);
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.tickets.pop();
     for question in &mut s.questions {
         question.state = QuestionState::Answered;
     }
-    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
     // A finished discussion turn needs a reply in the composer, even without
     // an explicit OpenCode question.
@@ -2245,12 +2251,38 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     spec.read_only = true;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    assert_eq!(status_icons(&mut app), [(QUESTION.to_owned(), AMBER)]);
+    app.settings.page = Page::Overview;
+    app.factory_flow.project_only = false;
+    let output = draw(&mut app, vec![]);
+    let mut labels = vec![];
+    for shape in &output.shapes {
+        shape_text(&shape.shape, &mut labels);
+    }
+    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
+    let row = overview_row();
+    assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
+        crate::tr!("Antwort erforderlich"), |events| draw(&mut app, events));
 
-    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    // Another queued intent must not turn a visible request for a reply into a clock.
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let mut queued = s.tickets[0].clone();
+    queued.id = TicketId::new();
+    queued.execution_command = None;
+    queued.status = TicketState::Backlog;
+    queued.routing_note.clear();
+    s.tickets.push(queued);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
+
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING.to_owned(), RED)]);
+
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets.pop();
+    let command = &mut s.commands[0];
     command.state = CommandState::Pending;
     command.agent_progress = None;
-    assert_eq!(status_icons(&mut app), [(CLOCK.to_owned(), GREEN)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 }
 
 #[test]
