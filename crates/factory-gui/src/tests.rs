@@ -3353,6 +3353,10 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     let task_id = s.tickets[0].id;
     let answered_id = s.questions[0].id;
     let pending_id = s.questions[1].id;
+    let mut second_pending = s.questions[1].clone();
+    second_pending.id = QuestionId::new();
+    let second_pending_id = second_pending.id;
+    s.questions.push(second_pending);
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
@@ -3389,8 +3393,9 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     assert!(!sidebar_text.iter().any(|text|text=="Anzeigen" || text=="Beantworten"),
         "Sidebar cards must not retain action buttons");
     for (id, row, expected, color) in [
-        (answered_id.to_string(), rows[1], "Beantwortet", crate::app::GREEN),
+        (answered_id.to_string(), rows[1], "Beantwortet", crate::app::MUTED),
         (pending_id.to_string(), rows[2], "Offen", crate::app::AMBER),
+        (second_pending_id.to_string(), row(second_pending_id.to_string()), "Offen", crate::app::MUTED),
     ] {
         let (pill, kind, status, actual_color) = ctx.data_mut(|d| {
             d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
@@ -3426,6 +3431,21 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
         }
         assert_eq!(app.active_tab, 1, "Sidebar actions must keep the session open");
     }
+    let pill_color = |id: String| ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
+        egui::Id::new(("test-session-activity-pill", &id)),
+    ).unwrap().3);
+    assert_eq!(pill_color(task_id.to_string()), crate::app::MUTED);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions[1].state = QuestionState::Answered;
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(pill_color(pending_id.to_string()), crate::app::MUTED);
+    assert_eq!(pill_color(second_pending_id.to_string()), crate::app::AMBER);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions[2].state = QuestionState::Answered;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(pill_color(second_pending_id.to_string()), crate::app::MUTED);
+    assert_eq!(pill_color(task_id.to_string()), crate::app::GREEN);
     assert!(app.settings.pending.is_empty());
     let edge = egui::pos2(sidebar().0.right(), sidebar().0.center().y);
     let _ = draw(&mut app, vec![egui::Event::PointerMoved(edge)]);
@@ -5481,6 +5501,9 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         let row = |id| ctx.data(|data| data.get_temp::<egui::Rect>(
             egui::Id::new(("test-intent-preview-row", id)),
         )).unwrap();
+        let pill_color = |id| ctx.data(|data| data.get_temp::<egui::Color32>(
+            egui::Id::new(("test-intent-preview-pill-color", id)),
+        )).unwrap();
         let has_selection = |output: &egui::FullOutput, row: egui::Rect| {
             output.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::epaint::Shape::Rect(rect) if rect.rect == row && rect.fill == crate::design::SELECTED_FILL))
@@ -5510,6 +5533,8 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         }
         assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
         assert!(!text.iter().any(|entry| entry == "Farbe wählen"));
+        assert_eq!(pill_color(first_id), crate::app::MUTED);
+        assert_eq!(pill_color(next_id), crate::app::MUTED);
 
         // Clicking inside the padding also selects a row, without closing the dialog.
         let hit = |rect: egui::Rect| rect.left_top() + egui::vec2(7.0, 7.0);
@@ -5520,6 +5545,8 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         assert_eq!(app.tabs[0].intent, Some(next_id));
         let output = draw(&mut app, vec![]);
         assert!(has_selection(&output, row(next_id)));
+        assert_eq!(pill_color(next_id), crate::app::BLUE);
+        assert_eq!(pill_color(first_id), crate::app::MUTED);
     }
 }
 
