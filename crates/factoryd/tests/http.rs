@@ -8,13 +8,14 @@ const TOKEN: &str = "test-only-credential-0123456789abcdef";
 async fn releases_dispatch_only_to_registered_waiting_runner() {
     use factory_protocol::{client::FactoryClient, releases as rel};
     use serde_json::{json, Value};
+    let dir = tempfile::tempdir().unwrap();
     let http = server().await;
     let client = FactoryClient::new(&http.url, TOKEN).unwrap();
     let mut runner = runner();
     runner.capabilities.push(rel::CAPABILITY.into());
     let registration = client.register(&runner).await.unwrap().registration_id;
     let project: Project = serde_json::from_value(client.management_request("POST", "/v1/projects", &json!({
-        "request_id": RequestId::new(), "name": "Release fixture", "repository": "/fixture/repo",
+        "request_id": RequestId::new(), "name": "Release fixture", "repository": dir.path().join("repo").to_str().unwrap(),
         "base_branch": "main", "runner_mapping": ProjectRunnerMapping::Runner(runner.id)
     })).await.unwrap()).unwrap();
     let [checkout] = client.release_checkouts(runner.id, registration).await.unwrap().try_into().unwrap();
