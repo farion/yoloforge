@@ -67,23 +67,165 @@ fn local_path(raw: &str) -> Result<PathBuf> {
 
 fn align(path: &Path, cache: &Path, branch: &str, oid: &str, replaced: Option<&str>) -> Result<()> {
     let reference = format!("refs/heads/{branch}");
-    let Some(before) = tip(path, &reference) else { return Ok(()); };
-    if before == oid { return Ok(()); }
-    crate::publication::safe_checkout_filters(path)?;
-    crate::publication::unchanged_target(path, branch, &before)?;
-    fetch(path, cache, oid)?;
-    if git(path, &["merge-base", "--is-ancestor", &before, oid]).is_ok() {
-        git(path, &["-c", "merge.autoStash=false", "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-overwrite-ignore", oid])?;
-    } else if replaced == Some(before.as_str()) {
-        git(path, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), &before])?;
-        crate::publication::unchanged_target(path, branch, &before)?;
-        ensure!(git(path, &["ls-files", "--others", "--ignored", "--exclude-standard"])?.is_empty(),
-            "Ignorierte Dateien vorhanden; lokalen Branch manuell angleichen");
-        git(path, &["read-tree", "-m", "-u", &before, oid])?;
-        git(path, &["update-ref", "-m", "Factory: gewählten Projektstand übernehmen", &reference, oid, &before])?;
+    let before = tip(path, &reference).context("Zielbranch fehlt; Branch im Projektordner anlegen und erneut synchronisieren")?;
+    if before != oid { fetch(path, cache, oid)?; }
+    let forward = before == oid || git(path, &["merge-base", "--is-ancestor", &before, oid]).is_ok();
+    ensure!(forward || replaced == Some(before.as_str()),
+        "Zielbranch {branch} weicht vom gemeinsamen Projektstand ab. Git-Konflikte auflösen und den Merge committen; Factory synchronisiert danach automatisch erneut");
+    // A bare legacy/cache repository may have main checked out in a linked
+    // worktree. Updating just its ref would leave that checkout's index stale.
+    let worktrees = git(path, &["worktree", "list", "--porcelain", "-z"])?;
+    let mut worktree = None;
+    let mut checkout = None;
+    for field in worktrees.split('\0') {
+        if let Some(raw) = field.strip_prefix("worktree ") { worktree = Some(PathBuf::from(raw)); }
+        if field.strip_prefix("branch ") == Some(reference.as_str()) { checkout = worktree.clone(); }
     }
+    if let Some(path) = checkout.as_deref() {
+        crate::publication::safe_checkout_filters(path)?;
+        crate::publication::unchanged_target(path, branch, &before)
+            .context("Lokale Änderungen zuerst sichern oder committen; danach wird automatisch erneut synchronisiert")?;
+        if before == oid { return Ok(()); }
+        if forward {
+            git(path, &["-c", "merge.autoStash=false", "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-overwrite-ignore", oid])?;
+        } else {
+            git(path, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), &before])?;
+            crate::publication::unchanged_target(path, branch, &before)?;
+            ensure!(git(path, &["ls-files", "--others", "--ignored", "--exclude-standard"])?.is_empty(),
+                "Ignorierte Dateien vorhanden; lokalen Branch manuell angleichen");
+            git(path, &["read-tree", "-m", "-u", &before, oid])?;
+            git(path, &["update-ref", "-m", "Factory: gewählten Projektstand übernehmen", &reference, oid, &before])?;
+        }
+    } else {
+        if before == oid { return Ok(()); }
+        // Do not switch a user's active feature branch. Its main ref can be
+        // advanced safely only when no worktree currently has it checked out.
+        if !forward {
+            git(path, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), &before])?;
+        }
+        git(path, &["update-ref", "-m", "Factory project sync", &reference, oid, &before])?;
+    }
+    ensure!(tip(path, &reference).as_deref() == Some(oid), "Zielbranch wurde während des Sync erneut geändert; automatische Wiederholung folgt");
     Ok(())
 }
+
+fn align_cache(cache: &Path, branch: &str, head: &str, current: Option<&str>, applied: Option<&str>,
+    replaced: Option<&str>,
+) -> Result<()> {
+    let reference = format!("refs/heads/{branch}");
+    if let Some(before) = current.filter(|before| *before != head) {
+        ensure!(git(cache, &["merge-base", "--is-ancestor", before, head]).is_ok() || replaced == Some(before),
+            "Runner-main ist noch nicht im gemeinsamen Projektstand enthalten. Git-Konflikte zusammenführen und committen; der Sync wird automatisch wiederholt");
+        // Retain every displaced cache tip, including explicitly selected
+        // replacements. A concurrent publication is guarded by the CAS below.
+        git(cache, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), before])?;
+    }
+    if current != Some(head) || applied != Some(head) {
+        let old = current.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
+        let parent = applied.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
+        let txn = format!("update {reference} {head} {old}\nupdate {APPLIED} {head} {parent}\n");
+        crate::workspace::git_input(cache, &["update-ref", "--stdin"], txn.as_bytes())?;
+    }
+    ensure!(tip(cache, &reference).as_deref() == Some(head), "Runner-main wurde gleichzeitig geändert; automatische Wiederholung folgt");
+    Ok(())
+}
+
+async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
+    project: ProjectId, error: &anyhow::Error,
+) -> Result<()> {
+    // Fetch the current generation: an offer may have advanced the server
+    // since this pass began. Stale success acknowledgements remain fenced.
+    let spec = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == project)
+        .context("Projekt für Sync-Fehlermeldung nicht gefunden")?;
+    let mut reason = if error.downcast_ref::<factory_protocol::client::ClientError>().is_some() {
+        "Factory-Sync konnte nicht abgeschlossen werden. Verbindung und Runner-Zugang prüfen; der Abgleich wird automatisch wiederholt.".into()
+    } else {
+        format!("{error:#}")
+    };
+    if reason.len() > 12_000 {
+        let mut end = 12_000;
+        while !reason.is_char_boundary(end) { end -= 1; }
+        reason.truncate(end);
+    }
+    client.sync_ack(runner, project, &wire::Input {
+        registration: reg, source: String::new(), oid: spec.state.head.unwrap_or_default(), error: Some(reason),
+    }).await?;
+    Ok(())
+}
+
+async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, p: wire::Project) -> Result<()> {
+    let id = p.id;
+    let result = project_inner(client, runner, root, reg, p).await;
+    if let Err(error) = &result {
+        if let Err(report) = report_failure(client, runner, reg, id, error).await {
+            eprintln!("Projekt-Sync {id}: Blocker konnte nicht gemeldet werden: {report:#}");
+        }
+    }
+    result
+}
+
+async fn preserve_conflicts(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
+    p: &wire::Project, cache: &Path, locals: &[(String, PathBuf)],
+) -> Result<()> {
+    let mut commands = Vec::new();
+    for oid in &p.state.conflict {
+        tokio::task::block_in_place(|| init(cache, oid))?;
+        if tokio::task::block_in_place(|| tip(cache, oid).is_none()) {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("conflict.bundle");
+            client.sync_bundle(runner, reg, p.id, &wire::Download { oid: oid.clone(), from: None }, &path).await?;
+            tokio::task::block_in_place(|| import(cache, oid, &path))?;
+        }
+        let reference = format!("refs/yoloforge/sync-conflicts/{oid}");
+        tokio::task::block_in_place(|| -> Result<()> {
+            git(cache, &["update-ref", &reference, oid])?;
+            for (_, path) in locals {
+                fetch(path, cache, &format!("{oid}:{reference}"))
+                    .with_context(|| format!("Konfliktstand konnte nicht in {} gesichert werden", path.display()))?;
+            }
+            Ok(())
+        })?;
+        commands.push(format!("git merge --allow-unrelated-histories {reference}"));
+    }
+    anyhow::bail!("Projekt-main enthält Git-Konflikte. Alle Stände sind als Git-Referenzen gesichert. \
+        Im Projektordner lokale Änderungen sichern, auf den Basisbranch wechseln, dann die folgenden \
+        Merges einzeln ausführen und jeweils Dateikonflikte auflösen und committen: {}. \
+        Danach wird automatisch erneut synchronisiert", commands.join("; "));
+}
+
+/// A runner-private main is not proof of a Factory-wide publication.
+pub(crate) async fn confirm_publication(client: &FactoryClient, args: &Args, reg: RegistrationId,
+    journal: &crate::journal::Journal, record: &crate::journal::Record,
+) -> Result<()> {
+    let Some(spec) = record.command.workspace_spec.as_ref()
+        .filter(|spec| spec.setup.as_ref().is_some_and(|setup| managed_repository(&setup.repository_source)))
+    else { return Ok(()); };
+    let root = fs::canonicalize(args.workspace_root.as_deref().context("Workspace root missing")?)?;
+    let (source, commit) = tokio::task::block_in_place(|| crate::publication::publication_sync_source(journal, record.command.id))?;
+    confirm_commit(client, args.id, &root, reg, spec.project_id, &commit, Some(&source)).await
+}
+
+async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
+    reg: RegistrationId, id: ProjectId, commit: &str, source: Option<&Path>,
+) -> Result<()> {
+    let mut project_spec = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == id)
+        .context("Gemeinsamer Factory-Projektstand fehlt; Veröffentlichung wird erneut versucht")?;
+    if let Some(source) = source {
+        // Include legacy managed publications whose private repository is no
+        // longer the configured source. The journal pins the exact result.
+        offer(client, runner, reg, &mut project_spec, "cache".into(), format!("{runner}/cache"),
+            source, commit.to_owned()).await?;
+    }
+    project(client, runner, root, reg, project_spec).await?;
+    let confirmed = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == id)
+        .and_then(|p| p.state.head).context("Factory-main wurde noch nicht bestätigt")?;
+    tokio::task::block_in_place(|| {
+        git(&repo(root, id), &["merge-base", "--is-ancestor", commit, &confirmed])
+            .context("Veröffentlichter Commit fehlt im gemeinsamen Factory-main; Übernahme erneut versuchen")
+    })?;
+    Ok(())
+}
+
 
 fn legacy(root: &Path, p: &wire::Project, runner: RunnerId) -> Option<PathBuf> {
     crate::managed::resolve(&WorkspaceSpec {
@@ -108,7 +250,7 @@ async fn offer(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p:
     if p.state.observed.get(&key) == Some(&oid) { return Ok(()); }
     let bundle = if p.state.head.as_ref() == Some(&oid) || p.state.observed.values().any(|v| *v == oid) { None }
         else { Some(tokio::task::block_in_place(|| bundle(path, &oid, p.state.head.as_deref()))?) };
-    p.state = client.sync_offer(runner, p.id, &wire::Input { registration: reg, source, oid },
+    p.state = client.sync_offer(runner, p.id, &wire::Input { registration: reg, source, oid, error: None },
         bundle.as_ref().map(|(_, path)| path.as_path())).await?;
     Ok(())
 }
@@ -127,7 +269,7 @@ fn external(root: &Path, url: &str, reference: &str, previous: Option<&str>) -> 
     Ok(Some((tmp, path, fetched)))
 }
 
-async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, mut p: wire::Project) -> Result<()> {
+async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, mut p: wire::Project) -> Result<()> {
     let cache = repo(root, p.id);
     let reference = format!("refs/heads/{}", p.branch);
     let (current, applied) = tokio::task::block_in_place(|| (tip(&cache, &reference), tip(&cache, APPLIED)));
@@ -143,7 +285,8 @@ async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: Reg
     let mut locals = Vec::new();
     for (index, raw) in p.local.clone().iter().enumerate() {
         let key = format!("{runner}/local/{:x}", Sha256::digest(raw.as_bytes()));
-        let Some(path) = tokio::task::block_in_place(|| local_path(raw).ok()) else { continue; };
+        let path = tokio::task::block_in_place(|| local_path(raw))
+            .with_context(|| format!("Projektordner {raw:?} nicht verfügbar. Ordner wiederherstellen oder Projektzuordnung korrigieren"))?;
         if let Some(oid) = tokio::task::block_in_place(|| tip(&path, &reference)) {
             offer(client, runner, reg, &mut p, format!("local-{index}"), key.clone(), &path, oid).await?;
         }
@@ -153,8 +296,18 @@ async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: Reg
         let oid = tokio::task::block_in_place(|| seed(&cache))?;
         offer(client, runner, reg, &mut p, "cache".into(), format!("{runner}/cache"), &cache, oid).await?;
     }
-    let Some(head) = p.state.head.clone() else { return Ok(()); };
-    let input = wire::Input { registration: reg, source: String::new(), oid: head.clone() };
+    if let Some(path) = old {
+        if path != cache && !locals.iter().any(|(_, local)| *local == path) {
+            locals.push((format!("{runner}/legacy"), path));
+        }
+    }
+    if !p.state.conflict.is_empty() {
+        preserve_conflicts(client, runner, reg, &p, &cache, &locals).await?;
+    }
+    let Some(head) = p.state.head.clone() else {
+        return Ok(());
+    };
+    let input = wire::Input { registration: reg, source: String::new(), oid: head.clone(), error: None };
     let missing = tokio::task::block_in_place(|| -> Result<bool> {
         init(&cache, &head)?;
         Ok(tip(&cache, &head).is_none())
@@ -168,27 +321,267 @@ async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: Reg
     } else { None };
     tokio::task::block_in_place(|| -> Result<()> {
         if let Some((_, path)) = &bundle { import(&cache, &head, path)?; }
-        let old = current.as_deref().map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
         git(&cache, &["update-ref", &format!("refs/factory/commits/{head}"), &head])?;
-        if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
-            let parent = applied.as_deref().unwrap_or(&"0".repeat(head.len())).to_owned();
-            let txn = format!("update {reference} {head} {old}\nupdate {APPLIED} {head} {parent}\n");
-            crate::workspace::git_input(&cache, &["update-ref", "--stdin"], txn.as_bytes())?;
-        }
+        align_cache(&cache, &p.branch, &head, current.as_deref(), applied.as_deref(),
+            p.state.replace.get(&format!("{runner}/cache")).map(String::as_str))?;
         Ok(())
     })?;
-    client.sync_ack(runner, p.id, &input).await?;
+    let mut failures = Vec::new();
     for (key, path) in locals {
         if let Err(error) = tokio::task::block_in_place(|| align(&path, &cache, &p.branch, &head, p.state.replace.get(&key).map(String::as_str))) {
-            eprintln!("Lokaler Projektordner für {} nicht angeglichen: {error:#}", p.id);
+            failures.push(format!("{}: {error:#}", path.display()));
         }
     }
+    ensure!(failures.is_empty(), "Projektstand nicht synchronisiert: {}", failures.join("\n"));
+    // A ready cache is not proof that the user's main was updated.
+    client.sync_ack(runner, p.id, &input).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn checkout(path: &Path) -> String {
+        fs::create_dir(path).unwrap();
+        git(path, &["init", "-b", "main"]).unwrap();
+        git(path, &["config", "user.name", "Test"]).unwrap();
+        git(path, &["config", "user.email", "test@example.com"]).unwrap();
+        fs::write(path.join("base"), "base\n").unwrap();
+        git(path, &["add", "base"]).unwrap();
+        git(path, &["commit", "-m", "base"]).unwrap();
+        tip(path, "HEAD").unwrap()
+    }
+
+    fn commit_file(path: &Path, name: &str, content: &str) -> String {
+        fs::write(path.join(name), content).unwrap();
+        git(path, &["add", "--", name]).unwrap();
+        git(path, &["commit", "-m", name]).unwrap();
+        tip(path, "HEAD").unwrap()
+    }
+
+    #[test]
+    fn sync_updates_checked_out_main_but_preserves_feature_branches_and_dirty_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let local = root.join("local");
+        let base = checkout(&local);
+        let upstream = root.join("upstream");
+        git_bulk(&root, &["clone", "--", &git_path(&local).unwrap(), &git_path(&upstream).unwrap()]).unwrap();
+        git(&upstream, &["config", "user.name", "Test"]).unwrap();
+        git(&upstream, &["config", "user.email", "test@example.com"]).unwrap();
+        let head = commit_file(&upstream, "reviewer", "formatted\n");
+        fs::write(local.join("base"), "uncommitted\n").unwrap();
+        assert!(align(&local, &upstream, "main", &head, None).is_err());
+        assert_eq!(tip(&local, "HEAD").unwrap(), base);
+        assert_eq!(fs::read_to_string(local.join("base")).unwrap(), "uncommitted\n");
+        fs::write(local.join("base"), "base\n").unwrap();
+        align(&local, &upstream, "main", &head, None).unwrap();
+        assert_eq!(tip(&local, "HEAD").unwrap(), head);
+        assert_eq!(fs::read_to_string(local.join("reviewer")).unwrap(), "formatted\n");
+        fs::write(local.join("reviewer"), "old or locally edited representation\n").unwrap();
+        assert!(align(&local, &upstream, "main", &head, None).is_err(),
+            "Matching refs alone do not prove that the local checkout reflects main");
+        fs::write(local.join("reviewer"), "formatted\n").unwrap();
+        git(&local, &["checkout", "-b", "feature"]).unwrap();
+        fs::write(local.join("base"), "feature draft\n").unwrap();
+        let next = commit_file(&upstream, "next", "next\n");
+        align(&local, &upstream, "main", &next, None).unwrap();
+        assert_eq!(tip(&local, "refs/heads/main").unwrap(), next);
+        assert_eq!(tip(&local, "HEAD").unwrap(), head);
+        assert_eq!(git(&local, &["symbolic-ref", "--short", "HEAD"]).unwrap(), "feature");
+        assert_eq!(fs::read_to_string(local.join("base")).unwrap(), "feature draft\n");
+        assert!(!local.join("next").exists());
+        let legacy = root.join("legacy.git");
+        git_bulk(&root, &["clone", "--bare", "--", &git_path(&local).unwrap(), &git_path(&legacy).unwrap()]).unwrap();
+        let linked = root.join("linked-main");
+        git_bulk(&legacy, &["worktree", "add", &git_path(&linked).unwrap(), "main"]).unwrap();
+        let latest = commit_file(&upstream, "latest", "latest\n");
+        align(&legacy, &upstream, "main", &latest, None).unwrap();
+        assert_eq!(tip(&legacy, "refs/heads/main").unwrap(), latest);
+        assert_eq!(tip(&linked, "HEAD").unwrap(), latest);
+        assert_eq!(fs::read_to_string(linked.join("latest")).unwrap(), "latest\n");
+        assert!(git(&linked, &["status", "--porcelain"]).unwrap().is_empty(),
+            "Updating a bare legacy ref must not leave a checked-out main with a stale index");
+        // Even ignored incoming paths must never be overwritten.
+        fs::write(legacy.join("info/exclude"), "incoming\n").unwrap();
+        fs::write(linked.join("incoming"), "ignored local data\n").unwrap();
+        let obstructed = commit_file(&upstream, "incoming", "remote data\n");
+        assert!(align(&legacy, &upstream, "main", &obstructed, None).is_err());
+        assert_eq!(tip(&linked, "HEAD").unwrap(), latest);
+        assert_eq!(fs::read_to_string(linked.join("incoming")).unwrap(), "ignored local data\n");
+    }
+
+    #[test]
+    fn sync_cache_never_silently_rewinds_an_unmerged_or_concurrently_published_main() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let local = root.join("local");
+        let base = checkout(&local);
+        let head = commit_file(&local, "published", "keep me\n");
+        let cache = root.join("cache");
+        init(&cache, &head).unwrap();
+        fetch(&cache, &local, &format!("{head}:refs/heads/main")).unwrap();
+        git(&cache, &["update-ref", APPLIED, &base]).unwrap();
+        assert!(align_cache(&cache, "main", &base, Some(&head), Some(&base), None).is_err());
+        assert_eq!(tip(&cache, "refs/heads/main").unwrap(), head);
+        assert!(align_cache(&cache, "main", &head, Some(&base), Some(&base), None).is_err(),
+            "CAS must reject a publication that raced the sync pass");
+        assert_eq!(tip(&cache, "refs/heads/main").unwrap(), head);
+        assert_eq!(tip(&cache, APPLIED).unwrap(), base);
+        align_cache(&cache, "main", &head, Some(&head), Some(&base), None).unwrap();
+        assert_eq!(tip(&cache, APPLIED).unwrap(), head);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn two_runners_converge_and_dirty_checkout_blocks_ack_until_repaired() {
+        use factory_protocol::*;
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let a_path = root.join("a");
+        let base = checkout(&a_path);
+        let b_path = root.join("b");
+        git_bulk(&root, &["clone", "--", &git_path(&a_path).unwrap(), &git_path(&b_path).unwrap()]).unwrap();
+        git(&b_path, &["config", "user.name", "Test"]).unwrap();
+        git(&b_path, &["config", "user.email", "test@example.com"]).unwrap();
+        let store = factoryd::store::Store::open_test(&root.join("server.db")).unwrap();
+        let mut p = store.create_project(CreateProject {
+            request_id: RequestId::new(), name: "All runner mains".into(), key: None, logo: None,
+            repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        }).unwrap();
+        let token = "test-runner-main-sync-token-at-least-32-characters";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = FactoryClient::new(&format!("http://{}", listener.local_addr().unwrap()), token).unwrap();
+        let app = factoryd::router(token, store.clone());
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
+        });
+        let registration = |name: &str| RegisterRunner {
+            id: RunnerId::new(), instance_id: InstanceId::new(), name: name.into(),
+            location: RunnerLocation::Local, version: env!("CARGO_PKG_VERSION").into(),
+            capabilities: crate::registration_capabilities(false),
+            opencode: OpenCodeStatus::Ready { version: "test".into() },
+        };
+        let a = registration("Runner A");
+        let b = registration("Runner B");
+        let a_reg = client.register(&a).await.unwrap().registration_id;
+        let b_reg = client.register(&b).await.unwrap().registration_id;
+        // Model real online runners even when fixture Git/pack I/O is slow.
+        let heartbeats = {
+            let client = client.clone();
+            let registrations = [(a.id, a_reg), (b.id, b_reg)];
+            tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_secs(10));
+                loop {
+                    interval.tick().await;
+                    for (id, registration_id) in registrations {
+                        client.heartbeat(id, &Heartbeat {
+                            registration_id, opencode: OpenCodeStatus::Ready { version: "test".into() },
+                        }).await.unwrap();
+                    }
+                }
+            })
+        };
+        for (runner_id, path) in [(a.id, &a_path), (b.id, &b_path)] {
+            p = store.set_project_mirror(p.id, SetProjectMirror {
+                request_id: RequestId::new(), expected_revision: p.revision, runner_id,
+                path: git_path(path).unwrap().into_owned(),
+            }).unwrap();
+        }
+        let a_root = root.join("a-workspaces");
+        let b_root = root.join("b-workspaces");
+        fs::create_dir(&a_root).unwrap();
+        fs::create_dir(&b_root).unwrap();
+        let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
+        project(&client, a.id, &a_root, a_reg, spec).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            loop {
+                if client.sync_projects(a.id, a_reg).await.unwrap()[0].state.head.is_some() { break; }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }).await.unwrap();
+        for (runner, reg, workspace) in [(a.id, a_reg, &a_root), (b.id, b_reg, &b_root)] {
+            let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
+            project(&client, runner, workspace, reg, spec).await.unwrap();
+        }
+        let published = commit_file(&a_path, "reviewer", "approved in green\n");
+        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &published, Some(&a_path)).await.unwrap();
+        assert!(confirm_commit(&client, a.id, &a_root, a_reg, p.id, &"f".repeat(40), None).await.is_err(),
+            "A private or absent commit cannot be called published just because the cache is ready");
+        fs::write(b_path.join("base"), "draft\n").unwrap();
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        assert!(project(&client, b.id, &b_root, b_reg, spec).await.is_err());
+        let blocked = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
+        assert!(blocked.blocked[&b.id.to_string()].contains("committen"));
+        assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
+        assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
+        fs::write(b_path.join("base"), "base\n").unwrap();
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
+        assert_eq!(tip(&b_path, "HEAD").unwrap(), published);
+        assert!(client.sync_projects(b.id, b_reg).await.unwrap()[0].state.blocked.is_empty());
+
+        // Simulate independent committed work while Runner B is disconnected.
+        let left = commit_file(&a_path, "left", "a\n");
+        let right = commit_file(&b_path, "right", "b\n");
+        for (runner, reg, workspace) in [(a.id, a_reg, &a_root), (b.id, b_reg, &b_root),
+            (a.id, a_reg, &a_root)] {
+            let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
+            project(&client, runner, workspace, reg, spec).await.unwrap();
+        }
+        let head = client.sync_projects(a.id, a_reg).await.unwrap()[0].state.head.clone().unwrap();
+        for (path, workspace) in [(&a_path, &a_root), (&b_path, &b_root)] {
+            assert_eq!(tip(path, "refs/heads/main").unwrap(), head);
+            assert_eq!(tip(&repo(workspace, p.id), APPLIED).unwrap(), head);
+            git(path, &["merge-base", "--is-ancestor", &published, &head]).unwrap();
+            git(path, &["merge-base", "--is-ancestor", &left, &head]).unwrap();
+            git(path, &["merge-base", "--is-ancestor", &right, &head]).unwrap();
+            assert_eq!(fs::read_to_string(path.join("reviewer")).unwrap(), "approved in green\n");
+        }
+        // A genuine file conflict is not silently discarded or called synced.
+        // Both actual commits are imported into the user checkout so the Inbox
+        // instructions provide a usable recovery, not an impossible merge.
+        let left = commit_file(&a_path, "reviewer", "A changes status\n");
+        let right = commit_file(&b_path, "reviewer", "B changes status\n");
+        let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
+        project(&client, a.id, &a_root, a_reg, spec).await.unwrap();
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        let failure = project(&client, b.id, &b_root, b_reg, spec).await.unwrap_err();
+        assert!(failure.to_string().contains("git merge --allow-unrelated-histories refs/yoloforge/sync-conflicts/"));
+        assert_eq!(tip(&b_path, "HEAD").unwrap(), right);
+        assert_eq!(tip(&b_path, &format!("refs/yoloforge/sync-conflicts/{left}")).unwrap(), left);
+        assert_eq!(fs::read_to_string(b_path.join("reviewer")).unwrap(), "B changes status\n");
+        let state = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
+        assert_eq!(state.conflict.len(), 2);
+        assert!(client.sync_ack(b.id, p.id, &wire::Input {
+            registration: b_reg, source: String::new(), oid: state.head.unwrap(), error: None,
+        }).await.is_err(), "A usable old base must not bypass a real sync conflict");
+        assert!(git(&b_path, &["merge", &format!("refs/yoloforge/sync-conflicts/{left}")]).is_err());
+        let resolution = commit_file(&b_path, "reviewer", "A and B resolved\n");
+        for (runner, reg, workspace) in [(b.id, b_reg, &b_root), (a.id, a_reg, &a_root)] {
+            let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
+            project(&client, runner, workspace, reg, spec).await.unwrap();
+        }
+        for path in [&a_path, &b_path] {
+            assert_eq!(tip(path, "HEAD").unwrap(), resolution);
+            assert_eq!(fs::read_to_string(path.join("reviewer")).unwrap(), "A and B resolved\n");
+        }
+        assert!(client.sync_projects(a.id, a_reg).await.unwrap()[0].state.conflict.is_empty());
+        assert!(client.sync_projects(a.id, a_reg).await.unwrap()[0].state.blocked.is_empty());
+        let legacy = root.join("private-publication");
+        git_bulk(&root, &["clone", "--", &git_path(&a_path).unwrap(), &git_path(&legacy).unwrap()]).unwrap();
+        git(&legacy, &["config", "user.name", "Test"]).unwrap();
+        git(&legacy, &["config", "user.email", "test@example.com"]).unwrap();
+        let private = commit_file(&legacy, "legacy-result", "not in any configured source\n");
+        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &private, Some(&legacy)).await.unwrap();
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
+        assert_eq!(tip(&a_path, "HEAD").unwrap(), private);
+        assert_eq!(tip(&b_path, "HEAD").unwrap(), private);
+        heartbeats.abort();
+        server.abort();
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn project_sync_large_first_import_starts_intent_on_confirmed_commit() {
@@ -267,7 +660,7 @@ mod tests {
         let upstream_reg = client.register(&upstream).await.unwrap().registration_id;
         client.sync_projects(upstream.id, upstream_reg).await.unwrap();
         client.sync_offer(upstream.id, p.id, &wire::Input {
-            registration: upstream_reg, source: "cache".into(), oid: oid.clone(),
+            registration: upstream_reg, source: "cache".into(), oid: oid.clone(), error: None,
         }, Some(&pack)).await.unwrap();
         let confirmed = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
@@ -362,7 +755,7 @@ mod tests {
         git(&cache, &["update-ref", "refs/heads/main", &selected]).unwrap();
         let (_dir, pack) = bundle(&cache, &selected, Some(&base)).unwrap();
         assert!(fs::metadata(pack).unwrap().len() > 0);
-        align(&path, &cache, "main", &selected, None).unwrap();
+        assert!(align(&path, &cache, "main", &selected, None).is_err());
         assert_eq!(tip(&path, "HEAD").as_deref(), Some(local.as_str()));
         fs::write(path.join("file"), "dirty").unwrap();
         assert!(align(&path, &cache, "main", &selected, Some(&local)).is_err());

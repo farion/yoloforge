@@ -60,7 +60,7 @@ pub(super) async fn download(State(app): State<App>, Path((id, project)): Path<(
 pub(super) async fn ack(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,
     headers: HeaderMap, Json(input): Json<wire::Input>) -> Response {
     if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
-    db_call(RequestId::new(), move || app.store.sync_ack(id, project, &input.oid)).await
+    db_call(RequestId::new(), move || app.store.sync_report(id, project, &input.oid, input.error.as_deref())).await
 }
 
 pub(super) async fn resolve(State(app): State<App>, Path(id): Path<ProjectId>, Json(input): Json<wire::Resolve>) -> Response {

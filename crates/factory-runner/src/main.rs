@@ -358,6 +358,10 @@ async fn commands(
                 },
             }).await?;
             let result = tokio::task::block_in_place(|| publication::publish_approved(journal, &record, args));
+            let result = match result {
+                Ok(()) => project_sync::confirm_publication(client, args, registration, journal, &record).await,
+                Err(error) => Err(error),
+            };
             let summary = match result {
                 Ok(()) => format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt."),
                 Err(error) if error.is::<publication::PublicationConflict>() => format!("{PUBLICATION_CONFLICT_PREFIX}\n{error}"),
@@ -518,6 +522,13 @@ async fn commands(
                     });
                     let managed = record.command.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                         .is_some_and(|setup| managed_repository(&setup.repository_source));
+                    let publication = match publication {
+                        Ok(Some(path)) if !review_first => {
+                            project_sync::confirm_publication(client, args, registration, journal, &record).await
+                                .map(|()| Some(path))
+                        }
+                        other => other,
+                    };
                     let outcome = match &publication {
                         Ok(Some(_)) if review_first => PublicationOutcome::NotPublished,
                         Ok(Some(_)) if managed => PublicationOutcome::Managed,

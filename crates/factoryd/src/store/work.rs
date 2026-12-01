@@ -964,7 +964,11 @@ impl Store {
                         if let Some(pinned) = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source)) {
                             let scheduled_first: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs WHERE COALESCE(agent_id,prepare_id)=$1)",
                                 [value.id.to_string()], |row| row.get(0))?;
-                            if scheduled_first && super::project_sync::state(tx, spec.project_id)?.and_then(|s| s.head).as_deref() != Some(pinned) {
+                            let sync = super::project_sync::state(tx, spec.project_id)?;
+                            if scheduled_first && sync.as_ref().is_none_or(|s|
+                                s.head.as_deref() != Some(pinned) || !s.conflict.is_empty()
+                                    || s.blocked.contains_key(&runner.to_string()))
+                            {
                                 return Err(StoreError::WorkConflict);
                             }
                         }

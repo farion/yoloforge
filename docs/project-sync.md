@@ -8,7 +8,8 @@ Datensicherung der Factory.** `factoryd` und die Runner benötigen Git.
 - Runner beobachten konfigurierte Projektordner, bisherige lokale Spiegel und
   Factory-Merges im Hintergrund. Externe HTTPS- und SSH-Quellen werden separat
   lesend abgefragt. Die Synchronisierung führt keinen Push und keinen Tag aus.
-- Jeder Online-Runner mit bestätigtem lokalem Commit kann neue Intents
+- Jeder Online-Runner mit bestätigtem lokalem Commit und erfolgreich
+  angeglichenen Projektordnern kann neue Intents
   übernehmen. Der Scheduler bevorzugt bei mehreren geeigneten Runnern den
   weniger ausgelasteten. Auf andere Runner muss er nicht warten. Projektpfade
   sind Quellen oder optionale Checkouts, keine Ausführungsmodi.
@@ -16,13 +17,29 @@ Datensicherung der Factory.** `factoryd` und die Runner benötigen Git.
   Spitze eines lokalen Branches. Laufende Intents und ihre Worktrees bleiben
   beim bisherigen Runner. Die Synchronisierung überträgt weder offene Änderungen
   noch Intent-Branches.
-- Widersprüchliche Stände erscheinen in der Inbox. Bereits bekannte gemeinsame
-  Stände bleiben verfügbar; ohne einen solchen Stand wird beim Umstieg der
-  eindeutige gemeinsame Git-Vorfahre verwendet. Gibt es keinen eindeutigen
-  Vorfahren, muss zuerst ein Stand gewählt oder ein Merge übernommen werden.
-- Die Inbox kann einen Stand auswählen oder die Stände zusammenführen, wenn Git
-  keine Dateikonflikte meldet. Unvereinbare Dateiänderungen können lokal gemergt
-  und auf dem Basisbranch committet werden; der neue Commit wird erkannt.
+- Auseinanderlaufende, konfliktfrei zusammenführbare Basisbranches werden
+  serverseitig automatisch gemergt; alle ursprünglichen Commits bleiben erhalten.
+  Online-Runner gleichen ihren Cache, bisherige Factory-Repositories und
+  konfigurierte Projektordner anschließend per Fast-forward an. Offline-Runner
+  holen nach der Wiederverbindung auf. Externe Git-Remotes werden weiterhin
+  nicht automatisch beschrieben.
+- Eine Veröffentlichung wird erst bestätigt, wenn ihr Commit im gemeinsamen
+  Factory-Basisbranch enthalten ist, nicht schon nach dem Schreiben eines
+  runnerprivaten Branches. Diese Bestätigung behauptet nicht, dass Offline-Runner
+  bereits aufgeholt hätten.
+- Der Sync wird erst **nach** dem geprüften Checkout-Abgleich quittiert.
+  Lokale Entwürfe, fehlende Projektordner und Git-Dateikonflikte werden nicht
+  überschrieben oder nur ins Log geschrieben: Der Runner meldet den Blocker an
+  die Factory, die Inbox zeigt ihn auch bei vorhandenem älteren Basiscommit.
+  Nach dem Beheben wird automatisch erneut synchronisiert.
+- Unvereinbare Dateiänderungen bleiben in der Inbox sichtbar und sperren neue
+  Intents auf dem alten Stand; bestehende Arbeit wird nicht verworfen.
+  Die Konfliktcommits werden zusätzlich als
+  `refs/yoloforge/sync-conflicts/<oid>` in die Projektordner übertragen.
+  Der Blocker nennt die konkreten `git merge`-Aufrufe: auf den Basisbranch
+  wechseln, die Merges einzeln ausführen, Dateikonflikte auflösen und committen.
+  Der neue Merge wird automatisch erkannt. Es muss kein unbekannter Git-Hash
+  als vermeintlich richtiger Projektstand ausgewählt werden.
   Ein abgewählter lokaler Commit bleibt als `refs/yoloforge/sync-backups/<oid>`
   erhalten, wenn der saubere, unveränderte Checkout automatisch angeglichen
   werden kann. Ansonsten bleibt der Checkout unangetastet.

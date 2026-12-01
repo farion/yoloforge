@@ -206,6 +206,43 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
 }
 
 #[test]
+fn inbox_shows_checkout_sync_failure_even_with_a_confirmed_base_and_clears_after_recovery() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
+        let mut app = fixture();
+        app.settings.page = Page::Questions;
+        app.inbox_filter = InboxFilter::Problems;
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.project_sync.insert(project, project_sync::State {
+            head: Some("a".repeat(40)),
+            blocked: [("runner".into(), "Lokale Änderungen zuerst sichern oder committen".into())].into(),
+            ..Default::default()
+        });
+        let ctx = app.backend.context().clone();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|label| label == crate::tr!("Projektstand nicht synchronisiert")), "{text:?}");
+        assert!(text.iter().any(|label| label.contains("sichern oder committen")), "{text:?}");
+        assert!(text.iter().any(|label| label.contains(crate::tr!("Nach dem Beheben wird automatisch erneut synchronisiert. Lokale Änderungen werden nicht überschrieben."))), "{text:?}");
+        assert!(!text.iter().any(|label| label == crate::tr!("Stände zusammenführen")), "{text:?}");
+        assert!(app.settings.pending.is_empty(), "Rendering must not overwrite the project");
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().blocked.clear();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(!text.iter().any(|label| label == crate::tr!("Projektstand nicht synchronisiert")), "{text:?}");
+    }
+}
+
+#[test]
 fn inbox_does_not_ask_users_to_choose_unexplained_git_hashes() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         for confirmed in [false, true] {
@@ -233,9 +270,9 @@ fn inbox_does_not_ask_users_to_choose_unexplained_git_hashes() {
             for obsolete in ["Git-Projektkonflikt", "Diesen Stand übernehmen", "8e05ee2c6d79", "c72790dde942"] {
                 assert!(!text.iter().any(|label| label.contains(obsolete)), "{obsolete}: {text:?}");
             }
-            assert_eq!(text.iter().any(|label| label == crate::tr!("Stände zusammenführen")), !confirmed);
+            assert!(text.iter().any(|label| label == crate::tr!("Stände zusammenführen")));
             assert!(app.settings.pending.is_empty(), "Rendering must not change project revisions");
-            if !confirmed {
+            {
                 let action: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-sync-blocker-merge"))).unwrap();
                 draw(&mut app, click_events(action.center()));
                 let [request] = app.settings.pending.as_slice() else { panic!("Expected one explicit merge request") };

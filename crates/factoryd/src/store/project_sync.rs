@@ -23,7 +23,7 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_conflict_uses_unique_common_ancestor_and_keeps_both_tips() {
+    fn bootstrap_merges_compatible_histories_and_keeps_both_tips() {
         let (dir, root, left, right) = history();
         let mut s = wire::State { bootstrap_ms: 1, ..Default::default() };
         s.observed.insert("one/cache".into(), left.clone());
@@ -31,9 +31,14 @@ mod tests {
         assert!(s.head.is_none());
         s.observed.insert("two/cache".into(), right.clone());
         evaluate(dir.path(), &mut s, 3).unwrap();
-        assert_eq!(s.head.as_deref(), Some(root.as_str()));
-        assert_eq!(s.conflict.len(), 2);
-        assert!(s.conflict.contains(&left) && s.conflict.contains(&right));
+        let merged = s.head.as_deref().unwrap();
+        assert_ne!(merged, root);
+        assert!(ancestor(dir.path(), &left, merged).unwrap());
+        assert!(ancestor(dir.path(), &right, merged).unwrap());
+        assert!(s.conflict.is_empty());
+        let before = s.clone();
+        evaluate(dir.path(), &mut s, 4).unwrap();
+        assert_eq!(s, before, "Repeated observations must not create merge churn");
     }
 
     #[test]
@@ -43,12 +48,37 @@ mod tests {
         s.observed.insert("one/cache".into(), left.clone());
         s.observed.insert("external".into(), right.clone());
         evaluate(dir.path(), &mut s, 10_000).unwrap();
-        assert_eq!(s.head.as_deref(), Some(root.as_str()));
+        assert!(ancestor(dir.path(), &left, s.head.as_deref().unwrap()).unwrap());
         s.head = Some(left.clone());
         s.replace.insert("external".into(), right);
         evaluate(dir.path(), &mut s, 11_000).unwrap();
         assert_eq!(s.head, Some(left));
         assert!(s.conflict.is_empty());
+    }
+
+    #[test]
+    fn content_conflicts_keep_the_confirmed_main_and_both_source_tips() {
+        let (dir, root, _, _) = history();
+        let mut tips = Vec::new();
+        for content in ["left", "right"] {
+            let file = dir.path().join("blob");
+            fs::write(&file, content).unwrap();
+            let blob = checked(dir.path(), &["hash-object", "-w", file.to_str().unwrap()]).unwrap();
+            checked(dir.path(), &["read-tree", "--empty"]).unwrap();
+            checked(dir.path(), &["update-index", "--add", "--cacheinfo", "100644", &blob, "same-file"]).unwrap();
+            let tree = checked(dir.path(), &["write-tree"]).unwrap();
+            tips.push(checked(dir.path(), &["commit-tree", &tree, "-p", &root, "-m", content]).unwrap());
+        }
+        let mut s = wire::State { head: Some(root.clone()), ..Default::default() };
+        s.observed.insert("a/cache".into(), tips[0].clone());
+        s.observed.insert("b/cache".into(), tips[1].clone());
+        evaluate(dir.path(), &mut s, 10_000).unwrap();
+        assert_eq!(s.head, Some(root));
+        assert_eq!(s.conflict.len(), 2);
+        assert!(tips.iter().all(|tip| s.conflict.contains(tip)));
+        let before = s.clone();
+        evaluate(dir.path(), &mut s, 20_000).unwrap();
+        assert_eq!(s, before, "A failed merge must not silently pick a winner");
     }
 
     #[test]
@@ -69,7 +99,7 @@ mod tests {
             keep(gitdir.path(), oid).unwrap();
             let path = dir.path().join(format!("{oid}.bundle"));
             checked(gitdir.path(), &["bundle", "create", path.to_str().unwrap(), &format!("refs/factory/commits/{oid}")]).unwrap();
-            store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into() }, Some(&path)).unwrap()
+            store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into(), error: None }, Some(&path)).unwrap()
         };
         assert!(offer(&root).head.is_none());
         let wake = store.scheduler_wakeup();
@@ -102,6 +132,24 @@ mod tests {
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap(), vec![a]);
         store.sync_ack(b, project.id, &left).unwrap();
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().len(), 2);
+        store.sync_report(b, project.id, &left, Some("Local edits: commit or save them; sync retries automatically")).unwrap();
+        let blocked = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
+        assert!(blocked.blocked.contains_key(&b.to_string()));
+        assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap(), vec![a]);
+        store.sync_report(b, project.id, &root, None).unwrap_err();
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap(), blocked);
+        store.sync_report(b, project.id, &left, Some("Local edits: commit or save them; sync retries automatically")).unwrap();
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap(), blocked,
+            "Repeated failures must not flood project events");
+        store.sync_ack(b, project.id, &left).unwrap();
+        assert!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().blocked.is_empty());
+        assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().len(), 2);
+        let mut conflict = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
+        conflict.conflict = vec![root, left.clone()];
+        save(&store.0.get().unwrap(), project.id, &conflict).unwrap();
+        assert!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().is_empty(),
+            "Previously acknowledged runners must not start fresh work on a conflicted main");
+        assert!(store.sync_ack(a, project.id, &left).is_err());
     }
 
     #[test]
@@ -186,6 +234,20 @@ mod tests {
                     store.sync_ack(other, project.id, &"a".repeat(40)).unwrap();
                 }
                 let ack = || AckCommand { request_id: RequestId::new(), ownership_epoch: command.ownership_epoch };
+                if role == "fresh" && runner_changed {
+                    let mut sync = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
+                    sync.blocked.insert(runner.to_string(), "Commit local edits; sync retries".into());
+                    save(&store.0.get().unwrap(), project.id, &sync).unwrap();
+                    assert!(store.acknowledge(runner, command.id, ack()).is_err(),
+                        "A pending first turn must not bypass a newly reported checkout failure");
+                    sync.blocked.clear();
+                    sync.conflict = vec!["a".repeat(40), "b".repeat(40)];
+                    save(&store.0.get().unwrap(), project.id, &sync).unwrap();
+                    assert!(store.acknowledge(runner, command.id, ack()).is_err(),
+                        "A pending first turn must not start after main histories conflict");
+                    sync.conflict.clear();
+                    save(&store.0.get().unwrap(), project.id, &sync).unwrap();
+                }
                 if role == "fresh" && !runner_changed {
                     assert!(store.acknowledge(runner, command.id, ack()).is_err(),
                         "A fresh turn must not start on an obsolete base");
@@ -226,6 +288,9 @@ pub(super) fn states(db: &Connection) -> Result<BTreeMap<ProjectId, wire::State>
 }
 
 pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
+    if state(db, id)?.is_some_and(|s| !s.conflict.is_empty()) {
+        return Ok(Vec::new());
+    }
     let mut stmt = db.prepare("SELECT r.runner_id FROM project_sync_ready r
         JOIN live_automatic_runners a ON a.runner_id=r.runner_id
         WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>=$3 AND a.seen_ms>=$3
@@ -241,6 +306,10 @@ fn save(db: &Connection, id: ProjectId, s: &wire::State) -> Result<()> {
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
+    git_env(repo, args, &[])
+}
+
+fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, String)> {
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
@@ -249,6 +318,7 @@ fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
         .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
         .env("GIT_AUTHOR_NAME", "YoloForge").env("GIT_AUTHOR_EMAIL", "factory@yoloforge.invalid")
         .env("GIT_COMMITTER_NAME", "YoloForge").env("GIT_COMMITTER_EMAIL", "factory@yoloforge.invalid")
+        .envs(env.iter().copied())
         .args(["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true"])
         .args(args).output().map_err(|_| StoreError::Internal)?;
     Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).trim().into()))
@@ -297,7 +367,44 @@ fn evaluate(repo: &Path, s: &mut wire::State, now: u64) -> Result<()> {
         }
     }
     s.conflict = if independent.len() > 1 { independent } else { Vec::new() };
+    // Reconcile committed main histories centrally. Original source commits
+    // remain retained; a real content conflict never selects a losing branch.
+    if let Some(head) = &s.head {
+        if !s.conflict.is_empty() {
+            if let Some(merged) = merge_tips(repo, head, &s.conflict)? {
+                keep(repo, &merged)?;
+                s.head = Some(merged);
+                s.conflict.clear();
+            }
+        }
+    }
     Ok(())
+}
+
+fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Option<String>> {
+    let mut merged = base.to_owned();
+    for tip in tips {
+        if ancestor(repo, tip, &merged)? { continue; }
+        if ancestor(repo, &merged, tip)? {
+            merged = tip.clone();
+            continue;
+        }
+        let (clean, output) = git(repo, &["merge-tree", "--write-tree", &merged, tip])?;
+        let tree = output.lines().next().unwrap_or_default();
+        if !clean || !valid_git_oid(tree) { return Ok(None); }
+        // A later conflicting tip may abort this reconciliation. Make clean
+        // intermediate merges reproducible so retries do not leak new objects.
+        let timestamp = [&merged, tip].into_iter().map(|parent| {
+            checked(repo, &["show", "-s", "--format=%ct", parent])?
+                .parse::<i64>().map_err(|_| StoreError::Internal)
+        }).collect::<Result<Vec<_>>>()?.into_iter().max().unwrap_or(0).saturating_add(1);
+        let date = format!("@{timestamp} +0000");
+        let (ok, commit) = git_env(repo, &["commit-tree", tree, "-p", &merged, "-p", tip,
+            "-m", "Merge Factory project bases"], &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)])?;
+        if !ok || !valid_git_oid(&commit) { return Err(StoreError::Internal); }
+        merged = commit;
+    }
+    Ok(Some(merged))
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
@@ -351,10 +458,11 @@ impl Store {
         for p in projects.into_iter().filter(|p| p.setup.is_some() || p.repository == "factory:managed" || valid_external(&p.repository)) {
             let existing = state(&db, p.id)?;
             let mut s = existing.clone().unwrap_or_default();
-            if s.head.is_none() && s.conflict.is_empty() && s.bootstrap_ms != 0 && now >= s.bootstrap_ms.saturating_add(5_000) {
+            if !s.conflict.is_empty()
+                || s.head.is_none() && s.bootstrap_ms != 0 && now >= s.bootstrap_ms.saturating_add(5_000) {
                 if let Some(oid) = s.observed.values().next() {
                     evaluate(&self.sync_repo(p.id, oid)?, &mut s, now)?;
-                    s.revision += 1;
+                    if existing.as_ref() != Some(&s) { s.revision += 1; }
                 }
             }
             if existing.is_none_or(|before| before.revision != s.revision) {
@@ -438,7 +546,11 @@ impl Store {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         project(&db, id)?;
         let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
-        if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) { return Err(StoreError::WorkConflict); }
+        // Conflict tips must be retrievable too: otherwise the prescribed
+        // manual merge cannot be performed on a runner that lacks those commits.
+        if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) && !s.conflict.iter().any(|tip| tip == oid) {
+            return Err(StoreError::WorkConflict);
+        }
         let repo = self.sync_repo(id, oid)?;
         drop(db);
         let dir = tempfile::tempdir().map_err(|_| StoreError::Internal)?;
@@ -458,11 +570,38 @@ impl Store {
         Ok((dir, file, len))
     }
 
+    #[cfg(test)]
     pub(crate) fn sync_ack(&self, runner: RunnerId, id: ProjectId, oid: &str) -> Result<()> {
+        self.sync_report(runner, id, oid, None)
+    }
+
+    pub(crate) fn sync_report(&self, runner: RunnerId, id: ProjectId, oid: &str, error: Option<&str>) -> Result<()> {
+        if error.is_some_and(|text| text.is_empty() || text.len() > 16_384) {
+            return Err(StoreError::Invalid("Ungültiger Projekt-Sync-Blocker"));
+        }
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
         project(&db, id)?;
-        if state(&db, id)?.and_then(|s| s.head).as_deref() != Some(oid) { return Err(StoreError::WorkConflict); }
+        let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
+        if s.head.as_deref().unwrap_or_default() != oid { return Err(StoreError::WorkConflict); }
+        if error.is_none() && !s.conflict.is_empty() { return Err(StoreError::WorkConflict); }
+        let before = s.blocked.clone();
+        match error {
+            Some(error) => { s.blocked.insert(runner.to_string(), error.into()); }
+            None => { s.blocked.remove(&runner.to_string()); }
+        }
+        if s.blocked != before {
+            s.revision += 1;
+            save(&db, id, &s)?;
+            append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
+        }
+        if error.is_some() {
+            db.execute("DELETE FROM project_sync_ready WHERE project_id=$1 AND runner_id=$2",
+                params![id.to_string(), runner.to_string()])?;
+            db.commit()?;
+            return Ok(());
+        }
+        if !valid_git_oid(oid) { return Err(StoreError::WorkConflict); }
         let now = super::super::unix_ms();
         let was_ready: bool = db.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_sync_ready

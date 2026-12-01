@@ -1433,6 +1433,16 @@ pub(crate) fn recover_prepared(
     }))
 }
 
+/// Sync also has to confirm no-op results. Unlike published_commit (used for
+/// tag/push execution), this proof must not require a tree change.
+pub(crate) fn publication_sync_source(j: &Journal, id: CommandId) -> Result<(PathBuf, String)> {
+    let plan = load(j, id)?.context("Bestätigter Veröffentlichungsplan fehlt")?;
+    ensure!(plan.published, "Ergebnis wurde noch nicht übernommen");
+    ensure!(git(&plan.repository, &["cat-file", "-t", &plan.commit])? == "commit",
+        "Veröffentlichter Commit fehlt im Runner-Repository");
+    Ok((plan.repository, plan.commit))
+}
+
 pub(crate) fn published_commit(j: &Journal, id: CommandId) -> Result<String> {
     let raw: String = j.db.query_row("SELECT data FROM publications WHERE command_id=?1",
         [id.to_string()], |row| row.get(0))?;
@@ -1554,6 +1564,23 @@ mod tests {
         assert_eq!(git(&f.target, &["rev-parse", "HEAD"]).unwrap(), before);
         assert!(!f.target.join("result.txt").exists());
         assert!(published_commit(&f.journal, f.record.command.id).is_err());
+        assert!(publication_sync_source(&f.journal, f.record.command.id).is_err());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn publication_sync_proof_accepts_confirmed_noop_without_granting_a_tag_or_push() {
+        let f = fixture().await;
+        publish(&f.journal, &f.record, &f.args).unwrap();
+        let (repository, commit) = publication_sync_source(&f.journal, f.record.command.id).unwrap();
+        let mut plan = load(&f.journal, f.record.command.id).unwrap().unwrap();
+        assert_eq!(repository, plan.repository);
+        assert_eq!(commit, plan.commit);
+        let noop = CommandId::new();
+        plan.commit = plan.parent.clone();
+        save(&f.journal, noop, &plan).unwrap();
+        assert_eq!(publication_sync_source(&f.journal, noop).unwrap().1, plan.parent);
+        assert!(published_commit(&f.journal, noop).is_err(),
+            "Sync proof must not relax the existing no-op tag/push guard");
     }
 
     #[tokio::test(flavor = "multi_thread")]
