@@ -130,6 +130,28 @@ Container bestand. Der Konfigurations-Rollout meldete `changed=3`, `failed=0`.
 Die Datenbank wurde dabei nicht erneut importiert, der lokale Runner nicht
 zurückgesetzt.
 
+## Event-driven refresh and snapshot reads 0.2.3
+
+Release `v0.2.3` (`0430dc5`) deployed to `rs9tm`, Ansible
+`ok=63 changed=11 failed=0`; both runners online with OpenCode ready.
+Public desktop calls measured 1.789 / 1.734 s, database work 706–788 ms.
+The local GUI binary at `/home/frre/.cache/cargo-target/debug/yoloforge-gui`
+was rebuilt but the user's running GUI was not restarted. Its existing
+three-second polling therefore remains until restart.
+
+The new GUI batches event notifications for 250 ms, reconciles after stream
+reconnection, retries failed snapshots after three seconds and uses a 60-second
+safety refresh instead of unconditional three-second polling. Five stateless
+startup tests passed. Archive, desktop, persistence and explicit imported-store
+tests passed; runner snapshot results match the prior full-snapshot filtering.
+All 893 session title rows match the prior query. The standalone schema 64
+import verified all 102,124 source rows.
+
+Do not interpret the immediate 1.21% PostgreSQL CPU reading as steady-state:
+a later 12-second Docker sample averaged 72.5%, peaking at 153.16%, while the
+old GUI remained active. Database load is reduced but not eliminated; reassess
+after clients have switched to the event-driven build.
+
 ## Wiederholbare Prüfungen
 
 ### Snapshot-Optimierung 0.2.2
