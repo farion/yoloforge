@@ -375,33 +375,18 @@ pub(super) fn route(
                 )?;
                 return Ok(Route::Session(*session_id));
             }
-            Some(Decision::Wait { reason, question }) => {
-                note(tx, t, &format!("Orchestrator wartet auf Antwort: {reason}"))?;
-                if e.question_id.is_none() {
-                    let text = [question.as_deref(), Some(reason.as_str())].into_iter().flatten()
-                        .map(str::trim).find(|text| !text.is_empty() && !text.chars().any(char::is_control))
-                        .unwrap_or("Was soll konkret ausgeführt werden?");
-                    let id = QuestionId::new();
-                    let value = Question {
-                        id, command_id: c.id, session_id: c.session_id(), update_seq: Revision(1),
-                        external: ExternalQuestion {
-                            external_id: format!("routing-clarification-{id}"),
-                            kind: QuestionKind::Form,
-                            payload: serde_json::json!({
-                                "title": format!("{} · Rückfrage zum Auftrag", t.key),
-                                "fields": [{"key":"response","title":clip(text,1024),"type":"string","required":true}]
-                            }),
-                        },
-                        state: QuestionState::Pending, answer: None, answer_request: None,
-                        orchestration_note: String::new(),
-                    };
-                    tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form',$3,$4)",
-                        params![id.to_string(), c.id.to_string(), value.external.external_id, serde_json::to_string(&value)?])?;
-                    event(tx, "question.created", id.to_string(), &value)?;
-                    e.question_id = Some(id);
-                    save(tx, t.id, e)?;
-                }
-                return Ok(Route::Pending);
+            Some(Decision::Wait { .. }) => {
+                // Older prompts/results created a controller-owned clarification.
+                // Retire that form and give the original intent to an Implementer,
+                // who can ask the user in the ordinary work session.
+                close_clarification(tx, t.id)?;
+                e.question_id = None;
+                e.decision = Some(Decision::New {
+                    reason: "Rückfragen zum Auftrag klärt der Implementer in seiner Session.".into(),
+                });
+                save(tx, t.id, e)?;
+                note(tx, t, "Orchestrator: Übergabe an Implementer; Rückfragen erfolgen in dessen Session.")?;
+                return Ok(Route::New);
             }
             Some(Decision::Defer { reason }) => {
                 note(tx, t, &format!("Orchestrator wartet: {reason}"))?;

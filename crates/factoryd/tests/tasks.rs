@@ -2463,7 +2463,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
 }
 
 #[test]
-fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
+fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
     for answer in [
         r#"{"action":"wait","reason":"Need a related result"}"#,
         r#"{"action":"wait","reason":"Start source missing","question":"Start main or a session?"}"#,
@@ -2507,10 +2507,54 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
         s.scheduler_tick().unwrap();
         let c = s.pending(runner).unwrap()[0].clone();
         decide(&s, &c, answer);
+        if answer.contains("\"wait\"") {
+            // Reproduce an already persisted clarification from the old routing
+            // policy, as well as a fresh legacy model reply without a form.
+            let legacy_question = answer.contains("\"question\"").then(QuestionId::new);
+            if let Some(id) = legacy_question {
+                let db = factoryd::database::Connection::open_test(&path).unwrap();
+                let question = serde_json::json!({
+                    "id": id, "command_id": c.id, "session_id": c.session_id(), "revision": 1,
+                    "external": {"external_id": format!("routing-clarification-{id}"),
+                        "kind": "form", "payload": {"title": "Rückfrage zum Auftrag",
+                            "fields": [{"key": "response", "title": "Start main or a session?", "type": "string"}]}},
+                    "state": "pending", "answer": null, "answer_request": null
+                });
+                db.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form',$3,$4)",
+                    factoryd::database::params![id.to_string(), c.id.to_string(),
+                        format!("routing-clarification-{id}"), question.to_string()]).unwrap();
+                let raw: String = db.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
+                    [t.id.to_string()], |r| r.get(0)).unwrap();
+                let mut evaluation: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                evaluation["question_id"] = serde_json::json!(id);
+                evaluation["resolved"] = serde_json::json!(true);
+                evaluation["decision"] = serde_json::from_str(answer).unwrap();
+                db.execute("UPDATE task_routing SET data=$1 WHERE ticket_id=$2",
+                    factoryd::database::params![evaluation.to_string(), t.id.to_string()]).unwrap();
+            }
+            drop(s);
+            let s = Store::open_test(&path).unwrap();
+            s.scheduler_tick().unwrap();
+            let snap = s.snapshot().unwrap();
+            assert_eq!(snap.questions.len(), usize::from(legacy_question.is_some()));
+            assert!(snap.questions.iter().all(|q| q.state == QuestionState::Unknown && q.answer.is_none()));
+            let owner = snap.streams.iter().find(|stream| stream.ticket_ids.contains(&t.id)).unwrap();
+            let prepare_command = s.pending(runner).unwrap().into_iter()
+                .find(|command| command.stream_id == owner.id).unwrap();
+            prepare(&s, &prepare_command);
+            s.scheduler_tick().unwrap();
+            let worker = s.pending(runner).unwrap().into_iter()
+                .find(|command| command.stream_id == owner.id && command.kind == CommandKind::RunAgent).unwrap();
+            let spec = worker.agent_spec.unwrap();
+            assert!(spec.role.is_empty());
+            assert!(spec.prompt.contains("Follow up"));
+            assert!(!spec.prompt.contains("Start main or a session?"));
+            continue;
+        }
         s.scheduler_tick().unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         // Malformed replies must remain retryable past the former attempt limit.
-        let terminal = ["\"wait\"", "\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
+        let terminal = ["\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
         if !terminal {
             let count: u32 = db.query_row("SELECT ((data)::jsonb #>> ARRAY['attempts'])::bigint FROM task_routing WHERE ticket_id=$1",
                 [t.id.to_string()], |r| r.get(0)).unwrap();
@@ -2538,28 +2582,7 @@ fn orchestrator_wait_and_invalid_decisions_do_not_start_work_or_loop() {
         } else {
             assert_eq!(snap.tickets[0].status, TicketState::Backlog);
         }
-        if answer.contains("\"wait\"") {
-            let [question] = snap.questions.as_slice() else { panic!("Expected exactly one durable clarification") };
-            let expected = if answer.contains("\"question\"") { "Start main or a session?" } else { "Need a related result" };
-            assert_eq!(question.external.payload["fields"][0]["title"], expected);
-            assert_eq!(question.state, QuestionState::Pending);
-            assert!(s.answer_question(question.id, AnswerQuestion {
-                request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"response":" "}),
-            }).is_err());
-            let receipt = s.answer_question(question.id, AnswerQuestion {
-                request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"response":"Start main on the local runner."}),
-            }).unwrap();
-            assert_eq!(receipt.state, QuestionState::Answered);
-            s.scheduler_tick().unwrap();
-            let next = s.pending(runner).unwrap().pop().unwrap();
-            assert_ne!(next.id, c.id);
-            assert!(next.agent_spec.unwrap().prompt.contains("Start main on the local runner."));
-            let snap = s.snapshot().unwrap();
-            assert_eq!(snap.tickets.len(), 1);
-            assert_eq!(snap.tickets[0].id, t.id);
-        } else {
-            assert!(snap.questions.is_empty());
-        }
+        assert!(snap.questions.is_empty());
     }
 }
 
