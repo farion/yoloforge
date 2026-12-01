@@ -171,8 +171,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Originaldaten, Eingabe-/Ausgabeüberschriften oder Menüs im
   Toolblock. Zwischen Aufruf und Ausgabe höchstens eine echte Leerzeile.
   Aufeinanderfolgende Tool-Aktivität in standardmäßig eingeklappten Gruppen
-  mit Zählern anzeigen (`+` geschlossen, `-` offen). In offenen Gruppen
-  steht jeder Tool Call als eigener, nicht einzeln klappbarer Block. Vor dem
+  mit Zählern anzeigen (`+` geschlossen, `-` offen). Bei Hover oder Fokus
+  wird nur die graue Gruppenbeschriftung weiß; kein zusätzlicher Hintergrund.
+  In offenen Gruppen steht jeder Tool Call als eigener, nicht einzeln
+  klappbarer Block. Vor dem
   Aufruf steht `$` statt eines Pfeils. Oben/unten jeweils eine hinterlegte
   Leerzeile in Monospace-Zeilenhöhe.
   Tool- und Eingabeblöcke haben exakt dieselbe linke Kante und volle Breite.

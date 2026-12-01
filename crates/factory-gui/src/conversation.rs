@@ -291,7 +291,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
     let galley = ui.painter().layout(
         format!("{marker} {summary}"),
         FontId::monospace(CLI_FONT_SIZE),
-        MUTED,
+        Color32::PLACEHOLDER,
         (width - 2.0 * inset).max(1.0),
     );
     let height = line_height(ui).max(galley.size().y) + 8.0;
@@ -303,13 +303,11 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
             format!("{action}: {summary}"),
         )
     });
-    if response.hovered() || response.has_focus() {
-        ui.painter().rect_filled(rect, 4, crate::design::HOVER_FILL);
-    }
+    let color = if response.hovered() || response.has_focus() { Color32::WHITE } else { MUTED };
     ui.painter().galley(
         rect.left_top() + egui::vec2(inset, (height - galley.size().y) / 2.0),
         galley,
-        MUTED,
+        color,
     );
     let response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2348,21 +2346,29 @@ mod tests {
             let mut texts = Vec::new();
             let mut blocks = 0;
             for shape in &frame.shapes { inspect(&shape.shape, &mut texts, &mut blocks); }
-            let hover_rect = frame.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::epaint::Shape::Rect(rect) if rect.fill == crate::design::HOVER_FILL => Some(rect.rect),
+            let summary_shape = frame.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::epaint::Shape::Text(text) if text.galley.job.text.ends_with("3 Befehle, 1 Anweisung") => Some(text),
                 _ => None,
-            });
-            (rect, texts, blocks, hover_rect)
+            }).expect("Expected activity summary");
+            assert!(summary_shape.galley.job.sections.iter().all(|section| section.format.color == Color32::PLACEHOLDER));
+            assert!(!frame.shapes.iter().any(|shape| matches!(&shape.shape,
+                egui::epaint::Shape::Rect(shape) if rect.contains_rect(shape.rect) && shape.fill != Color32::TRANSPARENT
+            )), "The activity header should not paint a background");
+            (rect, texts, blocks, summary_shape.fallback_color)
         };
-        let (rect, texts, blocks, hover_rect) = render(vec![]);
-        assert_eq!(hover_rect, None);
+        let (rect, texts, blocks, color) = render(vec![]);
+        assert_eq!(color, MUTED);
         assert!(texts.iter().any(|text| text == "+ 3 Befehle, 1 Anweisung"));
         assert!(!texts.iter().any(|text| text.contains("Compiling example")));
         assert!(!texts.iter().any(|text| text.contains("Repository rules")));
         assert_eq!(blocks, 0);
         let edge = egui::pos2(rect.right() - 10.0, rect.center().y);
-        let (_, _, _, hover_rect) = render(vec![egui::Event::PointerMoved(edge)]);
-        assert_eq!(hover_rect, Some(rect));
+        let (_, _, _, color) = render(vec![egui::Event::PointerMoved(edge)]);
+        assert_eq!(color, Color32::WHITE);
+        let outside = egui::pos2(edge.x, rect.bottom() + 10.0);
+        let (_, _, _, color) = render(vec![egui::Event::PointerMoved(outside)]);
+        assert_eq!(color, MUTED);
+        render(vec![egui::Event::PointerMoved(edge)]);
         let click = |pressed| egui::Event::PointerButton {
             pos: edge, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
         };
