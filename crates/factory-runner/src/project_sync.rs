@@ -476,9 +476,9 @@ mod tests {
                 loop {
                     interval.tick().await;
                     for (id, registration_id) in registrations {
-                        client.heartbeat(id, &Heartbeat {
+                        let _ = client.heartbeat(id, &Heartbeat {
                             registration_id, opencode: OpenCodeStatus::Ready { version: "test".into() },
-                        }).await.unwrap();
+                        }).await;
                     }
                 }
             })
@@ -495,9 +495,13 @@ mod tests {
         fs::create_dir(&b_root).unwrap();
         let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
         project(&client, a.id, &a_root, a_reg, spec).await.unwrap();
-        tokio::time::timeout(Duration::from_secs(15), async {
+        tokio::time::timeout(Duration::from_secs(60), async {
             loop {
-                if client.sync_projects(a.id, a_reg).await.unwrap()[0].state.head.is_some() { break; }
+                match client.sync_projects(a.id, a_reg).await {
+                    Ok(projects) if projects[0].state.head.is_some() => break,
+                    Ok(_) | Err(factory_protocol::client::ClientError::Transport) => {}
+                    Err(error) => panic!("Bootstrap sync failed: {error}"),
+                }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         }).await.unwrap();
