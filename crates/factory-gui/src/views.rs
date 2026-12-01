@@ -391,7 +391,8 @@ impl App {
                                              s, project, page, &self.settings.archived_orchestrator_failures),
                                      )
                                  };
-                                   let row = ui.add_enabled_ui(self.online || matches!(page, Page::Tasks | Page::Releases), |ui| {
+                                    let blocked = if page == Page::Tasks { None } else { design::offline(self.online) };
+                                    let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                        let selected = self.page() == page;
                                        if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
@@ -400,7 +401,7 @@ impl App {
                                            design::navigation_row_with_badges(ui, Some(page.icon()), page.title(), selected, &badges)
                                        }
                                    }).inner;
-                                 let row = design::disabled_tooltip(row, design::offline(self.online));
+                                  let row = design::disabled_tooltip(row, blocked);
                                  let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
                                  #[cfg(test)]
                                  ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect));
@@ -514,16 +515,16 @@ impl App {
                     .inner_margin(if session_index.is_some() && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
-                 if self.page() == Page::Releases && self.active_tab == 0 && self.settings.project.is_some() {
-                     crate::releases::show(ui, self);
-                     return;
-                 }
-                 if !self.online {
+                if !self.online {
                     crate::offline::show(ui, self);
                     return;
                 }
                 if self.active_tab > 0 {
                     self.session_tab(ui);
+                    return;
+                }
+                if self.page() == Page::Releases && self.settings.project.is_some() {
+                    crate::releases::show(ui, self);
                     return;
                 }
                 if self.page() == Page::Overview {

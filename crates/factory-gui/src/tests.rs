@@ -396,7 +396,8 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     let mut app = fixture();
     let snapshot = app.snapshot.clone().unwrap();
     app.cache_projects(&snapshot.projects);
-    app.set_page(Page::Infrastructure);
+    app.set_page(Page::Releases);
+    assert_eq!(app.page(), Page::Releases);
     app.dialog = Some(Dialog::FactorySettings);
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Err("network gone".into())));
     app.receive();
@@ -431,8 +432,13 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     assert!((notice.center().x - footer.center().x).abs() < 2.0);
     let connection: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-footer-connect"))).unwrap();
     assert!((notice.center().y - connection.center().y).abs() < 2.0, "The notice belongs in the existing footer row");
-    for page in [Page::Infrastructure, Page::Diagnostics, Page::Overview] {
-        let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-factory-navigation", page)))).unwrap();
+    for (navigation, page) in [
+        ("test-project-navigation", Page::Releases),
+        ("test-factory-navigation", Page::Infrastructure),
+        ("test-factory-navigation", Page::Diagnostics),
+        ("test-factory-navigation", Page::Overview),
+    ] {
+        let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((navigation, page)))).unwrap();
         assert_hover_tooltip(&ctx, rect.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
         let _ = render(&mut app, click_events(rect.center()));
         assert_eq!(app.page(), Page::Tasks);
