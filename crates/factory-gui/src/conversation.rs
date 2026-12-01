@@ -893,6 +893,8 @@ pub(crate) fn fold_publication_into_footer(
             Ok(PublicationNotice { outcome: PublicationOutcome::Blocked, .. })));
 }
 
+pub(crate) const REPLY_INSET: i8 = 22;
+
 pub fn transcript_style(ui: &mut egui::Ui) {
     let height = line_height(ui);
     let style = ui.style_mut();
@@ -1453,7 +1455,7 @@ fn message_content(
                             markdown(ui, app, text);
                         } else {
                             egui::Frame::new()
-                                .inner_margin(egui::Margin::symmetric(22, 0))
+                                .inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
                                 .show(ui, |ui| {
                                     markdown(ui, app, text);
                                 });
@@ -1495,7 +1497,7 @@ fn message_content(
                         }
                         let height = line_height(ui);
                         ui.add_space(height);
-                        egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0))
+                        egui::Frame::new().inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
                             .show(ui, |ui| {
                                 ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
                                     .truncate()).on_hover_text(footer);

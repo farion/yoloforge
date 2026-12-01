@@ -267,7 +267,7 @@ public final class AppFlowTest {
         return false;
     }
 
-    private static final String SNAPSHOT="GET /v1/snapshot", PROJECT="/v1/projects/demo",
+    private static final String SNAPSHOT="GET "+Api.SNAPSHOT_PATH, PROJECT="/v1/projects/demo",
         NOTICES="GET /v1/notifications", MARK_READ="POST /v1/notifications/read",
         ARCHIVE="GET /v1/commands/run/archive?after=";
 
@@ -1195,6 +1195,42 @@ public final class AppFlowTest {
             .put("text",text).put("time",new JSONObject().put("created",created)));
     }
 
+    @Test public void archiveImagePreviewOpensOverTheExistingTranscript()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            var bitmap=android.graphics.Bitmap.createBitmap(4,4,android.graphics.Bitmap.Config.ARGB_8888);
+            var bytes=new java.io.ByteArrayOutputStream();
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,bytes);bitmap.recycle();
+            var attachment=new JSONObject().put("name","Testbild").put("mime","image/png")
+                .put("data",android.util.Base64.encodeToString(bytes.toByteArray(),android.util.Base64.NO_WRAP));
+            var entry=conversationEntry("image",1,1,"Nachricht mit Bild");
+            entry.getJSONObject("message").put("content",new org.json.JSONArray().put(attachment));
+            factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,
+                new JSONObject().put("latest_sequence",1).put("next_after",1)
+                    .put("entries",new org.json.JSONArray().put(entry))
+                    .put("status",new JSONObject().put("final_scan_complete",true)).toString());
+            openDemoSessions(factory,vault);click("Testsession");
+            View original=waitLabel("Nachricht mit Bild");
+            click("Bild öffnen: Testbild");
+            View close=windowControl("Bildvorschau schließen",false,true);
+            long deadline=SystemClock.uptimeMillis()+5000;
+            boolean[] shown={false};
+            do{
+                instrument.runOnMainSync(()->{
+                    View root=close.getRootView();
+                    View preview=findLabel(root,"Bildvorschau: Testbild");
+                    if(!(preview instanceof android.widget.ImageView image)||image.getDrawable()==null)return;
+                    assertTrue(image.getHeight()>image.getResources().getDisplayMetrics().heightPixels/2);
+                    assertTrue(close.isShown());
+                    shown[0]=true;
+                });
+                if(!shown[0])Thread.sleep(30);
+            }while(!shown[0]&&SystemClock.uptimeMillis()<deadline);
+            assertTrue("The dialog shows the decoded attachment",shown[0]);
+            instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
+            assertSame(original,waitLabel("Nachricht mit Bild"));
+        });
+    }
+
     @Test public void openCodePagesHistoryWithoutMovingTheVisibleEntry() throws Exception {
         withDelayedFactory((factory,vault)->{
             openDemoSessions(factory,vault);
@@ -1335,7 +1371,7 @@ public final class AppFlowTest {
             factory.reply(latestDelta,200,noChanges);
             run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
-            View badge=waitLabel("Diskussion: Antwort benötigt");
+            View badge=waitLabel("Diskussion: Übergabe ausstehend");
             assertSame(draft,waitView("OpenCode-Prompt",true));
             click("OpenCode-Aktionen");windowControl("Anhang auswählen",false,true);
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
@@ -1358,6 +1394,25 @@ public final class AppFlowTest {
                 if(!atEnd[0])Thread.sleep(40);
             }while(!atEnd[0]&&SystemClock.uptimeMillis()<deadline);
             assertTrue("Manually refreshing must scroll to the newest entry",atEnd[0]);
+            JSONObject ticket=active.getJSONArray("tickets").getJSONObject(0);
+            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","backlog")
+                .put("execution_command",JSONObject.NULL).put("routing_note","Umsetzung nach Diskussion");
+            try(var handoff=factory.hold("POST /v1/tasks/"+ticket.getString("id")+"/discussion",200,receipt.toString())){
+                click("OpenCode-Aktionen");
+                View enqueue=windowControl("Umsetzung einreihen",false,true);
+                assertTrue(enqueue.isEnabled());
+                instrument.runOnMainSync(enqueue::performClick);
+                handoff.await();
+                waitLabel("Diskussion: Übergabe ausstehend"); // Pending HTTP response: stay in discussion.
+            }
+            waitLabel("Umsetzung eingereiht. Warte auf die Implementer-Session …");
+            active.getJSONArray("tickets").put(0,receipt.put("execution_command","work"));
+            active.getJSONArray("commands").put(new JSONObject(run.toString()).put("id","work").put("agent_spec",new JSONObject()));
+            factory.reply("GET /v1/commands/work/archive/window?conversation=true",200,new JSONObject()
+                .put("latest_sequence",1).put("next_after",1)
+                .put("entries",new org.json.JSONArray().put(conversationEntry("work",1,1,"Implementer ist gestartet"))).toString());
+            factory.reply(SNAPSHOT,200,active.toString());
+            waitLabel("Implementer ist gestartet");
         });
     }
 

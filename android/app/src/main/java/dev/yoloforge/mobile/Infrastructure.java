@@ -53,10 +53,32 @@ final class Infrastructure {
         }
     }
 
+    static JSONObject withPresence(JSONObject snapshot,JSONObject presence)throws org.json.JSONException{
+        JSONObject merged=new JSONObject();
+        for(var keys=snapshot.keys();keys.hasNext();){String key=keys.next();merged.put(key,snapshot.get(key));}
+        return merged.put("runners",presence.getJSONArray("runners"));
+    }
+
+    private static boolean current(IntentFlow flow,JSONObject command){
+        String id=field(command,"id"), root=IntentFlow.root(command);
+        if("check_open_code".equals(field(command,"kind"))||
+            flow.list("session_closures").stream().anyMatch(c->root.equals(field(c,"root_command_id")))||
+            flow.list("runtime_terminations").stream().anyMatch(t->id.equals(field(t,"command_id"))))return false;
+        if(flow.manual(root))return true;
+        if(flow.list("directs").stream().anyMatch(d->"open".equals(field(d,"state"))&&id.equals(field(d,"current_command_id"))))return true;
+        JSONObject spec=IntentFlow.spec(command);
+        return flow.list("tickets").stream().anyMatch(t->!t.optBoolean("draft")&&
+            !List.of("done","cancelled").contains(field(t,"status"))&&
+            (id.equals(field(t,"execution_command"))||id.equals(field(flow.routing(t),"id"))||
+                field(t,"id").equals(field(spec,"review_of"))&&!field(spec,"review_source").isEmpty()&&
+                    field(spec,"review_source").equals(field(t,"execution_command"))));
+    }
+
     static List<Node> nodes(JSONObject snapshot,List<JSONObject> clients,String base,String connection,
                             int connectionColor,boolean online,boolean internet,long now) {
         if(snapshot==null)snapshot=new JSONObject();
         int protocol=snapshot.optInt("protocol_version",-1);
+        IntentFlow flow=new IntentFlow(snapshot);
         Activity total=new Activity();
         Map<String,Activity> perRunner=new HashMap<>();
         Map<String,Boolean> questions=new HashMap<>();
@@ -65,10 +87,11 @@ final class Infrastructure {
         for(JSONObject command:records(snapshot.optJSONArray("commands"))){
             String state=field(command,"state");
             if(!"pending".equals(state)&&!"accepted".equals(state))continue;
+            if(!current(flow,command))continue;
             String phase=IntentFlow.phase(command);
             boolean waiting="accepted".equals(state)&&!"finalizing".equals(phase)
-                &&questions.getOrDefault(field(command,"id"),"waiting_input".equals(phase)
-                    &&!"true".equals(field(IntentFlow.spec(command),"discussion")));
+                &&(questions.getOrDefault(field(command,"id"),false)||"waiting_input".equals(phase));
+            if("accepted".equals(state)&&!waiting&&!List.of("","starting","running","finalizing").contains(phase))continue;
             total.add(state,waiting);
             perRunner.computeIfAbsent(field(command,"runner_id"),id->new Activity()).add(state,waiting);
         }
@@ -105,7 +128,7 @@ final class Infrastructure {
             internet?R.drawable.ic_globe:"Desktop".equals(name)?R.drawable.ic_desktop:
                 self||"Android".equals(name)?R.drawable.ic_device_mobile:R.drawable.ic_terminal_window,
             self?"Dieses Gerät":fresh?"Kürzlich aktiv":"Kontakt veraltet",color,link,
-            List.of(address(client),version(self?BuildConfig.VERSION_NAME:field(client,"version"),protocol),
+            List.of(address(client,fresh),version(self?BuildConfig.VERSION_NAME:field(client,"version"),protocol),
                 compatibility(serverProtocol,protocol,self?online:fresh),internet?"Über Internet verbunden":""),observed);
     }
 
@@ -133,13 +156,17 @@ final class Infrastructure {
         };
         return new Node(Kind.RUNNER,runner.optString("name","Runner"),R.drawable.ic_cpu,status,color,
             fresh&&"unsupported".equals(field(opencode,"status"))?AMBER:color,
-            List.of(address(runner),location,version(field(runner,"version"),-1),
+            List.of(address(runner,fresh),location,version(field(runner,"version"),-1),
                 "OpenCode: "+(fresh?runtime:"Stand veraltet")+(runtimeVersion.isEmpty()?"":" · "+runtimeVersion),
                 (activity==null?new Activity():activity).text()),observed);
     }
 
     private static long age(long now,long observed){return observed<=0?Long.MAX_VALUE:Math.max(0,now-observed)/1000;}
-    private static String address(JSONObject node){String ip=field(node,"ip");return ip.isBlank()?"IP unbekannt":ip;}
+    private static String address(JSONObject node,boolean fresh){
+        String ip=field(node,"ip");
+        long ping=!fresh||node==null?-1:node.optLong("ping_ms",-1);
+        return (ip.isBlank()?"IP unbekannt":ip)+" · "+(ping<0?"Ping unbekannt":"Ping "+ping+" ms");
+    }
     private static String version(String version,int protocol){
         return (version.isBlank()?"Version unbekannt":version.startsWith("v")?version:"v"+version)
             +(protocol<0?"":" · Protokoll "+protocol);
@@ -151,6 +178,12 @@ final class Infrastructure {
     private static final class Activity {
         private int active,waiting,queued;
         void add(String state,boolean waits){if("pending".equals(state))queued++;else if(waits)waiting++;else active++;}
-        String text(){return active+" aktiv · "+waiting+" warten · "+queued+" eingereiht";}
+        String text(){
+            List<String> parts=new ArrayList<>();
+            if(active>0)parts.add(active+" aktiv");
+            if(waiting>0)parts.add(waiting+(waiting==1?" wartet auf Antwort":" warten auf Antwort"));
+            if(queued>0)parts.add(queued+" eingereiht");
+            return parts.isEmpty()?"Leerlauf":String.join(" · ",parts);
+        }
     }
 }

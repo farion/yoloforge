@@ -14,6 +14,7 @@ final class IntentFlow {
     private static final String CHECKOUT_BLOCKED="Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
     static final String DISCUSSION_OPEN_NOTE="Diskussion offen";
     static final String DISCUSSION_INPUT="Diskussion: Antwort benötigt";
+    static final String DISCUSSION_HANDOFF="Diskussion: Übergabe ausstehend";
     private final JSONObject snapshot;
     private final Map<String,Map<String,JSONObject>> indexes=new HashMap<>();
 
@@ -195,6 +196,9 @@ final class IntentFlow {
             roots.add(root(run));
             if(MainActivity.questionOpen(question))waiting.add(field(run,"id"));
         }
+        for(JSONObject ticket:list("tickets"))
+            if(DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))&&DISCUSSION_HANDOFF.equals(discussionStatus(ticket)))
+                roots.add(root(command(ticket)));
         List<JSONObject> runs=list("commands");
         List<JSONObject> tickets=list("tickets");
         List<JSONObject> closures=list("session_closures"), terminations=list("runtime_terminations");
@@ -209,12 +213,13 @@ final class IntentFlow {
             JSONObject ticket=tickets.stream().filter(t->project.equals(field(t,"project_id"))
                 &&id.equals(field(t,"execution_command"))).findFirst().orElse(null);
             if(ticket==null){
-                JSONArray ids=stream.optJSONArray("ticket_ids");
+                JSONArray ids=stream==null?null:stream.optJSONArray("ticket_ids");
                 if(ids!=null&&ids.length()==1)ticket=find("tickets",ids.optString(0));
             }
             boolean open=ticket!=null&&!ticket.optBoolean("draft")&&"in_progress".equals(field(ticket,"status"))
                 &&DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))&&id.equals(field(ticket,"execution_command"))
-                &&"accepted".equals(field(run,"state"))&&!"finalizing".equals(phase(run))&&waiting.contains(id)
+                &&("accepted".equals(field(run,"state"))&&!"finalizing".equals(phase(run))&&waiting.contains(id)
+                    ||DISCUSSION_HANDOFF.equals(discussionStatus(ticket)))
                 &&closures.stream().noneMatch(c->root.equals(field(c,"root_command_id")))
                 &&terminations.stream().noneMatch(t->id.equals(field(t,"command_id"))&&"stopped".equals(field(t,"state")));
             entries.add(new DiscussionInboxEntry(run,ticket,open));
@@ -407,8 +412,12 @@ final class IntentFlow {
         if("prepare_workspace".equals(field(command,"kind")))return "Wird vorbereitet";
         if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return "Projekt pausiert";
         String status=sessionStatus(command,true);
-        // A successful turn in an open discussion is an invitation to reply, not the end of the discussion.
-        return agent(command)&&"Fertig".equals(status)?DISCUSSION_INPUT:status;
+        return agent(command)&&"Fertig".equals(status)?DISCUSSION_HANDOFF:status;
+    }
+    JSONObject implementationAfter(JSONObject ticket,long revision){
+        if(ticket==null||ticket.optLong("revision",-1)<revision||DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note")))return null;
+        JSONObject run=find("commands",field(ticket,"execution_command"));
+        return agent(run)&&!discussion(run)&&!"pending".equals(field(run,"state"))&&"Implementer".equals(runRole(run))?run:null;
     }
     String status(JSONObject ticket){
         String state=field(ticket,"status"),note=field(ticket,"routing_note");
@@ -455,14 +464,14 @@ final class IntentFlow {
     }
     static int color(String status){
         if(status.contains("blockiert")||status.equals("Blockiert")||status.contains("Fehlgeschlagen")||status.contains("unterstützt")||status.contains("nicht bestätigt"))return RED;
-        if(status.equals(DISCUSSION_INPUT)||status.contains("Antwort")||status.contains("offline")||status.contains("pausiert")||status.contains("ungeklärt"))return AMBER;
+        if(status.equals(DISCUSSION_HANDOFF)||status.equals(DISCUSSION_INPUT)||status.contains("Antwort")||status.contains("offline")||status.contains("pausiert")||status.contains("ungeklärt"))return AMBER;
         if(status.equals("Fertig")||status.equals("Abgeschlossen"))return GREEN;
         if(status.equals("Entwurf")||status.equals("Abgebrochen"))return MUTED;
         return BLUE;
     }
     int attention(JSONObject t){
         JSONObject run=currentRun(t);
-        if(needsAnswer(run)||needsAnswer(command(t)))return 0;
+        if(needsAnswer(run)||needsAnswer(command(t))||DISCUSSION_HANDOFF.equals(status(t)))return 0;
         if(color(status(t))==RED)return 1;
         if(working(run)||working(command(t)))return 2;
         return 3;

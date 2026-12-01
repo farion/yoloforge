@@ -2,6 +2,7 @@ package dev.yoloforge.mobile;
 
 import android.Manifest;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.text.InputType;
@@ -25,6 +26,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private LinearLayout page;
     private FrameLayout loading;
     private JSONObject snapshot;
+    private SnapshotEvents snapshotEvents;
+    private boolean snapshotDirty;
+    private boolean eventRefreshScheduled;
+    private boolean eventRefreshRunning;
+    private Api activeApi;
+    private String activeApiBase, activeApiToken;
+    private int eventWatch;
+    private final Runnable eventRefresh=this::refreshFromEvents;
+    private View releasesMenuRow;
+    private Dialog archiveImageDialog;
+    private String phaseTicket;
+    private int selectedIntentPhase;
     private String projectId;
     private final ArrayList<JSONObject> images = new ArrayList<>();
     private EditText prompt;
@@ -197,16 +210,58 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         } catch(Exception error){login();message(error.getMessage());}
     }
     @Override public void onNewIntent(Intent intent) { super.onNewIntent(intent);setIntent(intent);readIntent(intent);refresh(); }
-    @Override protected void onStart(){super.onStart();foreground=true;connectionHandler.post(connectionProbe);if(liveConversation!=null)liveConversation.request(false);}
-    @Override protected void onStop(){foreground=false;connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();super.onStop();}
-    @Override public void onDestroy() { if(liveConversation!=null)liveConversation.close();cancelOverviewExpiry(); worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
+    @Override protected void onStart(){super.onStart();foreground=true;startSnapshotEvents(true);connectionHandler.post(connectionProbe);if(liveConversation!=null)liveConversation.request(false);}
+    @Override protected void onStop(){foreground=false;stopSnapshotEvents();connectionWatch++;connectionHandler.removeCallbacks(connectionProbe);if(liveConversation!=null)liveConversation.stop();super.onStop();}
+    @Override public void onDestroy() { if(archiveImageDialog!=null)archiveImageDialog.dismiss();if(liveConversation!=null)liveConversation.close();cancelOverviewExpiry(); worker.shutdown();previewWorker.shutdownNow();conversationWorker.shutdownNow();super.onDestroy(); }
+    private void stopSnapshotEvents(){
+        eventWatch++;connectionHandler.removeCallbacks(eventRefresh);
+        eventRefreshScheduled=false;
+        if(snapshotEvents!=null){snapshotEvents.close();snapshotEvents=null;}
+        snapshotDirty=false;
+    }
+    private void startSnapshotEvents(boolean reconcile){
+        if(!foreground||snapshotEvents!=null||snapshot==null||!snapshot.has("event_cursor"))return;
+        try{
+            int watch=++eventWatch;
+            snapshotEvents=new SnapshotEvents(api(),snapshot.optLong("event_cursor"),()->ui(()->{
+                if(watch==eventWatch)markSnapshotDirty();
+            }));
+            if(reconcile)markSnapshotDirty();
+        }catch(Exception ignored){}
+    }
+    private void updateSnapshotEvents(JSONObject fresh,JSONObject previous){
+        if(snapshotEvents!=null&&previous!=null&&
+            (!IntentFlow.field(fresh,"boot_id").equals(IntentFlow.field(previous,"boot_id"))||
+                fresh.optLong("event_cursor")<previous.optLong("event_cursor")))stopSnapshotEvents();
+        startSnapshotEvents(false);
+    }
+    private void markSnapshotDirty(){
+        snapshotDirty=true;
+        scheduleEventRefresh(250);
+    }
+    private void scheduleEventRefresh(long delay){
+        if(eventRefreshScheduled)return;
+        eventRefreshScheduled=true;
+        connectionHandler.postDelayed(eventRefresh,delay);
+    }
+    private void refreshFromEvents(){
+        eventRefreshScheduled=false;
+        if(!snapshotDirty||!foreground||!online)return;
+        if(eventRefreshRunning||loading!=null||flyout!=null||composing||deliveryInFlight||archiveImageDialog!=null||(!inlineDrafts.isEmpty()&&liveConversation==null)||
+            !Arrays.asList("Overview","Sessions","Intents","Intent","Inbox","Projektaktivität","Infrastructure","Releases","Log","OpenCode").contains(screenTitle)){
+            scheduleEventRefresh(1000);return;
+        }
+        snapshotDirty=false;
+        if(liveConversation!=null)liveConversation.requestSnapshot();
+        else refresh(null,true);
+    }
     private void probeConnection(){
         int watch=connectionWatch, started=generation;
         if("Anmeldung".equals(screenTitle)){
             connectionHandler.postDelayed(connectionProbe,10000);return;
         }
-        boolean releasesSupported=snapshot!=null&&new IntentFlow(snapshot).supports("project-releases-v1");
-        boolean topologyOpen=infrastructureView!=null;
+        JSONObject cached=snapshot;
+        boolean topologyOpen=infrastructureView!=null||logView!=null;
         String releasePath=releaseDetail!=null&&projectId!=null?"/v1/projects/"+projectId+"/releases/"+releaseDetail:null;
         boolean pollRelease=releasePath!=null&&releaseCache.entrySet().stream().anyMatch(entry->entry.getKey().endsWith(releasePath)
             &&"running".equals(IntentFlow.field(IntentFlow.child(entry.getValue(),"release"),"status")));
@@ -216,10 +271,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<JSONObject> clients=null;
             try{
                 Api client=api();base=client.base;
-                if(releasesSupported||topologyOpen)try{notices=client.request("GET",Api.SNAPSHOT_PATH,null);}
-                catch(Exception e){android.util.Log.d("YoloForge","Connection snapshot unavailable",e);}
-                reachable=notices!=null||client.healthy();internet=reachable&&FactoryRoute.internet(client.base);
-                if(reachable&&topologyOpen)try{clients=Infrastructure.readClients(client);}
+                reachable=client.healthy();internet=reachable&&FactoryRoute.internet(client.base);
+                if(reachable&&topologyOpen)try{
+                    if(new IntentFlow(cached).supports("desktop-presence-v1")){
+                        JSONObject presence=client.request("GET","/v1/desktop/presence",null);
+                        notices=Infrastructure.withPresence(cached,presence);
+                        clients=records(presence.optJSONArray("clients"));
+                    }else clients=Infrastructure.readClients(client);
+                }
                 catch(Exception e){android.util.Log.d("YoloForge","Infrastructure clients unavailable",e);}
                 if(reachable)syncNotificationReads(client);
                 if(reachable&&pollRelease)try{release=client.request("GET",releasePath,null);}
@@ -230,9 +289,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<JSONObject> observedClients=clients;
             ui(()->{
                 if(watch!=connectionWatch)return;
-                if(notificationSnapshot!=null&&!"Anmeldung".equals(screenTitle))try{
-                    if(endpoint.equals(api().base))showReleaseFailures(endpoint,notificationSnapshot);
-                }catch(Exception ignored){}
                 boolean reconciling=result&&reconcileDelivery(endpoint,!online);
                 if(started==generation&&topologyOpen)
                     infrastructureObservations.update(endpoint,notificationSnapshot,observedClients);
@@ -250,8 +306,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         loadLog(0,false);
                     }
                     if(result&&snapshot==null){refresh();}
-                    else if(result&&!reconciling&&changed&&flyout==null&&!composing&&inlineDrafts.isEmpty()
-                        &&Arrays.asList("Overview","Sessions","Intents","Infrastructure","Releases").contains(screenTitle))refresh();
+                    else if(result&&!reconciling&&(changed||snapshotDirty))markSnapshotDirty();
                     if(observedRelease!=null){
                         JSONObject old=releaseCache.put(endpoint+releasePath,observedRelease);
                         if(!ProjectRelease.status(IntentFlow.child(old,"release")).equals(ProjectRelease.status(IntentFlow.child(observedRelease,"release"))))
@@ -286,6 +341,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             caption.setText(status);caption.setTextColor(connectionColor());
         }
         if(connectionView!=null)connectionView.render(connectionStatus(),connectionColor(),online||connecting,viaInternet(),snapshot,vault);
+        if(releasesMenuRow!=null)actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
         renderInfrastructure();
         if(logView!=null)logView.availability(componentLog,online,logLoading);
         if(flyout!=null){
@@ -432,7 +488,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         int working=(int)projectSessions(false).stream().filter(flow::working).count();
         navigationRow(rows,R.drawable.ic_terminal_window,"Sessions",section==Section.SESSIONS,working,GREEN,()->sessionList(false));
         navigationRow(rows,R.drawable.ic_pulse,"Projektaktivität",section==Section.ACTIVITY,0,()->sessionList(true));
-        if(flow.supports("project-releases-v1"))navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,this::releases);
+        if(flow.supports("project-releases-v1")){
+            releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,AMBER,this::releases);
+            actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
+        }
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_squares_four,"Overview",section==Section.OVERVIEW,0,this::overview);
@@ -673,7 +732,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(flyout==null)return;
         flyout.animate().cancel();
         flyout.getChildAt(0).animate().cancel();
-        frame.removeView(flyout);flyout=null;connectionMenuRow=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        frame.removeView(flyout);flyout=null;connectionMenuRow=null;releasesMenuRow=null;flyoutClosing=false;drawerBack.setEnabled(false);surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
     private void sectionLabel(LinearLayout rows,String title){
         TextView label=label(this,title,12,MUTED);label.setPaddingRelative(0,dp(9),0,dp(6));rows.addView(label);
@@ -741,10 +800,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private interface Work { void run() throws Exception; }
     private void background(Work work) { int started=generation;worker.execute(()->{try {work.run();} catch(Exception e) {ui(()->{if(generation==started)message(e.getMessage());});}}); }
     private void ui(Runnable action) { runOnUiThread(()->{if(!isDestroyed()) action.run();}); }
-    private Api api() throws Exception {
-        ComponentLog log=componentLog;
+    private synchronized Api api() throws Exception {
         JSONObject c=vault.get("credentials");if(c==null)throw new Exception("Bitte anmelden");
-        return new Api(c.getString("base"),c.getString("token"),line->ui(()->recordGuiLog(log,line)));
+        String base=c.getString("base"),token=c.getString("token");
+        if(activeApi==null||!base.equals(activeApiBase)||!token.equals(activeApiToken)){
+            activeApiBase=base;activeApiToken=token;
+            activeApi=new Api(base,token,line->ui(()->recordGuiLog(componentLog,line)));
+        }
+        return activeApi;
     }
     private void recordGuiLog(ComponentLog log,String line){
         if(componentLog!=log)return;
@@ -755,6 +818,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private JSONObject find(String key,String id) { JSONArray values=array(key); for(int i=0;i<values.length();i++){JSONObject v=values.optJSONObject(i);if(v!=null && v.optString("id").equals(id))return v;} return null; }
     private void login(){login("");}
     private void login(String previousEndpoint) {
+        stopSnapshotEvents();
+        synchronized(this){activeApi=null;activeApiBase=null;activeApiToken=null;}
         connectionWatch++;
         connectionHandler.removeCallbacks(connectionProbe);
         if(foreground)connectionHandler.postDelayed(connectionProbe,10000);
@@ -806,15 +871,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         else refresh(null);
     }
     private void refresh(JSONObject verified) {
+        refresh(verified,false);
+    }
+    private void refresh(JSONObject verified,boolean fromEvent) {
         if(frame==null)screen("Verbinden");
         if(!online){connecting=true;renderConnectionState();}
-        loading("Der Factory-Stand wird gerade geladen.");
+        if(fromEvent)eventRefreshRunning=true;
+        else loading("Der Factory-Stand wird gerade geladen.");
         int started=generation;
         background(()->{JSONObject fresh;boolean viaInternet;String endpoint;
             try{Api client=api();endpoint=client.base;fresh=verified!=null?verified:loadSnapshot(client);viaInternet=FactoryRoute.internet(endpoint);}
             catch(Exception failure){
                 android.util.Log.w("YoloForge","Factory refresh failed: "+failure.getClass().getSimpleName());
-                ui(()->{if(generation!=started)return;setOnline(false);
+                ui(()->{
+                    if(fromEvent)eventRefreshRunning=false;
+                    if(generation!=started)return;
+                    if(fromEvent){snapshotDirty=true;return;} // The health check owns connection transitions.
+                    setOnline(false);
                     if(failure instanceof Api.HttpFailure e && (e.status==401||e.status==403)){
                         login();toast("Zugang abgelehnt. Prüfe den Zugangsschlüssel.");return;
                     }
@@ -825,11 +898,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 });return;
             }
             ui(()->{
-            if(generation!=started)return;
-            IntentFlow previousFlow=new IntentFlow(snapshot);
+            if(fromEvent)eventRefreshRunning=false;
+            if(generation!=started||fromEvent&&(!foreground||loading!=null||flyout!=null||archiveImageDialog!=null)){
+                if(fromEvent&&foreground&&!"Anmeldung".equals(screenTitle))markSnapshotDirty();
+                return;
+            }
+            JSONObject previousSnapshot=snapshot;
+            IntentFlow previousFlow=new IntentFlow(previousSnapshot);
             JSONObject previousRun=openRun==null?null:previousFlow.find("commands",openRun);
             boolean following=previousRun!=null&&openRun.equals(IntentFlow.field(previousFlow.latestRun(IntentFlow.root(previousRun)),"id"));
             overviewText.clear();snapshot=fresh;internetRoute=viaInternet;setOnline(true);
+            updateSnapshotEvents(fresh,previousSnapshot);
             componentLog.observeRunners(fresh);
             showReleaseFailures(endpoint,fresh);
             if(projectId!=null && find("projects",projectId)==null)projectId=null;
@@ -1049,6 +1128,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         String status=flow.status(ticket);
         page.addView(pill(this,status,IntentFlow.color(status)),new LinearLayout.LayoutParams(-2,-2));
+        int tabsAt=page.getChildCount();
         sectionLabel(page,"Prompt");
         String original=intentPrompt(ticket);
         TextView promptView=label(this,original.trim().isEmpty()?"Kein Prompt hinterlegt.":original,15,original.trim().isEmpty()?MUTED:TEXT);
@@ -1069,6 +1149,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             sectionLabel(page,"Verlauf");
             LinearLayout timeline=new LinearLayout(this);timeline.setOrientation(LinearLayout.VERTICAL);page.addView(timeline);
             loadIntentHistory(ticket,0,timeline,()->intentDetails(ticket),linked);
+            intentPhaseTabs(ticket,flow,tabsAt);
         }
         String id=ticket.optString("id");
         if(online&&command==null){
@@ -1083,6 +1164,61 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             });
         }
+    }
+    private void intentPhaseTabs(JSONObject ticket,IntentFlow flow,int tabsAt){
+        String id=ticket.optString("id");
+        if(!id.equals(phaseTicket)){phaseTicket=id;selectedIntentPhase=0;}
+        List<View> summary=new ArrayList<>();
+        for(int i=tabsAt;i<page.getChildCount();i++)summary.add(page.getChildAt(i));
+        HorizontalScrollView strip=new HorizontalScrollView(this);
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout tabs=new LinearLayout(this);
+        strip.addView(tabs);
+        page.addView(strip,tabsAt);
+        LinearLayout detail=column();
+        page.addView(detail);
+        String[] phases={"Details","Orchestrator","Diskussion","Umsetzung","Validierung"};
+        List<Button> choices=new ArrayList<>();
+        List<JSONObject> runs=flow.runs(ticket);
+        for(int i=0;i<phases.length;i++){
+            final int phase=i;
+            Button tab=FactoryStyle.button(this,phases[i],false);
+            tab.setSingleLine(true);tabs.addView(tab);choices.add(tab);
+            tab.setOnClickListener(v->{
+                selectedIntentPhase=phase;
+                for(int j=0;j<choices.size();j++){
+                    Button choice=choices.get(j);
+                    choice.setSelected(j==phase);choice.setTextColor(j==phase?BLUE:TEXT);
+                }
+                for(View view:summary)view.setVisibility(phase==0?View.VISIBLE:View.GONE);
+                detail.removeAllViews();
+                if(phase==0)return;
+                for(int j=runs.size()-1;j>=0;j--){
+                    JSONObject candidate=runs.get(j);
+                    String role=IntentFlow.runRole(candidate);
+                    int lane=IntentFlow.discussion(candidate)?2:switch(role){
+                        case "Orchestrator" -> 1;
+                        case "Implementer" -> 3;
+                        default -> 4;
+                    };
+                    if(lane!=phase)continue;
+                    navigationRow(detail,R.drawable.ic_terminal_window,role+" · "+flow.sessionStatus(candidate),false,0,
+                        ()->session(candidate,ticket,()->intentDetails(ticket)));
+                }
+                if(detail.getChildCount()==0)emptyList(detail,"Für diese Phase gibt es noch keinen Lauf.");
+                if(phase==2&&IntentFlow.DISCUSSION_HANDOFF.equals(flow.status(ticket))){
+                    SessionControls controls=sessionControls(flow,flow.command(ticket),ticket);
+                    Button enqueue=FactoryStyle.button(this,"Umsetzung einreihen",true);
+                    addControl(detail,enqueue,false);
+                    enqueue.setOnClickListener(w->discussion(ticket,"implement"));
+                    actionAvailability(enqueue,controls.discussion()==null?"Öffne die aktuelle Diskussion und prüfe ihren Status.":
+                        controls.discussionBlocked(),null);
+                }
+            });
+        }
+        Button selected=choices.get(selectedIntentPhase);
+        selected.performClick();
+        strip.post(()->strip.smoothScrollTo(selected.getLeft(),0));
     }
     private TextView intentMetadata(String value){
         TextView label=label(this,value,15,MUTED);
@@ -1459,23 +1595,25 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
         if(!online)return;
-        boolean completed=false,waiting=false,blocked=false;
-        boolean question=flow.list("questions").stream().anyMatch(q->questionOpen(q)||IntentFlow.answerQueued(q));
+        boolean completed=false,waiting=false,blocked=false,handoff=false;
+        boolean question=flow.list("questions").stream().anyMatch(MainActivity::questionOpen);
         for(JSONObject ticket:flow.list("tickets")){
             int stage=flow.stage(ticket,System.currentTimeMillis());
             if(stage<0)continue;
             if(flow.bucket(ticket)==IntentFlow.ARCHIVE)completed=true;
+            else if(IntentFlow.DISCUSSION_HANDOFF.equals(flow.status(ticket)))handoff=true;
             else if(flow.attention(ticket)==0)question=true;
             else if(flow.attention(ticket)==1)blocked=true;
             else waiting=true;
         }
         blocked|=flow.list("intent_problems").stream().anyMatch(this::problemOpen);
         boolean working=flow.list("commands").stream().anyMatch(c->!"check_open_code".equals(c.optString("kind"))&&flow.working(c));
-        int image=working?R.drawable.ic_gear:blocked?R.drawable.ic_warning_circle:waiting?R.drawable.ic_clock:
-            question?R.drawable.ic_question:completed?R.drawable.ic_check_circle:0;
+        int image=question?R.drawable.ic_question:handoff?R.drawable.ic_chat_circle_text:working?R.drawable.ic_gear:
+            blocked?R.drawable.ic_warning_circle:waiting?R.drawable.ic_clock:completed?R.drawable.ic_check_circle:0;
         if(image==0)return;
-        String hint=working?"Arbeit läuft":blocked?"Aktion erforderlich":waiting?"Intents warten":question?"Offene Fragen":"Intents abgeschlossen";
-        ImageView status=icon(image,working?BLUE:blocked?RED:waiting?MUTED:question?AMBER:GREEN);
+        String hint=question?"Offene Fragen":handoff?"Diskussionsübergabe ausstehend":working?"Arbeit läuft":
+            blocked?"Aktion erforderlich":waiting?"Intents warten":"Intents abgeschlossen";
+        ImageView status=icon(image,question||handoff?AMBER:working?BLUE:blocked?RED:waiting?MUTED:GREEN);
         status.setTooltipText(hint);row.setContentDescription("Overview · "+hint);
         row.addView(status,new LinearLayout.LayoutParams(dp(18),dp(18)));
     }
@@ -1809,7 +1947,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout transcript=conversationTranscript();
         LiveConversation live=new LiveConversation(null,id,this::showSection,transcript,true);
         bindSessionMenu(header,live);
-        liveConversation=live;live.update(flow,run,null,direct);live.request(false);
+        liveConversation=live;live.update(flow,run,null,direct);live.requestSnapshot();
         String state=direct.optString("state");
         if(!online||!"open".equals(state)||!direct.isNull("selection"))return;
         String path="/v1/directs/"+id+"/prompt";
@@ -1879,12 +2017,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void loadInfrastructureClients(Api client){
         int started=generation;
+        JSONObject cached=snapshot;
         worker.execute(()->{
             try{
-                List<JSONObject> clients=Infrastructure.readClients(client);
+                JSONObject presence=new IntentFlow(cached).supports("desktop-presence-v1")?
+                    client.request("GET","/v1/desktop/presence",null):null;
+                JSONObject state=presence==null?null:Infrastructure.withPresence(cached,presence);
+                List<JSONObject> clients=presence==null?Infrastructure.readClients(client):records(presence.getJSONArray("clients"));
                 ui(()->{
                     if(generation!=started)return;
-                    infrastructureObservations.update(client.base,null,clients);renderInfrastructure();
+                    infrastructureObservations.update(client.base,state,clients);renderInfrastructure();
                 });
             }catch(Exception e){
                 android.util.Log.w("YoloForge","Infrastructure client observations unavailable",e);
@@ -2118,6 +2260,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         session(latest,ticket,back,null);
     }
     private void session(JSONObject latest,JSONObject ticket,Runnable back,InboxEntry entry) {
+        session(latest,ticket,back,entry,-1);
+    }
+    private void session(JSONObject latest,JSONObject ticket,Runnable back,InboxEntry entry,long implementationRevision) {
         JSONObject project=ticket==null?commandProject(latest):find("projects",ticket.optString("project_id"));
         screen("OpenCode",back,project);
         inboxEntry=entry;
@@ -2129,10 +2274,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         info.setPadding(dp(14),dp(14),dp(14),dp(8));info.setBackgroundColor(PANEL);
         LiveConversation live=new LiveConversation(id,null,back,transcript,
             (entry==null||entry.question()==null)&&id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
+        live.implementationRevision=implementationRevision;
         live.info=info;liveConversation=live;
         bindSessionMenu(header,live);
         live.update(flow,latest,ticket,null);
-        live.request(false);
+        live.requestSnapshot();
     }
     private LinearLayout column(){LinearLayout view=new LinearLayout(this);view.setOrientation(LinearLayout.VERTICAL);return view;}
     private LinearLayout conversationControls(){
@@ -2244,7 +2390,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean showNormalEditor;
         private boolean renderedEmpty;
         private List<ConversationHistory.Message> renderedMessages=List.of();
-        private boolean inFlight,forceNext,stickToEnd=true,scrollScheduled,failed;
+        private boolean inFlight,forceNext,snapshotNext,stickToEnd=true,scrollScheduled,failed;
+        private long implementationRevision=-1;
         private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
         private java.util.concurrent.Future<?> pendingRead;
         private List<ConversationHistory.Message> lastMessages=List.of();
@@ -2268,25 +2415,30 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         void stop(){connectionHandler.removeCallbacks(poll);connectionHandler.removeCallbacks(animateOlder);}
         void close(){stop();if(pendingRead!=null)pendingRead.cancel(true);dismissQuestionDialog();}
+        void requestSnapshot(){snapshotNext=true;request(false);}
         void request(boolean force){
             if(liveConversation!=this)return;
             stop();forceNext|=force;
-            if(!foreground)return;
+            if(!foreground||archiveImageDialog!=null)return;
             if(loadingOlder)animateOlder.run();
             if(inFlight)return;
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
+            final boolean readSnapshot=snapshotNext||manual||snapshotEvents==null;
+            snapshotNext=false;
+            JSONObject cached=snapshot;
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
             boolean followSelected=follow;
             pendingRead=conversationWorker.submit(()->{
                 try{
-                    Api client=api();JSONObject fresh=loadSnapshot(client);
+                    Api client=api();JSONObject fresh=readSnapshot||cached==null?loadSnapshot(client):cached;
                     IntentFlow flow=new IntentFlow(fresh);
                     JSONObject observedDirect=directId==null?null:flow.find("directs",directId);
                     JSONObject currentTicket=ticketId==null?null:flow.find("tickets",ticketId);
                     boolean waitingForRun=directId==null&&selectedId.isEmpty();
-                    JSONObject observed=waitingForRun?(currentTicket==null?null:flow.currentRun(currentTicket)):
+                    JSONObject observed=waitingForRun?(implementationRevision>=0?flow.implementationAfter(currentTicket,implementationRevision):
+                        currentTicket==null?null:flow.currentRun(currentTicket)):
                         flow.find("commands",directId==null?selectedId:IntentFlow.field(observedDirect,"current_command_id"));
                     if(followSelected&&directId==null&&observed!=null)observed=flow.latestRun(IntentFlow.root(observed));
                     JSONObject latest=observed;
@@ -2298,9 +2450,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     catch(Exception failure){android.util.Log.w("YoloForge","OpenCode history read failed",failure);}
                     ConversationHistory.Page loaded=rows;
                     ui(()->{
-                        if(liveConversation!=this||!foreground){finish();return;}
-                        snapshot=fresh;
-                        if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
+                        if(liveConversation!=this||!foreground||archiveImageDialog!=null){
+                            snapshotNext|=readSnapshot;finish();return;
+                        }
+                        if(readSnapshot||cached==null){
+                            JSONObject previous=snapshot;snapshot=fresh;updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
+                            if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
+                        }
                         if(direct!=null&&direct.isNull("selection")&&observedDirect!=null&&!observedDirect.isNull("selection")){
                             directSession(observedDirect);finish();return;
                         }
@@ -2327,7 +2483,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private void finish(){
             inFlight=false;
             if(liveConversation!=this||!foreground)return;
-            if(olderRequested)readOlder();else if(forceNext)request(false);else connectionHandler.postDelayed(poll,2000);
+            if(olderRequested)readOlder();else if(forceNext||snapshotNext)request(false);else if(online)connectionHandler.postDelayed(poll,2000);
         }
         private void applyHistory(ConversationHistory.Page loaded){
             lastMessages=loaded.messages();hasOlder=loaded.hasOlder();updateOlderLink();renderMessages();
@@ -2410,12 +2566,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
             scroll.invalidate();
         }
-        void connectionChanged(){updateOlderLink();update(new IntentFlow(snapshot),run,ticket,direct);if(online)request(false);}
+        void connectionChanged(){updateOlderLink();update(new IntentFlow(snapshot),run,ticket,direct);if(online)requestSnapshot();}
         void update(IntentFlow flow,JSONObject latest,JSONObject currentTicket,JSONObject currentDirect){
             run=latest;ticket=currentTicket;direct=currentDirect;
             if(directId==null){
                 transcript.setVisibility(run==null?View.GONE:View.VISIBLE);
-                String status=flow.conversationStatus(run,ticket);
+                String status=run==null&&implementationRevision>=0?
+                    "Umsetzung eingereiht":flow.conversationStatus(run,ticket);
                 String title=run!=null?sessionTitle(run):ticket!=null?intentPrompt(ticket):"OpenCode";
                 List<IntentFlow.RunChoice> choices=ticket==null||run==null?List.of():flow.runChoices(ticket);
                 InboxRecovery recovery=entry==null?null:InboxRecovery.resolve(flow,ticket,entry.problem(),online,MainActivity.this::problemOpen);
@@ -2428,7 +2585,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     TextView badge=pill(MainActivity.this,status,IntentFlow.color(status));
                     LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
                     badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
-                    if(run==null)addControl(info,label(MainActivity.this,"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
+                    if(run==null)addControl(info,label(MainActivity.this,implementationRevision>=0?
+                        "Umsetzung eingereiht. Warte auf die Implementer-Session …":"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
                     else if(ticket!=null)sessionRunPicker(info,flow,ticket,run,back,entry);
                     if(recovery!=null)renderInboxRecovery(info,recovery,ticket);
                 }
@@ -2441,7 +2599,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 openRun=run.optString("id");controls=sessionControls(flow,run,ticket);
                 String root=IntentFlow.root(run), blocked=controls.blocked();
                 updateEditor("/v1/commands/"+root+MANUAL_PROMPT,controls.path(),blocked);
-                if(controls.resume()!=null)extraAction("Diskussion fortsetzen",online?null:"Keine Verbindung zur Factory.",()->discussion(controls.resume(),"resume"));
+                if(controls.discussion()!=null&&IntentFlow.DISCUSSION_HANDOFF.equals(flow.status(controls.discussion())))
+                    extraAction("Umsetzung einreihen",controls.discussionBlocked(),()->discussion(controls.discussion(),"implement"));
+                else if(controls.resume()!=null)extraAction("Diskussion fortsetzen",online?null:"Keine Verbindung zur Factory.",()->discussion(controls.resume(),"resume"));
                 else if(controls.takeOver())extraAction("Session übernehmen",online?null:"Keine Verbindung zur Factory.",()->setManual(root,true));
                 else if(controls.handoff())extraAction("An Factory übergeben",controls.handoffBlocked(),()->setManual(root,false));
                 else if(extraAction!=null)extraAction.setVisibility(View.GONE);
@@ -2642,7 +2802,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 var row=lastMessages.get(i);
                 if(!row.source().equals(source)){
                     if(renderer!=null)renderer.finish();source=row.source();
-                    renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks);
+                    renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
+                        MainActivity.this::previewArchiveImage);
                 }
                 renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()));
                 renderQuestions(renderer,questionsAt.get(i));
@@ -2830,10 +2991,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     try{text(ArchiveContent.render(msg));for(JSONObject attachment:ArchiveContent.files(msg)){
                         String label=attachment.optString("name","Anhang");if(!"captured".equals(attachment.optString("status"))){text(label+" · nicht verfuegbar");continue;}
                         button("Anhang speichern: "+label,()->chooseArchiveFile(attachment));
+                        if(previewableImage(attachment))button("Bild öffnen: "+label,()->previewArchiveImage(attachment));
                     }}catch(Exception e){text("Archivinhalt ungueltig: "+e.getMessage());}
                     for(int j=0;j<blobs.length();j++){JSONObject blob=blobs.optJSONObject(j);if(blob==null || !blob.optString("message_id").equals(msg.optString("id")))continue;
                         try{JSONObject descriptor=new JSONObject().put("status","stored_blob").put("command_id",id).put("name",blob.optString("name")).put("blob",blob);
                             button("Archivdatei speichern: "+blob.optString("name")+" ("+blob.optLong("bytes")+" Bytes)",()->chooseArchiveFile(descriptor));
+                            if(previewableImage(blob))button("Bild öffnen: "+blob.optString("name"),()->previewArchiveImage(descriptor));
                         }catch(Exception e){text("Ungueltiger Dateiindex");}
                     }
                 }
@@ -2842,6 +3005,71 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 button("Neuen Archivstand laden",()->archive(id,0,null,back));
             });
         });
+    }
+    static boolean previewableImage(JSONObject file){
+        return List.of("image/png","image/jpeg","image/gif","image/webp").contains(file.optString("mime"));
+    }
+    private void previewArchiveImage(JSONObject descriptor){
+        if(archiveImageDialog!=null)return;
+        int started=generation;
+        Dialog dialog=new Dialog(this);
+        archiveImageDialog=dialog;
+        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        dialog.setOnDismissListener(d->{
+            archiveImageDialog=null;
+            if(!foreground||isDestroyed())return;
+            if(snapshotDirty)scheduleEventRefresh(250);
+            if(liveConversation!=null)liveConversation.request(false);
+        });
+        LinearLayout content=column();content.setPadding(dp(16),dp(12),dp(16),dp(16));
+        content.setBackground(fill(this,PANEL,8));
+        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
+        String name=descriptor.optString("name","Bild");
+        TextView title=label(this,name,17,TEXT);truncate(title);
+        heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        iconButton(heading,R.drawable.ic_x,"Bildvorschau schließen",dialog::dismiss);
+        content.addView(heading);
+        ImageView image=new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setContentDescription("Bildvorschau: "+name);
+        int height=(int)(getResources().getDisplayMetrics().heightPixels*.63f);
+        content.addView(image,new LinearLayout.LayoutParams(-1,height));
+        image.setVisibility(View.GONE);
+        ProgressBar loading=new ProgressBar(this);
+        LinearLayout.LayoutParams progressSize=new LinearLayout.LayoutParams(dp(32),dp(32));
+        progressSize.gravity=Gravity.CENTER;content.addView(loading,progressSize);
+        dialog.setContentView(content);dialog.show();
+        if(dialog.getWindow()!=null){
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setLayout(Math.min(getResources().getDisplayMetrics().widthPixels-dp(32),dp(860)),-2);
+        }
+        previewWorker.execute(()->{
+            java.io.File file=null;
+            try{
+                byte[] inline=null;
+                if("stored_blob".equals(descriptor.optString("status"))){
+                    if(descriptor.getJSONObject("blob").getLong("bytes")>16L*1024*1024)throw new java.io.IOException("Image exceeds preview limit");
+                    file=ArchiveBlobs.download(api(),descriptor,getCacheDir());
+                }else inline=ArchiveContent.bytes(descriptor);
+                var options=new android.graphics.BitmapFactory.Options();options.inJustDecodeBounds=true;
+                decodeArchiveBitmap(file,inline,options);
+                if(options.outWidth<=0||options.outHeight<=0||options.outWidth>8192||options.outHeight>8192)
+                    throw new java.io.IOException("Invalid image dimensions");
+                options.inJustDecodeBounds=false;options.inSampleSize=1;
+                while(Math.max(options.outWidth,options.outHeight)/options.inSampleSize>2048)options.inSampleSize*=2;
+                var bitmap=decodeArchiveBitmap(file,inline,options);
+                if(bitmap==null)throw new java.io.IOException("Invalid image data");
+                ui(()->{
+                    if(archiveImageDialog!=dialog||generation!=started){bitmap.recycle();return;}
+                    loading.setVisibility(View.GONE);image.setImageBitmap(bitmap);image.setVisibility(View.VISIBLE);
+                });
+            }catch(Exception e){
+                ui(()->{if(archiveImageDialog==dialog){dialog.dismiss();toast("Bildvorschau nicht verfügbar. Der Anhang kann im Archiv gespeichert werden.");}});
+            }finally{if(file!=null)file.delete();}
+        });
+    }
+    private static android.graphics.Bitmap decodeArchiveBitmap(java.io.File file,byte[] inline,android.graphics.BitmapFactory.Options options){
+        return file==null?android.graphics.BitmapFactory.decodeByteArray(inline,0,inline.length,options):
+            android.graphics.BitmapFactory.decodeFile(file.getPath(),options);
     }
     private void chooseArchiveFile(JSONObject file){try{
         if("stored_blob".equals(file.optString("status")))ArchiveBlobs.validate(file);else ArchiveContent.bytes(file);
@@ -2936,8 +3164,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 String title=ticket==null?sessionTitle(command):taskLabel(ticket,command);
                 String key=IntentFlow.field(ticket,"key");
                 if(!matchesQuery(query,title,key,sessionTitle(command),"Diskussion"))continue;
-                inboxEntry(entries,R.drawable.ic_chat_circle_text,key,title,"Diskussion",
-                    archive?"Archiv":"Input nötig",archive?MUTED:AMBER,()->session(command,ticket,this::questions));
+                boolean handoff=IntentFlow.DISCUSSION_HANDOFF.equals(new IntentFlow(snapshot).status(ticket));
+                String detail=handoff?(online?"Diskussion abgeschlossen · Umsetzung einreihen":
+                    "Keine Verbindung zur Factory · Nach Wiederverbindung Umsetzung einreihen"):"Diskussion";
+                inboxEntry(entries,R.drawable.ic_chat_circle_text,key,title,detail,
+                    archive?"Archiv":handoff?"Übergabe":"Input nötig",archive?MUTED:AMBER,()->session(command,ticket,this::questions));
             }
             JSONArray questions=array("questions");
             for(int i=0;i<questions.length();i++){
@@ -3221,9 +3452,26 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(path.startsWith("/v1/questions/")){
             ui(()->{
                 if(generation==started&&reason!=null)loading(false);
-                if(liveConversation!=null)liveConversation.request(false);
+                if(liveConversation!=null)liveConversation.requestSnapshot();
                 else if(generation==started)refresh();
             });return;
+        }
+        if(path.startsWith("/v1/tasks/")&&path.endsWith("/discussion")&&result!=null&&
+            "implement".equals(pending.getJSONObject("body").optString("action"))){
+            String id=result.optString("id");
+            if(path.equals("/v1/tasks/"+id+"/discussion")) {
+                ui(()->{
+                    LiveConversation live=liveConversation;
+                    boolean sameDiscussion=live!=null&&live.controls!=null&&
+                        id.equals(IntentFlow.field(live.controls.discussion(),"id"));
+                    if(generation!=started||(!id.equals(openTicket)&&!sameDiscussion)||live!=null&&live.replyEditor!=null){
+                        if(generation==started&&reason!=null)loading(false);
+                        markSnapshotDirty();return;
+                    }
+                    session(null,result,live==null?()->intentDetails(result):live.back,null,result.optLong("revision"));
+                });
+                return;
+            }
         }
         if("/v1/tasks/submit".equals(path)){
             JSONObject submission=pending.getJSONObject("body"),task=submission.getJSONObject("task");

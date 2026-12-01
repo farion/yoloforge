@@ -1,0 +1,72 @@
+package dev.yoloforge.mobile;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
+
+/** Foreground snapshot invalidation, separate from background question notifications. */
+final class SnapshotEvents implements AutoCloseable {
+    private volatile boolean closed;
+    private volatile HttpURLConnection connection;
+    private final Thread thread;
+
+    private volatile long cursor;
+
+    SnapshotEvents(Api api,long cursor,Runnable changed){
+        this.cursor=cursor;
+        thread=new Thread(()->listen(api,changed),"yoloforge-snapshot-events");
+        thread.start();
+    }
+
+    long cursor(){return cursor;}
+
+    private void listen(Api api,Runnable changed){
+        long delay=1000;
+        boolean reconnect=false;
+        while(!closed){
+            try{
+                HttpURLConnection stream=api.open("/v1/desktop/events/stream");
+                connection=stream;
+                if(closed)return;
+                stream.setReadTimeout(60000);
+                stream.setRequestProperty("Last-Event-ID",Long.toString(cursor));
+                int status=stream.getResponseCode();
+                if(status==401||status==403||status==404||status==405)return;
+                if(status!=200)throw new java.io.IOException("Event stream unavailable");
+                if(reconnect)changed.run();
+                reconnect=true;delay=1000;
+                try(var reader=new BufferedReader(new InputStreamReader(stream.getInputStream(),StandardCharsets.UTF_8))){
+                    StringBuilder data=new StringBuilder();
+                    for(String line;!closed&&(line=reader.readLine())!=null;){
+                        if(line.isEmpty()&&data.length()>0){
+                            long sequence=new JSONObject(data.toString()).getLong("sequence");
+                            if(sequence>cursor){cursor=sequence;changed.run();}
+                            data.setLength(0);
+                        }else if(line.startsWith("data:")){
+                            if(data.length()>0)data.append('\n');
+                            data.append(line.startsWith("data: ")?line.substring(6):line.substring(5));
+                            if(data.length()>8*1024*1024)throw new java.io.IOException("Event too large");
+                        }
+                    }
+                }
+            }catch(Exception ignored){
+                // Never log event payloads or credentials.
+            }finally{
+                HttpURLConnection stream=connection;
+                connection=null;
+                if(stream!=null)stream.disconnect();
+            }
+            if(!closed)try{Thread.sleep(delay);}catch(InterruptedException ignored){return;}
+            delay=Math.min(30000,delay*2);
+        }
+    }
+
+    @Override public void close(){
+        closed=true;
+        thread.interrupt();
+        HttpURLConnection stream=connection;
+        if(stream!=null)new Thread(stream::disconnect,"yoloforge-event-disconnect").start();
+    }
+}

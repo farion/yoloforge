@@ -291,6 +291,7 @@
   "Ohne Umsetzung abschließen": ["Ohne Umsetzung abschließen", "Close without implementation"],
   "Diskussion fortsetzen": ["Diskussion fortsetzen", "Resume discussion"],
   "Umsetzung einreihen": ["Umsetzung einreihen", "Queue implementation"],
+  "Umsetzung starten": ["Umsetzung starten", "Start implementation"],
   "Die Factory hat diesen Intent bereits übernommen.": ["Die Factory hat diesen Intent bereits übernommen.", "Factory has already picked up this intent."],
   "Intent-Verarbeitung fortsetzen": ["Intent-Verarbeitung fortsetzen", "Resume intent processing"],
   "Intent-Verarbeitung pausieren": ["Intent-Verarbeitung pausieren", "Pause intent processing"],

@@ -16,7 +16,7 @@ import org.json.JSONObject;
 
 @RunWith(AndroidJUnit4.class)
 public final class ContractTest {
-    @Test public void discussionStatusNeedsAReplyAfterTheCurrentTurnSucceedsEvenWithoutAQuestion()throws Exception{
+    @Test public void completedDiscussionAwaitsHandoffRatherThanAReply()throws Exception{
         var ticket=new JSONObject("""
             {"status":"in_progress","routing_note":"Diskussion offen","execution_command":"turn"}
             """);
@@ -51,8 +51,9 @@ public final class ContractTest {
         assertEquals(running,flow.status(ticket));
         turn.put("state","succeeded");
         turn.getJSONObject("agent_progress").put("phase","succeeded");
-        assertEquals(input,flow.status(ticket));
-        assertEquals(input,flow.conversationStatus(turn,null));
+        assertEquals(IntentFlow.DISCUSSION_HANDOFF,flow.status(ticket));
+        assertEquals(IntentFlow.DISCUSSION_HANDOFF,flow.conversationStatus(turn,null));
+        assertEquals(0,flow.attention(ticket));
         assertEquals("Fertig",flow.conversationStatus(new JSONObject("{\"id\":\"other\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}"),null));
         snapshot.put("session_closures",new org.json.JSONArray().put(new JSONObject().put("root_command_id","turn")));
         assertEquals("Session geschlossen",flow.conversationStatus(turn,ticket));
@@ -64,6 +65,41 @@ public final class ContractTest {
         ticket.remove("execution_command");
         ticket.put("status","backlog");
         assertEquals("Eingereiht",flow.status(ticket));
+    }
+
+    @Test public void implementationWaitsForANewEnoughTicketAndStartedAgent()throws Exception{
+        var ticket=new JSONObject("{\"id\":\"t\",\"revision\":4,\"execution_command\":\"discussion\",\"routing_note\":\"Diskussion offen\"}");
+        var snapshot=new JSONObject("""
+            {"commands":[{"id":"discussion","kind":"run_agent","state":"succeeded","agent_spec":{"discussion":true}},
+              {"id":"prep","kind":"prepare_workspace","state":"accepted"},
+              {"id":"queued","kind":"run_agent","state":"pending"},
+              {"id":"work","kind":"run_agent","state":"accepted"}]}
+            """);
+        var flow=new IntentFlow(snapshot);
+        assertNull(flow.implementationAfter(ticket,5));
+        ticket.put("revision",5).remove("routing_note");
+        assertNull(flow.implementationAfter(ticket,5));
+        assertNull(flow.implementationAfter(ticket.put("execution_command","prep"),5));
+        assertNull(flow.implementationAfter(ticket.put("execution_command","queued"),5));
+        assertEquals("work",flow.implementationAfter(ticket.put("execution_command","work"),5).getString("id"));
+    }
+
+    @Test public void foregroundFeedDeduplicatesAndSignalsReconnect()throws Exception{
+        String path="GET /v1/desktop/events/stream";
+        try(var factory=new DelayedFactory();var first=factory.hold(path,200,
+            ": heartbeat\n\nid: 5\ndata: {\"sequence\":5}\n\ndata: {\"sequence\":6}\n\n")){
+            var invalidations=new java.util.concurrent.CountDownLatch(2);
+            var total=new java.util.concurrent.atomic.AtomicInteger();
+            factory.reply(path,200,": heartbeat\n\ndata: {\"sequence\":6}\n\n");
+            try(var feed=new SnapshotEvents(new Api(factory.endpoint(),"test"),5,()->{
+                total.incrementAndGet();invalidations.countDown();
+            })){
+                first.await();first.close();
+                assertTrue(invalidations.await(5,java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals(6,feed.cursor());
+                assertEquals("One new event and one reconnect, without replay",2,total.get());
+            }
+        }
     }
 
     @Test public void discussionDoesNotCountAsAnImplementationAttempt()throws Exception{

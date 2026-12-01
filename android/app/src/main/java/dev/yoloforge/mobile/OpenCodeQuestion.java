@@ -61,13 +61,15 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
     int anchor(List<ConversationHistory.Message> rows){
         JSONObject tool=child(child(payload,"metadata"),"tool"), source=child(payload,"source");
         String messageId=field(tool,"messageID"), call=field(tool,"id");
-        if(messageId.isEmpty()&&"tool".equals(field(source,"type")))messageId=field(source,"messageID");
+        String sourceId="tool".equals(field(source,"type"))?field(source,"messageID"):"";
+        for(int i=0;i<rows.size();i++){
+            String id=rows.get(i).value().optString("id");
+            if(!id.isEmpty()&&(id.equals(messageId)||id.equals(sourceId)))return i;
+        }
         String formId=field(child(row,"external"),"external_id");
         int fallback=-1,lastQuestion=-1,matched=-1;boolean ambiguous=false;
         for(int i=0;i<rows.size();i++){
             var row=rows.get(i);JSONObject message=row.value();
-            // ConversationHistory can deduplicate that message into an earlier run.
-            if(!messageId.isEmpty()&&messageId.equals(message.optString("id")))return i;
             if(!command().equals(row.source()))continue;
             fallback=i;
             JSONArray parts=message.optJSONArray("content");if(parts==null)parts=message.optJSONArray("parts");

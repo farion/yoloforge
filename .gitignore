@@ -6,6 +6,7 @@
 .factory-data/
 __pycache__/
 /deploy/secrets/
+/yoloforge-publishing.json
 *.token
 *.enrollment
 /dist/

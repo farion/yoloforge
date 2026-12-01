@@ -2657,6 +2657,7 @@ impl App {
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
+        let action_padding = ui.spacing().button_padding;
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
         let direct = self.tabs[index].direct_id.and_then(|id|
@@ -2665,6 +2666,9 @@ impl App {
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
+        let discussion_start = self.snapshot.as_ref().filter(|s| s.manual_sessions.contains(&root))
+            .and_then(|_| self.discussion_ticket(root, true))
+            .filter(|_| !prompt_blocked && self.discussion_ready(root));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
         if finishing_factory_turn {
@@ -2853,7 +2857,8 @@ impl App {
                 }
                 1
             });
-            let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
+            let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty()
+                || discussion_start.is_some();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
@@ -2885,6 +2890,22 @@ impl App {
                 let gap = conversation::line_height(ui);
                 ui.add_space(gap);
                 conversation::working_indicator(ui);
+            }
+            if let Some(ticket) = discussion_start.filter(|_| !working) {
+                if empty {
+                    ui.add_space(36.0); // Keep the action below the empty transcript status.
+                }
+                let label = crate::tr!("Umsetzung starten");
+                let blocked = self.discussion_blocker(root, ticket);
+                let response = egui::Frame::new()
+                    .inner_margin(egui::Margin { left: conversation::REPLY_INSET, ..egui::Margin::ZERO })
+                    .show(ui, |ui| {
+                        ui.spacing_mut().button_padding = action_padding;
+                        design::button(ui, egui::Button::new(label), blocked)
+                    }).inner;
+                if response.clicked() {
+                    self.set_discussion_exit(root, ticket, label, DiscussionAction::Implement);
+                }
             }
             // Virtual rows already end with a blank line. The content after them
             // needs the same clearance, inside the scroll area so it follows the end.
@@ -2936,14 +2957,21 @@ impl App {
         if load_older { self.load_older_archive(index); }
     }
 
-    fn discussion_menu_actions(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {
+    fn discussion_ready(&self, root: CommandId) -> bool {
+        self.manual_session_idle(root) && self.snapshot.as_ref()
+            .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
+            .is_some_and(|c| c.state == CommandState::Succeeded)
+    }
+
+    fn discussion_blocker(&self, root: CommandId, ticket: TicketId) -> Option<&'static str> {
         let path = format!("/v1/tasks/{ticket}/discussion");
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
-        let ready = self.manual_session_idle(root) && self.snapshot.as_ref()
-            .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
-            .is_some_and(|c| c.state == CommandState::Succeeded);
-        let blocked = design::offline(self.online).or(design::pending(pending))
-            .or((!ready).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")));
+        design::offline(self.online).or(design::pending(pending))
+            .or((!self.discussion_ready(root)).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")))
+    }
+
+    fn discussion_menu_actions(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {
+        let blocked = self.discussion_blocker(root, ticket);
         for (label, action) in [
             (crate::tr!("Umsetzung einreihen"), DiscussionAction::Implement),
             (crate::tr!("Ohne Umsetzung abschließen"), DiscussionAction::Close),

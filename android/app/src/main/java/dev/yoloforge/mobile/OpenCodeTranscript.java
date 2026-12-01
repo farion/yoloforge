@@ -30,6 +30,7 @@ final class OpenCodeTranscript {
     private final Context context;
     private final JSONObject spec;
     private final java.util.Set<String> expanded;
+    private final java.util.function.Consumer<JSONObject> preview;
     private String messageKey="";
     private int blockOrdinal;
     private TextView answerFooter;
@@ -40,7 +41,10 @@ final class OpenCodeTranscript {
     OpenCodeTranscript(LinearLayout rows){this(rows,null);}
     OpenCodeTranscript(LinearLayout rows,JSONObject spec){this(rows,spec,new java.util.HashSet<>());}
     OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded){
-        this.rows=rows;context=rows.getContext();this.spec=spec;this.expanded=expanded;
+        this(rows,spec,expanded,null);
+    }
+    OpenCodeTranscript(LinearLayout rows,JSONObject spec,java.util.Set<String> expanded,java.util.function.Consumer<JSONObject> preview){
+        this.rows=rows;context=rows.getContext();this.spec=spec;this.expanded=expanded;this.preview=preview;
     }
 
     void append(JSONObject message){
@@ -48,6 +52,22 @@ final class OpenCodeTranscript {
     }
 
     void append(JSONObject message,String key){
+        appendMessage(message,key);
+        if(preview==null)return;
+        try{
+            for(JSONObject file:ArchiveContent.files(message)){
+                if(!"captured".equals(file.optString("status"))||!MainActivity.previewableImage(file))continue;
+                flushTools();
+                Button image=button(context,"Bild öffnen: "+file.optString("name","Anhang"),false);
+                image.setOnClickListener(v->preview.accept(file));
+                addBlock(image);
+            }
+        }catch(Exception ignored){
+            // A malformed attachment does not hide the rest of the message.
+        }
+    }
+
+    private void appendMessage(JSONObject message,String key){
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
         String text=string(message,"text");
@@ -325,6 +345,13 @@ final class OpenCodeTranscript {
         block.setTag(key);
         boolean initiallyOpen=group==null?expanded.contains(key):group.stream().anyMatch(a->expanded.contains("activity/"+a.key()));
         Button toggle=button(context,"",false);
+        if(group!=null)toggle.setTooltipText(group.stream().limit(8).map(activity->{
+            if(!activity.command().isBlank()){
+                String command=activity.command();int end=command.indexOf('\n');
+                return end<0?command:command.substring(0,end);
+            }
+            return activity.value().optString("tool",activity.value().optString("name","Anweisung"));
+        }).map(value->value.substring(0,Math.min(100,value.length()))).collect(java.util.stream.Collectors.joining(" · ")));
         activityButton(toggle,caption,initiallyOpen,factory);
         toggle.setGravity(android.view.Gravity.CENTER_VERTICAL|android.view.Gravity.START);
         block.addView(toggle,new LinearLayout.LayoutParams(-1,-2));

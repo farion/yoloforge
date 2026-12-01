@@ -1266,7 +1266,7 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
 }
 
 #[test]
-fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit() {
+fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
     for (dialog, main, action, size) in [
         (false, true, "implement", egui::vec2(1360.0, 900.0)),
         (false, false, "close", egui::vec2(820.0, 560.0)),
@@ -1302,7 +1302,7 @@ fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit(
         };
         let _ = draw(&mut app, vec![]);
         let before_menu = texts(&draw(&mut app, vec![]));
-        for label in [crate::tr!("Umsetzung einreihen"), crate::tr!("Ohne Umsetzung abschließen"), crate::tr!("Diskussion")] {
+        for label in [crate::tr!("Umsetzung starten"), crate::tr!("Umsetzung einreihen"), crate::tr!("Ohne Umsetzung abschließen"), crate::tr!("Diskussion")] {
             assert!(!before_menu.iter().any(|text| text == label), "Unexpected {label}");
         }
         assert!(!before_menu.iter().any(|text| text.contains(crate::tr!("OpenCode · schreibgeschützt"))));
@@ -1315,6 +1315,7 @@ fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit(
         for _ in 0..2 { let _ = draw(&mut app, vec![]); }
         let completed_turn = draw(&mut app, vec![]);
         let text = texts(&completed_turn);
+        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Umsetzung starten")).count(), 1);
         assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
         assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();

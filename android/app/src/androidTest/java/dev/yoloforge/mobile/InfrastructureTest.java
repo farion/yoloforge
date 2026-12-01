@@ -46,15 +46,18 @@ public final class InfrastructureTest {
         JSONObject snapshot=new JSONObject("""
             {"server_version":"1.2.3","protocol_version":1,
              "runners":[{"id":"r","name":"Build Runner","connection":"online","location":"server",
-                         "ip":"192.0.2.4","version":"1.2.1","last_seen_unix_ms":100000,
+                         "ip":"192.0.2.4","ping_ms":13,"version":"1.2.1","last_seen_unix_ms":100000,
                          "opencode":{"status":"ready","version":"1.0.0"}}],
              "commands":[{"id":"a","runner_id":"r","state":"accepted"},
                          {"id":"b","runner_id":"r","state":"accepted"},
-                         {"id":"c","runner_id":"r","state":"pending"}],
+                         {"id":"c","runner_id":"r","state":"pending"},
+                         {"id":"orphan","runner_id":"r","state":"accepted"},
+                         {"id":"check","kind":"check_open_code","runner_id":"r","state":"accepted"}],
+             "manual_sessions":["a","b","c","check"],
              "questions":[{"command_id":"b","state":"pending"}]}
             """);
         JSONObject own=new JSONObject().put("id","device:"+Api.CLIENT_ID).put("ip","198.51.100.3")
-            .put("observed_unix_ms",100000);
+            .put("observed_unix_ms",100000).put("ping_ms",27);
         JSONObject desktop=new JSONObject("""
             {"name":"Desktop","id":"desktop:other","version":"1.1.0","ip":"192.0.2.5",
              "protocol_version":2,"observed_unix_ms":100000}
@@ -63,14 +66,14 @@ public final class InfrastructureTest {
         String url="https://factory.example";
         var nodes=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,true,100100);
         assertEquals("Factory-Server",nodes.get(0).title());
-        assertEquals(List.of(url,"v1.2.3 · Protokoll 1","Protokoll kompatibel","1 aktiv · 1 warten · 1 eingereiht"),nodes.get(0).facts());
+        assertEquals(List.of(url,"v1.2.3 · Protokoll 1","Protokoll kompatibel","1 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(0).facts());
         assertEquals(4,nodes.size()); // The current device is enriched, not added twice.
-        assertTrue(nodes.get(1).facts().contains("198.51.100.3"));
+        assertTrue(nodes.get(1).facts().contains("198.51.100.3 · Ping 27 ms"));
         assertTrue(nodes.get(1).facts().contains("Über Internet verbunden"));
         assertTrue(nodes.get(2).facts().contains("Protokoll inkompatibel"));
         assertEquals(RED,nodes.get(2).linkColor());
-        assertEquals(List.of("192.0.2.4","Auf dem Factory-Server","v1.2.1","OpenCode: bereit · 1.0.0",
-            "1 aktiv · 1 warten · 1 eingereiht"),nodes.get(3).facts());
+        assertEquals(List.of("192.0.2.4 · Ping 13 ms","Auf dem Factory-Server","v1.2.1","OpenCode: bereit · 1.0.0",
+            "1 aktiv · 1 wartet auf Antwort · 1 eingereiht"),nodes.get(3).facts());
 
         var stale=Infrastructure.nodes(snapshot,clients,url,"Online",GREEN,true,false,131000);
         assertEquals("Kontakt veraltet",stale.get(2).status());
@@ -79,8 +82,17 @@ public final class InfrastructureTest {
         assertEquals("Offline",offline.get(0).status());
         assertEquals("Kontakt veraltet",offline.get(2).status());
         assertEquals("Stand veraltet",offline.get(3).status());
-        assertTrue(offline.get(3).facts().contains("192.0.2.4"));
+        assertTrue(offline.get(3).facts().contains("192.0.2.4 · Ping unbekannt"));
         assertTrue(offline.stream().allMatch(node->node.linkColor()==MUTED));
+    }
+
+    @Test public void livePresenceReplacesOnlyRunners()throws Exception{
+        var snapshot=new JSONObject("{\"commands\":[{\"id\":\"work\"}],\"runners\":[{\"id\":\"old\"}]}");
+        var presence=new JSONObject("{\"runners\":[{\"id\":\"live\"}],\"clients\":[]}");
+        var merged=Infrastructure.withPresence(snapshot,presence);
+        assertEquals("old",snapshot.getJSONArray("runners").getJSONObject(0).getString("id"));
+        assertEquals("live",merged.getJSONArray("runners").getJSONObject(0).getString("id"));
+        assertSame(snapshot.getJSONArray("commands"),merged.getJSONArray("commands"));
     }
 
     @Test public void narrowAndWideCardsShareAGutterWithRealRoundOverpasses(){
