@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Gravity;
 import android.view.GestureDetector;
+import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.widget.*;
 import androidx.viewpager.widget.PagerAdapter;
@@ -29,6 +30,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final ArrayList<JSONObject> images = new ArrayList<>();
     private EditText prompt;
     private TextView imageLabel;
+    private MenuItem removeIntentAttachments;
     private String deepQuestion;
     private int generation;
     private boolean composing;
@@ -320,6 +322,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(saveProjectDraft!=null){saveProjectDraft.run();saveProjectDraft=null;}
         try{saveDraft();}catch(Exception e){android.widget.Toast.makeText(this,"Entwurf konnte nicht gespeichert werden",android.widget.Toast.LENGTH_LONG).show();}
         composing=false;
+        removeIntentAttachments=null;
         editTicket=null;editToken=null;editFiles=null;
         if(!title.equals("Archiv") && !title.equals("Verbinden"))archiveCommand=null;
         generation++;
@@ -1989,7 +1992,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void compose(JSONObject ticket,String token) {
         boolean queued=ticket!=null&&!ticket.optBoolean("draft");
         Runnable back=ticket==null?this::showSection:()->intentDetails(ticket);
-        screen(ticket==null?"Prompt":queued?"Intent bearbeiten":"Entwurf bearbeiten",back,
+        LinearLayout header=screen(ticket==null?"neuer Intent":queued?"Intent bearbeiten":"Entwurf bearbeiten",back,
             find("projects",ticket==null?projectId:ticket.optString("project_id")));images.clear();promptFiles.clear();
         editTicket=ticket;editToken=token;editFiles=ticket==null?null:ticket.optJSONArray("files");
         JSONObject draft=null;try{draft=vault.get(draftKey());}catch(Exception e){toast("Gespeicherter Entwurf nicht lesbar");}
@@ -2007,35 +2010,39 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         composeRoot=draft==null || draft.isNull("requested_session")?null:draft.optString("requested_session",null);
         if(composeRoot!=null&&!roots.contains(composeRoot)){roots.add(composeRoot);labels.add("Gespeicherte feste Session · "+composeRoot);}
         imageLabel=label(this,"",13,MUTED);truncate(imageLabel);page.addView(imageLabel);
-        updateAttachmentLabel(imageLabel,images,promptFiles);
+        intentComposerMenu(header,labels,roots);
+        updateIntentAttachments();
         prompt=openCodePrompt(this,"Was soll bearbeitet werden?",IntentFlow.field(draft,"prompt"),5,Integer.MAX_VALUE);
         page.addView(prompt,new LinearLayout.LayoutParams(-1,-2));
         composing=true;
         if(pickedImage!=null){android.net.Uri uri=pickedImage;pickedImage=null;addImage(uri);}
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
         surface.addView(actions,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
-        ImageButton more=iconButton(actions,R.drawable.ic_dots_three,"Anhänge und Session-Zuordnung",null);
-        OverflowMenu.bind(more,menu->intentComposerMenu(menu,labels,roots));
-        actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
         if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
             if(choice.name().equals(preferences.getString("intent-submit-mode","")))mode[0]=choice;
-        Button submit=FactoryStyle.button(this,mode[0].label,true);
         if(!queued){
-            ImageButton modePicker=iconButton(actions,R.drawable.ic_caret_down,"Einreichmodus wählen",null);
+            Button modePicker=FactoryStyle.button(this,mode[0].label,false);
+            modePicker.setId(R.id.intent_submit_mode);
+            modePicker.setTooltipText("Einreichmodus wählen");
+            modePicker.setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.ic_caret_down,0);
+            modePicker.setCompoundDrawablePadding(dp(6));
+            actions.addView(modePicker,new LinearLayout.LayoutParams(-2,-2));
             modePicker.setOnClickListener(v->{
-                PopupMenu menu=new PopupMenu(this,modePicker,Gravity.END);
+                PopupMenu menu=new PopupMenu(this,modePicker,Gravity.START);
                 for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
                     menu.getMenu().add(1,choice.ordinal(),0,choice.label).setChecked(mode[0]==choice)
                         .setOnMenuItemClickListener(item->{
-                            mode[0]=choice;submit.setText(choice.label);
+                            mode[0]=choice;modePicker.setText(choice.label);
                             preferences.edit().putString("intent-submit-mode",choice.name()).apply();return true;
                         });
                 menu.getMenu().setGroupCheckable(1,true,true);
                 menu.show();
             });
         }
+        actions.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));
+        Button submit=FactoryStyle.button(this,queued?IntentSubmitMode.SAVE.label:"Senden",true);
         actions.addView(submit,new LinearLayout.LayoutParams(-2,-2));
         submit.setOnClickListener(v->submitDraft(mode[0]));
     }
@@ -2068,23 +2075,34 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void addImage(android.net.Uri uri){
         try{
             appendAttachment(uri,images,promptFiles);
-            updateAttachmentLabel(imageLabel,images,promptFiles);
+            updateIntentAttachments();
             saveDraft();prompt.requestFocus();
         }catch(Exception e){message(e.getMessage());}
     }
     private void pickAttachment(int request){
         startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),request);
     }
-    private void intentComposerMenu(OverflowMenu menu,List<String> labels,List<String> roots){
-        addAttachmentActions(menu,11,images,promptFiles,()->{
-            updateAttachmentLabel(imageLabel,images,promptFiles);persistIntentDraft();
+    private void intentComposerMenu(LinearLayout header,List<String> labels,List<String> roots){
+        Toolbar toolbar=new Toolbar(this);
+        toolbar.setContentInsetsRelative(0,0);
+        toolbar.setContentInsetEndWithActions(0);
+        header.addView(toolbar,new LinearLayout.LayoutParams(-2,-1));
+        var menu=toolbar.getMenu();
+        menu.add("Anhang auswählen").setOnMenuItemClickListener(item->{pickAttachment(11);return true;});
+        removeIntentAttachments=menu.add("Anhänge entfernen").setOnMenuItemClickListener(item->{
+            images.clear();promptFiles.clear();updateIntentAttachments();persistIntentDraft();return true;
         });
-        menu.submenu("Session-Zuordnung",parent->intentComposerMenu(parent,labels,roots),sessions->{
-            for(int i=0;i<roots.size();i++){
-                String root=roots.get(i);
-                sessions.choice(labels.get(i),Objects.equals(root,composeRoot),()->{composeRoot=root;persistIntentDraft();});
-            }
-        });
+        var sessions=menu.addSubMenu("Session-Zuordnung");
+        for(int i=0;i<roots.size();i++){
+            String root=roots.get(i);
+            sessions.add(1,i,0,labels.get(i)).setChecked(Objects.equals(root,composeRoot))
+                .setOnMenuItemClickListener(item->{composeRoot=root;item.setChecked(true);persistIntentDraft();return true;});
+        }
+        sessions.setGroupCheckable(1,true,true);
+    }
+    private void updateIntentAttachments(){
+        updateAttachmentLabel(imageLabel,images,promptFiles);
+        removeIntentAttachments.setVisible(!images.isEmpty()||!promptFiles.isEmpty());
     }
     private void addAttachmentActions(OverflowMenu menu,int request,List<JSONObject> pictures,List<JSONObject> files,Runnable removed){
         menu.action("Anhang auswählen",()->pickAttachment(request));
