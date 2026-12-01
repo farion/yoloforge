@@ -12,6 +12,8 @@ fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
     drop(store);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     for existing_online_index in [false, true] {
+        db.execute_batch("ALTER TABLE excerpts DROP COLUMN snapshot_metadata;
+            DROP FUNCTION factory_excerpt_metadata(jsonb);").unwrap();
         db.execute_batch("DROP TRIGGER archive_message_usage_update ON archive_messages;
             DROP TABLE archive_message_usage;
             DROP FUNCTION factory_update_archive_usage();

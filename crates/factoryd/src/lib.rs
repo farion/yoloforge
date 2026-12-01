@@ -882,16 +882,12 @@ async fn snapshot(State(app): State<App>) -> Response {
 async fn runner_snapshot(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
     let boot = app.boot_id;
     db_call(RequestId::new(), move || {
-        let mut snapshot = app.store.snapshot()?;
-        snapshot.commands.retain(|c| c.runner_id == id);
-        snapshot.streams.retain(|s| s.runner_id == id);
-        snapshot.projects.retain(|p| snapshot.streams.iter().any(|s| s.project_id == p.id)
-            || p.runner_bindings.contains_key(&id) || p.setup.as_ref().is_some_and(|setup| setup.runner_id == id));
+        let (projects, streams, commands) = app.store.runner_snapshot(id)?;
         Ok(serde_json::json!({
             "protocol_version": PROTOCOL_VERSION, "server_version": env!("CARGO_PKG_VERSION"),
             "server_capabilities": [DISCUSSION_CAPABILITY, MANUAL_SESSION_CAPABILITY, SESSION_CHAT_CAPABILITY, SESSION_PROMPT_QUEUE_CAPABILITY, TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY, factory_protocol::directs::CAPABILITY, DELETE_FAILED_TASK_CAPABILITY, DELETE_INACTIVE_TASK_CAPABILITY, DELETE_TASK_CAPABILITY, INTENT_ACTION_CAPABILITY],
             "boot_id": boot, "revision": 0, "runners": [],
-            "projects": snapshot.projects, "streams": snapshot.streams, "commands": snapshot.commands,
+            "projects": projects, "streams": streams, "commands": commands,
         }))
     }).await
 }

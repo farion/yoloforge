@@ -233,10 +233,16 @@ impl Backend {
             let mut snapshots = SnapshotStatus::default();
             let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
-            let mut timer = tokio::time::interval(Duration::from_secs(3));
-            timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut first = true;
             loop {
-                tokio::select! { _ = timer.tick() => {}, _ = dirty_rx.changed() => { tokio::time::sleep(Duration::from_millis(120)).await; } }
+                if !first {
+                    wait_for_snapshot(&mut dirty_rx, if online {
+                        Duration::from_secs(60)
+                    } else {
+                        Duration::from_secs(3)
+                    }, Duration::from_millis(250)).await;
+                }
+                first = false;
                 if !online {
                     sender.send(Event::ConnectionAttemptStarted);
                 }
@@ -252,10 +258,19 @@ impl Backend {
                         if feed.as_ref().is_none_or(|t| t.0.is_finished()) {
                             let client = client.clone(); let dirty = dirty_tx.clone(); let mut after = snapshot.event_cursor;
                             feed = Some(AbortTask(tokio::spawn(async move {
+                                let mut reconnecting = false;
                                 loop {
                                     if let Ok(mut stream) = client.desktop_event_stream(after).await {
-                                        while let Ok(Some(e)) = stream.next().await { after = e.sequence; if dirty.send(after).is_err() { return; } }
+                                        // Presence and other transient state may have changed
+                                        // while disconnected even without a durable event.
+                                        if reconnecting { dirty.send_modify(|v| *v = v.wrapping_add(1)); }
+                                        while let Ok(Some(e)) = stream.next().await {
+                                            after = e.sequence;
+                                            dirty.send_modify(|v| *v = v.wrapping_add(1));
+                                        }
                                     }
+                                    reconnecting = true;
+                                    dirty.send_modify(|v| *v = v.wrapping_add(1));
                                     tokio::time::sleep(Duration::from_secs(2)).await;
                                 }
                             })));
@@ -280,7 +295,7 @@ impl Backend {
                         }
                         sender.send(Event::Snapshot(Err(snapshot_error(&error))));
                     }
-                    Err(_) => {}
+                    Err(_) => { online = false; }
                 }
             }
         }));
@@ -779,6 +794,26 @@ impl SnapshotStatus {
     }
 }
 
+async fn wait_for_snapshot(
+    dirty: &mut tokio::sync::watch::Receiver<u64>,
+    fallback: Duration,
+    batch: Duration,
+) {
+    tokio::select! {
+        _ = tokio::time::sleep(fallback) => {}
+        changed = dirty.changed() => {
+            if changed.is_ok() {
+                // Fixed batching window: continuous events cannot postpone a
+                // refresh forever. Consume only events preceding the request.
+                tokio::time::sleep(batch).await;
+                dirty.borrow_and_update();
+            } else {
+                tokio::time::sleep(fallback).await;
+            }
+        }
+    }
+}
+
 fn snapshot_error(error: &ClientError) -> String {
     match error {
         ClientError::Http { status, .. } if status.as_u16() == 404 =>
@@ -794,6 +829,29 @@ fn snapshot_error(error: &ClientError) -> String {
 #[cfg(test)]
 mod startup_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn snapshots_wait_for_events_and_coalesce_bursts() {
+        let (sender, mut receiver) = tokio::sync::watch::channel(0_u64);
+        assert!(tokio::time::timeout(Duration::from_millis(20),
+            wait_for_snapshot(&mut receiver, Duration::from_secs(60), Duration::from_millis(5))).await.is_err());
+        sender.send(1).unwrap();
+        let updates = async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            sender.send(2).unwrap();
+        };
+        tokio::join!(wait_for_snapshot(&mut receiver, Duration::from_secs(60), Duration::from_millis(20)), updates);
+        assert_eq!(*receiver.borrow(), 2);
+        assert!(!receiver.has_changed().unwrap());
+        // An event arriving during a request remains pending for the next one.
+        sender.send(3).unwrap();
+        tokio::time::timeout(Duration::from_millis(100),
+            wait_for_snapshot(&mut receiver, Duration::from_secs(60), Duration::from_millis(1))).await.unwrap();
+        assert!(!receiver.has_changed().unwrap());
+        // A quiet stream still gets a bounded safety/retry refresh.
+        tokio::time::timeout(Duration::from_millis(100),
+            wait_for_snapshot(&mut receiver, Duration::from_millis(5), Duration::from_millis(1))).await.unwrap();
+    }
 
     #[test]
     fn snapshot_failures_retry_once_only_after_success() {

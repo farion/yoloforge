@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 63;
+pub const SCHEMA_VERSION: u32 = 64;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -104,6 +104,10 @@ impl Store {
         if version == 62 {
             tx.execute_batch(include_str!("../postgres/063_snapshot_metadata.sql"))?;
             version = 63;
+        }
+        if version == 63 {
+            tx.execute_batch(include_str!("../postgres/064_snapshot_reads.sql"))?;
+            version = 64;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         releases::fail_active(&tx, None)
@@ -466,6 +470,23 @@ impl Store {
         self.snapshot_with_usage(true)
     }
 
+    pub fn runner_snapshot(&self, runner: RunnerId) -> Result<(Vec<Project>, Vec<Workstream>, Vec<RunnerCommand>)> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let mut projects: Vec<Project> = records(&tx, "SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
+        let mut statement = tx.prepare("SELECT data FROM streams WHERE data::jsonb->>'runner_id'=$1 ORDER BY rowid NULLS FIRST")?;
+        let streams: Vec<Workstream> = statement.query_map([runner.to_string()], |r| r.get::<_, String>(0))?
+            .map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<_>>()?;
+        let mut statement = tx.prepare("SELECT data FROM commands WHERE runner_id=$1 ORDER BY rowid NULLS FIRST")?;
+        let commands = statement.query_map([runner.to_string()], |r| r.get::<_, String>(0))?
+            .map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<Vec<RunnerCommand>>>()?;
+        projects.retain(|p| streams.iter().any(|s| s.project_id == p.id)
+            || p.runner_bindings.contains_key(&runner)
+            || p.setup.as_ref().is_some_and(|setup| setup.runner_id == runner));
+        tx.commit()?;
+        Ok((projects, streams, commands))
+    }
+
     fn snapshot_with_usage(&self, include_usage: bool) -> Result<DurableSnapshot> {
         let mut timing = DbTiming::new(if include_usage { "desktop_snapshot" } else { "snapshot" });
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -497,7 +518,7 @@ impl Store {
         let runtime_terminations =
             records(&tx, "SELECT data FROM runtime_terminations ORDER BY rowid NULLS FIRST")?;
         let session_titles = {
-            let mut stmt=tx.prepare("SELECT ((e.data)::jsonb #>> ARRAY['session_id']),((e.data)::jsonb #>> ARRAY['session_title']) FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE (CASE jsonb_typeof(((e.data)::jsonb #> ARRAY['session_title'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((e.data)::jsonb #> ARRAY['session_title']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((e.data)::jsonb #> ARRAY['session_title'])) END)='text' ORDER BY (((c.data)::jsonb #>> ARRAY['created_unix_ms'])::bigint) NULLS FIRST,(((e.data)::jsonb #>> ARRAY['captured_unix_ms'])::bigint) NULLS FIRST")?;
+            let mut stmt=tx.prepare("SELECT e.snapshot_metadata->>'session_id',e.snapshot_metadata->>'session_title' FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE jsonb_typeof(e.snapshot_metadata->'session_title')='string' ORDER BY (c.data::jsonb->>'created_unix_ms')::bigint NULLS FIRST,(e.snapshot_metadata->>'captured_unix_ms')::bigint NULLS FIRST")?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;

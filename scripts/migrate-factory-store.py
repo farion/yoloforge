@@ -34,9 +34,9 @@ except ImportError:
 
 
 SOURCE_VERSIONS = (59, 60)
-TARGET_VERSION = 63
+TARGET_VERSION = 64
 METADATA_TABLES = {"factory_schema", "factory_event_cursor", "archive_message_usage"}
-# Standalone DDL snapshot: initial schema and migrations 061 through 063.
+# Standalone DDL snapshot: initial schema and migrations 061 through 064.
 # This constant is embedded at authoring time, never read from a checkout.
 SCHEMA_SQL = r"""-- PostgreSQL 16+. Fresh Factory schema; legacy import is an external operation.
 
@@ -894,6 +894,26 @@ INSERT INTO archive_message_usage(sequence,data)
     SELECT sequence,factory_archive_usage(data::jsonb) FROM archive_messages;
 ANALYZE archive_message_usage;
 UPDATE factory_schema SET version=63;
+
+-- Non-agent commands also participate in latest-command checks.
+CREATE INDEX IF NOT EXISTS commands_stream_order ON commands(stream_id,rowid DESC);
+
+CREATE FUNCTION factory_excerpt_metadata(document jsonb) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+BEGIN
+    RETURN jsonb_build_object(
+        'session_id', document->'session_id',
+        'session_title', document->'session_title',
+        'captured_unix_ms', document->'captured_unix_ms');
+END
+$$;
+-- Generated metadata follows inserts and updates transactionally and preserves
+-- the original JSON. No synchronization or invalidation job is needed.
+ALTER TABLE excerpts ADD COLUMN snapshot_metadata JSONB
+    GENERATED ALWAYS AS (factory_excerpt_metadata(data::jsonb)) STORED;
+ANALYZE excerpts;
+ANALYZE commands;
+UPDATE factory_schema SET version=64;
 """
 SCHEMA_SHA256 = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
 
@@ -1037,7 +1057,8 @@ def table_plan(source, cursor, schema, table):
     info = source.execute(f"PRAGMA table_info({source_identifier(table)})").fetchall()
     source_columns = [row[1] for row in info]
     columns = target_columns(cursor, schema, table)
-    if set(source_columns) != set(columns) - {"rowid"}:
+    derived = {"snapshot_metadata"} if table == "excerpts" else set()
+    if set(source_columns) != set(columns) - {"rowid"} - derived:
         raise ValueError(f"Unsupported column layout in {table}; use a matching source schema")
     types = {"TEXT": "text", "INTEGER": "bigint", "BLOB": "bytea"}
     for _, name, kind, _, _, _ in info:
