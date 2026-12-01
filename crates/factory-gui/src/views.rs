@@ -2674,7 +2674,7 @@ impl App {
             .min_by_key(|(q, _)| (!needs_answer(q), q.id));
         let prompt_blocked = !active_questions.is_empty();
         let discussion_start = self.snapshot.as_ref().filter(|s| s.manual_sessions.contains(&root))
-            .and_then(|_| self.discussion_ticket(root, true))
+            .and_then(|_| self.discussion_ticket(root))
             .filter(|_| !prompt_blocked && self.discussion_ready(root));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);

@@ -3524,7 +3524,7 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let _ = draw(&mut app, vec![]);
     assert_eq!(pill_color(second_pending_id.to_string()), crate::app::MUTED);
-    assert_eq!(pill_color(task_id.to_string()), crate::app::GREEN);
+    assert_eq!(pill_color(task_id.to_string()), crate::app::BLUE);
     assert!(app.settings.pending.is_empty());
     let edge = egui::pos2(sidebar().0.right(), sidebar().0.center().y);
     let _ = draw(&mut app, vec![egui::Event::PointerMoved(edge)]);

@@ -2649,7 +2649,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 updateEditor(draftPath,path,reopeningRevision>0?"Warte, bis die Diskussion gestartet ist.":blocked);
                 if(controls.discussion()!=null&&IntentFlow.DISCUSSION_HANDOFF.equals(flow.status(controls.discussion())))
                     extraAction("Umsetzung einreihen",controls.discussionBlocked(),()->discussion(controls.discussion(),"implement"));
-                else if(controls.resume()!=null)extraAction("Diskussion fortsetzen",online?null:"Keine Verbindung zur Factory.",()->discussion(controls.resume(),"resume"));
                 else if(controls.takeOver())extraAction("Session übernehmen",online?null:"Keine Verbindung zur Factory.",()->setManual(root,true));
                 else if(controls.handoff())extraAction("An Factory übergeben",controls.handoffBlocked(),()->setManual(root,false));
                 else if(extraAction!=null)extraAction.setVisibility(View.GONE);
