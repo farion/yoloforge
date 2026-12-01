@@ -2637,10 +2637,15 @@ impl App {
         let active_questions = self.snapshot.as_ref().map(|s| s.questions.iter().filter(|q|
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
+        // The single composer answers one question at a time; don't let a queued
+        // answer prevent the user from answering the next open question.
+        let radio_answer = active_questions.iter()
+            .filter_map(|q| crate::dialogs::session_radio_schema(q).map(|schema| (q, schema)))
+            .min_by_key(|(q, _)| (!needs_answer(q), q.id));
         let prompt_blocked = !active_questions.is_empty();
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
-        if finishing_factory_turn {
+        if finishing_factory_turn && radio_answer.is_none() {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
         if self.tabs[index].awaiting_session {
@@ -2676,11 +2681,15 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut new_prompt = None;
-        if show_composer {
+        if show_composer || radio_answer.is_some() {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
+                    if let Some((question, schema)) = radio_answer {
+                        ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema));
+                        return;
+                    }
                     let mut composer = self.session_prompts.remove(&root)
                         .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
                     new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked)).inner;
@@ -2850,7 +2859,9 @@ impl App {
                         .filter(|_| needs_answer(question)) {
                         crate::directs::intent_approval(ui, self, question, &intent);
                     } else {
-                        conversation::question(ui, question, Some(self));
+                        let choice_blocked = radio_answer.filter(|(active, _)| active.id != question.id)
+                            .map(|_| crate::tr!("Beantworte zuerst die andere offene Auswahlfrage."));
+                        conversation::question_with_choice_blocker(ui, question, Some(self), choice_blocked);
                     }
                 });
             }

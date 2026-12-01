@@ -957,34 +957,10 @@ impl TaskDialog {
                 _ => {},
             }
         }
-        let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
         let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()))
             .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
-        let (submit_from_prompt, submit) = egui::Frame::new()
-            .inner_margin(crate::conversation::SURFACE_INSET)
-            .show(ui, |ui| ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
-                egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
-                let width = (ui.available_width() - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(1.0);
-                let submit_from_prompt = ui.vertical(|ui| {
-                    ui.set_width(width);
-                    egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
-                        .max_height(editor_height)
-                        // Measure against the editor budget, not the bottom panel's cached
-                        // height. Auto-shrink still fits short prompts to their content.
-                        .min_scrolled_height(editor_height)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| self.show_body(ui, app)).inner
-                }).inner;
-                let submit = design::accent_icon_button(ui, egui_phosphor::regular::ARROW_RIGHT,
-                    crate::tr!("Prompten"), blocked, BLUE.gamma_multiply(0.7));
-                (submit_from_prompt, submit)
-            }).inner).inner;
-        #[cfg(test)]
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect);
-            d.insert_temp(egui::Id::new(("test-session-prompt-enabled", root)), submit.enabled());
-        });
+        let (submit_from_prompt, submit) = session_prompt_bar(ui, root, crate::tr!("Prompten"), blocked,
+            |ui| self.show_body(ui, app));
         let mut submitted = None;
         if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
             if !self.has_prompt_content() {
@@ -2072,11 +2048,109 @@ impl QuestionAnswer {
     }
 }
 
+fn session_prompt_bar(
+    ui: &mut egui::Ui, root: CommandId, label: &str, blocked: Option<&'static str>,
+    editor: impl FnOnce(&mut egui::Ui) -> bool,
+) -> (bool, egui::Response) {
+    let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
+    let (enter, submit) = egui::Frame::new()
+        .inner_margin(crate::conversation::SURFACE_INSET)
+        .show(ui, |ui| ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
+            egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
+            let width = (ui.available_width() - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(1.0);
+            let enter = ui.vertical(|ui| {
+                ui.set_width(width);
+                egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
+                    .max_height(editor_height)
+                    // Measure against the editor budget rather than the bottom panel's cached height.
+                    .min_scrolled_height(editor_height)
+                    .auto_shrink([false, true])
+                    .show(ui, editor).inner
+            }).inner;
+            let submit = design::accent_icon_button(ui, egui_phosphor::regular::ARROW_RIGHT,
+                label, blocked, BLUE.gamma_multiply(0.7));
+            (enter, submit)
+        }).inner).inner;
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect);
+        d.insert_temp(egui::Id::new(("test-session-prompt-enabled", root)), submit.enabled());
+    });
+    (enter, submit)
+}
+
+pub(crate) fn session_radio_schema(question: &Question) -> Option<&Value> {
+    if question.external.kind != QuestionKind::Form { return None; }
+    let [schema] = question.external.payload["fields"].as_array()?.as_slice() else { return None; };
+    (schema["hidden"] != true && schema["key"].is_string()
+        && schema["when"].as_array().is_none_or(Vec::is_empty)
+        && single_choice_options(schema).is_some()).then_some(schema)
+}
+
+pub(crate) fn session_radio_prompt(ui: &mut egui::Ui, app: &mut App, root: CommandId, question: &Question, schema: &Value) {
+    let key = schema["key"].as_str().unwrap();
+    let options = single_choice_options(schema).unwrap();
+    let custom = schema["custom"] == true;
+    let mut entry = QuestionAnswer::new(question.clone());
+    entry.restore_draft(app);
+    let value = entry.values.get(key).unwrap_or(&Value::Null);
+    let (selected, own) = single_choice_selection(options, custom, value, &entry.custom_answers, key);
+    let mut text = single_choice_text(options, value, selected, own);
+    let pending = design::pending(entry.pending_request(app).is_some() || !crate::model::needs_answer(question));
+    let blocked = pending.or(design::offline(app.online))
+        .or((!own && selected.is_none()).then_some(crate::tr!("Wähle zuerst eine Antwort aus.")));
+    let edit_blocked = pending.or(single_choice_edit_blocker(custom, selected, own));
+    let (enter, submit) = session_prompt_bar(ui, root, crate::tr!("Frage beantworten"), blocked, |ui| {
+        // Keep answer cursor, undo history and IME state separate from the normal prompt.
+        let (input, enter) = ui.push_id(("radio-answer", question.id), |ui| {
+            design::answer_prompt(ui, &mut text, 3, edit_blocked)
+        }).inner;
+        #[cfg(test)]
+        ui.data_mut(|d| {
+            d.insert_temp(egui::Id::new(("test-session-radio-editor", root)), input.rect);
+            d.insert_temp(egui::Id::new(("test-session-radio-editor-enabled", root)), input.enabled());
+        });
+        if own && input.changed() {
+            let value = entry.values.entry(key.to_owned()).or_insert(Value::Null);
+            save_custom_choice(value, &mut entry.custom_answers, key, text);
+            entry.save_draft(app);
+        }
+        enter
+    });
+    if submit.clicked() || (submit.enabled() && enter && app.dialog.is_none()) {
+        match entry.payload() {
+            Ok(body) => {
+                entry.save_draft(app);
+                entry.send(app, body);
+            }
+            Err(error) => app.project_notice(crate::app::ToastKind::Error, None, error),
+        }
+    }
+}
+
 /// Edit an open question in the session transcript without a modal or another scroll area.
-pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question: &Question) {
+pub(crate) fn inline_question_answer(ui: &mut egui::Ui, app: &mut App, question: &Question, choice_blocked: Option<&'static str>) {
     let mut entry = QuestionAnswer::new(question.clone());
     entry.restore_draft(app);
     let pending = entry.pending_request(app);
+    if let Some(schema) = session_radio_schema(question) {
+        let key = schema["key"].as_str().unwrap();
+        let value = entry.values.entry(key.to_owned()).or_insert(Value::Null);
+        let before = value.clone();
+        let before_custom = entry.custom_answers.get(key).cloned();
+        design::action_scope(ui, design::pending(pending.is_some()).or(choice_blocked), |ui| {
+            question_field_heading(ui, schema);
+            ui.push_id(key, |ui| single_choice_radios(ui, single_choice_options(schema).unwrap(),
+                schema["custom"] == true, value, &mut entry.custom_answers, key));
+        });
+        if before != *value || before_custom.as_ref() != entry.custom_answers.get(key) {
+            entry.save_draft(app);
+            // The bottom panel reserves space before the transcript handles the click.
+            ui.ctx().request_repaint();
+        }
+        return;
+    }
     let error_id = ui.make_persistent_id(("inline-question-validation", question.update_seq.0));
     let tab_id = ui.make_persistent_id("question-tab");
     let permission = question.external.kind == QuestionKind::Permission;
@@ -3354,15 +3428,23 @@ fn question_text_editor(ui: &mut egui::Ui, text: &mut String, blocked: Option<&'
     (input.changed(), submit)
 }
 
-fn single_choice_field(
-    ui: &mut egui::Ui, options: &[Value], custom: bool, value: &mut Value,
-    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
-) -> bool {
-    let mut selected = options.iter().position(|option| option["value"] == *value);
-    let mut own = custom && custom_answers.get(key).map_or_else(
+fn single_choice_selection(
+    options: &[Value], custom: bool, value: &Value,
+    custom_answers: &BTreeMap<String, CustomQuestionAnswer>, key: &str,
+) -> (Option<usize>, bool) {
+    let selected = options.iter().position(|option| option["value"] == *value);
+    let own = custom && custom_answers.get(key).map_or_else(
         || value.is_string() && selected.is_none(),
         |draft| draft.selected,
     );
+    (selected, own)
+}
+
+fn single_choice_radios(
+    ui: &mut egui::Ui, options: &[Value], custom: bool, value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
+) -> (Option<usize>, bool) {
+    let (mut selected, mut own) = single_choice_selection(options, custom, value, custom_answers, key);
     for (index, option) in options.iter().enumerate() {
         let clicked = ui.push_id(index, |ui| question_option(
             ui, !own && selected == Some(index), false, question_option_label(option),
@@ -3386,33 +3468,47 @@ fn single_choice_field(
         *value = json!(draft.text);
     }
 
-    ui.add_space(design::QUESTION_OPTION_GAP);
-    let mut text = if own {
+    (selected, own)
+}
+
+fn single_choice_text(options: &[Value], value: &Value, selected: Option<usize>, own: bool) -> String {
+    if own {
         value.as_str().unwrap_or_default().to_owned()
     } else {
         selected.map(|i| question_option_label(&options[i])).unwrap_or_default().to_owned()
-    };
-    let blocked = (!own).then_some(if !custom {
+    }
+}
+
+fn single_choice_edit_blocker(custom: bool, selected: Option<usize>, own: bool) -> Option<&'static str> {
+    (!own).then_some(if !custom {
         crate::tr!("Für diese Frage sind nur vorgegebene Antworten möglich.")
     } else if selected.is_some() {
         crate::tr!("Wähle „Eigene Antwort“, um Text einzugeben.")
     } else {
         crate::tr!("Wähle zuerst eine Antwort aus.")
-    });
-    let (changed, submit) = question_text_editor(ui, &mut text, blocked);
+    })
+}
+
+fn save_custom_choice(value: &mut Value, custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str, text: String) {
+    *value = json!(text);
+    custom_answers.insert(key.to_owned(), CustomQuestionAnswer { selected: true, text });
+}
+
+fn single_choice_field(
+    ui: &mut egui::Ui, options: &[Value], custom: bool, value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
+) -> bool {
+    let (selected, own) = single_choice_radios(ui, options, custom, value, custom_answers, key);
+    ui.add_space(design::QUESTION_OPTION_GAP);
+    let mut text = single_choice_text(options, value, selected, own);
+    let (changed, submit) = question_text_editor(ui, &mut text, single_choice_edit_blocker(custom, selected, own));
     if own && changed {
-        *value = json!(text);
-        let draft = custom_answers.entry(key.to_owned()).or_default();
-        draft.selected = true;
-        draft.text = text;
+        save_custom_choice(value, custom_answers, key, text);
     }
     submit
 }
 
-fn question_field(
-    ui: &mut egui::Ui, schema: &Value, value: &mut Value,
-    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
-) -> bool {
+fn question_field_heading<'a>(ui: &mut egui::Ui, schema: &'a Value) -> &'a str {
     let title = schema["title"]
         .as_str()
         .or(schema["key"].as_str())
@@ -3425,6 +3521,14 @@ fn question_field(
         ui.add_space(design::QUESTION_HEADING_GAP);
         ui.label(description);
     }
+    title
+}
+
+fn question_field(
+    ui: &mut egui::Ui, schema: &Value, value: &mut Value,
+    custom_answers: &mut BTreeMap<String, CustomQuestionAnswer>, key: &str,
+) -> bool {
+    let title = question_field_heading(ui, schema);
     if schema["type"] == "external" {
         if let Some(url) = schema["url"].as_str().filter(|u| {
             u.starts_with("https://")

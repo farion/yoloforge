@@ -8832,80 +8832,113 @@ fn opencode_question_layout_separates_headings_options_and_followup_questions() 
 
 #[test]
 fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() {
-    for (size, submit_custom) in [(egui::vec2(420.0, 480.0), true), (egui::vec2(900.0, 760.0), false)] {
+    for (size, submit_custom) in [(egui::vec2(620.0, 570.0), true), (egui::vec2(1100.0, 800.0), false)] {
         let mut app = fixture();
-        app.online = true;
-        let mut question = app.snapshot.as_ref().unwrap().questions[0].clone();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].session_root();
+        snapshot.manual_sessions.push(root);
+        snapshot.questions.truncate(1);
+        let question = &mut snapshot.questions[0];
         question.external.payload = json!({"fields":[{
             "key":"response", "title":"Pick an answer", "type":"string", "required":true, "custom":true,
             "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
         }]});
-        let ctx = egui::Context::default();
-        crate::app::configure_style(&ctx);
-        let render = |ctx: &egui::Context, app: &mut App, events| {
+        let mut question = question.clone();
+        let project = app.settings.project.unwrap();
+        let mut composer = crate::dialogs::TaskDialog::session(&app, project, root);
+        composer.draft.prompt = "Unsent session prompt".into();
+        app.session_prompts.insert(root, composer);
+        app.navigate(Target::Questions(project, question.session_id.clone()));
+        let ctx = app.backend.context().clone();
+        let submit_rect = egui::Id::new(("test-session-prompt-submit", root));
+        let editor_rect = egui::Id::new(("test-session-radio-editor", root));
+        let panel_id = egui::Id::new(("test-session-prompt-panel", root));
+        let inline_submit = egui::Id::new(("test-inline-question-submit", question.id));
+        let render = |app: &mut App, events| {
+            ctx.data_mut(|d| d.remove::<egui::Rect>(editor_rect));
             let output = ctx.run(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events, ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    crate::conversation::question(ui, &question, Some(app));
-                });
-            });
+            }, |ctx| app.draw_shell(ctx));
             let mut text = vec![];
             for shape in output.shapes { shape_text(&shape.shape, &mut text); }
             text
         };
-        let submit_rect = egui::Id::new(("test-inline-question-submit", question.id));
-        let editor_rect = egui::Id::new("test-question-text-editor");
-        let rect = |ctx: &egui::Context, id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
-        let option = |ctx: &egui::Context, label| {
-            rect(ctx, egui::Id::new(("test-question-option", label))).left_center() + egui::vec2(6.0, 0.0)
+        let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+        let choose = |app: &mut App, label| {
+            let point = rect(egui::Id::new(("test-question-option", label))).left_center() + egui::vec2(6.0, 0.0);
+            render(app, click_events(point));
+            render(app, vec![])
         };
-        let enabled = |ctx: &egui::Context| ctx.data(|d| (
-            d.get_temp::<bool>(egui::Id::new("test-question-text-editor-enabled")).unwrap(),
-            d.get_temp::<bool>(egui::Id::new(("test-inline-question-submit-enabled", question.id))).unwrap(),
+        let enabled = || ctx.data(|d| (
+            d.get_temp::<bool>(egui::Id::new(("test-session-radio-editor-enabled", root))).unwrap(),
+            d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root))).unwrap(),
         ));
-        let text = render(&ctx, &mut app, vec![]);
-        assert_eq!(enabled(&ctx), (false, false));
-        assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 1);
-        assert!(rect(&ctx, editor_rect).bottom() < rect(&ctx, submit_rect).top());
-        let _ = render(&ctx, &mut app, click_events(rect(&ctx, submit_rect).center()));
+        for _ in 0..3 { render(&mut app, vec![]); }
+        let text = render(&mut app, vec![]);
+        assert_eq!(enabled(), (false, false));
+        assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 1, "At {size:?}: {text:?}");
+        assert!(!text.iter().any(|line| line == "Unsent session prompt"));
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(inline_submit)).is_none());
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-text-editor"))).is_none());
+        let panel = rect(panel_id);
+        assert!(panel.contains_rect(rect(editor_rect)) && panel.contains_rect(rect(submit_rect)));
+        assert!(rect(editor_rect).right() <= rect(submit_rect).left());
+        assert!(rect(egui::Id::new(("test-question-option", "Second answer"))).bottom() < panel.top());
+        assert!(app.clipboard_image_target().is_none());
+        render(&mut app, click_events(rect(submit_rect).center()));
         assert!(app.settings.pending.is_empty());
         assert!(app.settings.question_drafts.is_empty());
 
-        let text = render(&ctx, &mut app, click_events(option(&ctx, "First answer")));
-        assert_eq!(enabled(&ctx), (false, true));
+        let text = choose(&mut app, "First answer");
+        assert_eq!(enabled(), (false, true));
         assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 2);
-        let _ = render(&ctx, &mut app, click_events(rect(&ctx, editor_rect).center()));
-        let _ = render(&ctx, &mut app, vec![egui::Event::Text("Ignored input".into())]);
+        assert!(app.settings.pending.is_empty(), "Selection must not submit an answer");
+        render(&mut app, click_events(rect(editor_rect).center()));
+        render(&mut app, vec![egui::Event::Text("Ignored input".into())]);
         assert_eq!(app.settings.question_drafts[0].values["response"], "first");
 
         let own = crate::tr!("Eigene Antwort");
-        let _ = render(&ctx, &mut app, click_events(option(&ctx, own)));
-        assert_eq!(enabled(&ctx), (true, true));
+        choose(&mut app, own);
+        assert_eq!(enabled(), (true, true));
         assert_eq!(app.settings.question_drafts[0].values["response"], "");
-        let _ = render(&ctx, &mut app, click_events(rect(&ctx, editor_rect).center()));
+        render(&mut app, click_events(rect(editor_rect).center()));
         // A custom answer equal to an option value must still be editable after switching back.
-        let _ = render(&ctx, &mut app, vec![egui::Event::Text("first".into())]);
-        let text = render(&ctx, &mut app, click_events(option(&ctx, "Second answer")));
-        assert_eq!(enabled(&ctx), (false, true));
+        render(&mut app, vec![egui::Event::Text("first".into())]);
+        let text = choose(&mut app, "Second answer");
+        assert_eq!(enabled(), (false, true));
         assert_eq!(text.iter().filter(|line| *line == "Second answer").count(), 2);
 
-        // Recreate the view to verify that the hidden draft is not stored in widget memory.
-        let ctx = egui::Context::default();
-        crate::app::configure_style(&ctx);
-        let _ = render(&ctx, &mut app, vec![]);
-        let text = render(&ctx, &mut app, click_events(option(&ctx, own)));
-        assert_eq!(enabled(&ctx), (true, true));
+        let text = choose(&mut app, own);
+        assert_eq!(enabled(), (true, true));
         assert!(text.iter().any(|line| line == "first"));
-        let _ = render(&ctx, &mut app, vec![]);
-        assert_eq!(enabled(&ctx), (true, true));
-        if !submit_custom {
-            let _ = render(&ctx, &mut app, click_events(option(&ctx, "Second answer")));
+        if submit_custom {
+            render(&mut app, click_events(rect(editor_rect).center()));
+            render(&mut app, enter_events(egui::Modifiers::NONE));
+        } else {
+            choose(&mut app, "Second answer");
+            render(&mut app, click_events(rect(submit_rect).center()));
         }
-        let _ = render(&ctx, &mut app, click_events(rect(&ctx, submit_rect).center()));
         let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
+        assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
         assert_eq!(pending.body["answer"], json!({"response": if submit_custom { "first" } else { "second" }}));
+        let pending = pending.clone();
+        render(&mut app, vec![]);
+        assert_eq!(enabled(), (false, false));
+        render(&mut app, click_events(rect(submit_rect).center()));
+        assert_eq!(app.settings.pending.len(), 1);
+
+        question.state = QuestionState::Answered;
+        question.update_seq.0 += 1;
+        question.answer = Some(pending.body["answer"].clone());
+        question.answer_request = serde_json::from_value(pending.body["request_id"].clone()).ok();
+        app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(question))));
+        app.receive();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        let text = render(&mut app, vec![]);
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(editor_rect)).is_none());
+        assert!(text.iter().any(|line| line == "Unsent session prompt"));
+        assert_eq!(app.session_prompts[&root].draft.prompt, "Unsent session prompt");
     }
 }
 

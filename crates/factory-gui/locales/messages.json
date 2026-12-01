@@ -275,6 +275,7 @@
   "Eigene Antwort": ["Eigene Antwort", "Own answer"],
   "Wähle zuerst eine Antwort aus.": ["Wähle zuerst eine Antwort aus.", "Select an answer first."],
   "Wähle „Eigene Antwort“, um Text einzugeben.": ["Wähle „Eigene Antwort“, um Text einzugeben.", "Select ‘Own answer’ to enter text."],
+  "Beantworte zuerst die andere offene Auswahlfrage.": ["Beantworte zuerst die andere offene Auswahlfrage.", "Answer the other open single-choice question first."],
   "Für diese Frage sind nur vorgegebene Antworten möglich.": ["Für diese Frage sind nur vorgegebene Antworten möglich.", "Only the listed answers are available for this question."],
   "Option": ["Option", "Option"],
   "Alle Antworten abschicken": ["Alle Antworten abschicken", "Submit all answers"],

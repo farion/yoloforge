@@ -425,6 +425,10 @@ fn matching_question_header(form: &Value, input: &Value) -> bool {
 }
 
 pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
+    question_with_choice_blocker(ui, question, app, None);
+}
+
+pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>, choice_blocked: Option<&'static str>) {
     let width = ui.available_width();
     let margin = egui::Margin { top: design::QUESTION_START_PADDING, ..egui::Margin::symmetric(22, 0) };
     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
@@ -483,7 +487,7 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
         }
         if let Some(app) = app.filter(|_| editing) {
             ui.add_space(design::QUESTION_SECTION_GAP);
-            crate::dialogs::inline_question_answer(ui, app, question);
+            crate::dialogs::inline_question_answer(ui, app, question, choice_blocked);
             return;
         }
         let fields = payload["fields"].as_array().map_or(&[][..], Vec::as_slice);
