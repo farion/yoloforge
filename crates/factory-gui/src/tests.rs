@@ -4631,6 +4631,110 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
 }
 
 #[test]
+fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
+    for size in [egui::vec2(620.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let intent = snapshot.tickets[0].id;
+        let implementation = snapshot.commands[0].id;
+        let mut question = snapshot.questions.remove(0);
+        snapshot.questions.clear();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+
+        let mut discussion = snapshot.commands[0].clone();
+        discussion.id = CommandId::new();
+        discussion.created_unix_ms = 1;
+        discussion.state = CommandState::Succeeded;
+        discussion.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let spec = discussion.agent_spec.as_mut().unwrap();
+        spec.discussion = true;
+        spec.read_only = true;
+        let discussion_id = discussion.id;
+        snapshot.manual_sessions.push(discussion_id);
+        question.command_id = discussion_id;
+        question.session_id = agent_session_id(discussion_id);
+
+        let mut review = snapshot.commands[0].clone();
+        review.id = CommandId::new();
+        review.created_unix_ms = 2;
+        review.state = CommandState::Succeeded;
+        review.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let spec = review.agent_spec.as_mut().unwrap();
+        spec.role = "reviewer".into();
+        spec.read_only = true;
+        spec.review_of = Some(intent);
+        let review_id = review.id;
+
+        let mut git = snapshot.commands[0].clone();
+        git.id = CommandId::new();
+        git.created_unix_ms = 3;
+        git.agent_progress = None;
+        let spec = git.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{implementation}");
+        snapshot.commands.extend([discussion, review, git]);
+
+        app.view_intent_run(intent, Some(review_id));
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, time, events| ctx.run(egui::RawInput {
+            time: Some(time),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events, ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let rect = |role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
+        let gear = |output: &egui::FullOutput, role| output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
+                && rect(role).contains(t.pos) => Some(t.angle),
+            _ => None,
+        });
+        let moon = |output: &egui::FullOutput, role| output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::MOON_STARS && rect(role).contains(t.pos)));
+        let logo = |output: &egui::FullOutput, role| output.shapes.iter().filter(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.fill == egui::Color32::from_gray(238) && rect(role).contains_rect(r.rect))).count() == 4;
+        let selected = |output: &egui::FullOutput, role| output.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.fill == crate::app::BLUE && r.rect.height() == 3.0 && rect(role).contains_rect(r.rect)));
+
+        let _ = draw(&mut app, 0.0, vec![]);
+        let first = draw(&mut app, 0.1, vec![]);
+        let second = draw(&mut app, 0.3, vec![]);
+        assert!(selected(&second, "Reviewer"));
+        assert!(moon(&second, "Reviewer"));
+        assert!(logo(&second, "Discussion"));
+        for role in ["Implementer", "Git Merge"] {
+            assert!(gear(&second, role).unwrap() > gear(&first, role).unwrap());
+            assert!(!selected(&second, role));
+        }
+        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge"];
+        for (i, role) in roles.iter().enumerate() {
+            assert_eq!(rect(*role).height(), crate::design::SECTION_TAB_HEIGHT);
+            assert!(rect(*role).right() < size.x);
+            for other in &roles[..i] { assert!(!rect(*role).intersects(rect(*other))); }
+        }
+
+        let _ = draw(&mut app, 0.4, click_events(rect("Discussion").center()));
+        assert_eq!(app.tabs[0].selected_execution, Some(discussion_id));
+        let _ = draw(&mut app, 0.5, vec![]);
+        let output = draw(&mut app, 0.6, vec![]);
+        assert!(selected(&output, "Discussion"));
+        assert!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", discussion_id)))).unwrap());
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Interrupted;
+        snapshot.commands.last_mut().unwrap().state = CommandState::Pending;
+        snapshot.questions.push(question);
+        let blocked = draw(&mut app, 0.8, vec![]);
+        for role in ["Discussion", "Implementer", "Git Merge"] {
+            assert!(moon(&blocked, role));
+            assert!(gear(&blocked, role).is_none());
+            assert!(!logo(&blocked, role));
+        }
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+        app.online = false;
+        assert!(moon(&draw(&mut app, 1.0, vec![]), "Discussion"));
+    }
+}
+
+#[test]
 fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();

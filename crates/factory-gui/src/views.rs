@@ -15,6 +15,13 @@ const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
 
+struct SessionPromptState {
+    show_composer: bool,
+    send_blocked: Option<&'static str>,
+    finishing_factory_turn: bool,
+    show_handoff: bool,
+}
+
 pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
     match action {
         IntentAction::Requeue => crate::tr!("Neu einreihen"),
@@ -2314,7 +2321,7 @@ impl App {
         }
         let tab = &self.tabs[index];
         if let Some((s, ticket)) = intent.filter(|_| dialog) {
-            if let Some(run) = Self::session_run_controls(ui, s, ticket, tab.root, tab.selected_execution, false) {
+            if let Some(run) = self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution, false) {
                 self.show_intent_run(ticket.id, Some(run), false);
                 return true;
             }
@@ -2322,7 +2329,7 @@ impl App {
         false
     }
 
-    fn session_run_controls(ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
+    fn session_run_controls(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
         root: CommandId, selected: Option<CommandId>, in_menu: bool,
     ) -> Option<CommandId> {
         let runs = intent_runs(snapshot, ticket);
@@ -2386,45 +2393,73 @@ impl App {
                     }
                     continue;
                 }
-                let show_menu = active && attempts.len() > 1;
-                if !matches!(role, "Implementer" | "Merger") || !show_menu {
-                    let title = match role {
-                        "Discussion" => crate::tr!("Diskussion").into(),
-                        "Implementer" | "Git Merge" | "Merger" => label(index),
-                        _ => role.into(),
-                    };
-                    let button = ui.selectable_label(active, title).on_hover_cursor(egui::CursorIcon::PointingHand);
-                    #[cfg(test)]
-                    ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), button.rect));
-                    if button.clicked() {
-                        choice = Some(latest.id);
-                    }
+                let run = attempts[index];
+                let title = match role {
+                    "Discussion" => crate::tr!("Diskussion").into(),
+                    "Implementer" | "Git Merge" | "Merger" => label(index),
+                    _ => role.into(),
+                };
+                let status = self.run_tab_status(snapshot, ticket.project_id, run, &group);
+                let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
+                let (tab, menu) = design::run_tab(ui, id, &title, active, status, attempts.len() > 1, self.factory_flow.motion);
+                #[cfg(test)]
+                ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect));
+                if tab.clicked() && !active {
+                    choice = Some(run.id);
                 }
-                if show_menu {
-                    let _menu = egui::ComboBox::from_id_salt(("intent-run-attempt", ticket.id, role))
-                        .selected_text(label(index))
-                        .show_ui(ui, |ui| {
+                if let Some(menu) = menu {
+                    let popup = egui::Popup::menu(&menu).show(|ui| {
                             for (option_index, run) in attempts.iter().enumerate() {
                                 let title = if role == "Git Merge" {
                                     format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
                                 } else {
                                     label(option_index)
                                 };
-                                let option = ui.selectable_label(option_index == index, title);
+                                let option = ui.selectable_label(active && option_index == index, title)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
                                 #[cfg(test)]
                                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), option.rect));
                                 if option.clicked() {
                                     choice = Some(run.id);
+                                    ui.close();
                                 }
                             }
                         });
+                    if let Some(popup) = popup.filter(|popup| menu.layer_id.order == popup.response.layer_id.order) {
+                        ui.memory_mut(|memory| memory.areas_mut().set_sublayer(menu.layer_id, popup.response.layer_id));
+                    }
                     #[cfg(test)]
-                    ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-attempt-menu"), _menu.response.rect));
+                    if active {
+                        ui.data_mut(|data| data.insert_temp(egui::Id::new("test-session-attempt-menu"), menu.rect));
+                    }
                 }
             }
         };
         if in_menu { ui.scope(render); } else { ui.horizontal_wrapped(render); }
         choice
+    }
+
+    fn run_tab_status(&self, snapshot: &Snapshot, project: ProjectId, run: &RunnerCommand,
+        group: &[&RunnerCommand]) -> design::RunTabStatus {
+        use design::RunTabStatus::*;
+        if !self.online { return Idle; }
+        // A live attempt still belongs to this phase while an older attempt is being read.
+        if group.iter().any(|c| c.state == CommandState::Accepted
+            && !runner_offline_for_command(snapshot, c)
+            && [crate::tr!("Wird gestartet"), crate::tr!("In Bearbeitung"), crate::tr!("Wird abgeschlossen")]
+                .contains(&session_status(snapshot, c))
+            && (c.agent_progress.as_ref().is_none_or(|p| p.phase == AgentPhase::Finalizing)
+                || !self.tabs.iter().filter(|tab| tab.root == c.session_root()).any(|tab|
+                    tab.statuses.get(&c.id).is_some_and(|status| status.final_scan_complete)
+                        || tab.archives.get(&c.id).is_some_and(|entries| conversation::current_turn_ended(entries)))))
+        {
+            return Working;
+        }
+        let root = run.session_root();
+        let prompt_blocked = snapshot.questions.iter().any(|q| question_blocks_prompt(q)
+            && snapshot.commands.iter().any(|c| c.id == q.command_id && c.session_root() == root));
+        let prompt = self.session_prompt_state(project, root, prompt_blocked);
+        if prompt.show_composer && prompt.send_blocked.is_none() { Promptable } else { Idle }
     }
 
     fn session_body(&mut self, ui: &mut egui::Ui, index: usize, height: f32, dialog: bool) {
@@ -2584,12 +2619,32 @@ impl App {
             ui.label(crate::tr!("Keine weiteren Aktionen verfügbar."));
         }
         if let Some((s, ticket)) = intent.filter(|_| !dialog) {
-            if let Some(run) = Self::session_run_controls(ui, s, ticket, root, self.tabs[index].selected_execution, true) {
+            if let Some(run) = self.session_run_controls(ui, s, ticket, root, self.tabs[index].selected_execution, true) {
                 self.show_intent_run(ticket.id, Some(run), true);
                 return true;
             }
         }
         false
+    }
+
+    fn session_prompt_state(&self, project: ProjectId, root: CommandId, prompt_blocked: bool) -> SessionPromptState {
+        let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
+        let chat = self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY)
+            && (manual || can_take_over_session(s, project, root)));
+        let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
+        let native_queue = manual && self.native_prompt_queue(root);
+        let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
+            c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
+                && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
+        let show_composer = chat || manual && !prompt_blocked && !finishing_factory_turn;
+        let send_blocked = if prompt_blocked {
+            Some(crate::tr!("Beantworte zuerst die offene Frage in dieser Session."))
+        } else if native_queue || chat && discussion.is_none() {
+            self.session_chat_blocker(root)
+        } else {
+            (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))
+        };
+        SessionPromptState { show_composer, send_blocked, finishing_factory_turn, show_handoff: discussion.is_none() && chat && manual }
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
@@ -2601,22 +2656,8 @@ impl App {
             question_blocks_prompt(q) && self.tabs[index].has_question(s, q)
         ).cloned().collect::<Vec<_>>()).unwrap_or_default();
         let prompt_blocked = !active_questions.is_empty();
-        let manual = self.snapshot.as_ref().is_some_and(|s| s.manual_sessions.contains(&root));
-        let chat = self.snapshot.as_ref().is_some_and(|s| server_supports(s, SESSION_CHAT_CAPABILITY)
-            && (manual || can_take_over_session(s, project, root)));
-        let discussion = manual.then(|| self.discussion_ticket(root, true)).flatten();
-        let native_queue = manual && self.native_prompt_queue(root);
-        let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
-            c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
-                && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
-        let can_prompt = chat || manual && !prompt_blocked && !finishing_factory_turn;
-        let send_blocked = if prompt_blocked {
-            Some(crate::tr!("Beantworte zuerst die offene Frage in dieser Session."))
-        } else if native_queue || chat && discussion.is_none() {
-            self.session_chat_blocker(root)
-        } else {
-            (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))
-        };
+        let SessionPromptState { show_composer, send_blocked, finishing_factory_turn, show_handoff } =
+            self.session_prompt_state(project, root, prompt_blocked);
         if finishing_factory_turn {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
@@ -2649,7 +2690,7 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut new_prompt = None;
-        if discussion.is_none() && chat && manual {
+        if show_handoff {
             egui::TopBottomPanel::bottom(egui::Id::new(("session-handoff", root)))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(design::FOOTER_MARGIN))
@@ -2659,7 +2700,7 @@ impl App {
                     });
                 });
         }
-        if can_prompt {
+        if show_composer {
             let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))

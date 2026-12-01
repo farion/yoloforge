@@ -479,26 +479,88 @@ pub fn tab_with_icon_blocked(
     ui: &mut egui::Ui, icon: Option<&str>, text: &str, selected: bool,
     width: f32, closable: bool, blocked: Option<&str>,
 ) -> (egui::Response, bool) {
-    let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, SECTION_TAB_HEIGHT), egui::Sense::click());
+    let (tab, close) = tab_control(ui, icon.map(TabIcon::Glyph), text, selected, width,
+        closable.then_some(TabAction::Close), None, blocked);
+    (tab, close.is_some_and(|close| close.clicked()))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunTabStatus {
+    Working,
+    Promptable,
+    Idle,
+}
+
+impl RunTabStatus {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Working => crate::tr!("Ausführung läuft"),
+            Self::Promptable => crate::tr!("OpenCode: Prompt möglich"),
+            Self::Idle => crate::tr!("Inaktiv · kein Prompt möglich"),
+        }
+    }
+}
+
+pub fn run_tab(
+    ui: &mut egui::Ui, id: egui::Id, title: &str, selected: bool, status: RunTabStatus, attempts: bool, animate: bool,
+) -> (egui::Response, Option<egui::Response>) {
+    let width = ui.fonts_mut(|fonts| fonts.layout_no_wrap(title.into(), egui::FontId::proportional(16.0),
+        Color32::WHITE).size().x.ceil()) + 2.0 * TAB_PADDING_X + TAB_ICON_SPACE
+        + if attempts { 32.0 } else { 0.0 };
+    tab_control(ui, Some(TabIcon::Status(status, animate)), title, selected, width.min(ui.max_rect().width()),
+        attempts.then_some(TabAction::Attempts), Some(id), None)
+}
+
+#[derive(Clone, Copy)]
+enum TabIcon<'a> {
+    Glyph(&'a str),
+    Status(RunTabStatus, bool),
+}
+
+#[derive(Clone, Copy)]
+enum TabAction {
+    Close,
+    Attempts,
+}
+
+fn tab_control(
+    ui: &mut egui::Ui, icon: Option<TabIcon<'_>>, text: &str, selected: bool,
+    width: f32, action: Option<TabAction>, id: Option<egui::Id>, blocked: Option<&str>,
+) -> (egui::Response, Option<egui::Response>) {
+    let size = egui::vec2(width, SECTION_TAB_HEIGHT);
+    let (rect, response) = if let Some(id) = id {
+        let (_, rect) = ui.allocate_space(size);
+        (rect, ui.interact(rect, id, egui::Sense::click()))
+    } else {
+        ui.allocate_exact_size(size, egui::Sense::click())
+    };
     let close_rect = egui::Rect::from_center_size(
         egui::pos2(rect.right() - 18.0, rect.center().y),
         egui::vec2(28.0, 28.0),
     );
-    let close_response = closable.then(|| {
-        action_tooltip(ui, ui.interact(close_rect, response.id.with("close"), egui::Sense::click()), blocked)
-            .on_hover_text(crate::tr!("Tab schließen — Session läuft weiter"))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
+    let action_button = action.map(|action| {
+        let (id, icon, label) = match action {
+            TabAction::Close => ("close", egui_phosphor::regular::X, crate::tr!("Tab schließen — Session läuft weiter")),
+            TabAction::Attempts => ("attempts", egui_phosphor::regular::CARET_DOWN, crate::tr!("Versuch auswählen")),
+        };
+        let button = action_tooltip(ui, ui.interact(close_rect, response.id.with(id), egui::Sense::click()), blocked)
+            .on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label));
+        (action, button, icon)
     });
     // A child action takes hovered() away from its parent, but the whole tab
     // must stay highlighted while the pointer is over that action.
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
+    let label = match icon {
+        Some(TabIcon::Status(status, _)) => std::borrow::Cow::Owned(format!("{text} — {}", status.label())),
+        _ => std::borrow::Cow::Borrowed(text),
+    };
     response.widget_info(|| {
         egui::WidgetInfo::selected(
             egui::WidgetType::SelectableLabel,
             ui.is_enabled(),
             selected,
-            text,
+            label.as_ref(),
         )
     });
     if selected || hovered || response.has_focus() {
@@ -528,16 +590,18 @@ pub fn tab_with_icon_blocked(
         crate::app::MUTED
     };
     let icon_space = if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
-    let close_space = if closable { 32.0 } else { 0.0 };
+    let close_space = if action.is_some() { 32.0 } else { 0.0 };
+    let status_tab = matches!(icon, Some(TabIcon::Status(..)));
+    let icon_margin = if status_tab { icon_space } else { 2.0 * icon_space };
     let galley = ui.painter().layout_job(elided_text_job(
         text.to_owned(),
         egui::FontId::proportional(16.0),
         color,
-        rect.width() - 2.0 * (TAB_PADDING_X + icon_space) - close_space,
+        (rect.width() - 2.0 * TAB_PADDING_X - icon_margin - close_space).max(0.0),
         1,
     ));
     let content_rect = egui::Rect::from_min_max(
-        rect.min + egui::vec2(TAB_PADDING_X, 0.0),
+        rect.min + egui::vec2(TAB_PADDING_X + if status_tab { icon_space } else { 0.0 }, 0.0),
         rect.max - egui::vec2(TAB_PADDING_X + close_space, 0.0),
     );
     let text_rect = egui::Rect::from_center_size(content_rect.center(), galley.size());
@@ -547,42 +611,60 @@ pub fn tab_with_icon_blocked(
     ui.ctx().data_mut(|d| d.insert_temp(response.id.with("test-tab-alignment"),
         (text_rect.left(),text_rect.right(),rect)));
     ui.painter().galley(position, galley, color);
-    if let Some(icon) = icon {
-        ui.painter().text(
+    match icon {
+        Some(TabIcon::Glyph(icon)) => { ui.painter().text(
             egui::pos2(text_rect.left() - 8.0, rect.center().y),
             egui::Align2::RIGHT_CENTER,icon,egui::FontId::proportional(20.0),color,
-        );
+        ); }
+        Some(TabIcon::Status(status, animate)) => {
+            let center = egui::pos2(rect.left() + TAB_PADDING_X + 10.0, rect.center().y);
+            match status {
+                RunTabStatus::Working => paint_gear(ui, center, 18.0, crate::app::GREEN, gear_angle(ui, animate)),
+                RunTabStatus::Promptable => paint_opencode_mark(ui, center),
+                RunTabStatus::Idle => { ui.painter().text(center, egui::Align2::CENTER_CENTER,
+                    egui_phosphor::regular::MOON_STARS, egui::FontId::proportional(18.0), crate::app::MUTED); }
+            }
+        }
+        None => {}
     }
-    let close = close_response.is_some_and(|close_response| {
+    let action_button = action_button.map(|(_action, button, glyph)| {
         // Paint inside the exact hit rectangle: a Button would expand to the
         // global minimum control height and shift the icon below the title.
         let icon = ui.painter().layout_no_wrap(
-            egui_phosphor::regular::X.to_string(),
+            glyph.to_string(),
             egui::FontId::proportional(18.0),
             color,
         );
         let icon_position = close_rect.center() - icon.size() / 2.0;
         #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(
+        if matches!(_action, TabAction::Close) { ui.ctx().data_mut(|d| d.insert_temp(
             response.id.with("test-tab-content"),
             (rect, _text_center, icon_position + icon.size() / 2.0, close_rect, hovered),
-        ));
+        )); }
         ui.painter().galley(icon_position, icon, color);
-        close_response.widget_info(|| {
-            egui::WidgetInfo::labeled(
-                egui::WidgetType::Button,
-                ui.is_enabled(),
-                crate::tr!("Tab schließen — Session läuft weiter"),
-            )
-        });
-        close_response.clicked()
+        button
     });
     (
         action_tooltip(ui, response, blocked)
-            .on_hover_text(text)
+            .on_hover_text(label)
             .on_hover_cursor(egui::CursorIcon::PointingHand),
-        close,
+        action_button,
     )
+}
+
+fn paint_opencode_mark(ui: &egui::Ui, center: egui::Pos2) {
+    // Official transparent dark mark, scaled to 16×20 pt:
+    // https://opencode.ai/brand/files/opencode-logo-transparent-dark.svg
+    let origin = center - egui::vec2(8.0, 10.0);
+    let paint = |x, y, w, h, color| {
+        ui.painter().rect_filled(egui::Rect::from_min_size(origin + egui::vec2(x, y), egui::vec2(w, h)), 0, color);
+    };
+    let ink = Color32::from_gray(238);
+    paint(0.0, 0.0, 16.0, 4.0, ink);
+    paint(0.0, 16.0, 16.0, 4.0, ink);
+    paint(0.0, 4.0, 4.0, 12.0, ink);
+    paint(12.0, 4.0, 4.0, 12.0, ink);
+    paint(4.0, 8.0, 8.0, 8.0, Color32::from_rgba_unmultiplied(238, 238, 238, 71));
 }
 
 /// Unicode-safe display elision. Never use this to mutate stored content.
@@ -1113,14 +1195,18 @@ pub fn navigation_row_with_badges(
 pub fn navigation_row_with_activity(
     ui: &mut egui::Ui, icon: &str, title: &str, selected: bool, animate: bool, activity_label: &str,
 ) -> egui::Response {
-    let angle = if animate {
+    let angle = gear_angle(ui, animate);
+    navigation_row_content(ui, Some(icon), title, selected, &[], Some((angle, activity_label)), None, LIST_ROW_HEIGHT)
+        .on_hover_text(activity_label)
+}
+
+fn gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
+    if animate {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU
     } else {
         0.0
-    };
-    navigation_row_content(ui, Some(icon), title, selected, &[], Some((angle, activity_label)), None, LIST_ROW_HEIGHT)
-        .on_hover_text(activity_label)
+    }
 }
 
 pub fn navigation_row_with_status_icon(
