@@ -62,9 +62,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private int activityRole;
     private long unreadNotifications;
     private boolean overviewOnlyProject;
-    private boolean overviewPreview;
+    private boolean overviewPreview=true;
     private boolean overviewSession;
     private static final String[] OVERVIEW_STAGES={"Orchestrator","Implementer","Validierung","Erledigt"};
+    private static final int[] OVERVIEW_ICONS={R.drawable.ic_robot,R.drawable.ic_robot,R.drawable.ic_shield_check,R.drawable.ic_check_circle};
     private int overviewStage;
     private int[] overviewScrollY=new int[OVERVIEW_STAGES.length];
     private ScrollView[] overviewScrolls;
@@ -181,7 +182,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(saved!=null&&(saved.getString("answer")!=null||saved.getString("inboxProblem")!=null))
             inboxEntry=new InboxEntry(saved.getString("answer"),saved.getString("inboxProblem"));
         if(saved!=null){String previous=saved.getString("section",Section.OVERVIEW.name());section="DIAGNOSE".equals(previous)?Section.LOG:Section.valueOf(previous);sessionArchive=saved.getBoolean("sessionArchive");activityRole=saved.getInt("activityRole");overviewOnlyProject=saved.getBoolean("overviewOnlyProject");}
-        if(saved!=null){openTicket=saved.getString("openTicket");openRun=saved.getString("openRun");overviewPreview=saved.getBoolean("overviewPreview");restoreEdit=saved.getString("editIntent");}
+        if(saved!=null){openTicket=saved.getString("openTicket");openRun=saved.getString("openRun");overviewPreview=saved.getBoolean("overviewPreview",true);restoreEdit=saved.getString("editIntent");}
         if(saved!=null){
             overviewSession=saved.getBoolean("overviewSession");overviewStage=saved.getInt("overviewStage");
             int[] scrollY=saved.getIntArray("overviewScrollY");
@@ -1368,9 +1369,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void overview(){
         section=Section.OVERVIEW;screen("Overview",false);
         int count=OVERVIEW_STAGES.length;
-        LinearLayout[] lanes=new LinearLayout[count];
-        LinearLayout[] cards=new LinearLayout[count];
-        TextView[] headings=new TextView[count];
+        OverviewLane[] lanes=new OverviewLane[count];
         overviewScrolls=new ScrollView[count];
         ViewPager pager=new ViewPager(this){
             @Override public void requestDisallowInterceptTouchEvent(boolean disallow){
@@ -1381,27 +1380,18 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         };
         pager.setId(View.generateViewId());pager.setOffscreenPageLimit(count-1);
         pager.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        pager.setPageMargin(dp(8));pager.setPageMarginDrawable(new android.graphics.drawable.ColorDrawable(LINE));
+        pager.setPadding(dp(OverviewLane.PAGE_PEEK),0,dp(OverviewLane.PAGE_PEEK),0);
+        pager.setClipToPadding(false);
         for(int i=0;i<count;i++){
-            LinearLayout lane=new LinearLayout(this);lane.setOrientation(LinearLayout.VERTICAL);
-            LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);
-            heading.setPadding(dp(14),dp(6),dp(14),dp(6));heading.setBackgroundColor(SHELL);
-            TextView title=label(this,"",15,TEXT);truncate(title);
-            androidx.core.view.ViewCompat.setAccessibilityHeading(title,true);
-            heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-            heading.addView(label(this,(i+1)+" / "+count,12,MUTED));
-            lane.addView(heading,new LinearLayout.LayoutParams(-1,dp(44)));divider(lane);
-            ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
-            lane.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-            LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);
-            list.setPadding(dp(14),dp(6),dp(14),dp(14));scroll.addView(list);
+            OverviewLane lane=new OverviewLane(this,OVERVIEW_STAGES[i],OVERVIEW_ICONS[i],i>0,i<count-1);
+            ScrollView scroll=lane.scroll;
             int offset=overviewScrollY[i];
             if(offset>0)scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener(){
                 @Override public void onLayoutChange(View view,int l,int t,int r,int b,int ol,int ot,int or,int ob){
                     scroll.removeOnLayoutChangeListener(this);scroll.scrollTo(0,offset);
                 }
             });
-            lanes[i]=lane;headings[i]=title;cards[i]=list;overviewScrolls[i]=scroll;
+            lanes[i]=lane;overviewScrolls[i]=scroll;
         }
         pager.setAdapter(new PagerAdapter(){
             @Override public int getCount(){return count;}
@@ -1414,7 +1404,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             @Override public void onPageSelected(int position){overviewStage=position;}
         });
         page.addView(pager,new LinearLayout.LayoutParams(-1,-1));
-        Runnable render=()->renderStages(headings,cards);
+        Runnable render=()->renderStages(lanes);
         ImageButton menu=iconButton((LinearLayout)surface.getChildAt(0),R.drawable.ic_dots_three,"Overview-Optionen",null);
         menu.setOnClickListener(v->showOverviewOptions(menu,render));
         render.run();
@@ -1428,7 +1418,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 checked->{overviewPreview=checked;render.run();});
         });
     }
-    private void renderStages(TextView[] headings,LinearLayout[] cards){
+    private void renderStages(OverviewLane[] columns){
         cancelOverviewExpiry();
         overviewTargets.clear();
         IntentFlow flow=new IntentFlow(snapshot);
@@ -1444,7 +1434,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 nextExpiry=Math.min(nextExpiry,t.optLong("updated_unix_ms")+IntentFlow.COMPLETED_MS);
         }
         if(nextExpiry!=Long.MAX_VALUE){
-            overviewExpiry=()->renderStages(headings,cards);
+            overviewExpiry=()->renderStages(columns);
             connectionHandler.postDelayed(overviewExpiry,Math.max(0,nextExpiry-System.currentTimeMillis()));
         }
         for(int i=0;i<OVERVIEW_STAGES.length;i++){
@@ -1452,9 +1442,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             lane.sort(Comparator.comparingInt(flow::attention)
                 .thenComparing(Comparator.comparingInt((JSONObject t)->t.optInt("priority")).reversed())
                 .thenComparingLong(t->t.optLong("created_unix_ms")).thenComparing(t->t.optString("id")));
-            headings[i].setText(OVERVIEW_STAGES[i]+" · "+lane.size());
-            cards[i].removeAllViews();
-            for(JSONObject ticket:lane)intentCard(cards[i],flow,ticket,intentPrompt(ticket),overviewPreview);
+            columns[i].setCount(lane.size());
+            LinearLayout cards=columns[i].cards;
+            cards.removeAllViews();
+            for(JSONObject ticket:lane)intentCard(cards,flow,ticket,intentPrompt(ticket),overviewPreview);
         }
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
@@ -1484,6 +1475,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,String title,boolean preview){
         String status=flow.status(ticket);
+        int statusColor=IntentFlow.color(status);
+        boolean overview=section==Section.OVERVIEW;
         JSONObject run=flow.currentRun(ticket), command=flow.command(ticket);
         JSONObject assigned=run!=null?run:command;
         JSONObject stream=assigned==null?null:flow.find("streams",assigned.optString("stream_id"));
@@ -1494,38 +1487,51 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(profile==null)profile=IntentFlow.child(flow.find("projects",ticket.optString("project_id")),"profile");
         String model=intentModel(profile,"provider_id");
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(12),dp(9),dp(12),dp(9));card.setBackground(interactive(this,CELL,8));
+        card.setBackground(overview?overviewCard(this,statusColor):interactive(this,CELL,8));
+        int padding=dp(overview?12:9);
+        card.setPadding(dp(12),padding,dp(12),padding);
         String reference=ticketReference(ticket);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
-        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        if(!reference.isEmpty()){
+        if(!overview)card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        if(overview&&!reference.isEmpty()){
+            card.addView(pill(this,reference,MUTED),new LinearLayout.LayoutParams(-2,-2));
+        }else if(!reference.isEmpty()){
             FrameLayout referenceSlot=new FrameLayout(this);
             LinearLayout.LayoutParams referenceLayout=new LinearLayout.LayoutParams(0,-2,1);
             referenceLayout.setMarginEnd(dp(8));
             header.addView(referenceSlot,referenceLayout);
             referenceSlot.addView(pill(this,reference,MUTED),new FrameLayout.LayoutParams(-2,-2,Gravity.START));
         }
-        TextView badge=pill(this,status,IntentFlow.color(status));
+        TextView badge=pill(this,status,statusColor);
         if(flow.working(assigned)){
-            var gear=getDrawable(R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(BLUE);gear.setBounds(0,0,dp(14),dp(14));}
+            var gear=getDrawable(overview?R.drawable.ic_gear_six:R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(statusColor);gear.setBounds(0,0,dp(14),dp(14));}
             badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
         }
-        header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
-        TextView body=label(this,title,14,TEXT);body.setMaxLines(3);body.setEllipsize(android.text.TextUtils.TruncateAt.END);body.setPadding(0,dp(6),0,dp(4));card.addView(body);
+        if(!overview)header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
+        TextView body=label(this,title,14,TEXT);body.setMaxLines(3);body.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        body.setPadding(0,dp(overview?4:6),0,dp(4));card.addView(body);
+        if(overview)card.addView(badge,new LinearLayout.LayoutParams(-2,-2));
         card.setTooltipText((reference.isEmpty()?"":reference+" · ")+title);
         card.setContentDescription(title);
-        TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),12,MUTED);truncate(meta);card.addView(meta);
+        TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),12,MUTED);truncate(meta);
+        if(overview)meta.setPadding(0,dp(4),0,0);
+        card.addView(meta);
         if(preview&&run!=null){
-            TextView trail=label(this,"Noch kein Session-Text",12,TEXT);
-            trail.setTypeface(android.graphics.Typeface.MONOSPACE);trail.setMaxLines(3);trail.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            trail.setPadding(dp(8),dp(5),dp(8),dp(5));trail.setBackground(fill(this,android.graphics.Color.BLACK,4));addControl(card,trail,true);
+            TextView trail=label(this,"Noch keine Ausgabe",12,MUTED);
+            trail.setTypeface(android.graphics.Typeface.MONOSPACE);trail.setLines(3);trail.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            trail.setPadding(dp(6),dp(6),dp(6),dp(6));trail.setBackground(fill(this,android.graphics.Color.BLACK,5));
+            LinearLayout.LayoutParams trailParams=new LinearLayout.LayoutParams(-1,-2);
+            trailParams.topMargin=dp(8);card.addView(trail,trailParams);
             loadOverviewText(run,trail);
         }
         card.setFocusable(true);card.setOnClickListener(v->{
             if(section!=Section.OVERVIEW){intentDetails(ticket);return;}
             overviewSession=true;session(run,ticket,this::overview);
         });
-        addControl(list,card,true);
+        if(overview){
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
+            params.bottomMargin=dp(10);list.addView(card,params);
+        }else addControl(list,card,true);
     }
     private void loadOverviewText(JSONObject run,TextView view){
         String id=run.optString("id"),cached=overviewText.get(id);
