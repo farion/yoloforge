@@ -19,8 +19,15 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
     if !exists {
         return Err(StoreError::NotFound);
     }
-    let mut stmt = tx.prepare("WITH samples AS (
-            SELECT COALESCE(NULLIF(((c.data)::jsonb #>> ARRAY['agent_spec','role']),''),'work') AS role,
+    let mut stmt = tx.prepare("WITH command_usage AS MATERIALIZED (
+            SELECT c.id,c.rowid,
+                COALESCE(NULLIF(j.data #>> ARRAY['agent_spec','role'],''),'work') AS role,
+                COALESCE(j.data #>> ARRAY['agent_spec','continuation','root_command_id'],c.id) AS root
+            FROM commands c JOIN streams s ON s.id=c.stream_id
+            CROSS JOIN LATERAL (SELECT c.data::jsonb AS data OFFSET 0) j
+            WHERE s.project_id=$1
+        ), samples AS (
+            SELECT c.role,
                 ((m.data)::jsonb #>> ARRAY['model','providerID']) AS provider,
                 ((m.data)::jsonb #>> ARRAY['model','id']) AS model,
                 ((m.data)::jsonb #>> ARRAY['tokens']) AS tokens,
@@ -31,9 +38,9 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
                 CASE WHEN (CASE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((m.data)::jsonb #> ARRAY['time','created']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) END)='integer'
                      THEN (((m.data)::jsonb #>> ARRAY['time','created'])::bigint) END AS created,
                 ((m.data)::jsonb #>> ARRAY['type']) AS message_type,
-                ROW_NUMBER() OVER (PARTITION BY COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id),m.message_id ORDER BY c.rowid DESC NULLS LAST,m.sequence DESC NULLS LAST) AS rank
-            FROM archive_messages m JOIN commands c ON c.id=m.command_id JOIN streams s ON s.id=c.stream_id
-            WHERE s.project_id=$1)
+                ROW_NUMBER() OVER (PARTITION BY c.root,a.message_id ORDER BY c.rowid DESC NULLS LAST,m.sequence DESC NULLS LAST) AS rank
+            FROM archive_messages a JOIN archive_message_usage m ON m.sequence=a.sequence
+            JOIN command_usage c ON c.id=a.command_id)
             SELECT role,provider,model,tokens,cost,completed,created FROM samples WHERE rank=1 AND message_type='assistant'")?;
     let mut rows = stmt.query([project.to_string()])?;
     let mut groups = std::collections::BTreeMap::new();
@@ -107,16 +114,22 @@ pub(super) fn observed_token_totals(
         .map(|c| (agent_message_id(c.id), (c.session_root(), c.id)))
         .collect();
     let mut stmt = tx.prepare(
-        "WITH latest AS (
+         "WITH latest AS (
             SELECT MAX(sequence) AS sequence FROM archive_messages GROUP BY command_id,message_id
+         ), command_roots AS MATERIALIZED (
+            SELECT id,rowid,
+                COALESCE(data::jsonb #>> ARRAY['agent_spec','continuation','root_command_id'],id) AS root
+            FROM commands
          ), messages AS (
-            SELECT COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id) AS root,
-                m.message_id,m.sequence,c.rowid AS command_order,
+            SELECT c.root,
+                a.message_id,m.sequence,c.rowid AS command_order,
                 ((m.data)::jsonb #>> ARRAY['type']) AS kind,
                 CASE WHEN (CASE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((m.data)::jsonb #> ARRAY['time','created']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) END)='integer'
                      THEN (((m.data)::jsonb #>> ARRAY['time','created'])::bigint) END AS created,
                 ((m.data)::jsonb #>> ARRAY['tokens']) AS tokens
-            FROM latest JOIN archive_messages m USING(sequence) JOIN commands c ON c.id=m.command_id
+            FROM latest JOIN archive_messages a USING(sequence)
+            JOIN archive_message_usage m USING(sequence)
+            JOIN command_roots c ON c.id=a.command_id
          ), samples AS (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY root,message_id ORDER BY command_order DESC NULLS LAST,sequence DESC NULLS LAST) AS rank
             FROM messages WHERE kind IN ('user','assistant')

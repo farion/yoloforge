@@ -12,6 +12,10 @@ fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
     drop(store);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     for existing_online_index in [false, true] {
+        db.execute_batch("DROP TRIGGER archive_message_usage_update ON archive_messages;
+            DROP TABLE archive_message_usage;
+            DROP FUNCTION factory_update_archive_usage();
+            DROP FUNCTION factory_archive_usage(jsonb);").unwrap();
         db.execute_batch("UPDATE factory_schema SET version=61").unwrap();
         if !existing_online_index {
             db.execute_batch("DROP INDEX commands_agent_stream_order; DROP INDEX supervisor_target_order").unwrap();
@@ -19,7 +23,7 @@ fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
         let store = Store::open_test(&path).unwrap();
         assert_eq!(store.snapshot().unwrap().projects, vec![project.clone()]);
         let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
-        assert_eq!(version, 62);
+        assert_eq!(version, factoryd::store::SCHEMA_VERSION);
         let indexes: i64 = db.query_row(
             "SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname IN ('commands_agent_stream_order','supervisor_target_order')",
             [], |row| row.get(0),
@@ -27,6 +31,45 @@ fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
         assert_eq!(indexes, 2);
         drop(store);
     }
+}
+
+#[test]
+fn archive_usage_metadata_tracks_updates_rollbacks_and_deletion() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive-metadata");
+    drop(Store::open_test(&path).unwrap());
+    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
+    let db = connection.transaction().unwrap();
+    db.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+    let raw = serde_json::json!({
+        "type": "assistant", "tokens": {"input": 42, "output": 7},
+        "time": {"created": 123, "completed": 456}, "cost": "untrusted",
+        "model": {"providerID": "provider", "id": "model"},
+        "irrelevant_large_body": "x".repeat(1024 * 1024),
+    }).to_string();
+    db.execute(
+        "INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+         VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw],
+    ).unwrap();
+    let read = || -> serde_json::Value {
+        let value: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
+        assert!(value.len() < 1024);
+        serde_json::from_str(&value).unwrap()
+    };
+    assert_eq!(read()["tokens"]["input"], 42);
+    assert_eq!(read()["cost"], "untrusted");
+    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
+    assert_eq!(retained, raw);
+    db.execute_batch("SAVEPOINT edit;
+        UPDATE archive_messages SET data='{\"type\":\"user\",\"time\":{\"created\":\"invalid\"}}' WHERE sequence=1;").unwrap();
+    assert_eq!(read()["type"], "user");
+    assert_eq!(read()["time"]["created"], "invalid");
+    db.execute_batch("ROLLBACK TO edit").unwrap();
+    assert_eq!(read()["tokens"]["input"], 42);
+    db.execute_batch("DELETE FROM archive_messages WHERE sequence=1").unwrap();
+    db.commit().unwrap();
+    let count: i64 = connection.query_row("SELECT count(*) FROM archive_message_usage", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 0);
 }
 
 fn project() -> CreateProject {
