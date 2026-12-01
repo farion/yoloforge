@@ -109,6 +109,27 @@ auf die alte SQLite-Datei würde die seit dem Wechsel entstandenen Daten nicht
 enthalten. Hauptbranch und öffentliche GitHub-Releases wurden nicht verändert;
 der lokale Release-Tag ist die Quelle der auf `rs9tm` installierten Pakete.
 
+## Nachbesserung: Runner-Anmeldung und Git-Synchronisation
+
+Nach dem ersten lokalen Runner-Start zeigte sich ein produktionsdatenabhängiger
+Engpass: Die Scheduler-Abfrage nach dem letzten Agent-Command je Stream machte
+korrelierte Vollscans und hielt die Schreibsperre über 17 Sekunden. Registrierungen
+liefen dadurch in Timeouts. Die online ergänzten Indizes reduzierten die gemessene
+Abfrage auf 4,052 ms; der lokale Runner verband sich ohne Journal-Reset.
+
+Release `v0.2.1` (`ededebb`) enthält diese Indizes als Migration 62 und ergänzt
+Git im Server-Releaseimage. Es wurde erfolgreich auf `rs9tm` installiert.
+Der Migrationstest deckt sowohl ein unverändertes Schema 61 als auch bereits
+online angelegte Indizes ab. Ansible meldete `failed=0`.
+
+Die Git-Synchronisation traf zusätzlich auf das 16-MiB-Limit des Container-`/tmp`.
+Ansible verwendet nun `/opt/localbox/yoloforge/data/tmp` als privaten,
+plattenbasierten temporären Speicher; die allgemeinen Compose-Dateien verwenden
+ein eigenes `factory-tmp`-Volume. Ein temporärer 32-MiB-Schreibtest im laufenden
+Container bestand. Der Konfigurations-Rollout meldete `changed=3`, `failed=0`.
+Die Datenbank wurde dabei nicht erneut importiert, der lokale Runner nicht
+zurückgesetzt.
+
 ## Wiederholbare Prüfungen
 
 ```sh

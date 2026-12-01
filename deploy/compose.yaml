@@ -12,9 +12,8 @@ services:
       - bootstrap
     volumes:
       - factory-data:/data
+      - factory-tmp:/tmp
     read_only: true
-    tmpfs:
-      - /tmp:size=16m,mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 60s
@@ -24,3 +23,4 @@ secrets:
     file: ${FACTORY_BOOTSTRAP_FILE:?Set a private file readable by container uid 10001}
 volumes:
   factory-data:
+  factory-tmp:
