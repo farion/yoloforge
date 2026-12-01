@@ -238,26 +238,47 @@ pub fn ticket_title(
     .inner
 }
 
-/// Small, bounded sidebar status pill; full status remains available on hover.
+const COMPACT_STATUS_PADDING: egui::Margin = egui::Margin::symmetric(6, 3);
+const COMPACT_STATUS_FONT_SIZE: f32 = 11.0;
+
+fn compact_status_galley(
+    ui: &egui::Ui,
+    text: &str,
+    color: Color32,
+    max_width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_job(elided_text_job(
+        text.to_owned(),
+        egui::FontId::proportional(COMPACT_STATUS_FONT_SIZE),
+        color,
+        (max_width - COMPACT_STATUS_PADDING.sum().x).max(1.0),
+        1,
+    ))
+}
+
+/// Small, bounded status pill; full status remains available on hover.
 pub fn compact_status_pill(
     ui: &mut egui::Ui,
     text: &str,
     color: Color32,
     max_width: f32,
 ) -> egui::Response {
+    let galley = compact_status_galley(ui, text, color, max_width);
+    show_compact_status_pill(ui, text, color, galley)
+}
+
+fn show_compact_status_pill(
+    ui: &mut egui::Ui,
+    text: &str,
+    color: Color32,
+    galley: std::sync::Arc<egui::Galley>,
+) -> egui::Response {
     egui::Frame::new()
         .fill(color.gamma_multiply(0.15))
         .corner_radius(6)
-        .inner_margin(egui::Margin::symmetric(6, 3))
+        .inner_margin(COMPACT_STATUS_PADDING)
         .show(ui, |ui| {
-            let job = elided_text_job(
-                text.to_owned(),
-                egui::FontId::proportional(11.0),
-                color,
-                (max_width - 12.0).max(1.0),
-                1,
-            );
-            ui.add(egui::Label::new(job));
+            ui.add(egui::Label::new(galley));
         })
         .response
         .on_hover_text(text)
@@ -1505,8 +1526,8 @@ pub fn content_header<const N: usize>(
     let close_slot = usize::from(with_close);
     let available = (width - (N + close_slot) as f32 * control_step).max(1.0);
     let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
-        .layout_no_wrap(text.to_owned(), egui::FontId::proportional(11.0), color)
-        .size().x + 13.0).min(available * 0.45));
+        .layout_no_wrap(text.to_owned(), egui::FontId::proportional(COMPACT_STATUS_FONT_SIZE), color)
+        .size().x + COMPACT_STATUS_PADDING.sum().x + 1.0).min(available * 0.45));
     let gap = if status.is_some() { 10.0 } else { 0.0 };
     let title_width = (available - status_width - gap).max(1.0);
     let galley = if single_line {
@@ -1550,10 +1571,14 @@ pub fn content_header<const N: usize>(
         .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
     if let Some((text, color)) = status {
-        let origin = egui::pos2(title_rect.right() + gap, row.top() + if with_close { 3.0 } else { (height - 18.0) / 2.0 });
+        let galley = compact_status_galley(ui, text, color, status_width);
+        let pill_height = galley.size().y + COMPACT_STATUS_PADDING.sum().y;
+        let origin = egui::pos2(title_rect.right() + gap, title_rect.center().y - pill_height / 2.0);
+        // The tab header is a horizontal control row. Don't inherit its height for the pill.
         let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
-            .max_rect(egui::Rect::from_min_size(origin, egui::vec2(status_width, height))));
-        let _response = compact_status_pill(&mut pill, text, color, status_width).on_hover_text(text);
+            .layout(egui::Layout::top_down(egui::Align::LEFT))
+            .max_rect(egui::Rect::from_min_size(origin, egui::vec2(status_width, pill_height))));
+        let _response = show_compact_status_pill(&mut pill, text, color, galley);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title-pill"), _response.rect));
     }

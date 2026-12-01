@@ -1148,6 +1148,8 @@ fn discussion_exit_actions_are_only_in_the_header_menu_and_send_the_chosen_exit(
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
         assert!(title.right() < pill.left() && pill.right() < more.left());
         assert!(title.y_range().intersects(more.y_range()));
+        assert!(pill.height() < title.height(), "The status pill must not stretch to the height of the header controls: {pill:?}");
+        assert!((pill.center().y - title.center().y).abs() <= 1.0, "The status pill must be vertically centered on the title: {pill:?} vs {title:?}");
         assert!(control(true).1 && control(false).1, "Completed discussion must offer both exits");
         if !dialog {
             let (_, transcript) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
