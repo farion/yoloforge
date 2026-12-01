@@ -1230,7 +1230,10 @@ impl App {
         let mut selected = usize::from(self.show_answered);
         let filter = self.inbox_filter;
         let discussions = inbox_discussions(&s, project);
-        let sync_conflict = s.project_sync.get(&project).filter(|state| !state.conflict.is_empty());
+        // Divergent refs are not an Inbox decision while a confirmed base is
+        // available. Never ask the user to choose between unexplained hashes.
+        let sync_conflict = s.project_sync.get(&project)
+            .filter(|state| state.head.is_none() && !state.conflict.is_empty());
         let tabs = [
             (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() + discussions.iter().filter(|d| d.open).count() }
                 + if filter == InboxFilter::Questions { 0 } else { inbox_problems(&s, project).count() + usize::from(sync_conflict.is_some()) }),
@@ -1287,9 +1290,8 @@ impl App {
             needle.is_empty() || [&ticket.key, &ticket.title, &problem.reason]
                 .into_iter().any(|text| text.to_lowercase().contains(&needle))).collect();
         let show_problems = self.inbox_filter != InboxFilter::Questions;
-        let sync_conflict = sync_conflict.filter(|state| show_problems && !self.show_answered
-            && (needle.is_empty() || crate::tr!("Git-Projektkonflikt").to_lowercase().contains(&needle)
-                || state.conflict.iter().any(|oid| oid.contains(&needle))));
+        let sync_conflict = sync_conflict.filter(|_| show_problems && !self.show_answered
+            && (needle.is_empty() || crate::tr!("Projekt kann noch nicht starten").to_lowercase().contains(&needle)));
         let discussions: Vec<_> = discussions.into_iter().filter(|d| {
             self.inbox_filter != InboxFilter::Problems && d.open != self.show_answered
                 && (needle.is_empty() || crate::tr!("Diskussion").to_lowercase().contains(&needle)
@@ -1323,23 +1325,13 @@ impl App {
                 if let Some(state) = sync_conflict {
                     design::task_row_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.heading(crate::tr!("Git-Projektkonflikt"));
-                        ui.label(if state.head.is_some() {
-                            crate::tr!("Neue Intents verwenden den letzten gemeinsamen Stand. Die abweichenden Commits sind gesichert.")
-                        } else {
-                            crate::tr!("Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.")
-                        });
-                        for oid in &state.conflict {
-                            ui.horizontal_wrapped(|ui| {
-                                ui.monospace(format!("{}…", oid.chars().take(12).collect::<String>())).on_hover_text(oid);
-                                if design::button(ui, egui::Button::new(crate::tr!("Diesen Stand übernehmen")), design::offline(self.online)).clicked() {
-                                    self.write(crate::tr!("Git-Projektkonflikt"), "POST", format!("/v1/projects/{project}/sync-resolution"),
-                                        json!({"revision": state.revision, "commit": oid}));
-                                }
-                            });
-                        }
-                        if design::button(ui, egui::Button::new(crate::tr!("Stände zusammenführen")), design::offline(self.online)).clicked() {
-                            self.write(crate::tr!("Git-Projektkonflikt"), "POST", format!("/v1/projects/{project}/sync-resolution"),
+                        ui.heading(crate::tr!("Projekt kann noch nicht starten"));
+                        ui.label(crate::tr!("Für dieses Projekt fehlt ein gemeinsamer Ausgangsstand. Führe die gesicherten Projektstände zusammen, damit neue Intents starten können."));
+                        let merge = design::button(ui, egui::Button::new(crate::tr!("Stände zusammenführen")), design::offline(self.online));
+                        #[cfg(test)]
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-blocker-merge"), merge.rect));
+                        if merge.clicked() {
+                            self.write(crate::tr!("Stände zusammenführen"), "POST", format!("/v1/projects/{project}/sync-resolution"),
                                 json!({"revision": state.revision}));
                         }
                     });
@@ -3234,8 +3226,8 @@ fn project_navigation_badges_with_archive(
                 TaskBucket::Archive => None,
             }).for_each(&mut count),
         Page::Questions => {
-            if s.project_sync.get(&project).is_some_and(|state| !state.conflict.is_empty()) {
-                count((crate::tr!("Git-Projektkonflikt"), AMBER));
+            if s.project_sync.get(&project).is_some_and(|state| state.head.is_none() && !state.conflict.is_empty()) {
+                count((crate::tr!("Projekt kann noch nicht starten"), AMBER));
             }
             for _ in inbox_discussions(s, project).iter().filter(|d| d.open) {
                 count((crate::tr!("Diskussion"), AMBER));

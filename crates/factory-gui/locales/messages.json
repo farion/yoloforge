@@ -7,6 +7,8 @@
   "Ping unbekannt": ["Ping unbekannt", "Ping unknown"],
   "Ping {} ms": ["Ping {} ms", "Ping {} ms"],
   "Git-Projektkonflikt": ["Git-Projektkonflikt", "Project Git conflict"],
+  "Projekt kann noch nicht starten": ["Projekt kann noch nicht starten", "Project cannot start yet"],
+  "Für dieses Projekt fehlt ein gemeinsamer Ausgangsstand. Führe die gesicherten Projektstände zusammen, damit neue Intents starten können.": ["Für dieses Projekt fehlt ein gemeinsamer Ausgangsstand. Führe die gesicherten Projektstände zusammen, damit neue Intents starten können.", "This project has no shared starting revision. Merge the preserved project revisions so new Intents can start."],
   "Neue Intents verwenden den letzten gemeinsamen Stand. Die abweichenden Commits sind gesichert.": ["Neue Intents verwenden den letzten gemeinsamen Stand. Die abweichenden Commits sind gesichert.", "New Intents use the last shared revision. Both conflicting commits are preserved."],
   "Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.": ["Es gibt noch keinen gemeinsamen Stand. Wähle einen Commit oder führe die Stände zusammen, bevor neue Intents starten.", "There is no shared revision yet. Choose a commit or merge the revisions before starting new Intents."],
   "Diesen Stand übernehmen": ["Diesen Stand übernehmen", "Use this revision"],
