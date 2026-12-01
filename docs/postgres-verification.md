@@ -132,6 +132,24 @@ zurückgesetzt.
 
 ## Wiederholbare Prüfungen
 
+### Snapshot-Optimierung 0.2.2
+
+Release `v0.2.2` (`26e8160`) wurde auf `rs9tm` installiert; Ansible:
+`ok=63 changed=11 failed=0`. Schema 63 enthält den partiellen Index für
+fehlgeschlagene Command-Events und eine transaktionale Archiv-Metadatenprojektion.
+Alle 50.370 Archivzeilen haben eine zugehörige Metadatenzeile.
+
+Der öffentliche Desktop-Snapshot sank von 10,723 s auf 2,926 / 3,085 s
+(weiterhin etwa 6,86 MB Antwort). Serverintern dauert der Desktop-Snapshot
+1,77–1,89 s, ohne messbare Pool-Wartezeit. Beide Runner sind online und OpenCode
+ist bereit. PostgreSQL zeigte in einer nachfolgenden Momentaufnahme weiterhin
+85,51 % CPU; die Optimierung beseitigt nicht sämtliche laufende Datenbanklast.
+
+Verifiziert: 64 Library-, 26 Archiv-, 11 Desktop- und 10 Persistenztests sowie
+der explizite Importtest. Der Standalone-Import nach Schema 63 übernahm 102.124
+Quellzeilen mit Hashprüfung. Alte und neue Usage-Abfragen lieferten auf den
+Produktionsdaten identische Ergebnisse.
+
 ```sh
 # Ausschließlich eine eigene Testdatenbank verwenden:
 TEST_DATABASE_URL=postgresql://... cargo test -p factoryd -p factory-runner --locked
