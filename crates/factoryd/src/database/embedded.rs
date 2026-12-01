@@ -40,6 +40,11 @@ impl Server {
         let root = PathBuf::from(root);
         fs::create_dir_all(&root).map_err(io)?;
         let root = fs::canonicalize(root).map_err(io)?;
+        // PostgreSQL's native Windows tools do not accept Rust's extended-length
+        // canonical paths (\\?\C:\... / \\?\UNC\...). Keep an absolute path, but
+        // use the ordinary drive or UNC spelling in every subprocess argument.
+        #[cfg(windows)]
+        let root = postgres_windows_directory(&root)?;
         private_directory(&root)?;
         let lock = OpenOptions::new()
             .create(true)
@@ -181,6 +186,18 @@ impl Server {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+    }
+}
+
+#[cfg(windows)]
+fn postgres_windows_directory(path: &Path) -> Result<PathBuf> {
+    let text = path.to_str().ok_or_else(|| fail("PostgreSQL requires a Unicode directory path"))?;
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        Ok(PathBuf::from(format!(r"\\{unc}")))
+    } else if let Some(drive) = text.strip_prefix(r"\\?\") {
+        Ok(PathBuf::from(drive))
+    } else {
+        Ok(path.to_path_buf())
     }
 }
 
@@ -331,6 +348,18 @@ fn stop(install: &Path, data: &Path, log: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn postgres_tools_receive_drive_or_unc_paths_without_verbatim_prefix() {
+        for (input, expected) in [
+            (r"\\?\C:\Users\runneradmin\AppData\Local\Temp\factory.postgres", r"C:\Users\runneradmin\AppData\Local\Temp\factory.postgres"),
+            (r"\\?\UNC\server\share\Projekt Grüße\factory.postgres", r"\\server\share\Projekt Grüße\factory.postgres"),
+            (r"C:\Project with spaces\factory.postgres", r"C:\Project with spaces\factory.postgres"),
+        ] {
+            assert_eq!(postgres_windows_directory(Path::new(input)).unwrap(), Path::new(expected));
+        }
+    }
 
     #[test]
     fn configured_errors_never_initialize_a_local_cluster() {
