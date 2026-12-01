@@ -1885,6 +1885,95 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
 }
 
 #[test]
+fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
+    use crate::backend::Event;
+
+    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into()]);
+        let mut question = snapshot.questions[0].clone();
+        question.external.payload = json!({"fields":[{
+            "key":"response", "title":"Choose an answer", "type":"string", "required":true,
+            "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
+        }]});
+        snapshot.questions.clear();
+        snapshot.tickets[0].status = TicketState::Done;
+        snapshot.commands[0].state = CommandState::Succeeded;
+        let root = snapshot.commands[0].id;
+        let snapshot = snapshot.clone();
+        let mut receipt = snapshot.tickets[0].clone();
+        let intent = receipt.id;
+        app.show_intent_run(intent, None, !dialog);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            let output = ctx.run(egui::RawInput {
+                events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| app.update(ctx));
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        assert!(app.settings.pending.is_empty());
+        let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
+        let _ = draw(&mut app, click_events(more.center()));
+        let menu = draw(&mut app, vec![]);
+        assert!(!menu.iter().any(|text| text == "Diskussion fortsetzen" || text == "Resume discussion"));
+        let _ = draw(&mut app, click_events(more.center()));
+
+        let prompt = "Können wir auch TSV besprechen?";
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = prompt.into();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.push(question);
+        let text = draw(&mut app, vec![]);
+        assert!(text.iter().any(|text| text == "First answer"), "{text:?}");
+        assert!(!text.iter().any(|text| text == prompt), "The radio controls take priority over the reopening prompt");
+        assert_eq!(app.session_prompts[&root].draft.prompt, prompt);
+        assert!(app.settings.pending.is_empty());
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
+        let _ = draw(&mut app, vec![]);
+        let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let text = draw(&mut app, click_events(submit.center()));
+        assert!(text.iter().any(|text| text == prompt), "{text:?}");
+        assert_eq!(app.settings.pending.len(), 1);
+        let request = &app.settings.pending[0];
+        assert_eq!(request.path, format!("/v1/tasks/{intent}/discussion-prompt"));
+        assert_eq!(request.body["prompt"], prompt);
+
+        receipt.revision.0 += 1;
+        receipt.status = TicketState::Backlog;
+        receipt.execution_command = None;
+        receipt.routing_note = DISCUSSION_OPEN_NOTE.into();
+        app.backend.emit_for_test(Event::Request(request.id, Ok(json!(receipt))));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].routing_note, DISCUSSION_OPEN_NOTE);
+        assert_eq!(app.tabs[0].root, root);
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false));
+
+        let mut updated = snapshot;
+        let mut discussion = updated.commands[0].clone();
+        discussion.id = CommandId::new();
+        discussion.state = CommandState::Pending;
+        discussion.agent_spec.as_mut().unwrap().discussion = true;
+        let new_root = discussion.id;
+        updated.commands.push(discussion);
+        updated.manual_sessions.push(new_root);
+        updated.tickets[0] = receipt;
+        updated.tickets[0].revision.0 += 1;
+        updated.tickets[0].status = TicketState::InProgress;
+        updated.tickets[0].execution_command = Some(new_root);
+        app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
+        let _ = draw(&mut app, vec![]);
+        let text = draw(&mut app, vec![]);
+        assert_eq!(app.tabs[0].root, new_root);
+        assert_eq!(app.tabs[0].intent, Some(intent));
+        assert_eq!(app.tabs[0].preview, dialog);
+        assert!(text.iter().any(|text| text == prompt), "{text:?}");
+    }
+}
+
+#[test]
 fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
     for read_only in [true, false] {
         let mut app = fixture();
@@ -3343,6 +3432,10 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     let task_id = s.tickets[0].id;
     let answered_id = s.questions[0].id;
     let pending_id = s.questions[1].id;
+    let mut second_pending = s.questions[1].clone();
+    second_pending.id = QuestionId::new();
+    let second_pending_id = second_pending.id;
+    s.questions.push(second_pending);
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
@@ -3379,8 +3472,9 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     assert!(!sidebar_text.iter().any(|text|text=="Anzeigen" || text=="Beantworten"),
         "Sidebar cards must not retain action buttons");
     for (id, row, expected, color) in [
-        (answered_id.to_string(), rows[1], "Beantwortet", crate::app::GREEN),
+        (answered_id.to_string(), rows[1], "Beantwortet", crate::app::MUTED),
         (pending_id.to_string(), rows[2], "Offen", crate::app::AMBER),
+        (second_pending_id.to_string(), row(second_pending_id.to_string()), "Offen", crate::app::MUTED),
     ] {
         let (pill, kind, status, actual_color) = ctx.data_mut(|d| {
             d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
@@ -3416,6 +3510,21 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
         }
         assert_eq!(app.active_tab, 1, "Sidebar actions must keep the session open");
     }
+    let pill_color = |id: String| ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
+        egui::Id::new(("test-session-activity-pill", &id)),
+    ).unwrap().3);
+    assert_eq!(pill_color(task_id.to_string()), crate::app::MUTED);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions[1].state = QuestionState::Answered;
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(pill_color(pending_id.to_string()), crate::app::MUTED);
+    assert_eq!(pill_color(second_pending_id.to_string()), crate::app::AMBER);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions[2].state = QuestionState::Answered;
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(pill_color(second_pending_id.to_string()), crate::app::MUTED);
+    assert_eq!(pill_color(task_id.to_string()), crate::app::GREEN);
     assert!(app.settings.pending.is_empty());
     let edge = egui::pos2(sidebar().0.right(), sidebar().0.center().y);
     let _ = draw(&mut app, vec![egui::Event::PointerMoved(edge)]);
@@ -3819,6 +3928,7 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     let template = snapshot.commands[0].clone();
     for _ in 0..4 {
         snapshot.commands.push(RunnerCommand {
+            intent_key: None,
             id: CommandId::new(),
             ..template.clone()
         });
@@ -4504,6 +4614,48 @@ fn deferred_attachments_cannot_be_edited_or_resubmitted_as_empty_files() {
         app.task_loading.is_empty(),
         "Offline loading must not create a network request"
     );
+}
+
+#[test]
+fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
+    let mut app = fixture();
+    app.online = true;
+    let title = "Ein langer Titel für die Intentliste. ".repeat(12);
+    let prompt = "Ein langer Prompt mit normalem Text. ".repeat(20);
+    let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
+    ticket.title = title.clone();
+    ticket.prompt = Some(prompt.clone());
+
+    let ctx = app.backend.context().clone();
+    ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+    let mut draw = |events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = draw(vec![]);
+    let output = draw(vec![]);
+    let elided_label_center = |text| output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(shape) if shape.galley.text() == text && shape.galley.elided => {
+            Some(shape.visual_bounding_rect().center())
+        }
+        _ => None,
+    }).expect("Expected an elided label in the list");
+
+    for pos in [elided_label_center(title.as_str()), elided_label_center(prompt.as_str())] {
+        let _ = draw(vec![egui::Event::PointerMoved(pos)]);
+        let mut output = draw(vec![]);
+        for _ in 0..7 {
+            output = draw(vec![]);
+        }
+        let mut text = vec![];
+        for shape in output.shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        // The labels themselves still paint once. Only the full prompt is added on hover.
+        assert_eq!(text.iter().filter(|s| *s == &title).count(), 1);
+        assert_eq!(text.iter().filter(|s| *s == &prompt).count(), 2);
+    }
 }
 
 #[test]
@@ -5263,6 +5415,20 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let root = snapshot.commands[0].id;
         let intent = snapshot.tickets[0].id;
         snapshot.tickets[0].key = "PARITY-42".into();
+        let mut discussion = snapshot.commands[0].clone();
+        discussion.id = CommandId::new();
+        let spec = discussion.agent_spec.as_mut().unwrap();
+        spec.discussion = true;
+        spec.read_only = true;
+        let mut git = snapshot.commands[0].clone();
+        git.id = CommandId::new();
+        let spec = git.agent_spec.as_mut().unwrap();
+        spec.role = MERGER_ROLE.into();
+        spec.prompt = format!("{DIRECT_MERGE_PREFIX}{root}");
+        let mut merger = git.clone();
+        merger.id = CommandId::new();
+        merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}", git.id);
+        snapshot.commands.extend([discussion, git, merger]);
         let mut review = snapshot.commands[0].clone();
         review.id = CommandId::new();
         review.created_unix_ms = 1;
@@ -5290,7 +5456,9 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let close = egui::Id::new("test-dialog-close-rect");
         let promote = egui::Id::new("test-intent-promote");
         let open_dialog = egui::Id::new("test-session-open-dialog");
-        let reviewer = egui::Id::new(("test-session-role", "Reviewer"));
+        let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"]
+            .map(|role| egui::Id::new(("test-session-role", role)));
+        let reviewer = roles[2];
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
             egui::Id::new("test-opencode-scroll"),
         )).unwrap().1;
@@ -5309,7 +5477,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
         ctx.data_mut(|data| {
-            for id in [close, promote, reviewer, toggle, egui::Id::new("test-intent-title-pill")] {
+            for id in [close, promote, toggle, egui::Id::new("test-intent-title-pill")].into_iter().chain(roles) {
                 data.remove::<egui::Rect>(id);
             }
         });
@@ -5320,7 +5488,12 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());
         assert!(rect(toggle).right() < rect(open_dialog).left());
         assert!(rect(egui::Id::new("test-intent-title-pill")).right() < rect(toggle).left());
-        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(reviewer)).is_none());
+        for id in roles {
+            let bounds = rect(id);
+            assert!(bounds.top() >= rect(open_dialog).bottom());
+            assert!(bounds.bottom() < transcript().top());
+            assert!(bounds.right() < size.x);
+        }
         let expanded = transcript();
         let output = draw(&mut app, click_events(rect(toggle).center()));
         assert!(sidebar_drawn(&output));
@@ -5355,13 +5528,18 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let more = rect(egui::Id::new("test-session-more"));
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
-        let latest = rect(egui::Id::new(("test-session-attempt", latest_review)));
-        let _ = draw(&mut app, click_events(latest.center()));
+        assert!(rect(egui::Id::new("test-intent-history-button")).is_positive());
+        for run in [first_review, latest_review] {
+            assert!(ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-attempt", run)))).is_none());
+        }
+        let _ = draw(&mut app, click_events(more.center()));
+        let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, click_events(rect(reviewer).center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(latest_review));
         let _ = draw(&mut app, vec![]);
-        let more = rect(egui::Id::new("test-session-more"));
-        let _ = draw(&mut app, click_events(more.center()));
+        let attempts = rect(egui::Id::new("test-session-attempt-menu"));
+        let _ = draw(&mut app, click_events(attempts.center()));
         let _ = draw(&mut app, vec![]);
         let first = rect(egui::Id::new(("test-session-attempt", first_review)));
         let _ = draw(&mut app, click_events(first.center()));
@@ -5403,6 +5581,9 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         let row = |id| ctx.data(|data| data.get_temp::<egui::Rect>(
             egui::Id::new(("test-intent-preview-row", id)),
         )).unwrap();
+        let pill_color = |id| ctx.data(|data| data.get_temp::<egui::Color32>(
+            egui::Id::new(("test-intent-preview-pill-color", id)),
+        )).unwrap();
         let has_selection = |output: &egui::FullOutput, row: egui::Rect| {
             output.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::epaint::Shape::Rect(rect) if rect.rect == row && rect.fill == crate::design::SELECTED_FILL))
@@ -5432,6 +5613,8 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         }
         assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
         assert!(!text.iter().any(|entry| entry == "Farbe wählen"));
+        assert_eq!(pill_color(first_id), crate::app::MUTED);
+        assert_eq!(pill_color(next_id), crate::app::MUTED);
 
         // Clicking inside the padding also selects a row, without closing the dialog.
         let hit = |rect: egui::Rect| rect.left_top() + egui::vec2(7.0, 7.0);
@@ -5442,6 +5625,8 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         assert_eq!(app.tabs[0].intent, Some(next_id));
         let output = draw(&mut app, vec![]);
         assert!(has_selection(&output, row(next_id)));
+        assert_eq!(pill_color(next_id), crate::app::BLUE);
+        assert_eq!(pill_color(first_id), crate::app::MUTED);
     }
 }
 
@@ -8842,6 +9027,118 @@ fn opencode_question_layout_separates_headings_options_and_followup_questions() 
 }
 
 #[test]
+fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() {
+    for (size, submit_custom) in [(egui::vec2(620.0, 570.0), true), (egui::vec2(1100.0, 800.0), false)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].session_root();
+        snapshot.manual_sessions.push(root);
+        snapshot.questions.truncate(1);
+        let question = &mut snapshot.questions[0];
+        question.external.payload = json!({"fields":[{
+            "key":"response", "title":"Pick an answer", "type":"string", "required":true, "custom":true,
+            "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
+        }]});
+        let mut question = question.clone();
+        let project = app.settings.project.unwrap();
+        let mut composer = crate::dialogs::TaskDialog::session(&app, project, root);
+        composer.draft.prompt = "Unsent session prompt".into();
+        app.session_prompts.insert(root, composer);
+        app.navigate(Target::Questions(project, question.session_id.clone()));
+        let ctx = app.backend.context().clone();
+        let submit_rect = egui::Id::new(("test-session-prompt-submit", root));
+        let editor_rect = egui::Id::new(("test-session-radio-editor", root));
+        let panel_id = egui::Id::new(("test-session-prompt-panel", root));
+        let inline_submit = egui::Id::new(("test-inline-question-submit", question.id));
+        let render = |app: &mut App, events| {
+            ctx.data_mut(|d| d.remove::<egui::Rect>(editor_rect));
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events, ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            text
+        };
+        let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+        let choose = |app: &mut App, label| {
+            let point = rect(egui::Id::new(("test-question-option", label))).left_center() + egui::vec2(6.0, 0.0);
+            render(app, click_events(point));
+            render(app, vec![])
+        };
+        let enabled = || ctx.data(|d| (
+            d.get_temp::<bool>(egui::Id::new(("test-session-radio-editor-enabled", root))).unwrap(),
+            d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root))).unwrap(),
+        ));
+        for _ in 0..3 { render(&mut app, vec![]); }
+        let text = render(&mut app, vec![]);
+        assert_eq!(enabled(), (false, false));
+        assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 1, "At {size:?}: {text:?}");
+        assert!(!text.iter().any(|line| line == "Unsent session prompt"));
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(inline_submit)).is_none());
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-text-editor"))).is_none());
+        let panel = rect(panel_id);
+        assert!(panel.contains_rect(rect(editor_rect)) && panel.contains_rect(rect(submit_rect)));
+        assert!(rect(editor_rect).right() <= rect(submit_rect).left());
+        assert!(rect(egui::Id::new(("test-question-option", "Second answer"))).bottom() < panel.top());
+        assert!(app.clipboard_image_target().is_none());
+        render(&mut app, click_events(rect(submit_rect).center()));
+        assert!(app.settings.pending.is_empty());
+        assert!(app.settings.question_drafts.is_empty());
+
+        let text = choose(&mut app, "First answer");
+        assert_eq!(enabled(), (false, true));
+        assert_eq!(text.iter().filter(|line| *line == "First answer").count(), 2);
+        assert!(app.settings.pending.is_empty(), "Selection must not submit an answer");
+        render(&mut app, click_events(rect(editor_rect).center()));
+        render(&mut app, vec![egui::Event::Text("Ignored input".into())]);
+        assert_eq!(app.settings.question_drafts[0].values["response"], "first");
+
+        let own = crate::tr!("Eigene Antwort");
+        choose(&mut app, own);
+        assert_eq!(enabled(), (true, true));
+        assert_eq!(app.settings.question_drafts[0].values["response"], "");
+        render(&mut app, click_events(rect(editor_rect).center()));
+        // A custom answer equal to an option value must still be editable after switching back.
+        render(&mut app, vec![egui::Event::Text("first".into())]);
+        let text = choose(&mut app, "Second answer");
+        assert_eq!(enabled(), (false, true));
+        assert_eq!(text.iter().filter(|line| *line == "Second answer").count(), 2);
+
+        let text = choose(&mut app, own);
+        assert_eq!(enabled(), (true, true));
+        assert!(text.iter().any(|line| line == "first"));
+        if submit_custom {
+            render(&mut app, click_events(rect(editor_rect).center()));
+            render(&mut app, enter_events(egui::Modifiers::NONE));
+        } else {
+            choose(&mut app, "Second answer");
+            render(&mut app, click_events(rect(submit_rect).center()));
+        }
+        let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
+        assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
+        assert_eq!(pending.body["answer"], json!({"response": if submit_custom { "first" } else { "second" }}));
+        let pending = pending.clone();
+        render(&mut app, vec![]);
+        assert_eq!(enabled(), (false, false));
+        render(&mut app, click_events(rect(submit_rect).center()));
+        assert_eq!(app.settings.pending.len(), 1);
+
+        question.state = QuestionState::Answered;
+        question.update_seq.0 += 1;
+        question.answer = Some(pending.body["answer"].clone());
+        question.answer_request = serde_json::from_value(pending.body["request_id"].clone()).ok();
+        app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(question))));
+        app.receive();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        let text = render(&mut app, vec![]);
+        assert!(ctx.data(|d| d.get_temp::<egui::Rect>(editor_rect)).is_none());
+        assert!(text.iter().any(|line| line == "Unsent session prompt"));
+        assert_eq!(app.session_prompts[&root].draft.prompt, "Unsent session prompt");
+    }
+}
+
+#[test]
 fn opencode_custom_answer_enter_submits_and_shift_enter_inserts_a_line() {
     fn answer_enter(modifiers: egui::Modifiers) -> Vec<egui::Event> {
         [true, false].into_iter().map(|pressed| egui::Event::Key {
@@ -9290,7 +9587,7 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 }
 
 #[test]
-fn published_intent_opens_the_implementer_session_read_only_and_can_page_back() {
+fn published_intent_opens_the_implementer_history_and_can_page_back() {
     use crate::backend::{ArchiveRead, Event};
     let mut app = fixture();
     let project = app.settings.project.unwrap();
@@ -9390,7 +9687,9 @@ fn published_intent_opens_the_implementer_session_read_only_and_can_page_back() 
     }
     assert!(text.iter().any(|s| s.starts_with("gpt-test · 4.2s · ") && s.ends_with(" · Worktree integriert")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains(PUBLICATION_CONFIRMED_PREFIX)), "{text:?}");
-    assert!(!app.session_prompts.contains_key(&root));
+    assert!(app.session_prompts.contains_key(&root));
+    assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", root)))), Some(false),
+        "A server without discussion-prompt support cannot accept a prompt from the archive");
     assert!(app.settings.pending.is_empty());
 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());

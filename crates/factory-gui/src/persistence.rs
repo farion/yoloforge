@@ -114,7 +114,14 @@ pub struct QuestionDraft {
     pub server: String,
     pub question: QuestionId,
     pub values: std::collections::BTreeMap<String, serde_json::Value>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub custom_answers: std::collections::BTreeMap<String, CustomQuestionAnswer>,
     pub decision: String,
+}
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomQuestionAnswer {
+    pub selected: bool,
+    pub text: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PendingWrite {

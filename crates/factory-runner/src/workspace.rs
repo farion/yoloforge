@@ -718,6 +718,7 @@ mod tests {
         fn command(&self) -> RunnerCommand {
             let stream_id = StreamId::new();
             RunnerCommand {
+                intent_key: None,
                 id: CommandId::new(),
                 stream_id,
                 runner_id: self.runner,

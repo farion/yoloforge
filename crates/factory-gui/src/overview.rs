@@ -353,6 +353,8 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                     .starts_with("Orchestrator: Lauf fehlgeschlagen"))));
     let stage = if ticket.draft {
         Stage::Routing
+    } else if ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
+        Stage::Execution
     } else if command.is_some_and(|c| crate::model::is_merger(c) || is_approved_publication(c))
         || delivery_retry
     {
@@ -1227,7 +1229,7 @@ fn draw_card(
         layout_rect
     };
     let at = |x, y| rect.min + egui::vec2(x, y * rect.height() / layout_rect.height());
-    let color = c.color(s);
+    let status_pill_color = if c.stage == Stage::Result { MUTED } else { c.color(s) };
     let status = c.status_label(s);
     ui.painter().rect_filled(
         rect,
@@ -1263,7 +1265,7 @@ fn draw_card(
         rect,
         &reference,
         &status,
-        color.gamma_multiply(0.45),
+        status_pill_color.gamma_multiply(0.45),
         c.status_gear_angle(animate, clock),
     );
     let title = task_intent_text(c.ticket);
@@ -1313,7 +1315,7 @@ fn draw_card(
         let width = (ui.ctx().content_rect().width() - 24.0).clamp(64.0, 440.0);
         ui.set_width(width);
         design::ticket_pill(ui, &reference);
-        design::compact_status_pill(ui, &status, color, width);
+        design::compact_status_pill(ui, &status, MUTED, width);
         if let Some(activity) = c.merge_activity() {
             ui.label(activity);
         }
@@ -1643,6 +1645,17 @@ mod tests {
             assert!(tile.success);
             assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Archive);
         }
+    }
+
+    #[test]
+    fn reopened_discussion_is_in_the_implementer_column_before_runner_assignment() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.commands.clear();
+        let ticket = &mut s.tickets[0];
+        ticket.status = TicketState::Backlog;
+        ticket.execution_command = None;
+        ticket.routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
+        assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Execution);
     }
 
     #[test]

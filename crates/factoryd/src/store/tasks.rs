@@ -932,7 +932,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     let mut next = Store::enqueue_intent_recovery(tx, owner.id, &EnqueueCommand {
         request_id: RequestId::new(), expected_revision: owner.revision, kind: CommandKind::RunAgent,
         prompt: Some(INTENT_RECOVERY_PROMPT.into()),
-    }, failed.id, pins.as_ref().and_then(|m| m.implementer.as_ref()), (&skills, &mcps))?;
+    }, failed.id, pins.as_ref().and_then(|m| m.implementer.as_ref()), (&skills, &mcps), &ticket.key)?;
     if next.workspace_spec != failed.workspace_spec {
         return Err(StoreError::WorkConflict);
     }
@@ -1043,7 +1043,8 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
                     previous_outcome = serde_json::to_string(&failed.result).unwrap_or_default())
             }
         }),
-    }, (continue_session && !automatic).then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false)?;
+    }, (continue_session && !automatic).then_some(failed.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), git, false,
+        (failed.kind != CommandKind::PrepareWorkspace).then_some(failed.intent_key.as_deref().unwrap_or(&ticket.key)))?;
     let normalized = |spec: &Option<WorkspaceSpec>| {
         let mut spec = spec.clone();
         if let Some(plan) = spec.as_mut().and_then(|s| s.target_git.as_mut()) { plan.resume = false; }

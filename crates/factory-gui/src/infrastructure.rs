@@ -1543,25 +1543,38 @@ mod tests {
     }
 
     #[test]
-    fn offline_and_old_observations_never_claim_live_health() {
+    fn runner_status_follows_factory_while_presence_ages_locally() {
         let mut app = live_fixture();
-        let later = now_ms() + 61_000;
+        let observed = app.instances[0].observed_unix_ms;
+        let later = observed + 61_000;
         let graph = workers(&app, None, false, later);
         // Runner liveness is server-authoritative; a cached timestamp must not
         // manufacture an outage when the desktop clock advances.
+        assert_eq!(graph.columns[0].1[0].status, "Online");
         assert_eq!(graph.columns[0].1[0].color, GREEN);
         assert_eq!(graph.columns[1].1[0].color, MUTED);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
         assert_eq!(workers(&app, None, false, later).columns[0].1[0].color, RED);
         let infra = infrastructure(&app, later);
+        assert_eq!(infra.columns[0].1[0].status, crate::tr!("Kontakt veraltet"));
         assert_eq!(infra.columns[0].1[0].color, MUTED);
+
         app.online = false;
-        let graph = workers(&app, None, false, now_ms());
-        assert_eq!(graph.columns[0].1[0].status, "Stand veraltet");
+        let graph = workers(&app, None, false, observed);
+        assert_eq!(graph.columns[0].1[0].status, crate::tr!("Stand veraltet"));
+        assert_eq!(graph.columns[0].1[0].color, MUTED);
         assert_eq!(graph.columns[1].1[0].color, MUTED);
+
+        app.online = true;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
+        let graph = workers(&app, None, false, observed);
+        assert_eq!(graph.columns[0].1[0].status, crate::tr!("Nicht erreichbar"));
+        assert_eq!(graph.columns[0].1[0].color, RED);
+        assert_eq!(graph.columns[1].1[0].color, MUTED);
+
         app.instances.clear();
-        let graph = workers(&app, None, false, now_ms());
-        assert_eq!(graph.columns[1].1[0].status, "Präsenz unbekannt");
+        let graph = workers(&app, None, false, observed);
+        assert_eq!(graph.columns[1].1[0].status, crate::tr!("Präsenz unbekannt"));
     }
 
     #[test]

@@ -675,6 +675,7 @@ pub(super) fn continue_task(
         Some((&repo_skills, &local_mcps)),
         None,
         t.session_prompt_request.is_some(),
+        Some(&t.key),
     ) {
         Ok(mut c) => {
             super::validation::defer_publication(tx, &mut c)?;

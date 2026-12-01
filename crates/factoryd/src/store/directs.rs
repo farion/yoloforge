@@ -241,7 +241,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
         expected_revision: owner.revision,
         kind: CommandKind::RunAgent,
         prompt: Some(prompt),
-    }, previous, role(direct), selection.model.as_ref(), Some((&skills, &mcps)), None, false)?;
+    }, previous, role(direct), selection.model.as_ref(), Some((&skills, &mcps)), None, false, None)?;
     let agent = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     agent.user_prompt = original;
     agent.files = turn.files;

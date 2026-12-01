@@ -306,6 +306,7 @@ mod tests {
         let factory =
             FactoryClient::new(&endpoint, "test-only-factory-token-0123456789abcdef").unwrap();
         let command = RunnerCommand {
+            intent_key: None,
             id,
             stream_id: StreamId::new(),
             runner_id: runner,

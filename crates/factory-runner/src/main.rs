@@ -24,6 +24,7 @@ mod managed_opencode;
 mod local_mcp;
 mod repo_skills;
 mod factory_skills;
+mod heartbeat;
 mod presence;
 mod publication;
 mod project_sync;
@@ -911,14 +912,12 @@ async fn run(mut args: Args) -> Result<()> {
         None
     };
     let instance_id = args.instance_id.unwrap_or_else(InstanceId::new);
-    let mut registration: Option<Registration> = None;
-    let mut was_connected = false;
+    let mut registration: Option<heartbeat::Lease> = None;
     let mut waiting_for_registration = false;
     let mut next_command = 0;
     let mut next_cleanup = 0;
     let mut next_publication_recovery = 0usize;
     let mut next_publication_check = std::time::Instant::now();
-    let mut next_heartbeat = std::time::Instant::now();
     let mut next_presence = std::time::Instant::now();
     let mut mcp_probe: Option<tokio::task::JoinHandle<()>> = None;
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
@@ -939,20 +938,8 @@ async fn run(mut args: Args) -> Result<()> {
                 next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
             }
         }
-        let result = if let Some(current) = &registration {
-            if std::time::Instant::now() >= next_heartbeat {
-                let opencode = opencode_status(&args.opencode_registration).await;
-                let result = client.heartbeat(args.id, &Heartbeat {
-                    registration_id: current.registration_id,
-                    opencode,
-                }).await;
-                if result.is_ok() {
-                    next_heartbeat = std::time::Instant::now() + HEARTBEAT_INTERVAL;
-                }
-                result
-            } else {
-                Ok(current.clone())
-            }
+        let result = if let Some(lease) = &mut registration {
+            lease.ready().await
         } else {
             let opencode = opencode_status(&args.opencode_registration).await;
             let mut input = RegisterRunner {
@@ -1026,14 +1013,20 @@ async fn run(mut args: Args) -> Result<()> {
                 legacy_registration_capabilities(&mut input.capabilities);
                 result = client.register(&input).await;
             }
-            if result.is_ok() {
-                next_heartbeat = std::time::Instant::now() + HEARTBEAT_INTERVAL;
-            }
             result
         };
         let delay;
         match result {
             Ok(current) => {
+                if registration.is_none() {
+                    println!("Runner {} connected; boot {}", args.id, current.boot_id);
+                    registration = Some(heartbeat::Lease::start(
+                        client.clone(),
+                        args.id,
+                        args.opencode_registration.clone(),
+                        current.clone(),
+                    ));
+                }
                 if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
                     let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
                     project_sync_job = Some(tokio::spawn(async move {
@@ -1049,10 +1042,6 @@ async fn run(mut args: Args) -> Result<()> {
                     next_external_sync = std::time::Instant::now() + Duration::from_secs(5);
                 }
                 waiting_for_registration = false;
-                if !was_connected {
-                    println!("Runner {} connected; boot {}", args.id, current.boot_id);
-                }
-                was_connected = true;
                 if args.containment.is_none() {
                     release_listener.start(&client, args.id, current.registration_id);
                 }
@@ -1178,7 +1167,6 @@ async fn run(mut args: Args) -> Result<()> {
                         }
                     }
                 }
-                registration = Some(current);
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
                         Some(ClientError::Http {
@@ -1188,11 +1176,9 @@ async fn run(mut args: Args) -> Result<()> {
                             delay = Duration::from_secs(3);
                         }
                         Some(ClientError::Transport) => {
-                            was_connected = false;
                             delay = Duration::from_secs(3);
                         }
                         Some(ClientError::Http { status, .. }) if status.is_server_error() => {
-                            was_connected = false;
                             delay = Duration::from_secs(3);
                         }
                         Some(ClientError::Http {
@@ -1200,7 +1186,6 @@ async fn run(mut args: Args) -> Result<()> {
                             ..
                         }) => {
                             registration = None;
-                            was_connected = false;
                             delay = Duration::from_secs(3);
                         }
                         _ => return Err(error),
@@ -1222,7 +1207,6 @@ async fn run(mut args: Args) -> Result<()> {
                 }
                 waiting_for_registration = true;
                 registration = None;
-                was_connected = false;
                 delay = Duration::from_secs(3);
             }
             Err(ClientError::Http {
@@ -1230,7 +1214,6 @@ async fn run(mut args: Args) -> Result<()> {
                 ..
             }) => {
                 registration = None;
-                was_connected = false;
                 delay = Duration::from_millis(100);
             }
             Err(ClientError::Http { status, code: None, .. })
@@ -1245,11 +1228,9 @@ async fn run(mut args: Args) -> Result<()> {
                     eprintln!("Factory registration returned an unstructured 404; retrying without starting work");
                 }
                 registration = None;
-                was_connected = false;
                 delay = Duration::from_secs(3);
             }
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
-                was_connected = false;
                 delay = Duration::from_secs(3);
             }
             Err(error @ ClientError::Http { .. }) | Err(error @ ClientError::InvalidResponse) => {
@@ -1260,10 +1241,7 @@ async fn run(mut args: Args) -> Result<()> {
                 }));
             }
             Err(ClientError::Transport | ClientError::DesktopSnapshotTimeout) => {
-                if was_connected || registration.is_none() {
-                    eprintln!("Factory unavailable; retrying without starting work");
-                }
-                was_connected = false;
+                eprintln!("Factory unavailable; retrying without starting work");
                 delay = Duration::from_secs(3);
             }
         }

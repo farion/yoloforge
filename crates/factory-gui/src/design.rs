@@ -205,6 +205,7 @@ impl ListEntryKind {
     }
 }
 
+/// The caller supplies the full-text tooltip; `text` may already be a summary.
 pub fn ticket_title(
     ui: &mut egui::Ui,
     kind: impl Into<Option<ListEntryKind>>,
@@ -232,7 +233,7 @@ pub fn ticket_title(
                 ui.available_width().max(1.0),
                 1,
             ));
-            ui.add(egui::Label::new(galley))
+            ui.add(egui::Label::new(galley).show_tooltip_when_elided(false))
         },
     )
     .inner
@@ -848,9 +849,17 @@ pub fn task_prompt_with_history(ui: &mut egui::Ui, text: &mut String, rows: usiz
     prompt_submit(ui, response)
 }
 
-pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String) -> (egui::Response, bool) {
-    let response = task_prompt_buffer(ui, text, 2, crate::tr!("Antwort eingeben …"), egui::Modifiers::SHIFT);
-    prompt_submit(ui, response)
+pub fn question_answer_editor(ui: &mut egui::Ui, text: &mut String, blocked: Option<&'static str>) -> (egui::Response, bool) {
+    answer_prompt(ui, text, 2, blocked)
+}
+
+pub(crate) fn answer_prompt(ui: &mut egui::Ui, text: &mut String, rows: usize, blocked: Option<&'static str>) -> (egui::Response, bool) {
+    action_scope(ui, blocked, |ui| {
+        let hint = if blocked.is_none() { crate::tr!("Antwort eingeben …") } else { "" };
+        let response = task_prompt_buffer(ui, text, rows, hint, egui::Modifiers::SHIFT);
+        let response = action_tooltip(ui, response, None);
+        prompt_submit(ui, response)
+    }).inner
 }
 
 fn prompt_submit(ui: &mut egui::Ui, response: egui::Response) -> (egui::Response, bool) {

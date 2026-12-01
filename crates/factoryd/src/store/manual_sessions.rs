@@ -222,6 +222,59 @@ pub(super) fn advance_deferred(tx: &Transaction<'_>) -> Result<()> {
 }
 
 impl Store {
+    pub fn reopen_discussion_with_prompt(&self, id: TicketId, body: PromptSession) -> Result<Ticket> {
+        let result = self.mutate(body.request_id, &format!("intent.discussion_prompt/{id}"), &body, |tx| {
+            validate_prompt(&body)?;
+            let raw: String = tx.query_row("SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
+                WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                [id.to_string()], |r| r.get(0)).optional()?.ok_or(StoreError::NotFound)?;
+            let mut ticket: Ticket = serde_json::from_str(&raw)?;
+            if ticket.status != TicketState::Done || ticket.draft { return Err(StoreError::WorkConflict); }
+            let current: Option<String> = tx.query_row("SELECT c.data FROM scheduler_runs r JOIN commands c ON c.id=r.agent_id
+                WHERE r.ticket_id=$1", [id.to_string()], |r| r.get(0)).optional()?;
+            let current: Option<RunnerCommand> = current.as_deref().map(serde_json::from_str).transpose()?;
+            if let Some(current) = &current {
+                let root = current.session_root();
+                if current.agent_spec.as_ref().is_some_and(|s| s.discussion)
+                    && !super::sessions::closed(tx, root)?
+                {
+                    tx.execute_batch("SAVEPOINT reopen_discussion")?;
+                    tx.execute("UPDATE manual_sessions SET held=1 WHERE root_id=$1 AND ticket_id=$2",
+                        params![root.to_string(), id.to_string()])?;
+                    ticket.status = TicketState::InProgress;
+                    ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+                    super::scheduler::save_ticket(tx, &mut ticket)?;
+                    match Self::prompt_manual_session_in(tx, root, &body, false) {
+                        Ok((_, updated)) => {
+                            tx.execute_batch("RELEASE reopen_discussion")?;
+                            return Ok(updated);
+                        }
+                        Err(StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+                            tx.execute_batch("ROLLBACK TO reopen_discussion; RELEASE reopen_discussion")?;
+                            ticket = serde_json::from_str(&raw)?;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            let mut history = if let Some(current) = &current {
+                discussion_history(tx, &current.stream_id.to_string(), current)?
+            } else { serde_json::json!({"turns": []}) };
+            history["followup"] = serde_json::to_value(&body)?;
+            tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [id.to_string()])?;
+            tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [id.to_string()])?;
+            ticket.status = TicketState::Backlog;
+            ticket.execution_command = None;
+            ticket.requested_session = None;
+            ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            event(tx, "discussion.restart", id.to_string(), &history)?;
+            Ok(ticket)
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
+
     pub fn set_discussion(&self, id: TicketId, body: SetDiscussion) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("intent.discussion/{id}"), &body, |tx| {
             let raw: String = tx.query_row("SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
@@ -324,89 +377,92 @@ impl Store {
             body.request_id,
             &format!("session.manual_prompt/{root}"),
             &body,
-            |tx| {
-                let (previous, owner, mut ticket) = context(tx, root)?;
-                let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
-                let discussion_reply = discussion
-                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
-                    && (previous.state == CommandState::Succeeded
-                        || super::work::unsent_discussion_reply(&previous));
-                let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
-                    AND (((data)::jsonb #>> ARRAY['state']) IN ('pending','answer_queued','rejected')
-                        OR ($2 AND ((data)::jsonb #>> ARRAY['state'])='unknown')))",
-                    params![previous.id.to_string(), previous.state == CommandState::Accepted], |row| row.get::<_, bool>(0))?;
-                let deferred = !discussion_reply && !idle(tx, &previous)?;
-                if question_open || has_deferred(tx, root)? || discussion && deferred {
-                    return Err(StoreError::WorkConflict);
-                }
-                if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty()
-                {
-                    return Err(StoreError::Invalid("Prompt braucht Text oder Anhänge"));
-                }
-                validate_images(&body.images).map_err(StoreError::Invalid)?;
-                validate_files(&body.files).map_err(StoreError::Invalid)?;
-                if !held(tx, owner.id)? {
-                    take_over(tx, &previous, &owner, &mut ticket)?;
-                }
-                let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
-                let model = ModelSelection {
-                    access_id: spec.profile.provider_id.clone(),
-                    model_id: spec.profile.model_id.clone(),
-                };
-                let skills = super::skills::selected(tx, owner.project_id)?
-                    .for_session_prompt(spec)
-                    .ok_or(StoreError::Invalid(
-                        "Previous session skills are no longer available",
-                    ))?;
-                let mcps = McpProfile {
-                    local: spec.local_mcps.clone(),
-                    remote: spec.remote_mcps.clone(),
-                };
-                let mut command = Store::enqueue_manual_turn(
-                    tx,
-                    owner.id,
-                    &EnqueueCommand {
-                        request_id: body.request_id,
-                        expected_revision: owner.revision,
-                        kind: CommandKind::RunAgent,
-                        prompt: Some(body.prompt.clone()),
-                    },
-                    previous.id,
-                    &model,
-                    (&skills, &mcps),
-                    deferred,
-                )?;
-                let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
-                spec.images = body.images.clone();
-                spec.files = body.files.clone();
-                if discussion {
-                    discussion_spec(&mut command)?;
-                    let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
-                    if discussion_implementation_requested(spec) {
-                        spec.user_prompt = Some(body.prompt.clone());
-                        spec.prompt = format!("{}\n\n{}", embedded_prompt!("discussion/finish-for-implementation.md"), body.prompt);
-                    }
-                }
-                if !discussion {
-                    ticket.routing_note = HELD_NOTE.into();
-                }
-                if deferred {
-                    tx.execute("INSERT INTO deferred_manual_turns(root_id,data) VALUES($1,$2)
-                        ON CONFLICT(root_id) DO UPDATE SET data=excluded.data",
-                        params![root.to_string(), serde_json::to_string(&command)?])?;
-                    super::scheduler::save_ticket(tx, &mut ticket)?;
-                    event(tx, "session.manual_prompt_queued", root.to_string(), &command.id)?;
-                } else {
-                    super::work::save_command(tx, &command, "pending")?;
-                    tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=$1", [root.to_string()])?;
-                    assign_turn(tx, &command, &mut ticket)?;
-                }
-                Ok(ManualPromptReceipt { command, waiting_for_previous: deferred })
-            },
+            |tx| Self::prompt_manual_session_in(tx, root, &body, true).map(|(receipt, _)| receipt),
         );
         if result.is_ok() { self.wake_scheduler(); }
         result
     }
+
+    fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
+        let (previous, owner, mut ticket) = context(tx, root)?;
+        let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
+        let discussion_reply = discussion
+            && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
+            && (previous.state == CommandState::Succeeded
+                || super::work::unsent_discussion_reply(&previous));
+        let question_open = tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
+                    AND (((data)::jsonb #>> ARRAY['state']) IN ('pending','answer_queued','rejected')
+                        OR ($2 AND ((data)::jsonb #>> ARRAY['state'])='unknown')))",
+            params![previous.id.to_string(), previous.state == CommandState::Accepted], |row| row.get::<_, bool>(0))?;
+        let deferred = !discussion_reply && !idle(tx, &previous)?;
+        if question_open || has_deferred(tx, root)? || discussion && deferred {
+            return Err(StoreError::WorkConflict);
+        }
+        validate_prompt(body)?;
+        if !held(tx, owner.id)? {
+            take_over(tx, &previous, &owner, &mut ticket)?;
+        }
+        let spec = previous.agent_spec.as_ref().ok_or(StoreError::Internal)?;
+        let model = ModelSelection {
+            access_id: spec.profile.provider_id.clone(),
+            model_id: spec.profile.model_id.clone(),
+        };
+        let skills = super::skills::selected(tx, owner.project_id)?
+            .for_session_prompt(spec)
+            .ok_or(StoreError::Invalid("Previous session skills are no longer available"))?;
+        let mcps = McpProfile {
+            local: spec.local_mcps.clone(),
+            remote: spec.remote_mcps.clone(),
+        };
+        let mut command = Store::enqueue_manual_turn(
+            tx,
+            owner.id,
+            &EnqueueCommand {
+                request_id: body.request_id,
+                expected_revision: owner.revision,
+                kind: CommandKind::RunAgent,
+                prompt: Some(body.prompt.clone()),
+            },
+            previous.id,
+            &model,
+            (&skills, &mcps),
+            deferred,
+            &ticket.key,
+        )?;
+        let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+        spec.images = body.images.clone();
+        spec.files = body.files.clone();
+        if discussion {
+            discussion_spec(&mut command)?;
+            let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
+            if allow_handoff && discussion_implementation_requested(spec) {
+                spec.user_prompt = Some(body.prompt.clone());
+                spec.prompt = format!("{}\n\n{}", embedded_prompt!("discussion/finish-for-implementation.md"), body.prompt);
+            }
+        } else {
+            ticket.routing_note = HELD_NOTE.into();
+        }
+        if deferred {
+            tx.execute("INSERT INTO deferred_manual_turns(root_id,data) VALUES($1,$2)
+                ON CONFLICT(root_id) DO UPDATE SET data=excluded.data",
+                params![root.to_string(), serde_json::to_string(&command)?])?;
+            super::scheduler::save_ticket(tx, &mut ticket)?;
+            event(tx, "session.manual_prompt_queued", root.to_string(), &command.id)?;
+        } else {
+            super::work::save_command(tx, &command, "pending")?;
+            tx.execute("DELETE FROM deferred_manual_turns WHERE root_id=$1", [root.to_string()])?;
+            assign_turn(tx, &command, &mut ticket)?;
+        }
+        Ok((ManualPromptReceipt { command, waiting_for_previous: deferred }, ticket))
+    }
+}
+
+fn validate_prompt(body: &PromptSession) -> Result<()> {
+    if body.prompt.trim().is_empty() && body.images.is_empty() && body.files.is_empty() {
+        return Err(StoreError::Invalid("Prompt braucht Text oder Anhänge"));
+    }
+    validate_images(&body.images).map_err(StoreError::Invalid)?;
+    validate_files(&body.files).map_err(StoreError::Invalid)
 }
 
 fn release_discussion(tx: &Connection, ticket: &Ticket, current: &RunnerCommand) -> Result<()> {
@@ -463,7 +519,8 @@ pub(super) fn requests_implementation(text: &str) -> bool {
 
 pub(super) fn complete_discussion_turn(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
     if !matches!(&command.result, Some(CommandOutput::Agent { agent }) if agent.phase != AgentPhase::Interrupted)
-        || !command.agent_spec.as_ref().is_some_and(discussion_implementation_requested)
+        || !command.agent_spec.as_ref().is_some_and(|spec| discussion_implementation_requested(spec)
+            && spec.prompt.starts_with(embedded_prompt!("discussion/finish-for-implementation.md")))
     {
         return Ok(());
     }
@@ -518,11 +575,18 @@ pub(super) fn queued_discussion_context(
     id: TicketId,
     kind: &str,
 ) -> Result<Option<String>> {
-    Ok(tx.query_row("SELECT e.payload FROM events e WHERE e.aggregate_id=$1 AND e.kind=$2
+    Ok(tx.query_row("SELECT ((e.payload)::jsonb - 'followup')::text FROM events e WHERE e.aggregate_id=$1 AND e.kind=$2
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
           AND n.kind='intent.action' AND ((n.payload)::jsonb #>> ARRAY['action']) IN ('requeue','implement'))
         ORDER BY e.sequence DESC NULLS LAST LIMIT 1",
         params![id.to_string(), kind], |r| r.get(0)).optional()?)
+}
+
+pub(super) fn queued_discussion_prompt(tx: &Connection, id: TicketId) -> Result<Option<PromptSession>> {
+    let raw: Option<Option<String>> = tx.query_row("SELECT ((payload)::jsonb #>> ARRAY['followup']) FROM events
+        WHERE aggregate_id=$1 AND kind IN ('discussion.restart','discussion.implement','scheduler.started','intent.action')
+        ORDER BY sequence DESC NULLS LAST LIMIT 1", [id.to_string()], |row| row.get(0)).optional()?;
+    Ok(raw.flatten().as_deref().map(serde_json::from_str).transpose()?)
 }
 
 pub(super) fn pending_discussion_action(tx: &Connection, id: TicketId) -> Result<Option<String>> {

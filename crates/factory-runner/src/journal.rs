@@ -145,6 +145,7 @@ impl Journal {
                     && old.stream_id == command.stream_id
                     && old.ownership_epoch == command.ownership_epoch
                     && old.kind == command.kind
+                    && old.intent_key == command.intent_key
                     && old.workspace_spec == command.workspace_spec
                     && old.agent_spec == command.agent_spec
                     && old.created_unix_ms == command.created_unix_ms,
@@ -275,6 +276,7 @@ mod tests {
         let path = dir.path().join("runner.db");
         let runner = RunnerId::new();
         let command = RunnerCommand {
+            intent_key: None,
             id: CommandId::new(),
             stream_id: StreamId::new(),
             runner_id: runner,

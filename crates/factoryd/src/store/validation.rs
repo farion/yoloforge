@@ -294,7 +294,8 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                     let queued = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
                         request_id: RequestId::new(), expected_revision: owner.revision,
                          kind: CommandKind::RunAgent, prompt: Some(format!("{DIRECT_MERGE_PREFIX}{source}")),
-                     }, None, MERGER_ROLE, None, Some((&Default::default(), &McpProfile::default())), None, true);
+                     }, None, MERGER_ROLE, None, Some((&Default::default(), &McpProfile::default())), None, true,
+                        original.intent_key.as_deref().or(Some(&ticket.key)));
                     let mut command = match queued {
                         Ok(command) => command,
                         Err(StoreError::WorkConflict | StoreError::RevisionConflict(_) | StoreError::Invalid(_)) => {
@@ -505,7 +506,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
             } else {
                 embedded_prompt!("implementer/review-rework.md", goal = goal, followup = followup)
             }),
-        }, (!interrupted).then_some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false);
+        }, (!interrupted).then_some(previous.id), "", pins.as_ref().and_then(|m| m.implementer.as_ref()), Some((&skills, &mcps)), None, false, Some(&ticket.key));
         match result {
             Ok(mut command) => {
                 command.agent_spec.as_mut().ok_or(StoreError::Internal)?.user_prompt = Some(String::new());
