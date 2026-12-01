@@ -53,6 +53,7 @@ mod tests {
 
     #[test]
     fn bundle_offer_and_readiness_are_scoped_to_exact_confirmed_commit() {
+        use futures_util::FutureExt;
         let (gitdir, root, left, _) = history();
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open_test(&dir.path().join("state.db")).unwrap();
@@ -71,6 +72,10 @@ mod tests {
             store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into() }, Some(&path)).unwrap()
         };
         assert!(offer(&root).head.is_none());
+        let wake = store.scheduler_wakeup();
+        assert!(wake.notified().now_or_never().is_some());
+        assert!(offer(&root).head.is_none());
+        assert!(wake.notified().now_or_never().is_none());
         {
             let db = store.0.get().unwrap();
             let mut s = state(&db, project.id).unwrap().unwrap();
@@ -80,6 +85,15 @@ mod tests {
         assert_eq!(store.sync_projects(b).unwrap()[0].state.head.as_deref(), Some(root.as_str()));
         assert!(store.sync_download(project.id, &root, None).unwrap().2 > 0);
         store.sync_ack(b, project.id, &root).unwrap();
+        assert!(wake.notified().now_or_never().is_some());
+        store.sync_ack(b, project.id, &root).unwrap();
+        assert!(wake.notified().now_or_never().is_none());
+        store.0.get().unwrap().execute(
+            "UPDATE project_sync_ready SET seen_ms=0 WHERE project_id=$1",
+            [project.id.to_string()],
+        ).unwrap();
+        store.sync_ack(b, project.id, &root).unwrap();
+        assert!(wake.notified().now_or_never().is_some());
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap(), vec![b]);
         assert_eq!(offer(&left).head.as_deref(), Some(left.as_str()));
         assert!(store.sync_ack(b, project.id, &root).is_err());
@@ -290,7 +304,8 @@ impl Store {
             || source_key(&sources(&current, runner, s.clone()))? != key {
             return Err(StoreError::WorkConflict);
         }
-        if s.observed.get(&key) != Some(&input.oid) {
+        let changed = s.observed.get(&key) != Some(&input.oid);
+        if changed {
             if s.observed.get(&key) != previous.as_ref() { return Err(StoreError::WorkConflict); }
             // Keep the losing tip suppressed until that source reports a different value.
             s.replace.remove(&key);
@@ -304,7 +319,7 @@ impl Store {
         }
         db.commit()?;
         drop(connection);
-        self.wake_scheduler();
+        if changed { self.wake_scheduler(); }
         Ok(s)
     }
 
@@ -333,13 +348,22 @@ impl Store {
     }
 
     pub(crate) fn sync_ack(&self, runner: RunnerId, id: ProjectId, oid: &str) -> Result<()> {
-        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
         project(&db, id)?;
         if state(&db, id)?.and_then(|s| s.head).as_deref() != Some(oid) { return Err(StoreError::WorkConflict); }
+        let now = super::super::unix_ms();
+        let was_ready: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_sync_ready
+             WHERE project_id=$1 AND runner_id=$2 AND oid=$3 AND seen_ms>=$4)",
+            params![id.to_string(), runner.to_string(), oid, now.saturating_sub(30_000)],
+            |r| r.get(0),
+        )?;
         db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
-            params![id.to_string(), runner.to_string(), oid, super::super::unix_ms()])?;
-        drop(db);
-        self.wake_scheduler();
+            params![id.to_string(), runner.to_string(), oid, now])?;
+        db.commit()?;
+        drop(connection);
+        if !was_ready { self.wake_scheduler(); }
         Ok(())
     }
 

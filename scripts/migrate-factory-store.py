@@ -34,9 +34,9 @@ except ImportError:
 
 
 SOURCE_VERSIONS = (59, 60)
-TARGET_VERSION = 64
+TARGET_VERSION = 65
 METADATA_TABLES = {"factory_schema", "factory_event_cursor", "archive_message_usage"}
-# Standalone DDL snapshot: initial schema and migrations 061 through 064.
+# Standalone DDL snapshot: initial schema and migrations 061 through 065.
 # This constant is embedded at authoring time, never read from a checkout.
 SCHEMA_SQL = r"""-- PostgreSQL 16+. Fresh Factory schema; legacy import is an external operation.
 
@@ -914,6 +914,12 @@ ALTER TABLE excerpts ADD COLUMN snapshot_metadata JSONB
 ANALYZE excerpts;
 ANALYZE commands;
 UPDATE factory_schema SET version=64;
+
+CREATE INDEX IF NOT EXISTS commands_memory_candidates ON commands(stream_id,rowid)
+    WHERE state='succeeded' AND (data::jsonb #>> ARRAY['kind'])='run_agent'
+        AND COALESCE((data::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer,0)=0;
+ANALYZE commands;
+UPDATE factory_schema SET version=65;
 """
 SCHEMA_SHA256 = hashlib.sha256(SCHEMA_SQL.encode()).hexdigest()
 

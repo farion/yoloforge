@@ -536,7 +536,7 @@ Desktop und CLI verwenden denselben revisionsgeschützten Antwortvertrag.
 ### Eigenständiger Import des bisherigen Factory-Stores
 
 `scripts/migrate-factory-store.py` ist eine einzelne, separat kopierbare Datei.
-Sie enthält das PostgreSQL-Zielschema 64 und benötigt weder einen Checkout noch
+Sie enthält das PostgreSQL-Zielschema 65 und benötigt weder einen Checkout noch
 ein Factory-Binary. Unterstützt sind Quellschema 59 und 60. Die reine
 Schemaabfrage auf `rs9tm` ergab Version 59 mit 72 Tabellen; deren Spalten und Typen
 passen zum eingebetteten Importschema.
