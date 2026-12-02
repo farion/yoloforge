@@ -919,6 +919,15 @@ pub(crate) fn fold_publication_into_footer(
 
 pub(crate) const REPLY_INSET: i8 = 22;
 
+pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, contents: impl FnOnce(&mut egui::Ui)) {
+    // Keep egui's extra scroll clip margin from leaking text into the header.
+    ui.shrink_clip_rect(viewport);
+    egui::Frame::new().inner_margin(SURFACE_INSET).show(ui, |ui| {
+        transcript_style(ui);
+        contents(ui);
+    });
+}
+
 pub fn transcript_style(ui: &mut egui::Ui) {
     let height = line_height(ui);
     let style = ui.style_mut();
