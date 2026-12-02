@@ -1374,10 +1374,13 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
                 },
                 _ => None,
             }).expect("The prompt field must be visible in the tab");
-            assert!(panel.contains_rect(submit) && editor.right() < submit.left());
-            assert!((editor.bottom() - submit.bottom()).abs() <= 1.0);
-            assert!(text.iter().any(|label| label == egui_phosphor::regular::ARROW_RIGHT));
-            assert!(!text.iter().any(|label| label == crate::tr!("Prompten")));
+            let (indicator, active) = opencode_indicator(&ctx);
+            assert!(!active);
+            assert!(panel.contains_rect(submit) && editor.bottom() <= submit.top());
+            assert!((editor.right() - submit.right()).abs() <= 1.0, "{editor:?} vs {submit:?}");
+            assert!((indicator.left() - editor.left()).abs() <= 1.0 && editor.bottom() <= indicator.top());
+            assert!(indicator.y_range().intersects(submit.y_range()));
+            assert!(text.iter().any(|label| label == crate::tr!("Senden")));
             assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.fill == crate::app::BLUE.gamma_multiply(0.7)
                     && rect.rect.expand(1.0).contains_rect(submit))));
@@ -1544,8 +1547,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     let output = render(&mut app, vec![]);
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|t| t == egui_phosphor::regular::ARROW_RIGHT));
-    assert!(!text.iter().any(|t| t == crate::tr!("Prompten")));
+    assert!(text.iter().any(|t| t == crate::tr!("Senden")));
     assert!(!text.iter().any(|t| t == "Implementer-Modell" || t == "MCPs" || t == "Zuordnung"));
     for icon in [egui_phosphor::regular::PAPERCLIP, egui_phosphor::regular::CLIPBOARD] {
         assert!(!text.iter().any(|t| t == icon));
@@ -1583,6 +1585,7 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     assert_eq!(prompt_with_newline.matches('\n').count(), prompt.matches('\n').count() + 1);
     let _ = render(&mut app, crate::native::enter_key_events(Keycode::KpEnter, Mod::NUMMOD, false));
     assert_eq!(app.settings.pending.len(), 1, "One Enter press must submit the prompt");
+    assert!(opencode_indicator(&ctx).1, "Start working before the prompt receipt");
     let _ = render(&mut app, enter_events(egui::Modifiers::NONE));
     assert_eq!(app.settings.pending.len(), 1, "Enter must not submit again while waiting");
     let pending = app.settings.pending[0].clone();
@@ -5035,8 +5038,10 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
             _ => None,
         }).expect("Prompt editor should be below the transcript");
         assert!(surface.contains_rect(editor_surface));
-        assert!(editor_surface.right() < submit.left());
-        assert!((editor_surface.bottom() - submit.bottom()).abs() <= 1.0, "{size:?}: {editor_surface:?} vs {submit:?}");
+        let (dots, _) = opencode_indicator(&ctx);
+        assert!(editor_surface.bottom() <= submit.top() && editor_surface.bottom() <= dots.top());
+        assert!((editor_surface.right() - submit.right()).abs() <= 1.0, "{size:?}: {editor_surface:?} vs {submit:?}");
+        assert!((editor_surface.left() - dots.left()).abs() <= 1.0);
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         let history = rect("test-intent-history-button");
@@ -9093,6 +9098,9 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
         let root = snapshot.commands[0].session_root();
         snapshot.manual_sessions.push(root);
         snapshot.questions.truncate(1);
+        let profile = &mut snapshot.commands[0].agent_spec.as_mut().unwrap().profile;
+        profile.model_id = "test-model".into();
+        profile.provider_id = "test-provider".into();
         let question = &mut snapshot.questions[0];
         question.external.payload = json!({"fields":[{
             "key":"response", "title":"Pick an answer", "type":"string", "required":true, "custom":true,
@@ -9138,7 +9146,12 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-question-text-editor"))).is_none());
         let panel = rect(panel_id);
         assert!(panel.contains_rect(rect(editor_rect)) && panel.contains_rect(rect(submit_rect)));
-        assert!(rect(editor_rect).right() <= rect(submit_rect).left());
+        let (dots, active) = opencode_indicator(&ctx);
+        assert!(!active);
+        assert!(rect(editor_rect).bottom() <= rect(submit_rect).top());
+        assert!((panel.left() + f32::from(crate::conversation::SURFACE_INSET.left) - dots.left()).abs() <= 1.0);
+        assert!(dots.y_range().intersects(rect(submit_rect).y_range()));
+        assert!(text.iter().any(|line| line == "test-model / test-provider · Test-Runner"));
         assert!(rect(egui::Id::new(("test-question-option", "Second answer"))).bottom() < panel.top());
         assert!(app.clipboard_image_target().is_none());
         render(&mut app, click_events(rect(submit_rect).center()));
@@ -9175,6 +9188,7 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
             render(&mut app, click_events(rect(submit_rect).center()));
         }
         let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
+        assert_eq!(opencode_indicator(&ctx), (dots, true), "Animate in the frame that sends the answer");
         assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
         assert_eq!(pending.body["answer"], json!({"response": if submit_custom { "first" } else { "second" }}));
         let pending = pending.clone();
@@ -9191,6 +9205,7 @@ fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() 
         app.receive();
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
         let text = render(&mut app, vec![]);
+        assert!(!opencode_indicator(&ctx).1);
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(editor_rect)).is_none());
         assert!(text.iter().any(|line| line == "Unsent session prompt"));
         assert_eq!(app.session_prompts[&root].draft.prompt, "Unsent session prompt");
@@ -9274,6 +9289,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
     for _ in 0..3 { let _ = frame(&mut app, vec![]); }
     assert!(app.dialog.is_none());
+    assert!(!opencode_indicator(&ctx).1);
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_none());
     assert!(rect(submit_id).height() >= 30.0);
     assert!(app.clipboard_image_target().is_none());
@@ -9292,6 +9308,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     let _ = frame(&mut app, click_events(tab(0).center()));
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     assert!(app.dialog.is_none(), "Submitting must not open a separate dialog");
+    assert!(opencode_indicator(&ctx).1, "The transcript's answer button starts the animation in the same frame");
     let [pending] = app.settings.pending.as_slice() else { panic!("Expected one answer request"); };
     let pending = pending.clone();
     assert_eq!(pending.path, format!("/v1/questions/{}/answer", question.id));
@@ -9306,6 +9323,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(app.settings.pending.is_empty());
     assert_eq!(app.settings.question_drafts[0].values["color"], "blue");
     let _ = frame(&mut app, vec![]);
+    assert!(!opencode_indicator(&ctx).1, "A rejected request returns to waiting for the user");
     let _ = frame(&mut app, click_events(rect(submit_id).center()));
     let [pending] = app.settings.pending.as_slice() else { panic!("Expected one retried answer"); };
     assert_eq!(pending.body["answer"], json!({"color":"blue","size":"small"}));
@@ -9317,6 +9335,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(question))));
     app.receive();
     let output = frame(&mut app, vec![]);
+    assert!(opencode_indicator(&ctx).1, "A queued answer stays working even while the runner still reports WaitingInput");
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|line| line == "Blue option"));
@@ -9333,6 +9352,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(snapshot)));
     app.receive();
     let _ = frame(&mut app, vec![]);
+    assert!(!opencode_indicator(&ctx).1);
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht gesendeter Prompt");
     assert!(!inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
@@ -9533,8 +9553,12 @@ fn opencode_shows_the_runner_failure_when_no_message_was_archived() {
     assert!(text.iter().any(|line| line.contains("Ursprünglicher Prompt trotz Startfehler")), "{text:?}");
 }
 
+fn opencode_indicator(ctx: &egui::Context) -> (egui::Rect, bool) {
+    ctx.data(|d| d.get_temp(egui::Id::new("test-opencode-working"))).unwrap()
+}
+
 #[test]
-fn opencode_points_only_show_while_working_and_archived_errors_are_readable() {
+fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
     let mut app = fixture();
     app.online = true;
     let command = app.snapshot.as_ref().unwrap().commands[0].id;
@@ -9547,9 +9571,13 @@ fn opencode_points_only_show_while_working_and_archived_errors_are_readable() {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 700.0))),
         ..Default::default()
     }, |ctx| app.draw_shell(ctx));
-    let indicator = egui::Id::new("test-opencode-working");
     let _ = frame(&mut app);
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_some());
+    let (dots, active) = opencode_indicator(&ctx);
+    assert!(active);
+    let progress = Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress.take();
+    let _ = frame(&mut app);
+    assert_eq!(opencode_indicator(&ctx), (dots, true), "Missing progress does not prove completion");
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_progress = progress;
     let message = |sequence, body| Arc::new(ArchivedMessage {
         sequence, sample_revision: 1, captured_unix_ms: sequence, message: body,
     });
@@ -9564,7 +9592,7 @@ fn opencode_points_only_show_while_working_and_archived_errors_are_readable() {
     for shape in frame(&mut app).shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|s| s == &format!("+ {}", crate::tr!("1 Änderung"))), "{text:?}");
     assert!(!text.iter().any(|s| s.starts_with("$ patch")), "{text:?}");
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_some());
+    assert_eq!(opencode_indicator(&ctx), (dots, true));
     app.tabs[0].archives.get_mut(&command).unwrap().extend([
         message(4, json!({"id":"empty","type":"assistant","content":[]})),
         message(5, json!({"id":"error","type":"assistant","error":{
@@ -9574,8 +9602,12 @@ fn opencode_points_only_show_while_working_and_archived_errors_are_readable() {
         message(6, json!({"id":"end","type":"idle","outcome":"failed"}))
     ]);
     let mut text = vec![];
-    for shape in frame(&mut app).shapes { shape_text(&shape.shape, &mut text); }
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
+    let output = frame(&mut app);
+    assert_eq!(opencode_indicator(&ctx), (dots, false));
+    assert_eq!(output.shapes.iter().filter(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+        if dots.contains_rect(rect.rect) && rect.rect.size() == egui::Vec2::splat(3.0)
+            && rect.fill == egui::Color32::from_rgb(48, 64, 102))).count(), 8);
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|s| s.contains("ChatGPT hat keinen Model-Stream geliefert")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains("RAW_GATEWAY_JSON") || s.contains("Noch kein Nachrichtentext") || s.contains("Ausführung mit Fehler beendet")));
 }
@@ -9616,11 +9648,10 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         text
     };
-    let indicator = egui::Id::new("test-opencode-working");
     let text = frame(&mut app);
     assert!(!text.iter().any(|s| s == crate::tr!("Abgeschlossen")), "{text:?}");
     assert!(text.iter().any(|s| s == answer), "{text:?}");
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
+    assert!(!opencode_indicator(&ctx).1);
     app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
         sequence: 1, sample_revision: 1, captured_unix_ms: 1,
         message: json!({"id":"answer","type":"assistant","finish":"stop","text":answer}),
@@ -9637,12 +9668,12 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
 
     app.open_session(project, root);
     let _ = frame(&mut app);
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_some());
+    assert!(opencode_indicator(&ctx).1);
     app.tabs[0].statuses.insert(followup_id, ArchiveStatus {
         session_id: agent_session_id(root), revision: 1, captured_unix_ms: 1, final_scan_complete: true,
     });
     let _ = frame(&mut app);
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(indicator)).is_none());
+    assert!(!opencode_indicator(&ctx).1);
 }
 
 #[test]

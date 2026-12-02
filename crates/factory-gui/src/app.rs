@@ -38,6 +38,12 @@ fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
 fn discussion_prompt_ticket(request: &PendingWrite) -> Option<TicketId> {
     request.path.strip_prefix("/v1/tasks/")?.strip_suffix("/discussion-prompt")?.parse().ok()
 }
+
+fn prompt_targets_tab(request: &PendingWrite, tab: &SessionTab) -> bool {
+    session_prompt_target(request).is_some_and(|(target, direct)| {
+        if direct { tab.direct_id == Some(target) } else { tab.root == target }
+    }) || discussion_prompt_ticket(request).is_some_and(|id| tab.intent == Some(id))
+}
 pub const AMBER: Color32 = Color32::from_rgb(244, 190, 84);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -723,10 +729,7 @@ impl App {
         let tab = &self.tabs[index];
         let mut prompts = BTreeMap::new();
 
-        for request in self.settings.pending.iter().filter(|r| r.server == self.server
-            && (session_prompt_target(r).is_some_and(|(target, direct)| {
-                if direct { tab.direct_id == Some(target) } else { tab.root == target }
-            }) || discussion_prompt_ticket(r).is_some_and(|id| tab.intent == Some(id)))) {
+        for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_tab(r, tab)) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                 if request.path.ends_with("/queued-prompt") {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
@@ -773,6 +776,17 @@ impl App {
             }
         }
         prompts
+    }
+
+    pub(crate) fn session_prompt_pending(&self, index: usize) -> bool {
+        let tab = &self.tabs[index];
+        tab.selected_execution.is_none() && self.settings.pending.iter().any(|r|
+            r.server == self.server && prompt_targets_tab(r, tab))
+    }
+
+    pub(crate) fn question_answer_pending(&self, question: &Question) -> bool {
+        let path = format!("/v1/questions/{}/answer", question.id);
+        self.settings.pending.iter().any(|r| r.server == self.server && r.method == "POST" && r.path == path)
     }
 
     fn open_session_view(&mut self, project: ProjectId, root: CommandId, execution: Option<CommandId>) {

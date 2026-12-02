@@ -910,9 +910,9 @@ impl TaskDialog {
         composer
     }
 
-    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>) -> Option<u64> {
+    pub(crate) fn show_session_prompt(&mut self, ui: &mut egui::Ui, app: &mut App, blocked: Option<&'static str>, footer: &mut SessionPromptFooter) -> Option<u64> {
         let reopen = self.draft.requested_session.and_then(|root| app.closed_discussion_ticket(root));
-        self.show_prompt_in_session(ui, app, None, reopen, blocked)
+        self.show_prompt_in_session(ui, app, None, reopen, blocked, footer)
     }
 
     pub(crate) fn show_prompt_in_session(
@@ -920,6 +920,7 @@ impl TaskDialog {
         direct: Option<(Option<&'static str>, Option<factory_protocol::directs::DirectSelection>)>,
         reopen: Option<TicketId>,
         session_blocked: Option<&'static str>,
+        footer: &mut SessionPromptFooter,
     ) -> Option<u64> {
         let root = self.draft.requested_session.expect("Session composer target");
         let incompatible = direct.is_some() && app.snapshot.as_deref()
@@ -963,7 +964,7 @@ impl TaskDialog {
         }
         let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()))
             .or(direct.as_ref().map_or(session_blocked, |(blocked, _)| *blocked));
-        let (submit_from_prompt, submit) = session_prompt_bar(ui, root, crate::tr!("Prompten"), blocked,
+        let (submit_from_prompt, submit) = session_prompt_bar(ui, root, footer, blocked,
             |ui| self.show_body(ui, app));
         let mut submitted = None;
         if submit.clicked() || (submit.enabled() && submit_from_prompt && app.dialog.is_none()) {
@@ -2053,30 +2054,60 @@ impl QuestionAnswer {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct SessionPromptFooter {
+    pub(crate) details: String,
+    indicator: Option<crate::conversation::WorkingIndicator>,
+}
+
+impl SessionPromptFooter {
+    pub(crate) const ROW_HEIGHT: f32 = 36.0;
+
+    fn row(&mut self, ui: &mut egui::Ui, submit: Option<Option<&str>>) -> Option<egui::Response> {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), Self::ROW_HEIGHT),
+            egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let response = submit.map(|blocked| design::accent_button(ui, egui::Button::new(crate::tr!("Senden")),
+                blocked, BLUE.gamma_multiply(0.7)));
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
+                if !self.details.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(&self.details).monospace().color(MUTED)).truncate())
+                        .on_hover_text(&self.details);
+                }
+            });
+            response
+        }).inner
+    }
+
+    pub(crate) fn ensure_visible(&mut self, ui: &mut egui::Ui) {
+        if self.indicator.is_none() {
+            egui::Frame::new().inner_margin(crate::conversation::SURFACE_INSET)
+                .show(ui, |ui| self.row(ui, None));
+        }
+    }
+
+    pub(crate) fn paint(self, active: bool) {
+        if let Some(indicator) = self.indicator { indicator.paint(active); }
+    }
+}
+
 fn session_prompt_bar(
-    ui: &mut egui::Ui, root: CommandId, label: &str, blocked: Option<&'static str>,
+    ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, blocked: Option<&'static str>,
     editor: impl FnOnce(&mut egui::Ui) -> bool,
 ) -> (bool, egui::Response) {
     let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
     let (enter, submit) = egui::Frame::new()
         .inner_margin(crate::conversation::SURFACE_INSET)
-        .show(ui, |ui| ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), design::ICON_BUTTON_SIZE),
-            egui::Layout::left_to_right(egui::Align::BOTTOM), |ui| {
-            let width = (ui.available_width() - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(1.0);
-            let enter = ui.vertical(|ui| {
-                ui.set_width(width);
-                egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
-                    .max_height(editor_height)
-                    // Measure against the editor budget rather than the bottom panel's cached height.
-                    .min_scrolled_height(editor_height)
-                    .auto_shrink([false, true])
-                    .show(ui, editor).inner
-            }).inner;
-            let submit = design::accent_icon_button(ui, egui_phosphor::regular::ARROW_RIGHT,
-                label, blocked, BLUE.gamma_multiply(0.7));
+        .show(ui, |ui| {
+            let enter = egui::ScrollArea::vertical().id_salt(("session-prompt-editor", root))
+                .max_height(editor_height)
+                // Measure against the editor budget rather than the bottom panel's cached height.
+                .min_scrolled_height(editor_height)
+                .auto_shrink([false, true])
+                .show(ui, editor).inner;
+            let submit = footer.row(ui, Some(blocked)).unwrap();
             (enter, submit)
-        }).inner).inner;
+        }).inner;
     #[cfg(test)]
     ui.ctx().data_mut(|d| {
         d.insert_temp(egui::Id::new(("test-session-prompt-submit", root)), submit.rect);
@@ -2093,7 +2124,7 @@ pub(crate) fn session_radio_schema(question: &Question) -> Option<&Value> {
         && single_choice_options(schema).is_some()).then_some(schema)
 }
 
-pub(crate) fn session_radio_prompt(ui: &mut egui::Ui, app: &mut App, root: CommandId, question: &Question, schema: &Value) {
+pub(crate) fn session_radio_prompt(ui: &mut egui::Ui, app: &mut App, root: CommandId, question: &Question, schema: &Value, footer: &mut SessionPromptFooter) {
     let key = schema["key"].as_str().unwrap();
     let options = single_choice_options(schema).unwrap();
     let custom = schema["custom"] == true;
@@ -2106,7 +2137,7 @@ pub(crate) fn session_radio_prompt(ui: &mut egui::Ui, app: &mut App, root: Comma
     let blocked = pending.or(design::offline(app.online))
         .or((!own && selected.is_none()).then_some(crate::tr!("Wähle zuerst eine Antwort aus.")));
     let edit_blocked = pending.or(single_choice_edit_blocker(custom, selected, own));
-    let (enter, submit) = session_prompt_bar(ui, root, crate::tr!("Frage beantworten"), blocked, |ui| {
+    let (enter, submit) = session_prompt_bar(ui, root, footer, blocked, |ui| {
         // Keep answer cursor, undo history and IME state separate from the normal prompt.
         let (input, enter) = ui.push_id(("radio-answer", question.id), |ui| {
             design::answer_prompt(ui, &mut text, 3, edit_blocked)

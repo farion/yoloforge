@@ -1356,7 +1356,7 @@ fn draw_card(
     response
 }
 
-fn card_model_label(profile: &ExecutionProfile, accesses: &[ModelAccess]) -> Option<String> {
+pub(crate) fn card_model_label(profile: &ExecutionProfile, accesses: &[ModelAccess]) -> Option<String> {
     let id = profile.provider_id.as_str();
     let provider = crate::model_settings::provider_name(accesses, id)
         .or_else(|| (!id.is_empty() && !id.starts_with("factory-")).then_some(id));

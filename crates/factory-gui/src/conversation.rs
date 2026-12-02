@@ -544,15 +544,32 @@ pub fn line_height(ui: &mut egui::Ui) -> f32 {
     ui.fonts_mut(|fonts| fonts.row_height(&FontId::monospace(CLI_FONT_SIZE)))
 }
 
-pub fn working_indicator(ui: &mut egui::Ui) {
-    let height = line_height(ui);
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), height),
-        egui::Sense::hover(),
-    );
-    if ui.is_rect_visible(rect) {
-        let time = ui.input(|input| input.time);
-        let count = 8;
+pub(crate) struct WorkingIndicator(egui::Painter, egui::Response);
+
+impl WorkingIndicator {
+    const COUNT: usize = 8;
+
+    pub(crate) fn reserve(ui: &mut egui::Ui) -> Self {
+        let height = line_height(ui);
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(Self::COUNT as f32 * 10.0, height), egui::Sense::hover(),
+        );
+        Self(ui.painter().with_clip_rect(rect), response)
+    }
+
+    // Draw after interaction with the composer and transcript, so an answer can
+    // start the wave in the same frame even when its button is in the transcript.
+    pub(crate) fn paint(self, active: bool) {
+        let Self(painter, response) = self;
+        let rect = response.rect;
+        let ctx = &response.ctx;
+        let now = ctx.input(|input| input.time);
+        let id = response.id.with("working-since");
+        let time = ctx.data_mut(|data| {
+            if active { now - *data.get_temp_mut_or_insert_with(id, || now) }
+            else { data.remove::<f64>(id); 0.0 }
+        });
+        let count = Self::COUNT;
         // The whole wave leaves the row before the next pass starts
         // in the opposite direction. Inactive positions are small dots.
         let width = 6;
@@ -576,25 +593,25 @@ pub fn working_indicator(ui: &mut egui::Ui) {
         ];
         for index in 0..count {
             let position = if moving_right { index } else { count - 1 - index };
-            let color = head.checked_sub(position).and_then(|age| trail.get(age)).copied();
-            ui.painter().rect_filled(
+            let color = active.then(|| head.checked_sub(position).and_then(|age| trail.get(age)).copied()).flatten();
+            painter.rect_filled(
                 egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + 26.0 + index as f32 * 10.0, rect.center().y),
+                    egui::pos2(rect.left() + 5.0 + index as f32 * 10.0, rect.center().y),
                     egui::Vec2::splat(if color.is_some() { 8.0 } else { 3.0 }),
                 ),
                 0,
                 color.unwrap_or(dot),
             );
         }
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(16));
+        if active {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+            response.widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet"))
+            });
+        }
+        #[cfg(test)]
+        ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-working"), (rect, active)));
     }
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, crate::tr!("OpenCode arbeitet"))
-    });
-    #[cfg(test)]
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(egui::Id::new("test-opencode-working"), rect));
 }
 
 pub fn current_turn_ended(entries: &[std::sync::Arc<ArchivedMessage>]) -> bool {

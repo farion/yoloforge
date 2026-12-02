@@ -1454,21 +1454,9 @@ pub fn session_choice(
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
-    icon_action(ui, icon, label, blocked, None)
-}
-
-pub fn accent_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, fill: Color32) -> egui::Response {
-    icon_action(ui, icon, label, blocked, Some(fill))
-}
-
-fn icon_action(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, fill: Option<Color32>) -> egui::Response {
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
-            if let Some(fill) = fill {
-                ui.visuals_mut().widgets.inactive.bg_fill = fill;
-                ui.visuals_mut().widgets.inactive.weak_bg_fill = fill;
-            }
             button(
                 ui,
                 egui::Button::new(RichText::new(icon).size(20.0))

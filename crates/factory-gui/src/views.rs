@@ -2658,6 +2658,67 @@ impl App {
         SessionPromptState { show_composer, send_blocked, finishing_factory_turn }
     }
 
+    pub(crate) fn session_execution_details(&self, execution: Option<&RunnerCommand>,
+        selection: Option<&factory_protocol::directs::DirectSelection>, project: ProjectId) -> String {
+        let catalog = self.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
+        let model = execution.and_then(|c| c.agent_spec.as_ref())
+            .and_then(|spec| crate::overview::card_model_label(&spec.profile, catalog))
+            .or_else(|| selection.and_then(|selection| {
+                selection.model.as_ref().or_else(|| crate::model_settings::effective_implementer(self, project))
+                    .or_else(|| self.models.factory.value.as_ref().and_then(|settings| settings.default_model.as_ref()))
+                    .map(|model| crate::model_settings::label(catalog, model))
+                    .or_else(|| self.snapshot.as_ref()?.projects.iter().find(|p| p.id == project)
+                        .and_then(|p| crate::overview::card_model_label(&p.profile, catalog)))
+            }));
+        let runner = execution.map(|c| c.runner_id).or_else(|| selection.map(|selection| selection.runner_id))
+            .and_then(|id| self.snapshot.as_ref()?.runners.iter().find(|r| r.id == id));
+        model.into_iter().chain(runner.map(|r| r.name.clone())).collect::<Vec<_>>().join(" · ")
+    }
+
+    fn session_working(&self, index: usize, active_questions: &[Question]) -> bool {
+        let tab = &self.tabs[index];
+        let Some(s) = self.snapshot.as_ref() else { return false; };
+        let selected = tab.selected_execution;
+        if active_questions.iter().any(|q| selected.is_none_or(|id| q.command_id == id)
+            && needs_answer(q) && !question_under_automation(q) && !self.question_answer_pending(q)) {
+            return false;
+        }
+        if self.session_prompt_pending(index) || tab.discussion_after.is_some() { return true; }
+        if tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id)).is_some_and(|d|
+            d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed) {
+            return true;
+        }
+        if s.session_closures.iter().any(|closure| closure.root_command_id == tab.root) { return false; }
+        let Some(command) = s.deferred_manual_turns.iter().rev().chain(s.commands.iter().rev()).find(|c|
+            c.kind == CommandKind::RunAgent && c.session_root() == tab.root && selected.is_none_or(|id| c.id == id))
+        else { return false; };
+        if s.runtime_terminations.iter().any(|t| t.command_id == command.id && t.state == TerminationState::Stopped) {
+            return false;
+        }
+        match command.state {
+            CommandState::Pending => return true,
+            CommandState::Accepted => {}
+            _ => return false,
+        }
+        let phase = command.agent_progress.as_ref().map(|p| p.phase);
+        match phase {
+            Some(AgentPhase::Succeeded | AgentPhase::Failed | AgentPhase::Interrupted) => return false,
+            Some(AgentPhase::Finalizing) => return true,
+            // Until the first question record arrives, WaitingInput is all we know.
+            Some(AgentPhase::WaitingInput) if !s.questions.iter().any(|q| q.command_id == command.id) => return false,
+            _ => {}
+        }
+        if tab.statuses.get(&command.id).is_some_and(|status| status.final_scan_complete) { return false; }
+        // A native follow-up may be accepted while the same command still shows
+        // the previous turn's terminal archive event.
+        let queued_followup = selected.is_none() && self.queued_session_prompts
+            .range((tab.root, 0)..=(tab.root, u64::MAX)).any(|(_, (_, execution, prompt))| {
+                *execution == Some(command.id) && prompt.native_message_id.as_ref()
+                    .is_some_and(|id| !tab.message_positions.contains_key(id))
+            });
+        queued_followup || tab.archives.get(&command.id).is_none_or(|entries| !conversation::current_turn_ended(entries))
+    }
+
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
         let action_padding = ui.spacing().button_padding;
         let root = self.tabs[index].root;
@@ -2680,14 +2741,6 @@ impl App {
             self.session_prompt_state(project, root, prompt_blocked);
         if finishing_factory_turn && radio_answer.is_none() {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
-        }
-        if self.tabs[index].awaiting_session && !show_composer {
-            ui.colored_label(MUTED, if self.tabs[index].implementation_after.is_some() {
-                crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
-            } else {
-                crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session.")
-            });
-            return;
         }
         let selected = self.tabs[index].selected_execution;
         let (execution, published) = self.snapshot.as_ref().map_or((None, false), |s| {
@@ -2713,39 +2766,56 @@ impl App {
             conversation::execution_outcome(shown,
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
-        let mut new_prompt = None;
-        if show_composer || radio_answer.is_some() {
-            let _panel = egui::TopBottomPanel::bottom(egui::Id::new(("session-prompt", root)))
+        let mut footer = crate::dialogs::SessionPromptFooter::default();
+        footer.details = self.session_execution_details(execution, direct.as_ref().and_then(|d| d.selection.as_ref()), project);
+        // A second layout pass must not replay interaction with the question or composer.
+        let passive_frame = ui.input(|input| !input.pointer.any_down()
+            && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
+        let panel_id = ui.make_persistent_id(("session-prompt", root, show_composer || radio_answer.is_some()));
+        let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
+        let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
+            .map_or(footer_height, |state| state.rect.height());
+        let _panel = egui::TopBottomPanel::bottom(panel_id)
+                .default_height(footer_height)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().inner_margin(egui::Margin { bottom: 8, ..egui::Margin::ZERO }))
                 .show_inside(ui, |ui| {
+                    let direct_prompt = direct.as_ref().and_then(|direct|
+                        crate::directs::tab_controls(ui, self, index, direct, prompt_blocked, &mut footer));
                     if let Some((question, schema)) = radio_answer {
-                        ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema));
-                        return;
+                        ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema, &mut footer));
+                    } else if show_composer && direct.is_none() {
+                        let mut composer = self.session_prompts.remove(&root)
+                            .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
+                        let submitted = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked, &mut footer)).inner;
+                        self.session_prompts.insert(root, composer);
+                        return submitted;
                     }
-                    let mut composer = self.session_prompts.remove(&root)
-                        .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
-                    new_prompt = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked)).inner;
-                    self.session_prompts.insert(root, composer);
+                    footer.ensure_visible(ui);
+                    direct_prompt
                 });
-            #[cfg(test)]
+        let new_prompt = _panel.inner;
+        if (previous_height - _panel.response.rect.height()).abs() > 0.5 {
+            if passive_frame { ui.ctx().request_discard("keep the OpenCode composer anchored to the bottom"); }
+            if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
+        }
+        #[cfg(test)]
+        if show_composer || radio_answer.is_some() {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
+        }
+        let working = self.session_working(index, &active_questions);
+        if self.tabs[index].awaiting_session && !show_composer {
+            ui.colored_label(MUTED, if self.tabs[index].implementation_after.is_some() {
+                crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
+            } else {
+                crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session.")
+            });
+            footer.paint(working);
+            return;
         }
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
-        let working = self.online && self.snapshot.as_ref().is_some_and(|s| {
-            let preparing = tab.direct_id.and_then(|id| s.directs.iter().find(|d| d.id == id))
-                .is_some_and(|d| d.root_command_id.is_none() && d.current_command_id.is_some() && !d.preparation_failed);
-            preparing || working_session_command(s, root, tab.selected_execution)
-                .is_some_and(|id| !s.commands.iter().any(|c| c.id == id && runner_offline_for_command(s, c))
-                    && (s.commands.iter().any(|c| c.id == id
-                        && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Finalizing))
-                        || (!tab.statuses.get(&id).is_some_and(|status| status.final_scan_complete)
-                            && tab.archives.get(&id).is_none_or(|entries| !conversation::current_turn_ended(entries)))))
-        });
-        #[cfg(test)]
-        ui.ctx().data_mut(|data| data.remove::<egui::Rect>(egui::Id::new("test-opencode-working")));
         let mut entries = conversation::ordered_messages(tab.archives.iter()
             .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
             tab.show_versions, Some(&tab.message_positions));
@@ -2778,9 +2848,6 @@ impl App {
             .map(|_| crate::tr!("OpenCode-Verlauf wird geladen …")));
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
-        if let Some(direct) = direct.as_ref() {
-            new_prompt = crate::directs::tab_controls(ui, self, index, direct, prompt_blocked).or(new_prompt);
-        }
         let mut submitted = self.submitted_session_prompts(index);
         let restored = if submitted.is_empty() {
             self.queued_session_entries(index)
@@ -2837,9 +2904,6 @@ impl App {
         let mut row_positions = Vec::new();
         let mut load_older = false;
         let mut toggled_activity = false;
-        // A second layout pass must not replay interaction with the question or composer.
-        let passive_frame = ui.input(|input| !input.pointer.any_down()
-            && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
             // Cut content at the black viewport on both axes, without egui's
             // extra clip margin leaking scrolling text into the header.
@@ -2871,7 +2935,7 @@ impl App {
                 }
                 1
             });
-            let has_tail = working || outcome.is_some() || !submitted.is_empty() || !restored.is_empty()
+            let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty()
                 || discussion_start.is_some();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
             for (id, (prompt, color)) in submitted {
@@ -2902,11 +2966,6 @@ impl App {
                     }
                 });
             }
-            if working && !prompt_blocked {
-                let gap = conversation::line_height(ui);
-                ui.add_space(gap);
-                conversation::working_indicator(ui);
-            }
             if let Some(ticket) = discussion_start.filter(|_| !working) {
                 if empty {
                     ui.add_space(36.0); // Keep the action below the empty transcript status.
@@ -2935,6 +2994,7 @@ impl App {
             });
             viewport.top()
         });
+        footer.paint(self.session_working(index, &active_questions));
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial
