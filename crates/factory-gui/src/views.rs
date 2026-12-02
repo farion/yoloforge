@@ -2797,11 +2797,20 @@ impl App {
         }
         let working = self.session_working(index, &active_questions);
         if self.tabs[index].awaiting_session && !show_composer {
-            ui.colored_label(MUTED, if self.tabs[index].implementation_after.is_some() {
+            let message = if self.tabs[index].implementation_after.is_some() {
                 crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
             } else {
                 crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session.")
-            });
+            };
+            egui::ScrollArea::vertical()
+                .id_salt(("session-waiting", root))
+                .auto_shrink([false, false])
+                .show_viewport(ui, |ui, viewport| {
+                    let visible = viewport.translate(ui.max_rect().min.to_vec2());
+                    conversation::transcript_surface(ui, visible, |ui| {
+                        ui.colored_label(MUTED, message);
+                    });
+                });
             footer.paint(working);
             return;
         }
@@ -2897,12 +2906,8 @@ impl App {
         let mut load_older = false;
         let mut toggled_activity = false;
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
-            // Cut content at the black viewport on both axes, without egui's
-            // extra clip margin leaking scrolling text into the header.
             let visible = viewport.translate(ui.max_rect().min.to_vec2());
-            ui.set_clip_rect(ui.clip_rect().intersect(visible));
-            egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
-            conversation::transcript_style(ui);
+            conversation::transcript_surface(ui, visible, |ui| {
             if loading_older || older.is_some() {
                 load_older = conversation::older_history_control(ui, loading_older, older_blocked);
             }

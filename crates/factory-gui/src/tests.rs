@@ -1438,13 +1438,15 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
 
         app.show_intent_run(ticket, None, !dialog);
         let ctx = app.backend.context().clone();
-        let draw = |app: &mut App, events| {
-            let output = ctx.run(egui::RawInput {
+        let render = |app: &mut App, events| {
+            ctx.run(egui::RawInput {
                 events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 ..Default::default()
-            }, |ctx| app.update(ctx));
+            }, |ctx| app.update(ctx))
+        };
+        let draw = |app: &mut App, events| {
             let mut text = vec![];
-            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            for shape in render(app, events).shapes { shape_text(&shape.shape, &mut text); }
             text
         };
         let displayed_root = |app: &App| match app.dialog {
@@ -1473,7 +1475,20 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let waiting_root = displayed_root(&app);
         assert_ne!(waiting_root, discussion_root);
         let waiting_text = crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.");
-        assert!(draw(&mut app, vec![]).iter().any(|text| text == waiting_text));
+        let waiting = render(&mut app, vec![]);
+        let (notice, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == waiting_text => Some((text, shape.clip_rect)),
+            _ => None,
+        }).expect("The waiting notice must be visible");
+        let inset = crate::conversation::SURFACE_INSET;
+        assert!((notice.pos.x - viewport.left() - f32::from(inset.left)).abs() <= 1.0);
+        assert!((notice.pos.y - viewport.top() - f32::from(inset.top)).abs() <= 1.0);
+        assert!(notice.galley.job.sections.iter().all(|section|
+            section.format.font_id == egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)));
+        assert!(notice.pos.x + notice.galley.size().x <= viewport.right() - f32::from(inset.right) + 1.0);
+        if dialog {
+            assert!(notice.galley.rows.len() > 1, "The notice must wrap in the narrower dialog");
+        }
 
         app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
         let _ = draw(&mut app, vec![]);
