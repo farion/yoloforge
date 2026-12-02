@@ -189,6 +189,59 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
 }
 
 #[test]
+fn intent_title_is_visible_before_the_orchestrator_finishes_routing() {
+    let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Title streaming".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let runner = RunnerId::new();
+    let ticket = store.save_task(SaveTask {
+        request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+        project_id: project.id, requested_session: None, prompt: "Bitte die Suche schneller machen".into(), images: vec![],
+    }).unwrap();
+    store.autostart_runner(runner).unwrap();
+    store.scheduler_tick().unwrap();
+    prepare(&store, &store.pending(runner).unwrap()[0]);
+    store.scheduler_tick().unwrap();
+    let routing = store.pending(runner).unwrap().pop().unwrap();
+    store.acknowledge(runner, routing.id, AckCommand {
+        request_id: RequestId::new(), ownership_epoch: routing.ownership_epoch,
+    }).unwrap();
+
+    let report = |revision, kind, text, final_scan_complete| {
+        store.report_archive(runner, routing.id, ReportArchive {
+            ownership_epoch: routing.ownership_epoch,
+            batch: ArchiveBatch {
+                session_id: routing.session_id(), revision, captured_unix_ms: revision, final_scan_complete,
+                messages: vec![serde_json::json!({"id":"msg_stream","type":kind,"content":[{"type":"text","text":text}]})],
+            },
+        }).unwrap();
+    };
+    report(1, "user", r#"{"intent_title":"Nicht übernehmen","#, false);
+    report(2, "assistant", r#"{"intent_title":"Suche bes"#, false);
+    assert!(store.task_payload(ticket.id).unwrap().intent_title.is_none());
+
+    report(3, "assistant", "```json\n{\"intent_title\":\"  Suche  beschleunigen  \",", false);
+    let titled = store.task_payload(ticket.id).unwrap();
+    assert_eq!(titled.intent_title.as_deref(), Some("Suche beschleunigen"));
+    assert_eq!(titled.prompt, ticket.prompt);
+    assert_eq!(titled.status, TicketState::Backlog);
+    assert!(titled.execution_command.is_none());
+    store.scheduler_tick().unwrap();
+    assert!(store.task_payload(ticket.id).unwrap().execution_command.is_none());
+
+    let response = r#"{"intent_title":"Anderer Titel","action":"new","reason":"New workspace"}"#;
+    report(4, "assistant", response, true);
+    decide(&store, &routing, response);
+    store.scheduler_tick().unwrap();
+    let routed = store.task_payload(ticket.id).unwrap();
+    assert_eq!(routed.intent_title, titled.intent_title);
+    assert!(routed.execution_command.is_some());
+}
+
+#[test]
 fn missing_intent_title_is_retried_without_changing_execution() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
