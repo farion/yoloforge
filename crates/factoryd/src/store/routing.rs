@@ -57,8 +57,7 @@ fn clip(s: &str, max: usize) -> String {
     s[..end].into()
 }
 
-fn intent_title(value: &serde_json::Value) -> Option<String> {
-    let title = value.as_str()?;
+fn intent_title(title: &str) -> Option<String> {
     if title.chars().any(|c| c.is_control() && !c.is_whitespace()) {
         return None;
     }
@@ -82,15 +81,63 @@ fn response_object(summary: &str) -> Option<serde_json::Map<String, serde_json::
     serde_json::from_str(json).ok()
 }
 
-fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, value: &serde_json::Value) -> Result<()> {
+fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, title: String) -> Result<()> {
     if ticket.intent_title.is_none() {
-        if let Some(title) = intent_title(value) {
-            ticket.intent_title = Some(title);
-            super::scheduler::save_ticket(tx, ticket)?;
-        }
+        ticket.intent_title = Some(title);
+        super::scheduler::save_ticket(tx, ticket)?;
     }
     Ok(())
 }
+
+fn streamed_title(text: &str) -> Option<String> {
+    let text = text.trim_start();
+    let text = match text.split_once('\n') {
+        Some((fence, rest)) if matches!(fence.trim_end(), "```json" | "```") => rest,
+        _ => text,
+    };
+    let text = text.trim_start().strip_prefix('{')?.trim_start();
+    let text = text.strip_prefix("\"intent_title\"")?.trim_start().strip_prefix(':')?.trim_start();
+    // Parse only the first value: the rest of the routing response may not exist yet.
+    let prefix = clip(text, 1024);
+    let mut values = serde_json::Deserializer::from_str(&prefix).into_iter::<String>();
+    let title = values.next()?.ok()?;
+    if !prefix[values.byte_offset()..].trim_start().starts_with([',', '}']) {
+        return None;
+    }
+    intent_title(&title)
+}
+
+pub(super) fn save_streamed_title(
+    tx: &Transaction<'_>, command: &RunnerCommand, messages: &[serde_json::Value],
+) -> Result<()> {
+    if command.state != CommandState::Accepted || !command.agent_spec.as_ref()
+        .is_some_and(|spec| spec.read_only && spec.role == "orchestrator" && spec.continuation.is_none())
+    {
+        return Ok(());
+    }
+    let Some(title) = messages.iter().filter(|message| message["type"] == "assistant")
+        .filter_map(|message| message["content"].as_array())
+        .filter_map(|parts| parts.iter().find(|part| part["type"] == "text"))
+        .filter_map(|part| part["text"].as_str())
+        .find_map(streamed_title)
+    else { return Ok(()); };
+    // Match the current routing attempt, not merely a historical command that
+    // once saw this intent. Ordinary routing also locks the intent against edits.
+    let raw: Option<String> = tx.query_row(
+        "SELECT t.data FROM intent_input_commands i JOIN task_routing r ON r.ticket_id=i.ticket_id
+         JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
+         WHERE i.command_id=$1 AND r.data::jsonb ->> 'command'=$1
+           AND t.data::jsonb ->> 'intent_title' IS NULL
+           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+        [command.id.to_string()], |row| row.get(0),
+    ).optional()?;
+    if let Some(raw) = raw {
+        let mut ticket = serde_json::from_str(&raw)?;
+        save_title(tx, &mut ticket, title)?;
+    }
+    Ok(())
+}
+
 fn project_path_access_denied(error: &str) -> bool {
     // Older runners report these failures as text. Match the operation and
     // OS code, not the localized message or the user-controlled path.
@@ -426,8 +473,10 @@ fn evaluate(
             if let Some(CommandOutput::Agent { agent }) = &c.result {
                 if agent.phase == AgentPhase::Succeeded {
                     if let Some(mut result) = response_object(&agent.summary) {
-                        if let Some(title) = result.remove("intent_title") {
-                            save_title(tx, t, &title)?;
+                        if let Some(title) = result.remove("intent_title").as_ref()
+                            .and_then(serde_json::Value::as_str).and_then(intent_title)
+                        {
+                            save_title(tx, t, title)?;
                         }
                         if !title_only {
                             e.decision = serde_json::from_value(serde_json::Value::Object(result)).ok();

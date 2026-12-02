@@ -71,6 +71,7 @@ impl Store {
                 tx.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data) VALUES($1,$2,$3,$4,$5,$6)",params![id.to_string(),message_id,hash,batch.revision,batch.captured_unix_ms,data])?;
             }
         }
+        super::routing::save_streamed_title(&tx, &command, &batch.messages)?;
         let status = ArchiveStatus {
             session_id: batch.session_id,
             revision: batch.revision,
