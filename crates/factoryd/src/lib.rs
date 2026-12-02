@@ -70,6 +70,12 @@ impl Entry {
                     id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
         });
         RunnerView {
+            project_sync_status: overview.map(|overview| {
+                let activity = self.sync_activity.lock().unwrap();
+                overview.projects(id, self.registered_unix_ms, |project, head|
+                    connection == ConnectionState::Online && activity.iter().any(|(&(id, _), (seen, oid))|
+                        id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
+            }).unwrap_or_default(),
             project_sync,
             ping_ms: self.ping_ms,
             ip: self.ip,
@@ -183,6 +189,8 @@ pub fn router_with_shutdown(
             .put(project_sync_routes::offer).post(project_sync_routes::ack))
         .route("/v1/runners/{id}/project-sync/{project}/activity", post(project_sync_routes::activity))
         .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
+        .route("/v1/projects/{id}/sync-repair", post(project_sync_routes::repair))
+        .route("/v1/runners/{runner}/sync/{project}/repair", post(project_sync_routes::repair_receipt))
         .route(
             "/v1/projects/{id}/models",
             get(model_routes::project).put(model_routes::set_project),
@@ -996,7 +1004,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
         directs: durable.directs,
-        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into()],
+        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into(), factory_protocol::project_sync::REPAIR_CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
         command_failed_unix_ms: durable.command_failed_unix_ms,

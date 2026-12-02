@@ -5,6 +5,11 @@ use factory_protocol::{client::FactoryClient, project_sync as wire};
 use sha2::{Digest, Sha256};
 use std::{fs, path::{Path, PathBuf}};
 
+#[path = "sync_checkout.rs"]
+mod checkout;
+#[path = "sync_repair.rs"]
+mod repair;
+
 pub(crate) fn repo(root: &Path, id: ProjectId) -> PathBuf {
     root.join(".project-sync").join(id.to_string())
 }
@@ -270,6 +275,11 @@ fn external(root: &Path, url: &str, reference: &str, previous: Option<&str>) -> 
 }
 
 async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, mut p: wire::Project) -> Result<()> {
+    if let Some(request) = p.state.repairs.get(&runner.to_string()).copied() {
+        let head = p.state.head.clone().context("Factory-Stand für Sync-Reparatur fehlt")?;
+        return with_activity(client, runner, reg, p.id, &head,
+            repair::apply(client, runner, root, reg, &p, request, &head)).await;
+    }
     let cache = repo(root, p.id);
     let reference = format!("refs/heads/{}", p.branch);
     let (current, applied) = tokio::task::block_in_place(|| (tip(&cache, &reference), tip(&cache, APPLIED)));
@@ -549,6 +559,10 @@ mod tests {
         let current = wire::RunnerStatus { projects: 1, behind: 0, blocked: 0, syncing: false };
         assert_eq!(status(a.id).await, current);
         assert_eq!(status(b.id).await, current);
+        let presence = client.desktop_presence().await.unwrap();
+        let evidence = &presence.runners.iter().find(|r| r.id == b.id).unwrap().project_sync_status[&p.id];
+        assert!(evidence.confirmed && !evidence.repair_pending);
+        assert_eq!(evidence.applied.as_deref(), Some(base.as_str()));
         let published = commit_file(&a_path, "reviewer", "approved in green\n");
         confirm_commit(&client, a.id, &a_root, a_reg, p.id, &published, Some(&a_path)).await.unwrap();
         let behind = wire::RunnerStatus { behind: 1, ..current };
@@ -570,11 +584,22 @@ mod tests {
         assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
         assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
-        fs::write(b_path.join("base"), "base\n").unwrap();
+        let repair = wire::Repair { request_id: RequestId::new(), revision: blocked.revision, runners: vec![b.id] };
+        client.request_sync_repair(p.id, &repair).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
         project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
         assert_eq!(tip(&b_path, "HEAD").unwrap(), published);
-        assert!(client.sync_projects(b.id, b_reg).await.unwrap()[0].state.blocked.is_empty());
+        let recovered = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
+        assert!(recovered.blocked.is_empty() && recovered.repairs.is_empty());
+        let saved = PathBuf::from(git(&b_path, &["rev-parse", "--absolute-git-dir"]).unwrap())
+            .join("yoloforge/sync-backups");
+        let backup = fs::read_dir(saved).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(fs::read_to_string(backup.join("files/base")).unwrap(), "draft\n");
+        assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "base\n");
+        client.request_sync_repair(p.id, &repair).await.unwrap();
+        assert!(client.sync_projects(b.id, b_reg).await.unwrap()[0].state.repairs.is_empty(),
+            "Replaying a confirmed UI request must not repeat its destructive job");
         assert_eq!(status(b.id).await, current);
 
         // Simulate independent committed work while Runner B is disconnected.

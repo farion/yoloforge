@@ -1,5 +1,32 @@
 # Gemeinsamer Git-Projektstand
 
+## Projektansicht „Synchronisierung“
+
+Der letzte Menüpunkt jedes Projekts zeigt den Syncstatus seiner Runner gegen
+den bestätigten Factory-Stand. Grün setzt eine aktuelle Checkout-Bestätigung
+voraus; ein beobachteter Commit allein genügt nicht. Rot kennzeichnet Fehler
+oder widersprüchliche Stände und hat Vorrang vor Aktivität. Das Zahnrad dreht
+sich nur bei tatsächlich gemeldeter Sync-Aktivität. Offline-/unbekannte Runner
+werden nicht als synchron dargestellt; Cache-Daten bleiben lesbar.
+
+„Factory-Stand übernehmen“ und „Alle Syncprobleme beheben“ erteilen ausdrücklich
+den Auftrag, den Factory-Stand durchzusetzen. Der Server behält andere Commit-Tips
+und speichert Reparaturaufträge dauerhaft je Runner. Lokale Änderungen und der
+Git-Index werden vor dem Überschreiben unter
+`<git-dir>/yoloforge/sync-backups/draft-…/` gesichert. Fehlende Projektordner werden
+neu angelegt; belegte Nicht-Git-Ordner werden zuvor vollständig als
+`.factory-sync-backup-<id>` daneben aufbewahrt. Aktive Feature-Branches bleiben
+unverändert, wenn nur ihre Basisbranch-Referenz abgeglichen werden muss.
+
+Offline-Runner holen den gespeicherten Auftrag nach der Wiederverbindung ab.
+Erst eine Bestätigung für den konkreten Reparaturauftrag und aktuellen Commit
+gibt den Runner wieder frei. Wiederholte UI-Anfragen führen denselben Auftrag
+nicht ein zweites Mal aus. Server und Runner müssen
+`project-sync-repair-v1` unterstützen; ältere Versionen verlangen ein Update
+statt einen unsicheren Fallback anzubieten.
+
+## Gemeinsamer Projektstand
+
 `factoryd` hält je Projekt einen bestätigten Commit des Basisbranches und
 bewahrt beobachtete Commits in einem Bare Repository neben der SQLite-Datei
 auf. **Das Verzeichnis `<SQLite-Datei>.project-sync/` gehört zur

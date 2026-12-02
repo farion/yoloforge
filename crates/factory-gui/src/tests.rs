@@ -3793,7 +3793,8 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
         assert_eq!(title.galley.job.sections[0].format.font_id, font);
         assert_eq!(title.galley.rows.len(), 1);
         let displayed: String = title.galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
-        assert!(displayed.starts_with("YOLO-123: Titel"), "{displayed}");
+        assert!(displayed.starts_with("YOLO-123: Titel"),
+            "{displayed}; in_tab_strip={in_tab_strip}, tab_width={}, text_width={}", session.0.width(), title.galley.size().x);
         assert!(title.galley.elided && displayed.ends_with('…'));
     }
     assert!(output.shapes.iter().any(|s| matches!(&s.shape,

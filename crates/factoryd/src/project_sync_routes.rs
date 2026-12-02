@@ -88,3 +88,21 @@ pub(super) async fn activity(State(app): State<App>, Path((id, project)): Path<(
 pub(super) async fn resolve(State(app): State<App>, Path(id): Path<ProjectId>, Json(input): Json<wire::Resolve>) -> Response {
     db_call(RequestId::new(), move || app.store.resolve_sync(id, input)).await
 }
+
+pub(super) async fn repair(State(app): State<App>, Path(id): Path<ProjectId>, Json(input): Json<wire::Repair>) -> Response {
+    {
+        let registry = app.registry.read().await;
+        if input.runners.iter().any(|runner| registry.entries.get(runner).is_some_and(|entry|
+            !entry.input.capabilities.iter().any(|cap| cap == wire::REPAIR_CAPABILITY)))
+        {
+            return db_error(StoreError::Invalid("Runner zuerst aktualisieren; diese Version unterstützt keine sichere Sync-Reparatur"), input.request_id);
+        }
+    }
+    db_call(input.request_id, move || app.store.repair_sync(id, input)).await
+}
+
+pub(super) async fn repair_receipt(State(app): State<App>, Path((runner, project)): Path<(RunnerId, ProjectId)>,
+    headers: HeaderMap, Json(input): Json<wire::RepairReceipt>) -> Response {
+    if let Err(e) = runner_access(&app, runner, &headers).await { return *e; }
+    db_call(input.request_id, move || app.store.complete_sync_repair(runner, project, input)).await
+}

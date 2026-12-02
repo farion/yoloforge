@@ -153,6 +153,64 @@ mod tests {
     }
 
     #[test]
+    fn explicit_repairs_keep_factory_head_survive_restart_and_require_the_exact_receipt() {
+        let (history, root, left, right) = history();
+        let directory = tempfile::tempdir().unwrap();
+        let database = directory.path().join("repair.db");
+        let store = Store::open_test(&database).unwrap();
+        let project = store.create_project(CreateProject {
+            request_id: RequestId::new(), name: "Repair all".into(), key: None, logo: None,
+            repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        }).unwrap();
+        let runners = [RunnerId::new(), RunnerId::new()];
+        for runner in runners { store.observe_automatic_runner_location(runner, true, false, false, false).unwrap(); }
+        let repo = store.sync_repo(project.id, &root).unwrap();
+        for oid in [&root, &left, &right] {
+            checked(&repo, &["-c", "protocol.file.allow=always", "fetch", history.path().to_str().unwrap(), oid]).unwrap();
+            keep(&repo, oid).unwrap();
+        }
+        let initial = wire::State {
+            head: Some(root.clone()), conflict: vec![left.clone(), right.clone()], revision: 3,
+            observed: [(format!("{}/cache", runners[0]), left.clone()), (format!("{}/cache", runners[1]), right.clone())].into(),
+            blocked: [(runners[0].to_string(), "Local conflict".into())].into(),
+            ..Default::default()
+        };
+        save(&store.0.get().unwrap(), project.id, &initial).unwrap();
+        let request = RequestId::new();
+        let repair = || wire::Repair { request_id: request, revision: 3, runners: runners.to_vec() };
+        let queued = store.repair_sync(project.id, repair()).unwrap();
+        assert_eq!(queued.head, Some(root.clone()), "The confirmed base wins, not an arbitrary conflict tip");
+        assert!(queued.conflict.is_empty());
+        assert_eq!(queued.repairs.len(), 2);
+        assert_eq!(store.repair_sync(project.id, repair()).unwrap(), queued, "UI retries must be idempotent");
+        for tip in [&left, &right] { checked(&repo, &["cat-file", "-e", tip]).unwrap(); }
+        drop(store);
+        let store = Store::open_test(&database).unwrap();
+        for runner in runners { store.observe_automatic_runner_location(runner, true, false, false, false).unwrap(); }
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap(), queued);
+        let receipt = |request_id, oid: &str| wire::RepairReceipt { request_id, oid: oid.into() };
+        assert!(store.complete_sync_repair(runners[0], project.id, receipt(RequestId::new(), &root)).is_err());
+        assert!(store.complete_sync_repair(runners[0], project.id, receipt(request, &left)).is_err());
+        // Even a concurrent ordinary ACK must not bypass the pending repair.
+        store.sync_ack(runners[0], project.id, &root).unwrap();
+        assert!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap().is_empty());
+        store.complete_sync_repair(runners[0], project.id, receipt(request, &root)).unwrap();
+        assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap(), vec![runners[0]]);
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().repairs.len(), 1);
+        store.complete_sync_repair(runners[1], project.id, receipt(request, &root)).unwrap();
+        let finished = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
+        assert!(finished.repairs.is_empty() && finished.blocked.is_empty());
+        store.repair_sync(project.id, repair()).unwrap();
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap(), finished,
+            "A lost UI confirmation must not recreate finished repair jobs");
+        store.sync_report(runners[0], project.id, &root, Some("A later checkout failure")).unwrap();
+        store.complete_sync_repair(runners[0], project.id, receipt(request, &root)).unwrap();
+        assert!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().blocked.contains_key(&runners[0].to_string()));
+        assert!(!ready(&store.0.get().unwrap(), project.id, None, &root).unwrap().contains(&runners[0]),
+            "An old repair receipt cannot hide a new sync failure");
+    }
+
+    #[test]
     fn sync_changes_preserve_pending_delivery_and_continuations_but_fence_fresh_work() {
         for role in ["merger", "continuation", "manual", "fresh"] {
             for runner_changed in [false, true] {
@@ -311,7 +369,7 @@ impl Overview {
         let mut status = wire::RunnerStatus { projects: self.states.len(), ..Default::default() };
         let key = runner.to_string();
         for (&project, state) in &self.states {
-            let blocked = !state.conflict.is_empty() || state.blocked.contains_key(&key);
+            let blocked = !state.conflict.is_empty() || state.blocked.contains_key(&key) || state.repairs.contains_key(&key);
             if !blocked && self.confirmed.get(&(runner, project)).is_some_and(|(oid, seen)|
                 *seen >= registered && state.head.as_ref() == Some(oid))
             {
@@ -323,10 +381,28 @@ impl Overview {
         }
         status
     }
+
+    pub(crate) fn projects(&self, runner: RunnerId, registered: u64,
+        active: impl Fn(ProjectId, &str) -> bool,
+    ) -> BTreeMap<ProjectId, wire::ProjectStatus> {
+        self.states.iter().map(|(&id, state)| {
+            let receipt = self.confirmed.get(&(runner, id));
+            let key = runner.to_string();
+            let repair_pending = state.repairs.contains_key(&key);
+            (id, wire::ProjectStatus {
+                applied: receipt.map(|(oid, _)| oid.clone()),
+                confirmed: !repair_pending && state.conflict.is_empty() && !state.blocked.contains_key(&key)
+                    && receipt.is_some_and(|(oid, seen)| *seen >= registered && state.head.as_ref() == Some(oid)),
+                syncing: state.head.as_deref().is_some_and(|head| active(id, head)),
+                repair_pending,
+            })
+        }).collect()
+    }
 }
 
 pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
-    if state(db, id)?.is_some_and(|s| !s.conflict.is_empty()) {
+    let sync = state(db, id)?;
+    if sync.as_ref().is_some_and(|s| !s.conflict.is_empty()) {
         return Ok(Vec::new());
     }
     let mut stmt = db.prepare("SELECT r.runner_id FROM project_sync_ready r
@@ -334,7 +410,10 @@ pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oi
         WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>=$3 AND a.seen_ms>=$3
          AND ($4::text IS NULL OR r.runner_id=$4) ORDER BY r.runner_id NULLS FIRST")?;
     let rows = stmt.query_map(params![id.to_string(), oid, super::super::unix_ms().saturating_sub(30_000), runner.map(|r|r.to_string())], |r| r.get::<_, String>(0))?;
-    rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect()
+    let runners: Vec<RunnerId> = rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect::<Result<_>>()?;
+    Ok(runners.into_iter().filter(|runner|
+        sync.as_ref().is_none_or(|s| !s.repairs.contains_key(&runner.to_string())
+            && !s.blocked.contains_key(&runner.to_string()))).collect())
 }
 
 fn save(db: &Connection, id: ProjectId, s: &wire::State) -> Result<()> {
@@ -476,6 +555,64 @@ fn valid_external(url: &str) -> bool {
 }
 
 impl Store {
+    pub(crate) fn repair_sync(&self, id: ProjectId, input: wire::Repair) -> Result<wire::State> {
+        if input.runners.len() > 128 {
+            return Err(StoreError::Invalid("Zu viele Runner für einen Sync-Auftrag"));
+        }
+        let result = self.mutate(input.request_id, &format!("project.sync.repair/{id}"), &input, |db| {
+            project(db, id)?;
+            let mut s = state(db, id)?.ok_or(StoreError::NotFound)?;
+            if s.revision != input.revision { return Err(StoreError::WorkConflict); }
+            // The previously confirmed Factory base wins. During first bootstrap,
+            // choose one retained source deterministically rather than ask for hashes.
+            let head = s.head.clone().or_else(|| s.conflict.first().cloned())
+                .ok_or(StoreError::Invalid("Noch kein gespeicherter Projektstand vorhanden"))?;
+            let repo = self.sync_repo(id, &head)?;
+            keep(&repo, &head)?;
+            for (source, tip) in &s.observed {
+                if tip != &head { s.replace.insert(source.clone(), tip.clone()); }
+            }
+            s.head = Some(head);
+            s.conflict.clear();
+            for runner in &input.runners {
+                s.repairs.insert(runner.to_string(), input.request_id);
+                db.execute("DELETE FROM project_sync_ready WHERE project_id=$1 AND runner_id=$2",
+                    params![id.to_string(), runner.to_string()])?;
+            }
+            s.revision += 1;
+            save(db, id, &s)?;
+            append_event(db, "project.sync", &id.to_string(), &s.revision)?;
+            Ok(s)
+        });
+        if result.is_ok() { self.wake_scheduler(); }
+        result
+    }
+
+    pub(crate) fn complete_sync_repair(&self, runner: RunnerId, id: ProjectId, input: wire::RepairReceipt) -> Result<()> {
+        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = connection.transaction()?;
+        project(&db, id)?;
+        let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
+        if s.head.as_deref() != Some(&input.oid) || !s.conflict.is_empty() { return Err(StoreError::WorkConflict); }
+        if !s.repairs.contains_key(&runner.to_string()) {
+            // A replay of an old successful receipt must not refresh readiness
+            // or clear a failure reported after that job finished.
+            return Ok(());
+        }
+        if let Some(request) = s.repairs.get(&runner.to_string()) {
+            if *request != input.request_id { return Err(StoreError::WorkConflict); }
+            s.repairs.remove(&runner.to_string());
+            s.blocked.remove(&runner.to_string());
+            s.revision += 1;
+            save(&db, id, &s)?;
+            append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
+        }
+        db.execute("INSERT INTO project_sync_ready VALUES($1,$2,$3,$4) ON CONFLICT(project_id,runner_id) DO UPDATE SET oid=excluded.oid,seen_ms=excluded.seen_ms",
+            params![id.to_string(), runner.to_string(), input.oid, super::super::unix_ms()])?;
+        db.commit()?;
+        self.wake_scheduler();
+        Ok(())
+    }
     pub(crate) fn project_sync_overview(&self) -> Result<Overview> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Overview::load(&db, states(&db)?, super::super::unix_ms())
