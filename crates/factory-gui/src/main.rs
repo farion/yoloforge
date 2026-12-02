@@ -7,6 +7,7 @@ mod design;
 mod dialogs;
 mod directs;
 mod infrastructure;
+mod project_sync_view;
 mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;

@@ -109,6 +109,18 @@ impl FactoryClient {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
             .header(RUNNER_HEADER, input.registration.to_string()).json(input).send().await).await
     }
+
+    pub async fn complete_sync_repair(&self, runner: RunnerId, reg: RegistrationId, id: ProjectId,
+        input: &project_sync::RepairReceipt,
+    ) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/sync/{id}/repair", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).json(input).send().await).await
+    }
+
+    pub async fn request_sync_repair(&self, id: ProjectId, input: &project_sync::Repair) -> Result<project_sync::State, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/projects/{id}/sync-repair", self.base))
+            .json(input).send().await).await
+    }
     pub async fn sync_activity(&self, runner: RunnerId, reg: RegistrationId, id: ProjectId, input: &project_sync::Activity) -> Result<(), ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}/activity", self.base))
             .header(RUNNER_HEADER, reg.to_string()).timeout(Duration::from_secs(1))

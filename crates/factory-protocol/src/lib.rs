@@ -196,6 +196,8 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerView {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub project_sync_status: std::collections::BTreeMap<ProjectId, project_sync::ProjectStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_sync: Option<project_sync::RunnerStatus>,
     /// Runner-measured HTTP round-trip time to the Factory.

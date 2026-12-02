@@ -716,6 +716,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         TASK_FILES_CAPABILITY,
         CONTEXT_PLANNING_CAPABILITY,
         LOCAL_PROJECT_CAPABILITY,
+        factory_protocol::project_sync::REPAIR_CAPABILITY,
     ]
     .into_iter()
     .chain(managed.then_some([
@@ -735,13 +736,21 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
         capability != AUTOMATIC_CHECKPOINT_CAPABILITY
             && capability != factory_protocol::directs::CAPABILITY
             && capability != MERGER_CAPABILITY
+            && capability != factory_protocol::project_sync::REPAIR_CAPABILITY
     });
 }
 
 fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
-    if capabilities.len() != 19 {
+    if capabilities.len() <= 18 {
         return false;
     }
+    if let Some(index) = capabilities.iter().position(|capability|
+        capability == factory_protocol::project_sync::REPAIR_CAPABILITY)
+    {
+        capabilities.remove(index);
+        if capabilities.len() <= 18 { return true; }
+    }
+    if capabilities.len() != 19 { return false; }
     let Some(index) = capabilities.iter().position(|capability| capability == factory_protocol::directs::CAPABILITY) else {
         return false;
     };
@@ -1287,7 +1296,8 @@ mod startup_identity_tests {
     fn managed_runner_registration_fits_server_limit_without_losing_git_recovery() {
         for managed in [false, true] {
             let mut capabilities = registration_capabilities(managed);
-            assert!(capabilities.len() <= 18);
+            assert!(capabilities.len() <= 19);
+            assert!(capabilities.iter().any(|cap| cap == factory_protocol::project_sync::REPAIR_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
             assert!(!capabilities.iter().any(|cap| cap == RUNNER_RESTART_CAPABILITY));

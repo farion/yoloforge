@@ -241,7 +241,7 @@ impl App {
                             ui.add_space(10.0);
                               for page in [
                                   Page::Tasks, Page::Questions,
-                                  Page::Sessions, Page::Releases, Page::ProjectActivity,
+                                  Page::Sessions, Page::Releases, Page::ProjectActivity, Page::Synchronization,
                               ] {
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
@@ -258,10 +258,12 @@ impl App {
                                              s, project, page, &self.settings.archived_orchestrator_failures),
                                      )
                                  };
-                                    let blocked = if page == Page::Tasks { None } else { design::offline(self.online) };
+                                    let blocked = if matches!(page, Page::Tasks | Page::Synchronization) { None } else { design::offline(self.online) };
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                        let selected = self.page() == page;
-                                       if release_running {
+                                       if page == Page::Synchronization {
+                                           crate::project_sync_view::navigation(ui, self, selected)
+                                       } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
                                                self.factory_flow.motion, crate::tr!("Release läuft"))
                                        } else {
@@ -410,6 +412,10 @@ impl App {
                     .inner_margin(if session_index.is_some() && self.online { 0 } else { 24 }),
             )
             .show(ctx, |ui| {
+                if self.active_tab == 0 && self.page() == Page::Synchronization && self.settings.project.is_some() {
+                    crate::project_sync_view::show(ui, self);
+                    return;
+                }
                 if !self.online {
                     crate::offline::show(ui, self);
                     return;
@@ -459,6 +465,7 @@ impl App {
                 match self.page() {
                      Page::Tasks => self.tasks(ui),
                      Page::Releases => {},
+                     Page::Synchronization => {},
                     Page::Questions => self.questions(ui),
                     Page::Sessions | Page::ProjectActivity | Page::Orchestrator | Page::Reviewer | Page::Supervisor | Page::Memorizer | Page::Merger => {
                         self.session_list(ui, self.page())
@@ -590,7 +597,9 @@ impl App {
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
         use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 
-        const MIN_TAB_WIDTH: f32 = 220.0;
+        // The leading status pill also needs space; below this width the ticket
+        // reference crowds out even the first word of the title. Stack earlier.
+        const MIN_TAB_WIDTH: f32 = 280.0;
         const MAX_TAB_WIDTH: f32 = 380.0;
         const LOGO_GAP: f32 = 8.0;
         let state_id = ui.id().with("session-tab-strip-state");
