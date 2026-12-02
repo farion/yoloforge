@@ -2279,7 +2279,7 @@ impl App {
                 matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger"));
             if shows_phases && !only_current_discussion {
                 if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, tab.root, tab.selected_execution) {
-                    self.view_intent_run(ticket.id, Some(run));
+                    self.switch_intent_run(index, s, ticket.id, run);
                 }
                 return;
             }
@@ -2288,9 +2288,9 @@ impl App {
         ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(title_only_padding));
     }
 
-    fn session_run_controls(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
-        runs: &[&RunnerCommand], root: CommandId, selected: Option<CommandId>,
-    ) -> Option<CommandId> {
+    fn session_run_controls<'a>(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
+        runs: &[&'a RunnerCommand], root: CommandId, selected: Option<CommandId>,
+    ) -> Option<&'a RunnerCommand> {
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
@@ -2337,11 +2337,11 @@ impl App {
                 #[cfg(test)]
                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-role", role)), tab.rect));
                 if tab.clicked() && !active {
-                    choice = Some(run.id);
+                    choice = Some(run);
                 }
                 if let Some(menu) = menu {
                     let popup = egui::Popup::menu(&menu).show(|ui| {
-                            for (option_index, run) in attempts.iter().enumerate() {
+                            for (option_index, run) in attempts.iter().copied().enumerate() {
                                 let title = if role == "Git Merge" {
                                     format!("{} · {}", label(option_index), timestamp(run.created_unix_ms))
                                 } else {
@@ -2352,7 +2352,7 @@ impl App {
                                 #[cfg(test)]
                                 ui.data_mut(|data| data.insert_temp(egui::Id::new(("test-session-attempt", run.id)), option.rect));
                                 if option.clicked() {
-                                    choice = Some(run.id);
+                                    choice = Some(run);
                                     ui.close();
                                 }
                             }

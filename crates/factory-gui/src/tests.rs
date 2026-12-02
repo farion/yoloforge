@@ -5576,7 +5576,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
 }
 
 #[test]
-fn opencode_tab_switches_runs_without_a_dialog() {
+fn opencode_tab_switches_runs_without_opening_another_tab() {
     for (size, wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -5587,6 +5587,7 @@ fn opencode_tab_switches_runs_without_a_dialog() {
         snapshot.tickets[0].intent_title = Some("Vorschau verbessern".into());
         let mut discussion = snapshot.commands[0].clone();
         discussion.id = CommandId::new();
+        let discussion_id = discussion.id;
         let spec = discussion.agent_spec.as_mut().unwrap();
         spec.discussion = true;
         spec.read_only = true;
@@ -5595,8 +5596,10 @@ fn opencode_tab_switches_runs_without_a_dialog() {
         let spec = git.agent_spec.as_mut().unwrap();
         spec.role = MERGER_ROLE.into();
         spec.prompt = format!("{DIRECT_MERGE_PREFIX}{root}");
+        let git_id = git.id;
         let mut merger = git.clone();
         merger.id = CommandId::new();
+        let merger_id = merger.id;
         merger.agent_spec.as_mut().unwrap().prompt = format!("{MERGE_PARENT_PREFIX}{}", git.id);
         snapshot.commands.extend([discussion, git, merger]);
         let mut review = snapshot.commands[0].clone();
@@ -5697,7 +5700,11 @@ fn opencode_tab_switches_runs_without_a_dialog() {
         let _ = draw(&mut app, vec![]);
         let _ = draw(&mut app, click_events(rect(reviewer).center()));
         assert!(app.dialog.is_none());
-        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(latest_review));
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs[0].root, latest_review);
+        assert_eq!(app.tabs[0].selected_execution, Some(latest_review));
+        assert!(app.tabs[0].sidebar_visible);
         let _ = draw(&mut app, vec![]);
         let attempts = rect(egui::Id::new("test-session-attempt-menu"));
         let _ = draw(&mut app, click_events(attempts.center()));
@@ -5705,7 +5712,20 @@ fn opencode_tab_switches_runs_without_a_dialog() {
         let first = rect(egui::Id::new(("test-session-attempt", first_review)));
         let _ = draw(&mut app, click_events(first.center()));
         assert!(app.dialog.is_none());
-        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(first_review));
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.active_tab, 1);
+        assert_eq!(app.tabs[0].root, first_review);
+        assert_eq!(app.tabs[0].selected_execution, Some(first_review));
+
+        for (role, run) in [(0, discussion_id), (3, git_id), (4, merger_id), (1, root)] {
+            let _ = draw(&mut app, vec![]);
+            let _ = draw(&mut app, click_events(rect(roles[role]).center()));
+            assert_eq!(app.tabs.len(), 1);
+            assert_eq!(app.active_tab, 1);
+            assert_eq!(app.tabs[0].root, run);
+            assert_eq!(app.tabs[0].selected_execution, Some(run));
+            assert!(app.tabs[0].sidebar_visible);
+        }
         assert!(app.settings.pending.is_empty());
     }
 }

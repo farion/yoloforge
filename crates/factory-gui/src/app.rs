@@ -1276,6 +1276,23 @@ impl App {
         }
     }
 
+    pub(crate) fn switch_intent_run(&mut self, index: usize, snapshot: &Snapshot, intent: TicketId, run: &RunnerCommand) {
+        let project = self.tabs[index].project;
+        let root = run.session_root();
+        let index = if let Some(existing) = self.tabs.iter().position(|tab| tab.project == project && tab.root == root) {
+            existing
+        } else {
+            // A phase is navigation within this tab. The archive and its in-flight
+            // reads belong to the old root; drafts are stored separately by root.
+            let mut tab = Self::new_session_tab(project, root, session_title(snapshot, run), None);
+            tab.sidebar_visible = self.tabs[index].sidebar_visible;
+            self.tabs[index] = tab;
+            index
+        };
+        self.tabs[index].select_intent(intent, Some(run.id));
+        self.active_tab = index + 1;
+    }
+
     fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
         let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
             let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == id)?;
