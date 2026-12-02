@@ -2805,13 +2805,9 @@
     "Ältere Meldungen laden",
     "Load older notifications"
   ],
-  "Aufgaben und Fragen": [
-    "Intents und Fragen",
-    "Intents and questions"
-  ],
-  "Noch keine Aufgaben oder Fragen in dieser Session.": [
-    "Noch keine Intents oder Fragen in dieser Session.",
-    "No Intents or questions in this Session yet."
+  "Noch keine Intents in dieser Session.": [
+    "Noch keine Intents in dieser Session.",
+    "No Intents in this Session yet."
   ],
   "{} Fragen": [
     "{} Fragen",

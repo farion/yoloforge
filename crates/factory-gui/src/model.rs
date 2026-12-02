@@ -1109,20 +1109,13 @@ pub(crate) fn intent_run_summary(
     status()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SessionActivity<'a> {
-    Task(&'a Ticket),
-    Question(&'a Question),
-}
-
-/// Execution order, then assigned tasks, then questions in server creation order.
-/// Question updates do not change the server's insertion order.
-pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_>> {
-    let mut commands: Vec<_> = s.commands.iter()
+/// Include both assigned and queued Intents. An explicitly selected Intent can
+/// also be shown here when viewing a run outside its original session.
+pub fn session_intents(s: &Snapshot, root: CommandId, selected: Option<TicketId>) -> Vec<&Ticket> {
+    let commands: Vec<_> = s.commands.iter()
         .filter(|c| c.kind == CommandKind::RunAgent && c.session_root() == root)
         .collect();
-    commands.sort_by_key(|c| c.created_unix_ms);
-    let project = commands.first().and_then(|c| command_project(s, c));
+    let project = commands.iter().min_by_key(|c| c.created_unix_ms).and_then(|c| command_project(s, c));
     // Publication moves an Intent's execution pointer to the Merger. Use
     // its explicit source chain to put the Intent back in the original session.
     let executions: BTreeMap<_, _> = s.tickets.iter().filter_map(|ticket| {
@@ -1132,36 +1125,30 @@ pub fn session_activity(s: &Snapshot, root: CommandId) -> Vec<SessionActivity<'_
             .map_or(id, |c| c.id);
         Some((ticket.id, source))
     }).collect();
-    let mut result = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    for c in commands {
-        let stream = s.streams.iter().find(|w| w.id == c.stream_id);
-        let mut tasks: Vec<_> = s.tickets.iter().filter(|t| {
-            !t.draft
-                && stream.is_some_and(|w| w.project_id == t.project_id)
-                && (t.execution_command == Some(c.id) || executions.get(&t.id) == Some(&c.id)
-                    || (t.execution_command.is_none() && c.id == root
-                        && stream.is_some_and(|w| w.ticket_ids.contains(&t.id))))
-        }).collect();
-        tasks.sort_by_key(|t| t.created_unix_ms);
-        for task in tasks {
-            if seen.insert(task.id) {
-                result.push(SessionActivity::Task(task));
-            }
-        }
-        for question in s.questions.iter().filter(|q| {
-            q.command_id == c.id && q.session_id == agent_session_id(root)
-        }) {
-            result.push(SessionActivity::Question(question));
-        }
-    }
-    let mut queued: Vec<_> = s.tickets.iter().filter(|t| {
-        !t.draft && t.requested_session == Some(root) && t.execution_command.is_none()
-            && Some(t.project_id) == project && !seen.contains(&t.id)
+    let runs: Vec<_> = commands.iter().filter_map(|c| {
+        Some((c.id, s.streams.iter().find(|w| w.id == c.stream_id)?))
     }).collect();
-    queued.sort_by_key(|t| (t.created_unix_ms, t.id));
-    result.extend(queued.into_iter().map(SessionActivity::Task));
-    result
+    let mut intents: Vec<_> = s.tickets.iter().filter(|t| {
+        selected == Some(t.id) || (!t.draft && (
+            (t.requested_session == Some(root) && t.execution_command.is_none() && Some(t.project_id) == project)
+            || runs.iter().any(|(id, stream)| stream.project_id == t.project_id
+                && (t.execution_command == Some(*id) || executions.get(&t.id) == Some(id)
+                    || (t.execution_command.is_none() && *id == root && stream.ticket_ids.contains(&t.id))))
+        ))
+    }).collect();
+    intents.sort_by_key(|t| std::cmp::Reverse((t.created_unix_ms, t.id)));
+    intents
+}
+
+/// Only the live execution can override its Intent's status with a question state.
+pub fn session_active_intent(s: &Snapshot, root: CommandId) -> Option<(TicketId, Option<&'static str>)> {
+    let command = viewed_execution(s, root, None).filter(|c| !session_closed(s, c))?;
+    let ticket = s.tickets.iter().filter(|t| t.execution_command == Some(command.id))
+        .max_by_key(|t| (t.created_unix_ms, t.id)).or_else(|| session_last_task(s, command))?;
+    let question = (command.state == CommandState::Accepted).then(|| session_status(s, command))
+        .filter(|status| [crate::tr!("Braucht Antwort"), question_status(QuestionState::AnswerQueued),
+            question_status(QuestionState::Unknown)].contains(status));
+    Some((ticket.id, question))
 }
 
 #[cfg(test)]
