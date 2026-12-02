@@ -179,21 +179,13 @@ pub(super) async fn clients(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn presence(State(app): State<App>) -> Response {
+    let store = app.store.clone();
+    let overview = tokio::task::spawn_blocking(move || store.project_sync_overview()).await
+        .ok().and_then(Result::ok);
     let registry = app.registry.read().await;
     let now = unix_ms();
     Json(DesktopPresence {
-        runners: registry.entries.iter().map(|(id, entry)| RunnerView {
-            ping_ms: entry.ping_ms,
-            ip: entry.ip,
-            capabilities: entry.input.capabilities.clone(),
-            id: *id,
-            name: entry.input.name.clone(),
-            location: entry.input.location,
-            version: entry.input.version.clone(),
-            connection: ConnectionState::from_age(entry.seen.elapsed()),
-            last_seen_unix_ms: entry.unix_ms,
-            opencode: entry.input.opencode.clone(),
-        }).collect(),
+        runners: registry.entries.iter().map(|(id, entry)| entry.view(*id, overview.as_ref())).collect(),
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000
                 && registry.entries.get(&instance.runner_id)

@@ -55,6 +55,34 @@ struct Entry {
     registration: RegistrationId,
     seen: Instant,
     unix_ms: u64,
+    registered_unix_ms: u64,
+    sync_activity: std::sync::Mutex<BTreeMap<(ProjectId, RequestId), (Instant, String)>>,
+}
+const SYNC_ACTIVITY_LEASE: std::time::Duration = std::time::Duration::from_secs(30);
+
+impl Entry {
+    fn view(&self, id: RunnerId, overview: Option<&store::project_sync::Overview>) -> RunnerView {
+        let connection = ConnectionState::from_age(self.seen.elapsed());
+        let project_sync = overview.map(|overview| {
+            let activity = self.sync_activity.lock().unwrap();
+            overview.status(id, self.registered_unix_ms, |project, head|
+                connection == ConnectionState::Online && activity.iter().any(|(&(id, _), (seen, oid))|
+                    id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
+        });
+        RunnerView {
+            project_sync,
+            ping_ms: self.ping_ms,
+            ip: self.ip,
+            capabilities: self.input.capabilities.clone(),
+            id,
+            name: self.input.name.clone(),
+            location: self.input.location,
+            version: self.input.version.clone(),
+            connection,
+            last_seen_unix_ms: self.unix_ms,
+            opencode: self.input.opencode.clone(),
+        }
+    }
 }
 #[derive(Default)]
 struct Registry {
@@ -153,6 +181,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{id}/project-sync", get(project_sync_routes::list))
         .route("/v1/runners/{id}/project-sync/{project}", axum::routing::get(project_sync_routes::download)
             .put(project_sync_routes::offer).post(project_sync_routes::ack))
+        .route("/v1/runners/{id}/project-sync/{project}/activity", post(project_sync_routes::activity))
         .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
         .route(
             "/v1/projects/{id}/models",
@@ -792,6 +821,7 @@ async fn register(
             return db_error(StoreError::Internal, RequestId::new());
         }
     }
+    let registered_unix_ms = unix_ms();
     registry.entries.insert(
         body.id,
         Entry {
@@ -800,7 +830,9 @@ async fn register(
             input: body,
             registration: id,
             seen: now,
-            unix_ms: unix_ms(),
+            unix_ms: registered_unix_ms,
+            registered_unix_ms,
+            sync_activity: Default::default(),
         },
     );
     registry.revision.0 += 1;
@@ -984,18 +1016,7 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
         runners: registry
             .entries
             .iter()
-            .map(|(id, e)| RunnerView {
-                ping_ms: e.ping_ms,
-                ip: e.ip,
-                capabilities: e.input.capabilities.clone(),
-                id: *id,
-                name: e.input.name.clone(),
-                location: e.input.location,
-                version: e.input.version.clone(),
-                connection: ConnectionState::from_age(e.seen.elapsed()),
-                last_seen_unix_ms: e.unix_ms,
-                opencode: e.input.opencode.clone(),
-            })
+            .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview)))
             .collect(),
         projects: durable.projects,
         tickets: durable.tickets,

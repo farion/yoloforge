@@ -581,7 +581,8 @@ impl WorkingIndicator {
         let count = Self::COUNT;
         // The whole wave leaves the row before the next pass starts
         // in the opposite direction. Inactive positions are small dots.
-        let width = 6;
+        let trail = crate::design::WORK_INDICATOR_COLORS;
+        let width = trail.len();
         let pass = (count + width - 1) as f64 * 0.05;
         let right_pause = 0.22;
         let left_pause = 0.45;
@@ -591,15 +592,7 @@ impl WorkingIndicator {
         let (elapsed, pause) = if moving_right { (phase, right_pause) } else { (phase - turn, left_pause) };
         let head = (elapsed / 0.05).floor() as usize;
         let idle = ((elapsed - pass) / pause).clamp(0.0, 1.0) as f32;
-        let dot = Color32::from_rgb(48, 64, 102).gamma_multiply(1.0 - idle * 0.35);
-        let trail = [
-            Color32::from_rgb(117, 151, 244),
-            Color32::from_rgb(86, 114, 193),
-            Color32::from_rgb(62, 83, 145),
-            Color32::from_rgb(44, 60, 106),
-            Color32::from_rgb(32, 44, 77),
-            Color32::from_rgb(27, 36, 61),
-        ];
+        let dot = crate::design::WORK_INDICATOR_DOT.gamma_multiply(1.0 - idle * 0.35);
         for index in 0..count {
             let position = if moving_right { index } else { count - 1 - index };
             let color = active.then(|| head.checked_sub(position).and_then(|age| trail.get(age)).copied()).flatten();

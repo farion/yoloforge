@@ -45,8 +45,76 @@ struct Node {
     address: Option<String>,
     status: String,
     activity: String,
+    sync: Option<(String, Color32)>,
     detail: String,
     color: Color32,
+}
+
+fn runner_sync(status: Option<factory_protocol::project_sync::RunnerStatus>, online: bool) -> (String, Color32) {
+    let Some(status) = status else { return (crate::tr!("Sync-Status unbekannt").into(), MUTED); };
+    if status.projects == 0 { return (crate::tr!("Keine Sync-Projekte").into(), MUTED); }
+    if status.behind == 0 {
+        return if online { (crate::tr!("Sync aktuell").into(), BLUE) }
+            else { (crate::tr!("Sync zuletzt aktuell").into(), MUTED) };
+    }
+    let behind = if status.behind == 1 { crate::tr!("1 Projekt hinterher").into() }
+        else { crate::tr!("{} Projekte hinterher", status.behind) };
+    if !online { return (behind, MUTED); }
+    if status.syncing {
+        (crate::tr!("{} · Sync läuft", behind), BLUE)
+    } else if status.blocked > 0 {
+        (crate::tr!("{} · Sync blockiert", behind), AMBER)
+    } else {
+        (behind, MUTED)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RunnerSyncIndicator { Idle, Current, Syncing }
+
+impl RunnerSyncIndicator {
+    pub(crate) const WIDTH: f32 = 14.0;
+
+    pub(crate) fn for_app(app: &App) -> Option<Self> {
+        let snapshot = app.snapshot.as_ref().filter(|_| app.online)?;
+        let mut current = true;
+        let mut has_projects = false;
+        for runner in snapshot.runners.iter().filter(|r| !app.runner_removed(r.id)) {
+            let online = runner.connection == ConnectionState::Online;
+            if let Some(sync) = runner.project_sync {
+                if online && sync.syncing { return Some(Self::Syncing); }
+                has_projects |= sync.projects > 0;
+                current &= online && sync.behind == 0;
+            } else {
+                current = false;
+            }
+        }
+        Some(if has_projects && current { Self::Current } else { Self::Idle })
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Idle => crate::tr!("Sync nicht bestätigt"),
+            Self::Current => crate::tr!("Sync aktuell"),
+            Self::Syncing => crate::tr!("Sync läuft"),
+        }
+    }
+
+    pub(crate) fn paint(self, ui: &egui::Ui, center: Pos2) {
+        use crate::design::{WORK_INDICATOR_COLORS, WORK_INDICATOR_DOT};
+        let (size, color) = match self {
+            Self::Idle => (3.0, WORK_INDICATOR_DOT),
+            Self::Current => (8.0, WORK_INDICATOR_COLORS[0]),
+            Self::Syncing => {
+                const STEP: f64 = 0.085;
+                let time = ui.input(|input| input.time);
+                let step = (time / STEP).floor() as usize;
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(STEP - time.rem_euclid(STEP)));
+                (8.0, WORK_INDICATOR_COLORS[step % WORK_INDICATOR_COLORS.len()])
+            }
+        };
+        ui.painter().rect_filled(Rect::from_center_size(center, Vec2::splat(size)), 0, color);
+    }
 }
 #[derive(Default)]
 struct Graph {
@@ -214,13 +282,14 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             },
             title:client.name.clone(),status:if fresh {crate::tr!("Kürzlich aktiv")} else {crate::tr!("Kontakt veraltet")}.into(),
             activity:String::new(),
+            sync:None,
             detail:crate::tr!("Client: {}\nGerät: {}\nLetzter authentifizierter Kontakt: {}\nKeine dauerhafte Verbindungsgarantie. Clients ohne Präsenzheader sind nicht einzeln erkennbar.", client.id,client.device_id.map_or_else(||crate::tr!("Gemeinsamer Serverzugang").into(),|id|id.to_string()),timestamp(client.observed_unix_ms)),
             color:if fresh {GREEN} else {MUTED}}
     }).collect::<Vec<_>>();
     let clients = if clients.is_empty() {
         vec![Node {version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
             compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
-            service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:crate::tr!("Dieser Desktop").into(),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
+            service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:crate::tr!("Dieser Desktop").into(),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),sync:None,detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
     } else {
         clients
     };
@@ -233,6 +302,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
         service:None,address:Some(app.server.clone()),id:"server".into(),icon:icons::HARD_DRIVES,title:crate::tr!("Factory-Server").into(),
         status:if app.online {crate::tr!("Verbunden")} else {"Offline"}.into(),activity:activity.text(),
+        sync:None,
         detail:crate::tr!("{}\nVersion: {}\nBoot: {}\nNur der aktuell verbundene Factory-Server ist bekannt.", app.server,app.snapshot.as_ref().map_or(crate::tr!("unbekannt"),|s|s.server_version.as_str()),app.snapshot.as_ref().map_or_else(||crate::tr!("unbekannt").into(),|s|s.boot_id.to_string())),
         color:if app.online {GREEN} else {AMBER}};
     let edges = clients
@@ -362,6 +432,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
         runners.push(Node {version,compatibility:Some(compatibility::runner(s,r,healthy)),
             service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
+            sync:Some(runner_sync(r.project_sync, healthy)),
             detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
         for instance in instances.iter().filter(|i| i.runner_id == r.id) {
             let commands = instance
@@ -374,14 +445,14 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             let fresh = healthy && now.saturating_sub(instance.observed_unix_ms) < 30_000;
             let color = if fresh { a.color() } else { MUTED };
             let key = instance_key(r.id, &instance.id);
-            nodes.push(Node {version:version_text(opencode_version(&r.opencode),None),compatibility:None,
+            nodes.push(Node {version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("OpenCode · {}",crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
                 detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}\nPräsenz meldet den Dienst, nicht den Fortschritt einzelner Aufträge.", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
             edges.push((runner_key(r.id), key, color));
         }
         if !has_instances {
             let key = format!("unknown:{}", r.id);
-            nodes.push(Node {version:version_text(opencode_version(&r.opencode),None),compatibility:None,
+            nodes.push(Node {version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Präsenz unbekannt").into(),activity:crate::tr!("Keine Instanz bestätigt").into(),detail:crate::tr!("Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.", r.name),color:MUTED});
             edges.push((runner_key(r.id), key, MUTED));
         }
@@ -395,6 +466,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         nodes.push(Node {
             version:version_text(None,None), compatibility:None,
             service: None,
+            sync: None,
             address: None,
             id: key,
             icon: icons::TERMINAL_WINDOW,
@@ -462,6 +534,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         title: runner.name.clone(), address: Some(crate::tr!("IP unbekannt").into()),
                         status: if runner.removing { crate::tr!("Entfernen ausstehend") } else { crate::tr!("Wartet auf Runner-Verbindung") }.into(),
                         activity: crate::tr!("Lokal gespeichert").into(),
+                        sync: Some(runner_sync(None, false)),
                         detail: crate::tr!("Von dieser GUI verwalteter lokaler Runner.").into(),
                         color: MUTED,
                     });
@@ -524,8 +597,8 @@ fn start_action_loading(app: &App) -> bool {
 #[derive(Clone, Copy)]
 enum RunnerNodeAction { Remove(RunnerId), Restart(RunnerId) }
 
-const ROW_HEIGHT: f32 = 212.0;
-const NODE_HEIGHT: f32 = 188.0;
+const ROW_HEIGHT: f32 = 236.0;
+const NODE_HEIGHT: f32 = 212.0;
 const MIN_NODE_WIDTH: f32 = 200.0;
 const STANDARD_COLUMN_GAP: f32 = 40.0;
 const LOCAL_RETURN_COLUMN_GAP: f32 = 72.0;
@@ -764,6 +837,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             .map(|address| (address, 12.0, MUTED, 49.0))
             .into_iter()
             .chain(node.service.as_ref().map(|service| (service, 12.0, MUTED, 146.0)))
+            .chain(node.sync.as_ref().map(|(sync, color)| (sync, 12.0, *color, 194.0)))
             .chain([
                 (&node.status, 14.0, node.color, 73.0),
                 (&node.version, 12.0, MUTED, 99.0),
@@ -810,6 +884,10 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             ui.strong(&node.title);
             ui.monospace(&node.version);
             ui.colored_label(node.color, &node.status);
+            if let Some((sync, color)) = &node.sync {
+                ui.colored_label(*color, sync);
+                ui.label(crate::tr!("Vergleicht die bestätigten Git-Projektstände des Runners mit der Factory."));
+            }
             if let Some(compatibility) = node.compatibility.as_ref().filter(|c| !c.detail.is_empty()) {
                 if compatibility.state != CompatibilityState::Unknown {
                     ui.colored_label(compatibility.color(),compatibility.label);
@@ -823,14 +901,15 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 egui::WidgetType::Label,
                 true,
                 format!(
-                    "{} · {}{} · {} · {}",
+                    "{} · {}{} · {} · {}{}",
                     node.title,
                     node.address
                         .as_ref()
                         .map_or_else(String::new, |address| format!("{address} · ")),
                     node.status,
                     node.activity,
-                    node.version
+                    node.version,
+                    node.sync.as_ref().map_or_else(String::new, |(sync, _)| format!(" · {sync}")),
                 ),
             )
         });
@@ -906,6 +985,43 @@ mod tests {
             observed_unix_ms: now,
         }];
         app
+    }
+
+    #[test]
+    fn runner_sync_labels_and_header_indicator_follow_confirmed_project_state() {
+        use factory_protocol::project_sync::RunnerStatus;
+        let mut app = live_fixture();
+        app.settings.page = crate::model::Page::Infrastructure;
+        let ctx = app.backend.context().clone();
+        let mut slot = None;
+        for (frame, (behind, blocked, syncing, color, size, label)) in [
+            (3, 0, false, crate::design::WORK_INDICATOR_DOT, 3.0, "3 Projekte hinterher"),
+            (3, 1, false, crate::design::WORK_INDICATOR_DOT, 3.0, "3 Projekte hinterher · Sync blockiert"),
+            (3, 0, true, crate::design::WORK_INDICATOR_COLORS[2], 8.0, "3 Projekte hinterher · Sync läuft"),
+            (3, 0, true, crate::design::WORK_INDICATOR_COLORS[3], 8.0, "3 Projekte hinterher · Sync läuft"),
+            (0, 0, false, crate::design::WORK_INDICATOR_COLORS[0], 8.0, "Sync aktuell"),
+        ].into_iter().enumerate() {
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync = Some(RunnerStatus {
+                projects: 3, behind, blocked, syncing,
+            });
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1360.0, 900.0))),
+                time: Some((frame as f64 + 0.5) * 0.085),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx));
+            let link: Rect = ctx.data(|data| data.get_temp(egui::Id::new("test-header-connect"))).unwrap();
+            let center = Pos2::new(link.right() - 4.0, link.center().y);
+            assert_eq!(center, *slot.get_or_insert(center), "Indicator changes must not reflow the header");
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
+                if rect.rect == Rect::from_center_size(center, Vec2::splat(size)) && rect.fill == color)), "{label}");
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.job.text == label)), "{label}");
+        }
+        let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
+        runner.connection = ConnectionState::Unreachable;
+        assert_eq!(RunnerSyncIndicator::for_app(&app), Some(RunnerSyncIndicator::Idle));
+        assert_eq!(workers(&app, None, false, now_ms()).columns[0].1[0].sync.as_ref().unwrap().0,
+            crate::tr!("Sync zuletzt aktuell"));
     }
 
     #[test]

@@ -63,6 +63,28 @@ pub(super) async fn ack(State(app): State<App>, Path((id, project)): Path<(Runne
     db_call(RequestId::new(), move || app.store.sync_report(id, project, &input.oid, input.error.as_deref())).await
 }
 
+pub(super) async fn activity(State(app): State<App>, Path((id, project)): Path<(RunnerId, ProjectId)>,
+    headers: HeaderMap, Json(input): Json<wire::Activity>) -> Response {
+    let registry = match runner_access(&app, id, &headers).await {
+        Ok(registry) => registry,
+        Err(error) => return *error,
+    };
+    let mut activity = registry.entries[&id].sync_activity.lock().unwrap();
+    let key = (project, input.attempt);
+    activity.retain(|_, (seen, _)| seen.elapsed() < SYNC_ACTIVITY_LEASE);
+    if input.active {
+        if !valid_git_oid(&input.oid) {
+            return db_error(StoreError::Invalid("Ungültiger Basiscommit"), input.attempt);
+        }
+        if activity.len() < 128 || activity.contains_key(&key) {
+            activity.insert(key, (Instant::now(), input.oid));
+        }
+    } else {
+        activity.remove(&key);
+    }
+    Json(()).into_response()
+}
+
 pub(super) async fn resolve(State(app): State<App>, Path(id): Path<ProjectId>, Json(input): Json<wire::Resolve>) -> Response {
     db_call(RequestId::new(), move || app.store.resolve_sync(id, input)).await
 }

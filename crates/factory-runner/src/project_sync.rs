@@ -307,28 +307,61 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     let Some(head) = p.state.head.clone() else {
         return Ok(());
     };
-    let input = wire::Input { registration: reg, source: String::new(), oid: head.clone(), error: None };
+    let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref(), locals);
+    if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
+        with_activity(client, runner, reg, p.id, &head, apply).await
+    } else {
+        apply.await
+    }
+}
+
+async fn with_activity(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, id: ProjectId, head: &str,
+    work: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    let attempt = RequestId::new();
+    let active = wire::Activity { attempt, oid: head.into(), active: true };
+    // Telemetry is optional, including during rolling upgrades. Never fail a sync over it.
+    if client.sync_activity(runner, reg, id, &active).await.is_err() {
+        return work.await;
+    }
+    let result = tokio::select! {
+        result = work => result,
+        () = async {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                let _ = client.sync_activity(runner, reg, id, &active).await;
+            }
+        } => unreachable!(),
+    };
+    let _ = client.sync_activity(runner, reg, id, &wire::Activity { active: false, ..active }).await;
+    result
+}
+
+async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p: &wire::Project,
+    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>, locals: Vec<(String, PathBuf)>,
+) -> Result<()> {
+    let input = wire::Input { registration: reg, source: String::new(), oid: head.into(), error: None };
     let missing = tokio::task::block_in_place(|| -> Result<bool> {
-        init(&cache, &head)?;
-        Ok(tip(&cache, &head).is_none())
+        init(cache, head)?;
+        Ok(tip(cache, head).is_none())
     })?;
     let bundle = if missing {
-        let request = wire::Download { oid: head.clone(), from: applied.clone() };
+        let request = wire::Download { oid: head.into(), from: applied.map(str::to_owned) };
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("base.bundle");
         client.sync_bundle(runner, reg, p.id, &request, &path).await?;
         Some((dir, path))
     } else { None };
     tokio::task::block_in_place(|| -> Result<()> {
-        if let Some((_, path)) = &bundle { import(&cache, &head, path)?; }
-        git(&cache, &["update-ref", &format!("refs/factory/commits/{head}"), &head])?;
-        align_cache(&cache, &p.branch, &head, current.as_deref(), applied.as_deref(),
+        if let Some((_, path)) = &bundle { import(cache, head, path)?; }
+        git(cache, &["update-ref", &format!("refs/factory/commits/{head}"), head])?;
+        align_cache(cache, &p.branch, head, current, applied,
             p.state.replace.get(&format!("{runner}/cache")).map(String::as_str))?;
         Ok(())
     })?;
     let mut failures = Vec::new();
     for (key, path) in locals {
-        if let Err(error) = tokio::task::block_in_place(|| align(&path, &cache, &p.branch, &head, p.state.replace.get(&key).map(String::as_str))) {
+        if let Err(error) = tokio::task::block_in_place(|| align(&path, cache, &p.branch, head, p.state.replace.get(&key).map(String::as_str))) {
             failures.push(format!("{}: {error:#}", path.display()));
         }
     }
@@ -509,8 +542,24 @@ mod tests {
             let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
             project(&client, runner, workspace, reg, spec).await.unwrap();
         }
+        let status = async |id| {
+            client.desktop_presence().await.unwrap().runners.into_iter().find(|r| r.id == id)
+                .unwrap().project_sync.unwrap()
+        };
+        let current = wire::RunnerStatus { projects: 1, behind: 0, blocked: 0, syncing: false };
+        assert_eq!(status(a.id).await, current);
+        assert_eq!(status(b.id).await, current);
         let published = commit_file(&a_path, "reviewer", "approved in green\n");
         confirm_commit(&client, a.id, &a_root, a_reg, p.id, &published, Some(&a_path)).await.unwrap();
+        let behind = wire::RunnerStatus { behind: 1, ..current };
+        assert_eq!(status(a.id).await, current);
+        assert_eq!(status(b.id).await, behind);
+        let activity = wire::Activity { attempt: RequestId::new(), oid: published.clone(), active: true };
+        assert!(client.sync_activity(b.id, a_reg, p.id, &activity).await.is_err(), "Stale registration must not report activity");
+        client.sync_activity(b.id, b_reg, p.id, &activity).await.unwrap();
+        assert_eq!(status(b.id).await, wire::RunnerStatus { syncing: true, ..behind });
+        client.sync_activity(b.id, b_reg, p.id, &wire::Activity { active: false, ..activity }).await.unwrap();
+        assert_eq!(status(b.id).await, behind);
         assert!(confirm_commit(&client, a.id, &a_root, a_reg, p.id, &"f".repeat(40), None).await.is_err(),
             "A private or absent commit cannot be called published just because the cache is ready");
         fs::write(b_path.join("base"), "draft\n").unwrap();
@@ -518,6 +567,7 @@ mod tests {
         assert!(project(&client, b.id, &b_root, b_reg, spec).await.is_err());
         let blocked = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
         assert!(blocked.blocked[&b.id.to_string()].contains("committen"));
+        assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
         assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
         fs::write(b_path.join("base"), "base\n").unwrap();
@@ -525,6 +575,7 @@ mod tests {
         project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
         assert_eq!(tip(&b_path, "HEAD").unwrap(), published);
         assert!(client.sync_projects(b.id, b_reg).await.unwrap()[0].state.blocked.is_empty());
+        assert_eq!(status(b.id).await, current);
 
         // Simulate independent committed work while Runner B is disconnected.
         let left = commit_file(&a_path, "left", "a\n");

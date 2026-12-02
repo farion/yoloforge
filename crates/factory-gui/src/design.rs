@@ -16,6 +16,15 @@ pub const LIST_ROW_HEIGHT: f32 = 44.0;
 pub const PICKER_ROW_HEIGHT: f32 = 38.0;
 pub const MAIN_MENU_ITEM_GAP: f32 = 4.0;
 pub const RUNNER_ICON: &str = egui_phosphor::regular::CPU;
+pub(crate) const WORK_INDICATOR_DOT: Color32 = Color32::from_rgb(48, 64, 102);
+pub(crate) const WORK_INDICATOR_COLORS: [Color32; 6] = [
+    Color32::from_rgb(117, 151, 244),
+    Color32::from_rgb(86, 114, 193),
+    Color32::from_rgb(62, 83, 145),
+    Color32::from_rgb(44, 60, 106),
+    Color32::from_rgb(32, 44, 77),
+    Color32::from_rgb(27, 36, 61),
+];
 pub const HOVER_FILL: Color32 = Color32::from_rgb(54, 65, 81);
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.

@@ -32,6 +32,12 @@ Datensicherung der Factory.** `factoryd` und die Runner benötigen Git.
   überschrieben oder nur ins Log geschrieben: Der Runner meldet den Blocker an
   die Factory, die Inbox zeigt ihn auch bei vorhandenem älteren Basiscommit.
   Nach dem Beheben wird automatisch erneut synchronisiert.
+- Die Runner-Kacheln unter **Infrastruktur** zeigen, für wie viele Projekte
+  der Runner den aktuellen Basiscommit noch nicht bestätigt hat. Gezählt
+  werden Projekte, nicht Commits oder Intents. Der Header zeigt den Status
+  über alle angezeigten Runner: dunkler Punkt ohne bestätigten Abgleich,
+  blaues Quadrat bei aktuellem Stand, Farbwechsel während eines gemeldeten
+  Abgleichs. Ein Offline-Runner zählt nicht als aktuell bestätigt.
 - Unvereinbare Dateiänderungen bleiben in der Inbox sichtbar und sperren neue
   Intents auf dem alten Stand; bestehende Arbeit wird nicht verworfen.
   Die Konfliktcommits werden zusätzlich als

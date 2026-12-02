@@ -109,6 +109,11 @@ impl FactoryClient {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
             .header(RUNNER_HEADER, input.registration.to_string()).json(input).send().await).await
     }
+    pub async fn sync_activity(&self, runner: RunnerId, reg: RegistrationId, id: ProjectId, input: &project_sync::Activity) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}/activity", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).timeout(Duration::from_secs(1))
+            .json(input).send().await).await
+    }
     pub async fn release_checkouts(&self, runner: RunnerId, registration: RegistrationId) -> Result<Vec<releases::Checkout>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/releases/checkouts", self.base))
             .header(RUNNER_HEADER, registration.to_string()).timeout(Duration::from_secs(4)).send().await).await

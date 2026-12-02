@@ -287,6 +287,44 @@ pub(super) fn states(db: &Connection) -> Result<BTreeMap<ProjectId, wire::State>
     }).collect()
 }
 
+pub(crate) struct Overview {
+    states: BTreeMap<ProjectId, wire::State>,
+    confirmed: BTreeMap<(RunnerId, ProjectId), (String, u64)>,
+}
+
+impl Overview {
+    pub(super) fn load(db: &Connection, states: BTreeMap<ProjectId, wire::State>, now: u64) -> Result<Self> {
+        let mut stmt = db.prepare("SELECT r.project_id,r.runner_id,r.oid,r.seen_ms FROM project_sync_ready r
+            JOIN active_projects p ON p.id=r.project_id WHERE r.seen_ms>=$1")?;
+        let rows = stmt.query_map([now.saturating_sub(30_000).max(1)], |r| Ok((
+            r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, u64>(3)?,
+        )))?;
+        let confirmed = rows.map(|row| {
+            let (project, runner, oid, seen) = row?;
+            Ok(((runner.parse().map_err(|_| StoreError::Internal)?,
+                project.parse().map_err(|_| StoreError::Internal)?), (oid, seen)))
+        }).collect::<Result<_>>()?;
+        Ok(Self { states, confirmed })
+    }
+
+    pub(crate) fn status(&self, runner: RunnerId, registered: u64, active: impl Fn(ProjectId, &str) -> bool) -> wire::RunnerStatus {
+        let mut status = wire::RunnerStatus { projects: self.states.len(), ..Default::default() };
+        let key = runner.to_string();
+        for (&project, state) in &self.states {
+            let blocked = !state.conflict.is_empty() || state.blocked.contains_key(&key);
+            if !blocked && self.confirmed.get(&(runner, project)).is_some_and(|(oid, seen)|
+                *seen >= registered && state.head.as_ref() == Some(oid))
+            {
+                continue;
+            }
+            status.behind += 1;
+            status.blocked += usize::from(blocked);
+            status.syncing |= !blocked && state.head.as_deref().is_some_and(|head| active(project, head));
+        }
+        status
+    }
+}
+
 pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
     if state(db, id)?.is_some_and(|s| !s.conflict.is_empty()) {
         return Ok(Vec::new());
@@ -438,6 +476,10 @@ fn valid_external(url: &str) -> bool {
 }
 
 impl Store {
+    pub(crate) fn project_sync_overview(&self) -> Result<Overview> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Overview::load(&db, states(&db)?, super::super::unix_ms())
+    }
     fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
         let repo = self.3.join(id.to_string());
         fs::create_dir_all(&repo).map_err(|_| StoreError::Internal)?;

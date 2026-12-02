@@ -279,13 +279,21 @@ impl Backend {
                                 let dirty = dirty_tx.clone();
                                 presence = Some(AbortTask(tokio::spawn(async move {
                                     loop {
-                                        match client.desktop_presence().await {
-                                            Ok(state) => sender.send(Event::Presence(state)),
+                                        let seconds = match client.desktop_presence().await {
+                                            Ok(state) => {
+                                                let sync = state.runners.iter().any(|runner| runner.connection == ConnectionState::Online
+                                                    && runner.project_sync.is_some_and(|sync| sync.projects > 0));
+                                                sender.send(Event::Presence(state));
+                                                if sync { 2 } else { 10 }
+                                            }
                                             // Recheck the full connection through the existing
                                             // error/reconnect path, without discarding cached data.
-                                            Err(_) => dirty.send_modify(|value| *value = value.wrapping_add(1)),
-                                        }
-                                        tokio::time::sleep(Duration::from_secs(10)).await;
+                                            Err(_) => {
+                                                dirty.send_modify(|value| *value = value.wrapping_add(1));
+                                                10
+                                            }
+                                        };
+                                        tokio::time::sleep(Duration::from_secs(seconds)).await;
                                     }
                                 })));
                             }

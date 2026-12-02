@@ -2,6 +2,22 @@ use factory_core::{ProjectId, RegistrationId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Checkout confirmation against the current shared Git bases, not commit or intent counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunnerStatus {
+    pub projects: usize,
+    pub behind: usize,
+    pub blocked: usize,
+    pub syncing: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Activity {
+    pub attempt: factory_core::RequestId,
+    pub oid: String,
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct State {
     pub head: Option<String>,

@@ -536,7 +536,7 @@ impl App {
     }
 
     fn header_actions(&mut self, ui: &mut egui::Ui, status: &str, color: Color32,
-        galley: std::sync::Arc<egui::Galley>, width: f32,
+        galley: std::sync::Arc<egui::Galley>, width: f32, sync: Option<crate::infrastructure::RunnerSyncIndicator>,
     ) {
         let rect = ui.available_rect_before_wrap();
         let left = rect.right() - width;
@@ -553,8 +553,10 @@ impl App {
             &mut actions, egui_phosphor::regular::GEAR,
             crate::tr!("Factory-Einstellungen"), design::offline(self.online),
         );
-        let (rect, connection) = actions.allocate_exact_size(galley.size(), egui::Sense::click());
+        let sync_width = sync.map_or(0.0, |_| crate::infrastructure::RunnerSyncIndicator::WIDTH);
+        let (rect, connection) = actions.allocate_exact_size(galley.size() + egui::vec2(sync_width, 0.0), egui::Sense::click());
         let title = crate::tr!("Verbindungsübersicht");
+        let status = sync.map_or_else(|| status.to_owned(), |indicator| format!("{status} · {}", indicator.label()));
         connection.widget_info(|| egui::WidgetInfo::labeled(
             egui::WidgetType::Link, true, format!("{title}: {status}"),
         ));
@@ -565,6 +567,9 @@ impl App {
                 .with_underline(egui::Stroke::new(1.0_f32, link_color));
         }
         actions.painter().add(text);
+        if let Some(sync) = sync {
+            sync.paint(&actions, egui::pos2(rect.right() - 4.0, rect.center().y));
+        }
         let connection = connection.on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(format!("{status}\n{title}"));
         #[cfg(test)]
@@ -592,13 +597,15 @@ impl App {
         let delta_id = state_id.with("pending-scroll");
         let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT);
         let (status, color) = self.header_connection_status();
+        let sync = crate::infrastructure::RunnerSyncIndicator::for_app(self);
+        let sync_width = sync.map_or(0.0, |_| crate::infrastructure::RunnerSyncIndicator::WIDTH);
         let galley = ui.painter().layout_job(design::elided_text_job(
             status.clone(), egui::TextStyle::Body.resolve(ui.style()), color,
-            HEADER_STATUS_MAX_WIDTH, 1,
+             HEADER_STATUS_MAX_WIDTH - sync_width, 1,
         ));
         let gap = ui.spacing().item_spacing.x;
         let controls = 2.0 * (design::ICON_BUTTON_SIZE + gap);
-        let actions_width = galley.size().x + controls;
+        let actions_width = galley.size().x + controls + sync_width;
         let tab_count = self.tabs.iter().filter(|tab| !tab.preview).count();
         let tab_room = ui.available_width() - logo_size.x - LOGO_GAP - 2.0 * gap - actions_width;
         // On narrow windows, give the tabs their own row before they get too
@@ -613,7 +620,7 @@ impl App {
             egui::vec2(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
-            self.header_actions(ui, &status, color, galley, actions_width);
+            self.header_actions(ui, &status, color, galley, actions_width, sync);
             if !stacked {
                 ui.set_max_width(ui.available_width() - actions_width - gap);
             }
