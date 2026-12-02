@@ -394,7 +394,10 @@ impl App {
                     } else {
                         Color32::TRANSPARENT
                     })
-                    .inner_margin(egui::Margin::symmetric(22, 12)),
+                    .inner_margin(egui::Margin {
+                        bottom: if visible_session_header.is_some() { 0 } else { 12 },
+                        ..egui::Margin::symmetric(22, 12)
+                    }),
             )
             .show(ctx, |ui| {
                 if let Some(index) = visible_session_header {
@@ -2218,7 +2221,7 @@ impl App {
                 sw: 0, se: 0, ..egui::Frame::window(ui.style()).corner_radius
             })
             .inner_margin(egui::Margin {
-                bottom: 12, ..egui::Margin::same(design::DIALOG_PADDING)
+                bottom: 0, ..egui::Margin::same(design::DIALOG_PADDING)
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -2325,18 +2328,25 @@ impl App {
             if menu.is_some_and(|menu| menu.inner) { return true; }
         }
         let tab = &self.tabs[index];
-        if let Some((s, ticket)) = intent {
-            if let Some(run) = self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution) {
+        if let Some((ticket, tabs)) = intent.and_then(|(s, ticket)| {
+            self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution)
+                .map(|tabs| (ticket, tabs))
+        }) {
+            if let Some(run) = tabs.inner {
                 self.show_intent_run(ticket.id, Some(run), !dialog);
                 return true;
             }
+        } else {
+            // Only a title-only header needs bottom padding. The phase tabs
+            // (including the last row when wrapped) finish at the header edge.
+            ui.expand_to_include_y(ui.min_rect().bottom() + 12.0);
         }
         false
     }
 
     fn session_run_controls(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
         root: CommandId, selected: Option<CommandId>,
-    ) -> Option<CommandId> {
+    ) -> Option<egui::InnerResponse<Option<CommandId>>> {
         let runs = intent_runs(snapshot, ticket);
         if runs.iter().all(|run| intent_run_stage(run) == "Discussion" && run.session_root() == root) {
             return None;
@@ -2344,8 +2354,8 @@ impl App {
         if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger")) {
             return None;
         }
-        let mut choice = None;
-        ui.horizontal_wrapped(|ui| {
+        Some(ui.horizontal_wrapped(|ui| {
+            let mut choice = None;
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
                 let Some(latest) = group.last() else { continue; };
@@ -2419,8 +2429,8 @@ impl App {
                     }
                 }
             }
-        });
-        choice
+            choice
+        }))
     }
 
     fn run_tab_status(&self, snapshot: &Snapshot, project: ProjectId, run: &RunnerCommand,

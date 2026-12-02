@@ -139,7 +139,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    gemeinsam über `CLI_FONT_SIZE` steuern, ohne die übrige GUI zu verkleinern.
    Tab und Dialog zeigen dieselben Kopfaktionen; nur der Dialog hat im
    Inhaltskopf ein Schließen-X. Phasen-Tabs stehen in beiden Ansichten direkt
-   unter dem Inhaltskopf, nicht im Kopfmenü. Die Aktion zum Ansichtswechsel
+   unter dem Inhaltskopf, nicht im Kopfmenü. Die letzte Tab-Zeile schließt
+   bündig mit der Unterkante der Kopffläche ab. Die Aktion zum Ansichtswechsel
    ist bewusst spiegelbildlich: „Als Tab öffnen“ im Dialog, „Als Dialog öffnen“ im Tab.
    Sie öffnet dieselbe Session im Dialog, ohne den vorhandenen Tab zu schließen.
    Schließen oder „Als Tab öffnen“ führt zum vorhandenen Tab zurück, ohne ihn

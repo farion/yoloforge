@@ -5487,7 +5487,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
 
 #[test]
 fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+    for (size, wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.questions.clear();
@@ -5552,7 +5552,17 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
             assert!((header.width() - width).abs() <= 1.0, "{header:?}");
             assert!(header.contains_rect(rect(action)));
             assert!(roles.iter().all(|&id| header.contains_rect(rect(id))));
-            assert!(header.bottom() <= transcript().top() + 1.0);
+            assert_eq!(rect(roles[0]).top() < rect(roles[4]).top(), wraps);
+            let last_row_bottom = roles.iter().map(|&id| rect(id).bottom()).fold(f32::NEG_INFINITY, f32::max);
+            assert!((last_row_bottom - header.bottom()).abs() <= 1.0,
+                "Phase tabs end at {last_row_bottom}, but the header ends at {}", header.bottom());
+            let transcript = transcript();
+            let body = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK && rect.rect.contains_rect(transcript) =>
+                    Some(rect.rect.intersect(shape.clip_rect)),
+                _ => None,
+            }).expect("OpenCode should paint a separate transcript background");
+            assert!((body.top() - header.bottom()).abs() <= 1.0, "{header:?} / {body:?}");
         };
         let sidebar_drawn = |output: &egui::FullOutput| {
             let mut text = Vec::new();
@@ -5571,7 +5581,6 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let mut text = Vec::new();
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|text| text.contains("PARITY-42") && text.contains("Vorschau verbessern")));
-        assert!(rect(reviewer).bottom() < transcript().top());
         let _ = draw(&mut app, click_events(rect(promote).center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
@@ -5593,7 +5602,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         for id in roles {
             let bounds = rect(id);
             assert!(bounds.top() >= rect(open_dialog).bottom());
-            assert!(bounds.bottom() < transcript().top());
+            assert!(bounds.bottom() <= transcript().top() + 1.0);
             assert!(bounds.right() < size.x);
         }
         let expanded = transcript();
@@ -5610,7 +5619,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(sidebar_drawn(&output));
         assert!(rect(toggle).right() < rect(promote).left());
         assert!(rect(promote).right() < rect(close).left());
-        assert!(rect(reviewer).bottom() < transcript().top());
+        assert_header_fill(&output, promote, size.x - 2.0 * crate::design::DIALOG_OUTER_GAP);
         let _ = draw(&mut app, click_events(rect(close).center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.active_tab, original_tab);
