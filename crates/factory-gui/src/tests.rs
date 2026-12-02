@@ -1397,7 +1397,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
             assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.fill == crate::app::BLUE.gamma_multiply(0.7)
                     && rect.rect.expand(1.0).contains_rect(submit))));
-            assert!((transcript.top() - more.bottom() - 12.0).abs() <= 1.0, "No extra strip between header and transcript");
+            assert!((transcript.top() - more.bottom() - 4.0).abs() <= 1.0, "No extra strip between header and transcript");
             assert!(completed_turn.shapes.iter().any(|shape| matches!(&shape.shape,
                 egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK
                     && rect.rect.expand(1.0).contains_rect(transcript)
@@ -3787,11 +3787,20 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(!header_text.iter().any(|text| text.galley.job.text == egui_phosphor::regular::TERMINAL_WINDOW
         && text.pos.y <= session.0.bottom()));
     let status = task_display_status(app.snapshot.as_ref().unwrap(), &app.snapshot.as_ref().unwrap().tickets[0]);
-    let status = header_text.iter().find(|text| text.galley.job.text == status && text.pos.y < session.0.bottom()).unwrap();
+    assert!(!header_text.iter().any(|text| text.galley.job.text == status && text.pos.y < session.0.bottom()));
+    let question = header_text.iter().find(|text| text.galley.job.text == egui_phosphor::regular::QUESTION
+        && session.0.contains(text.pos)).unwrap();
+    assert_eq!(question.galley.job.sections[0].format.color, crate::app::AMBER);
     let tab_title = header_text.iter().find(|text| text.galley.job.text.starts_with("YOLO-123:") && text.pos.y < session.0.bottom()).unwrap();
-    assert!(status.pos.x + status.galley.size().x < tab_title.pos.x);
+    assert!(question.pos.x + question.galley.size().x < tab_title.pos.x);
     assert!(!header_text.iter().any(|text| text.galley.job.text == "Ansicht und Archiv"));
-    assert!(session.0.width() > 220.0, "Use spare space in the tab strip");
+    assert!(session.0.width() <= 190.0, "Tabs stay compact even with spare space");
+    let header = output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Rect(r) if r.fill == crate::design::SESSION_HEADER_FILL => Some(r.rect),
+        _ => None,
+    }).unwrap();
+    assert!(header.top() >= session.0.bottom() - 1.0 && header.height() <= 45.0,
+        "The single-row OpenCode content header should be compact: {header:?}; tab: {:?}", session.0);
     for (in_tab_strip, font) in [(true, egui::FontId::proportional(14.0)), (false, egui::FontId::monospace(14.0))] {
         let title = header_text.iter().find(|text| text.galley.job.text.starts_with("YOLO-123:")
             && (text.pos.y < session.0.bottom()) == in_tab_strip).unwrap();
@@ -3800,7 +3809,15 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
         let displayed: String = title.galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
         assert!(displayed.starts_with("YOLO-123: Titel"),
             "{displayed}; in_tab_strip={in_tab_strip}, tab_width={}, text_width={}", session.0.width(), title.galley.size().x);
-        assert!(title.galley.elided && displayed.ends_with('…'));
+        if in_tab_strip {
+            assert!(!displayed.ends_with('…') && displayed.len() < 30);
+            let alpha: Vec<_> = title.galley.job.sections.iter().map(|s| s.format.color.a()).collect();
+            assert_eq!(alpha.len(), 6);
+            assert_eq!(alpha[0], 255);
+            assert!(alpha.windows(2).all(|a| a[0] > a[1]) && alpha[5] <= 20, "{alpha:?}");
+        } else {
+            assert!(title.galley.elided && displayed.ends_with('…'));
+        }
     }
     assert!(output.shapes.iter().any(|s| matches!(&s.shape,
         egui::epaint::Shape::Rect(r) if r.fill == crate::app::BLUE
@@ -3824,6 +3841,44 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert_eq!(app.active_tab, 0);
     assert_eq!(app.snapshot.as_ref().unwrap().commands[0], command);
     assert!(app.settings.pending.is_empty(), "Closing a view must not issue a command");
+}
+
+#[test]
+fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
+    let mut app = fixture();
+    let project = app.settings.project.unwrap();
+    let root = app.snapshot.as_ref().unwrap().commands[0].id;
+    app.open_session(project, root);
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, time| ctx.run(egui::RawInput {
+        time: Some(time),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let gear = |output: &egui::FullOutput| {
+        let (tab, _) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-header-tab", 1usize)))).unwrap();
+        output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if tab.contains(t.pos) && t.galley.job.text == egui_phosphor::regular::GEAR_SIX =>
+                Some((t.angle, t.galley.job.sections[0].format.color)),
+            _ => None,
+        })
+    };
+    assert!(gear(&draw(&mut app, 0.0)).is_none());
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let color = crate::views::status_color(task_display_status(snapshot, &snapshot.tickets[0]));
+    let first = gear(&draw(&mut app, 0.2)).unwrap();
+    let second = gear(&draw(&mut app, 0.4)).unwrap();
+    assert_ne!(first.0, second.0);
+    assert_eq!((first.1, second.1), (color, color));
+    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    command.state = CommandState::Pending;
+    assert!(gear(&draw(&mut app, 0.6)).is_none());
+    let command = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+    command.state = CommandState::Succeeded;
+    command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    assert!(gear(&draw(&mut app, 0.8)).is_none());
 }
 
 #[test]
@@ -3997,7 +4052,7 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     let project = app.settings.project.unwrap();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let template = snapshot.commands[0].clone();
-    for _ in 0..4 {
+    for _ in 0..5 {
         snapshot.commands.push(RunnerCommand {
             intent_key: None,
             id: CommandId::new(),
@@ -4260,11 +4315,11 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
             ..Default::default()
         }, |ctx| app.draw_shell(ctx));
         let title = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.job.text == expected => Some(text),
+            egui::Shape::Text(text) if text.galley.job.text.starts_with("YOLO-123: Bild") => Some(text),
             _ => None,
         }).expect("The background tab must keep the Intent title");
         let visible: String = title.galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
-        assert!(visible.starts_with("YOLO-123: ") && visible.ends_with('…'), "{visible}");
+        assert!(expected.starts_with(&visible) && visible.len() < expected.len() && !visible.ends_with('…'), "{visible}");
     }
 
     app.tabs.clear();
