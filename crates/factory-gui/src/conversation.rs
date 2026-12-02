@@ -23,7 +23,9 @@ const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
-const ANSWER_BACKGROUND: Color32 = Color32::from_rgb(29, 36, 45);
+const QUESTION_BACKGROUND: Color32 = Color32::from_gray(23);
+const QUESTION_MARKER: Color32 = Color32::from_gray(47);
+const QUESTION_MARKER_WIDTH: f32 = 3.0;
 
 #[derive(Clone)]
 pub(crate) struct SubmittedPrompt {
@@ -70,16 +72,16 @@ impl SubmittedPrompt {
             }
             ui.add_space(height);
         }).response;
-        paint_user_background(ui, background, response.rect, marker);
+        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
         response
     }
 }
 
-fn paint_user_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, rect: egui::Rect, marker: Color32) {
+fn paint_marked_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, rect: egui::Rect, fill: Color32, marker: Color32, marker_width: f32) {
     ui.painter().set(background, egui::epaint::Shape::Vec(vec![
-        egui::epaint::Shape::rect_filled(rect, 0, USER_BACKGROUND),
+        egui::epaint::Shape::rect_filled(rect, 0, fill),
         egui::epaint::Shape::rect_filled(
-            egui::Rect::from_min_size(rect.left_top(), egui::vec2(USER_MARKER_WIDTH, rect.height())),
+            egui::Rect::from_min_size(rect.left_top(), egui::vec2(marker_width.min(rect.width()), rect.height())),
             0, marker,
         ),
     ]));
@@ -429,19 +431,27 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
 }
 
 pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>, choice_blocked: Option<&'static str>) {
+    let editing = app.is_some() && crate::model::needs_answer(question);
+    let background = (!editing).then(|| ui.painter().add(egui::Shape::Noop));
     let width = ui.available_width();
-    let margin = egui::Margin { top: design::QUESTION_START_PADDING, ..egui::Margin::symmetric(22, 0) };
-    egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+    let margin = egui::Margin {
+        top: if editing { design::QUESTION_START_PADDING } else { 0 },
+        ..egui::Margin::symmetric(22, 0)
+    };
+    let response = egui::Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.set_min_width((width - 44.0).max(1.0));
         transcript_style(ui);
+        let line = line_height(ui);
+        if !editing {
+            ui.visuals_mut().override_text_color = Some(MUTED);
+            ui.add_space(line);
+        }
         let payload = &question.external.payload;
         let permission = question.external.kind == QuestionKind::Permission;
         let title = payload["title"].as_str().filter(|title| !title.trim().is_empty()
             && !crate::model::generic_question_title(title));
         let description = payload["description"].as_str().filter(|text| !text.trim().is_empty()
             && Some(*text) != title);
-        let editing = app.is_some() && crate::model::needs_answer(question);
-
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
             let (icon, label) = if permission {
@@ -449,8 +459,10 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
             } else {
                 (egui_phosphor::regular::CHAT_CIRCLE_TEXT, crate::tr!("Frage"))
             };
-            ui.label(RichText::new(icon).size(15.0).color(MUTED));
-            question_caption(ui, label);
+            if editing {
+                ui.label(RichText::new(icon).size(15.0).color(MUTED));
+            }
+            ui.label(RichText::new(label).monospace().color(MUTED));
             // The history reflects what was saved, not an active delivery warning.
             let status = match question.state {
                 QuestionState::Unknown if crate::model::has_saved_answer(question) => crate::tr!("Antwort gespeichert"),
@@ -463,14 +475,18 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
                 QuestionState::Pending => AMBER,
                 QuestionState::Rejected => RED,
             };
-            design::compact_status_pill(ui, status, color, ui.available_width());
+            ui.label(RichText::new(status).monospace().color(color));
         });
-        if !editing || title.is_some() || description.is_some() || permission {
+        if !editing {
+            ui.add_space(line);
+        } else if title.is_some() || description.is_some() || permission {
             ui.add_space(design::QUESTION_SECTION_GAP);
         }
         if let Some(title) = title {
-            question_title(ui, title);
-            if description.is_some() { ui.add_space(design::QUESTION_HEADING_GAP); }
+            let text = RichText::new(title).monospace();
+            let text = if editing { text.strong() } else { text.color(MUTED) };
+            ui.add(egui::Label::new(text).wrap().selectable(true));
+            if editing && description.is_some() { ui.add_space(design::QUESTION_HEADING_GAP); }
         }
         if let Some(description) = description {
             ui.push_id("question-description", |ui| read_text(ui, description, true));
@@ -504,12 +520,11 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
                 let label = field["title"].as_str().filter(|text| !text.trim().is_empty() && Some(*text) != title);
                 let detail = field["description"].as_str().filter(|text| !text.trim().is_empty()
                     && Some(*text) != description && Some(*text) != label);
-                if (index > 0 || title.is_some() || description.is_some()) && (label.is_some() || detail.is_some()) {
-                    ui.add_space(design::QUESTION_SECTION_GAP);
+                if index > 0 || ((title.is_some() || description.is_some()) && (label.is_some() || detail.is_some())) {
+                    ui.add_space(line);
                 }
                 if let Some(label) = label {
-                    question_title(ui, label);
-                    if detail.is_some() { ui.add_space(design::QUESTION_HEADING_GAP); }
+                    read_text(ui, label, true);
                 }
                 if let Some(detail) = detail {
                     ui.push_id("field-description", |ui| read_text(ui, detail, true));
@@ -517,36 +532,22 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
                 question_answer(ui, question, Some(field));
             });
         }
-    });
-}
-
-fn question_caption(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).monospace().size(12.0).color(MUTED));
-}
-
-fn question_title(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).monospace().strong()).wrap().selectable(true));
+        ui.add_space(line);
+    }).response;
+    if let Some(background) = background {
+        paint_marked_background(ui, background, response.rect, QUESTION_BACKGROUND, QUESTION_MARKER, QUESTION_MARKER_WIDTH);
+    }
 }
 
 fn question_answer(ui: &mut egui::Ui, question: &Question, field: Option<&Value>) {
-    ui.add_space(9.0);
-    let width = ui.available_width();
-    egui::Frame::new()
-        .fill(ANSWER_BACKGROUND)
-        .corner_radius(5)
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            ui.set_min_width((width - 24.0).max(1.0));
-            question_caption(ui, crate::tr!("Antwort"));
-            ui.add_space(4.0);
-            ui.push_id("question-answer", |ui| {
-                if question.state == QuestionState::Unknown && !crate::model::has_saved_answer(question) {
-                    read_text(ui, crate::tr!("Keine Antwort gespeichert."), true);
-                } else {
-                    read_text(ui, &crate::dialogs::question_answer_text(question, field), true);
-                }
-            });
-        });
+    ui.push_id("question-answer", |ui| {
+        if question.state == QuestionState::Unknown && !crate::model::has_saved_answer(question) {
+            read_text(ui, crate::tr!("Keine Antwort gespeichert."), true);
+        } else {
+            ui.visuals_mut().override_text_color = Some(Color32::WHITE);
+            read_text(ui, &crate::dialogs::question_answer_text(question, field), true);
+        }
+    });
 }
 
 pub fn line_height(ui: &mut egui::Ui) -> f32 {
@@ -1611,7 +1612,7 @@ fn message_content(
         })
         .response;
     if let Some(background) = background {
-        paint_user_background(ui, background, response.rect, BLUE);
+        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, BLUE, USER_MARKER_WIDTH);
     }
     response
 }
@@ -2572,7 +2573,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_question_separates_header_body_and_answer_on_a_narrow_view() {
+    fn transcript_answered_question_uses_one_square_block_with_inline_status() {
         let app = crate::tests::fixture();
         let mut entry = app.snapshot.as_ref().unwrap().questions[0].clone();
         entry.state = QuestionState::Answered;
@@ -2582,35 +2583,62 @@ mod tests {
             "description":"Wie hast du die GUI gestartet, in der Enter noch eine neue Zeile macht?",
             "fields":[{"key":"app","title":"Getestete App","type":"string"}]
         });
-        let ctx = egui::Context::default();
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(360.0, 300.0))),
-            ..Default::default()
-        }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| question(ui, &entry, None));
-        });
-        fn inspect(shape: &egui::epaint::Shape, text: &mut Vec<(String, egui::Rect, egui::Color32)>, panels: &mut Vec<egui::Rect>) {
+        fn inspect<'a>(shape: &'a egui::Shape, text: &mut Vec<&'a egui::epaint::TextShape>, panels: &mut Vec<&'a egui::epaint::RectShape>) {
             match shape {
-                egui::epaint::Shape::Text(s) => text.push((s.galley.job.text.clone(), s.galley.rect.translate(s.pos.to_vec2()), s.galley.job.sections[0].format.color)),
-                egui::epaint::Shape::Rect(s) if s.fill == ANSWER_BACKGROUND => panels.push(s.rect),
-                egui::epaint::Shape::Vec(shapes) => {
+                egui::Shape::Text(s) => text.push(s),
+                egui::Shape::Rect(s) if s.fill != Color32::TRANSPARENT => panels.push(s),
+                egui::Shape::Vec(shapes) => {
                     for shape in shapes { inspect(shape, text, panels); }
                 }
                 _ => {}
             }
         }
-        let (mut text, mut panels) = (vec![], vec![]);
-        for shape in &output.shapes { inspect(&shape.shape, &mut text, &mut panels); }
-        let find = |needle| text.iter().find(|(line, _, _)| line.as_str() == needle).unwrap().1;
-        let title = find("Getestete App");
-        assert_eq!(text.iter().filter(|(line, _, _)| line == "Getestete App").count(), 1);
-        assert!(find(crate::tr!("Beantwortet")).bottom() <= title.top());
-        assert_eq!(text.iter().find(|(line, _, _)| line == crate::tr!("Beantwortet")).unwrap().2, MUTED);
-        assert_eq!(panels.len(), 1);
-        let answer = panels[0];
-        assert!(title.bottom() < answer.top() && answer.right() <= 360.0);
-        assert!(answer.contains_rect(find(crate::tr!("Antwort"))));
-        assert!(answer.contains_rect(find("cargo run --locked")));
+        for width in [360.0, 1000.0] {
+            let ctx = egui::Context::default();
+            let mut available = egui::Rect::NOTHING;
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 300.0))),
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    available = ui.available_rect_before_wrap();
+                    question(ui, &entry, None);
+                });
+            });
+            let (mut text, mut panels) = (vec![], vec![]);
+            for shape in &output.shapes { inspect(&shape.shape, &mut text, &mut panels); }
+            let find = |needle: &str, color| {
+                let mut matches = text.iter().filter(|s| s.galley.job.text == needle);
+                let shape = matches.next().unwrap_or_else(|| panic!("Missing {needle}"));
+                assert!(matches.next().is_none(), "Duplicate {needle}");
+                assert!(shape.galley.job.sections.iter().all(|section| {
+                    let actual = section.format.color;
+                    if actual == Color32::PLACEHOLDER { shape.fallback_color == color } else { actual == color }
+                }), "Wrong color for {needle}");
+                shape.galley.mesh_bounds.translate(shape.pos.to_vec2())
+            };
+            let heading = find(crate::tr!("Frage"), MUTED);
+            let status = find(crate::tr!("Beantwortet"), MUTED);
+            let title = find("Getestete App", MUTED);
+            let description = find("Wie hast du die GUI gestartet, in der Enter noch eine neue Zeile macht?", MUTED);
+            let answer = find("cargo run --locked", Color32::WHITE);
+            assert!(heading.right() < status.left() && heading.y_range().intersects(status.y_range()),
+                "Status should be next to the heading: {heading:?}, {status:?}");
+            assert!(status.bottom() < title.top() && title.bottom() <= description.top());
+            assert!(description.bottom() <= answer.top());
+            assert!(!text.iter().any(|s| s.galley.job.text == crate::tr!("Antwort")));
+
+            let block = panels.iter().find(|s| s.fill == QUESTION_BACKGROUND).unwrap();
+            assert_eq!(block.corner_radius, egui::CornerRadius::ZERO);
+            assert_eq!(block.rect.left(), available.left());
+            assert_eq!(block.rect.right(), available.right());
+            assert!([heading, status, title, description, answer].iter().all(|r| block.rect.contains_rect(*r)));
+            let inner_panels: Vec<_> = panels.iter().filter(|s| block.rect.contains_rect(s.rect)).collect();
+            assert_eq!(inner_panels.len(), 2, "Only the block and its left stripe should be filled");
+            let marker = inner_panels.iter().find(|s| s.fill == QUESTION_MARKER).unwrap();
+            assert_eq!(marker.corner_radius, egui::CornerRadius::ZERO);
+            assert_eq!(marker.rect, egui::Rect::from_min_size(block.rect.left_top(), egui::vec2(QUESTION_MARKER_WIDTH, block.rect.height())));
+        }
     }
 
     #[test]

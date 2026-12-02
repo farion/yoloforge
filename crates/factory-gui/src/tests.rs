@@ -9045,7 +9045,7 @@ fn opencode_session_view_shows_automatic_answers_without_native_messages() {
         text.clear();
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     }
-    assert!(text.iter().any(|line| line == crate::tr!("Antwort")), "{text:?}");
+    assert!(text.iter().any(|line| line == crate::tr!("Beantwortet")), "{text:?}");
     assert!(text.iter().any(|line| line == "Blau"), "{text:?}");
     assert!(!text.iter().any(|line| line.contains("Noch keine archivierten Nachrichten")));
 }
@@ -9512,7 +9512,7 @@ fn opencode_transcript_always_contains_human_and_automatic_question_answers_with
     let mut text = vec![];
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert_eq!(text.iter().filter(|line| line.as_str() == crate::tr!("Frage")).count(), 2);
-    assert_eq!(text.iter().filter(|line| line.as_str() == crate::tr!("Antwort")).count(), 2);
+    assert_eq!(text.iter().filter(|line| line.as_str() == crate::tr!("Beantwortet")).count(), 2);
     assert!(text.iter().any(|line| line == "Blau"), "{text:?}");
     assert!(text.iter().any(|line| line == "green"), "{text:?}");
     assert!(!text.iter().any(|line| line.contains("answer queued:") || line.contains("external_id")));
