@@ -67,6 +67,21 @@ fn intent_title(value: &serde_json::Value) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
+fn response_object(summary: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let response = summary.trim();
+    // Some models wrap an otherwise valid response in a Markdown code fence.
+    let json = if let Some((fence, rest)) = response.split_once('\n') {
+        if matches!(fence.trim_end(), "```json" | "```") {
+            rest.strip_suffix("\n```")?.trim()
+        } else {
+            response
+        }
+    } else {
+        response
+    };
+    serde_json::from_str(json).ok()
+}
+
 fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, value: &serde_json::Value) -> Result<()> {
     if ticket.intent_title.is_none() {
         if let Some(title) = intent_title(value) {
@@ -102,6 +117,14 @@ pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<(
 fn save(tx: &Transaction<'_>, id: TicketId, e: &Evaluation) -> Result<()> {
     super::input_purges::remember(tx, id, e.command)?;
     tx.execute("INSERT INTO task_routing(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(e)?])?;
+    Ok(())
+}
+
+fn save_evaluation(tx: &Transaction<'_>, id: TicketId, e: &Evaluation, title_only: bool) -> Result<()> {
+    if !title_only { return save(tx, id, e); }
+    super::input_purges::remember(tx, id, e.command)?;
+    tx.execute("INSERT INTO task_title_runs(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
+        params![id.to_string(), serde_json::to_string(e)?])?;
     Ok(())
 }
 
@@ -230,12 +253,35 @@ pub(super) fn route(
     evaluate(tx, p, t, seed, available, false)
 }
 
-/// A preselected destination must not wait on cosmetic metadata or be rerouted.
-pub(super) fn title_fixed_intent(tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket) -> Result<()> {
-    let editing: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2)",
-        params![t.id.to_string(), super::super::unix_ms()], |row| row.get(0))?;
-    if editing { return Ok(()); }
-    evaluate(tx, p, t, None, Vec::new(), true).map(|_| ())
+/// Let ordinary routing supply the title first. If it is skipped, delayed or
+/// returns no title, ask separately without changing the execution decision.
+pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
+    let now = super::super::unix_ms();
+    let mut stmt = tx.prepare("SELECT t.data FROM tickets t WHERE t.project_id=$1
+        AND ((t.data)::jsonb #>> ARRAY['prompt']) IS NOT NULL
+        AND ((t.data)::jsonb #>> ARRAY['draft']) IS DISTINCT FROM 'true'
+        AND ((t.data)::jsonb #>> ARRAY['intent_title']) IS NULL
+        AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
+        AND (t.data::jsonb ->> 'requested_session' IS NOT NULL OR
+             COALESCE(t.data::jsonb ->> 'intent_title_requested_unix_ms',
+                      t.data::jsonb ->> 'created_unix_ms')::bigint <= $4)
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+        AND NOT EXISTS(SELECT 1 FROM task_edits e WHERE e.ticket_id=t.id AND e.expires_ms>$2)
+        ORDER BY t.rowid")?;
+    let candidates = stmt.query_map(params![p.project_id.to_string(), now, p.runner_ids.is_empty(), now.saturating_sub(10_000)],
+        |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+    for raw in candidates {
+        let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        tx.execute_batch("SAVEPOINT intent_title")?;
+        match evaluate(tx, p, &mut ticket, None, Vec::new(), true) {
+            Ok(_) => {},
+            Err(StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_)) =>
+                tx.execute_batch("ROLLBACK TO intent_title")?,
+            Err(error) => return Err(error),
+        }
+        tx.execute_batch("RELEASE intent_title")?;
+    }
+    Ok(())
 }
 
 fn evaluate(
@@ -348,9 +394,10 @@ fn evaluate(
     } else { format!("routing-v2:{input}") };
     let context = serde_json::to_string(&(&catalog, p.max_parallel))?;
     let now = super::super::unix_ms();
+    let table = if title_only { "task_title_runs" } else { "task_routing" };
     let raw: Option<String> = tx
         .query_row(
-            "SELECT data FROM task_routing WHERE ticket_id=$1",
+            &format!("SELECT data FROM {table} WHERE ticket_id=$1"),
             [t.id.to_string()],
             |r| r.get(0),
         )
@@ -358,11 +405,8 @@ fn evaluate(
     let mut previous = raw
         .map(|s| serde_json::from_str::<Evaluation>(&s))
         .transpose()?;
-    if let Some(old) = previous.as_ref().filter(|e| e.input != input) {
-        if title_only && !old.input.starts_with("title-only:") {
-            return Ok(Route::Pending);
-        }
-        close_clarification(tx, t.id)?;
+    if previous.as_ref().is_some_and(|e| e.input != input) {
+        if !title_only { close_clarification(tx, t.id)?; }
         previous = None;
     }
     let mut failed_workspace = None;
@@ -381,7 +425,7 @@ fn evaluate(
         if !e.resolved {
             if let Some(CommandOutput::Agent { agent }) = &c.result {
                 if agent.phase == AgentPhase::Succeeded {
-                    if let Ok(serde_json::Value::Object(mut result)) = serde_json::from_str(agent.summary.trim()) {
+                    if let Some(mut result) = response_object(&agent.summary) {
                         if let Some(title) = result.remove("intent_title") {
                             save_title(tx, t, &title)?;
                         }
@@ -393,16 +437,17 @@ fn evaluate(
             }
             e.resolved = true;
             e.after_ms = now + 15_000;
-            save(tx, t.id, e)?;
+            save_evaluation(tx, t.id, e, title_only)?;
             event(
                 tx,
-                "orchestrator.decision",
+                if title_only { "orchestrator.title_result" } else { "orchestrator.decision" },
                 t.id.to_string(),
                 &serde_json::json!({"command_id":e.command,"decision":e.decision}),
             )?;
         }
-        if title_only { return Ok(Route::Pending); }
+        if title_only && t.intent_title.is_some() { return Ok(Route::Pending); }
         match &e.decision {
+            _ if title_only => {},
             Some(Decision::Session { session_id, .. })
                 if e.candidates.contains(session_id) && available.iter()
                     .find(|c| c.session_root() == *session_id).is_none_or(cannot_continue) =>
@@ -486,9 +531,7 @@ fn evaluate(
             return Ok(Route::Pending);
         }
     }
-    if title_only && !matches!(t.status, TicketState::Backlog | TicketState::Ready | TicketState::InProgress) {
-        return Ok(Route::Pending);
-    }
+    if title_only && p.runner_ids.is_empty() { return Ok(Route::Pending); }
     let controller: Option<String> = tx
         .query_row(
             "SELECT stream_id FROM orchestrators WHERE project_id=$1",
@@ -633,7 +676,7 @@ fn evaluate(
         ));
     }
     super::work::save_command(tx, &c, "pending")?;
-    save(
+    save_evaluation(
         tx,
         t.id,
         &Evaluation {
@@ -647,8 +690,10 @@ fn evaluate(
             attempts: previous.map_or(1, |e| e.attempts.saturating_add(1)),
             question_id: None,
         },
+        title_only,
     )?;
-    event(tx, "task.routing_run", t.id.to_string(), &serde_json::json!({"command_id": c.id}))?;
+    event(tx, if title_only { "task.title_run" } else { "task.routing_run" },
+        t.id.to_string(), &serde_json::json!({"command_id": c.id}))?;
     note(tx, t, "Orchestrator entscheidet ueber die Session")?;
     Ok(Route::Pending)
 }
