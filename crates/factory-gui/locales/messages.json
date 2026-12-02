@@ -3027,6 +3027,18 @@
     "Zustellung ungeklärt",
     "Delivery uncertain"
   ],
+  "Antwort gespeichert": [
+    "Antwort gespeichert",
+    "Answer saved"
+  ],
+  "Nicht mehr offen": [
+    "Nicht mehr offen",
+    "No longer open"
+  ],
+  "Keine Antwort gespeichert.": [
+    "Keine Antwort gespeichert.",
+    "No answer saved."
+  ],
   "Wird gestartet": [
     "Wird gestartet",
     "Starting"

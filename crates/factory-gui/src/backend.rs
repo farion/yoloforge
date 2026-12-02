@@ -144,6 +144,8 @@ pub struct Backend {
     connection: Option<tokio::task::JoinHandle<()>>,
     pub generation: u64,
     storage_tx: tokio::sync::mpsc::UnboundedSender<StorageWrite>,
+    #[cfg(test)]
+    manual_snapshots: bool,
 }
 impl Backend {
     pub fn new(ctx: egui::Context) -> Self {
@@ -182,6 +184,8 @@ impl Backend {
             connection: None,
             generation: 0,
             storage_tx,
+            #[cfg(test)]
+            manual_snapshots: false,
         }
     }
     pub fn persist(&self, settings: crate::persistence::Settings) {
@@ -218,7 +222,14 @@ impl Backend {
     }
     pub fn connect(&mut self, server: &str, token: &str) -> anyhow::Result<()> {
         anyhow::ensure!(!self.is_connected(), crate::tr!("Bitte zuerst die bestehende Verbindung trennen."));
+        #[cfg(not(test))]
         let desktop_id = crate::persistence::desktop_client_id()?;
+        #[cfg(test)]
+        let desktop_id = if self.manual_snapshots {
+            RequestId::new()
+        } else {
+            crate::persistence::desktop_client_id()?
+        };
         let client = FactoryClient::new_desktop(server, token, desktop_id)?;
         if let Some(task) = self.connection.take() {
             task.abort();
@@ -226,6 +237,10 @@ impl Backend {
         self.generation += 1;
         self.client = Some(client.clone());
         self.desktop_id = Some(desktop_id);
+        #[cfg(test)]
+        if self.manual_snapshots {
+            return Ok(());
+        }
         let sender = self.sender();
         self.connection = Some(self.runtime.spawn(async move {
             let mut cursor = None;
@@ -352,6 +367,10 @@ impl Backend {
     }
     pub fn context(&self) -> &egui::Context {
         &self.ctx
+    }
+    #[cfg(test)]
+    pub(crate) fn use_manual_snapshots_for_test(&mut self) {
+        self.manual_snapshots = true;
     }
     #[cfg(test)]
     pub(crate) fn emit_for_test(&self, event: Event) {

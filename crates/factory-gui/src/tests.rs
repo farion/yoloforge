@@ -1067,8 +1067,16 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.questions[0].state = QuestionState::AnswerQueued;
     assert_status(s, crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
     s.questions[0].state = QuestionState::Unknown;
+    assert_status(s, running); // No saved answer means there is no delivery to confirm.
+    s.questions[0].answer = Some(json!({"value":"saved"}));
     assert_status(s, crate::tr!("Zustellung ungeklärt"));
-    let mut previous_question = s.questions.pop().unwrap();
+    let mut open = s.questions[0].clone();
+    open.id = QuestionId::new();
+    open.state = QuestionState::Pending;
+    open.answer = None;
+    s.questions.push(open);
+    assert_status(s, input);
+    s.questions.pop();
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     assert_status(s, running);
     s.runners[0].connection = ConnectionState::Unreachable;
@@ -1083,6 +1091,7 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     assert_eq!(crate::views::status_color(handoff), crate::views::status_color(input));
 
     // Answered questions must not keep the completed discussion in "reply needed".
+    let mut previous_question = s.questions.pop().unwrap();
     previous_question.state = QuestionState::Answered;
     s.questions.push(previous_question.clone());
     assert_status(s, handoff);
@@ -2038,19 +2047,31 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
 
 #[test]
 fn healthy_local_factory_stays_accessible_when_its_runner_fails() {
+    use crate::backend::Event;
+
     let mut app = fixture();
+    let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+    snapshot.runners[0].connection = ConnectionState::Unreachable;
+    app.backend.use_manual_snapshots_for_test();
     app.online = false;
-    app.dialog = Some(crate::dialogs::Dialog::LocalFactory { starting: true });
+    app.dialog = Some(Dialog::LocalFactory { starting: true });
     let diagnostic = "Factory-Modellzugang nicht verfügbar: HTTP 401 Unauthorized";
-    app.backend.emit_for_test(crate::backend::Event::Local(Ok(crate::persistence::LocalConnection {
+    app.backend.emit_for_test(Event::Local(Ok(crate::persistence::LocalConnection {
         server: "http://127.0.0.1:9".into(),
         token: "isolated-local-factory-test-token-".repeat(2),
         credential_file: std::path::PathBuf::from("fixture-local-token"),
         runner_error: Some(diagnostic.into()),
     })));
     app.receive();
-    assert!(app.connection_active(), "Do not force a healthy Factory offline because its worker failed");
+    assert!(app.connection_active(), "A worker failure must not cancel the connection attempt");
+    assert!(!app.online, "The connection still needs a successful snapshot");
     assert!(app.dialog.is_none(), "Settings must remain reachable for access repair");
+
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+    app.receive();
+    assert!(app.online && app.connection_active(), "A healthy Factory remains accessible with an offline Runner");
+    assert!(app.error.is_none());
+    assert_eq!(app.snapshot.as_ref().unwrap().runners[0].connection, ConnectionState::Unreachable);
     assert!(app.action_errors.iter().any(|(_, error)| error == diagnostic));
     let message = &app.notices.last().unwrap().0;
     assert!(message.contains("Lokale Factory läuft"));
@@ -9529,13 +9550,28 @@ fn opencode_question_answers_show_pending_delivery_and_permissions_without_hidde
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| crate::conversation::question(ui, &question, None));
         });
+        let label = if state == QuestionState::Unknown { crate::tr!("Antwort gespeichert") } else { question_status(state) };
+        if matches!(state, QuestionState::Answered | QuestionState::Unknown | QuestionState::Pending) {
+            let color = if state == QuestionState::Pending { crate::app::AMBER } else { crate::app::MUTED };
+            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.job.text == label && text.galley.job.sections[0].format.color == color)));
+        }
         let mut text = vec![];
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|line| line == "Pick a color"));
         assert!(text.iter().any(|line| line == "Blue option"));
-        assert!(text.iter().any(|line| line == question_status(state)), "{text:?}");
+        assert!(text.iter().any(|line| line == label), "{text:?}");
+        assert!(!text.iter().any(|line| line == crate::tr!("Zustellung ungeklärt")));
         assert!(!text.iter().any(|line| line.contains("HIDDEN_SECRET") || line.contains("Hidden field")));
     }
+    question.answer = None;
+    let output = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| crate::conversation::question(ui, &question, None));
+    });
+    let mut text = vec![];
+    for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+    assert!(text.iter().any(|line| line == crate::tr!("Nicht mehr offen")), "{text:?}");
+    assert!(text.iter().any(|line| line == crate::tr!("Keine Antwort gespeichert.")), "{text:?}");
     question.external.kind = QuestionKind::Permission;
     question.external.payload = json!({"title":"Run tests?","permission":"shell","metadata":{"command":"cargo test"}});
     question.answer = Some(json!({"decision":"once"}));
