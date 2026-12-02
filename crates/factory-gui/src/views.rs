@@ -385,6 +385,7 @@ impl App {
         let visible_session_header = session_index.filter(|&index| {
             !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == self.tabs[index].root)
         });
+        let header_padding = if session_index.is_some() { 4 } else { 12 };
         egui::TopBottomPanel::top("breadcrumb")
             .show_separator_line(session_index.is_none())
             .frame(
@@ -395,13 +396,13 @@ impl App {
                         Color32::TRANSPARENT
                     })
                     .inner_margin(egui::Margin {
-                        bottom: if visible_session_header.is_some() { 0 } else { 12 },
-                        ..egui::Margin::symmetric(22, 12)
+                        bottom: if visible_session_header.is_some() { 0 } else { header_padding },
+                        ..egui::Margin::symmetric(22, header_padding)
                     }),
             )
             .show(ctx, |ui| {
                 if let Some(index) = visible_session_header {
-                    self.session_header(ui, index, false);
+                    self.session_header(ui, index, false, header_padding);
                 } else if session_index.is_none() {
                     let project = (!self.page().global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
@@ -606,10 +607,7 @@ impl App {
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
         use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 
-        // The leading status pill also needs space; below this width the ticket
-        // reference crowds out even the first word of the title. Stack earlier.
-        const MIN_TAB_WIDTH: f32 = 280.0;
-        const MAX_TAB_WIDTH: f32 = 380.0;
+        const TAB_WIDTH: f32 = 188.0;
         const LOGO_GAP: f32 = 8.0;
         let state_id = ui.id().with("session-tab-strip-state");
         let delta_id = state_id.with("pending-scroll");
@@ -628,7 +626,7 @@ impl App {
         let tab_room = ui.available_width() - logo_size.x - LOGO_GAP - 2.0 * gap - actions_width;
         // On narrow windows, give the tabs their own row before they get too
         // little room to reveal a full tab (including the close control).
-        let stacked = tab_count > 0 && tab_room < MIN_TAB_WIDTH + if tab_count > 1 {
+        let stacked = tab_count > 0 && tab_room < TAB_WIDTH + if tab_count > 1 {
             controls + 2.0 * gap
         } else { 0.0 };
         let row_height = (HEADER_LOGO_HEIGHT + HEADER_PADDING as f32).max(if stacked {
@@ -669,12 +667,7 @@ impl App {
             ui.add_enabled_ui(self.online, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-            // Give titles more room when the strip has spare space, without
-            // making tabs narrower or changing the scroll layout when it is full.
-            let tab_width = if tab_count == 0 { MIN_TAB_WIDTH } else {
-                ((remaining + gap) / tab_count as f32 - gap).floor().clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
-            };
-            let content_width = (tab_count as f32 * (tab_width + gap) - gap).max(0.0);
+            let content_width = (tab_count as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
             let overflow = content_width > remaining;
             let viewport_width = (remaining - if overflow {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
@@ -709,18 +702,11 @@ impl App {
                         if delta != 0.0 { ui.scroll_with_delta(egui::vec2(delta, 0.0)); }
                         ui.horizontal(|ui| {
                              for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
+                                 let status = self.header_tab_status(index);
                                  ui.push_id(tab.root, |ui| {
-                                    let title = tab.display_title(self.snapshot.as_deref());
-                                    let status = self.snapshot.as_deref().and_then(|s| {
-                                        if let Some(ticket) = tab.title_intent(s) {
-                                            Some(task_display_status(s, ticket))
-                                        } else {
-                                            s.commands.iter().rev().find(|c| c.kind == CommandKind::RunAgent && c.session_root() == tab.root)
-                                                .map(|c| session_status(s, c))
-                                        }
-                                    });
-                                    let (response, closed) = design::session_tab(
-                                         ui, status.map(|s| (s, intent_pill_color(s))), &title, self.active_tab == index + 1, tab_width, design::offline(self.online),
+                                     let title = tab.display_title(self.snapshot.as_deref());
+                                     let (response, closed) = design::session_tab(
+                                          ui, status, &title, self.active_tab == index + 1, TAB_WIDTH, design::offline(self.online),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -761,6 +747,43 @@ impl App {
             ));
             });
         });
+    }
+
+    fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {
+        use egui_phosphor::regular::{ARROW_RIGHT, CHECK, CLOCK, QUESTION, TERMINAL_WINDOW, WARNING};
+
+        let tab = &self.tabs[index];
+        let mut status = design::SessionTabStatus {
+            label: None, glyph: TERMINAL_WINDOW, color: MUTED, working: false,
+        };
+        let Some(s) = self.snapshot.as_deref() else { return status; };
+        let execution = viewed_execution(s, tab.root, tab.selected_execution);
+        let execution_status = execution.map(|command| session_status(s, command));
+        let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
+        status.label = label;
+        status.color = label.map_or(MUTED, intent_pill_color);
+        status.working = self.online && execution.is_some_and(|command| crate::overview::agent_running(s, command))
+            && self.session_working(index, s.questions.iter().filter(|q| question_blocks_prompt(q) && tab.has_question(s, q)));
+        let question = [crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt")];
+        status.glyph = if !status.working && (label.is_some_and(|s| question.contains(&s))
+            || execution_status.is_some_and(|s| question.contains(&s))) {
+            if !label.is_some_and(|s| question.contains(&s)) {
+                status.label = execution_status;
+            }
+            status.color = AMBER;
+            QUESTION
+        } else if label == Some(crate::tr!("Diskussion: Umsetzung einreihen")) {
+            ARROW_RIGHT
+        } else if status.color == RED || status.color == AMBER {
+            WARNING
+        } else if label.is_some_and(|s| [crate::tr!("Abgeschlossen"), crate::tr!("Fertig")].contains(&s)) {
+            CHECK
+        } else if execution.is_some_and(|c| c.state == CommandState::Pending) {
+            CLOCK
+        } else {
+            TERMINAL_WINDOW
+        };
+        status
     }
 
     pub fn new_task(&mut self) {
@@ -2226,7 +2249,7 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = item_spacing;
-                self.session_header(ui, index, true)
+                self.session_header(ui, index, true, 12)
             });
         ui.spacing_mut().item_spacing.y = item_spacing;
         if header.inner {
@@ -2238,7 +2261,7 @@ impl App {
     }
 
     /// The same actions switch presentations. Only the tab has a project breadcrumb.
-    fn session_header(&mut self, ui: &mut egui::Ui, index: usize, dialog: bool) -> bool {
+    fn session_header(&mut self, ui: &mut egui::Ui, index: usize, dialog: bool, title_only_padding: i8) -> bool {
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
         let intent = snapshot.as_deref().and_then(|s| {
@@ -2328,34 +2351,30 @@ impl App {
             if menu.is_some_and(|menu| menu.inner) { return true; }
         }
         let tab = &self.tabs[index];
-        if let Some((ticket, tabs)) = intent.and_then(|(s, ticket)| {
-            self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution)
-                .map(|tabs| (ticket, tabs))
-        }) {
-            if let Some(run) = tabs.inner {
-                self.show_intent_run(ticket.id, Some(run), !dialog);
-                return true;
+        if let Some((s, ticket)) = intent {
+            let runs = intent_runs(s, ticket);
+            let only_current_discussion = runs.iter().all(|run|
+                intent_run_stage(run) == "Discussion" && run.session_root() == tab.root);
+            let shows_phases = runs.len() > 1 || runs.iter().any(|run|
+                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger"));
+            if shows_phases && !only_current_discussion {
+                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, tab.root, tab.selected_execution) {
+                    self.show_intent_run(ticket.id, Some(run), !dialog);
+                    return true;
+                }
+                return false;
             }
-        } else {
-            // Only a title-only header needs bottom padding. The phase tabs
-            // (including the last row when wrapped) finish at the header edge.
-            ui.expand_to_include_y(ui.min_rect().bottom() + 12.0);
         }
+        // A rendered phase row already reaches the frame edge, even if it wraps.
+        ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(title_only_padding));
         false
     }
 
     fn session_run_controls(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
-        root: CommandId, selected: Option<CommandId>,
-    ) -> Option<egui::InnerResponse<Option<CommandId>>> {
-        let runs = intent_runs(snapshot, ticket);
-        if runs.iter().all(|run| intent_run_stage(run) == "Discussion" && run.session_root() == root) {
-            return None;
-        }
-        if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger")) {
-            return None;
-        }
-        Some(ui.horizontal_wrapped(|ui| {
-            let mut choice = None;
+        runs: &[&RunnerCommand], root: CommandId, selected: Option<CommandId>,
+    ) -> Option<CommandId> {
+        let mut choice = None;
+        ui.horizontal_wrapped(|ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
                 let group: Vec<_> = runs.iter().copied().filter(|run| intent_run_stage(run) == role).collect();
                 let Some(latest) = group.last() else { continue; };
@@ -2429,8 +2448,8 @@ impl App {
                     }
                 }
             }
-            choice
-        }))
+        });
+        choice
     }
 
     fn run_tab_status(&self, snapshot: &Snapshot, project: ProjectId, run: &RunnerCommand,
@@ -2656,11 +2675,11 @@ impl App {
         model.into_iter().chain(runner.map(|r| r.name.clone())).collect::<Vec<_>>().join(" · ")
     }
 
-    fn session_working(&self, index: usize, active_questions: &[Question]) -> bool {
+    fn session_working<'a>(&self, index: usize, active_questions: impl IntoIterator<Item = &'a Question>) -> bool {
         let tab = &self.tabs[index];
         let Some(s) = self.snapshot.as_ref() else { return false; };
         let selected = tab.selected_execution;
-        if active_questions.iter().any(|q| selected.is_none_or(|id| q.command_id == id)
+        if active_questions.into_iter().any(|q| selected.is_none_or(|id| q.command_id == id)
             && needs_answer(q) && !question_under_automation(q) && !self.question_answer_pending(q)) {
             return false;
         }

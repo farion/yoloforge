@@ -23,7 +23,7 @@ const TOOL_OUTPUT: Color32 = Color32::from_rgb(145, 151, 161);
 const USER_BACKGROUND: Color32 = Color32::from_rgb(30, 35, 43);
 const USER_MARKER_WIDTH: f32 = 6.0;
 pub(crate) const PENDING_PROMPT_MARKER: Color32 = Color32::from_gray(128);
-const QUESTION_BACKGROUND: Color32 = Color32::from_gray(23);
+const QUESTION_BACKGROUND: Color32 = Color32::from_rgb(17, 20, 25);
 const QUESTION_MARKER: Color32 = Color32::from_gray(47);
 const QUESTION_MARKER_WIDTH: f32 = 3.0;
 
