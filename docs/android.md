@@ -41,7 +41,10 @@ lokale Intent- und Antwortentwürfe bleiben erhalten.
   Diskussionssitzungen lassen sich fortsetzen, abschließen oder zur Umsetzung
   freigeben. Wenn nach einem abgeschlossenen Turn die nächste Nutzereingabe ansteht,
   zeigt die Status-Pill „Diskussion: Antwort benötigt“. Der Verlauf reicht bis
-  zur Promptleiste; das Promptfeld wächst bis zu fünf Zeilen und scrollt danach.
+  zur Promptleiste. Beim Öffnen springt er zum neuesten Eintrag und folgt neuen
+  Einträgen, solange man am Ende bleibt. Beim Hochscrollen erscheint über dem
+  Promptfeld „Zum aktuellsten Eintrag“. Das Promptfeld wächst bis zu fünf Zeilen
+  und scrollt danach.
   Der Sendepfeil sitzt rechts am Feld, die Anhangsauswahl im Kopfmenü.
 - **Releases:** Release-Verlauf, Logs, Release-Agent und Start mit den vom
   Runner gemeldeten Attributen stehen über die [Projekt-Release-API](project-releases.md)

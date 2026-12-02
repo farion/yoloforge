@@ -66,6 +66,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private FrameLayout frame;
     private GestureDetector disabledTooltips;
     private LinearLayout surface;
+    private View pageBody;
     private FrameLayout flyout;
     private boolean flyoutClosing;
     private final Map<String,List<String>> projectDrafts=new HashMap<>();
@@ -363,6 +364,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void screen(String title,Runnable back){screen(title,back,find("projects",projectId));}
     private LinearLayout screen(String title,Runnable back,JSONObject project){return screen(title,true,back,project);}
     private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project) {
+        return screen(title,scrollContent,back,project,false);
+    }
+    private void conversationScreen(String title,Runnable back,JSONObject project){screen(title,true,back,project,true);}
+    private LinearLayout screen(String title,boolean scrollContent,Runnable back,JSONObject project,boolean conversation) {
         if(liveConversation!=null){liveConversation.close();liveConversation=null;}
         cancelOverviewExpiry();
         rememberOverviewScroll();overviewScrolls=null;
@@ -426,9 +431,16 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams body=new LinearLayout.LayoutParams(-1,0,1);
         if(scrollContent){
-            ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);surface.addView(scroll,body);
+            ScrollView scroll;
+            if(conversation){
+                ConversationViewport viewport=new ConversationViewport(this);
+                scroll=viewport.scroll;pageBody=viewport;
+            }else{
+                scroll=new ScrollView(this);scroll.setFillViewport(true);pageBody=scroll;
+            }
             page.setPadding(dp(14),dp(14),dp(14),dp(14));scroll.addView(page);
-        }else surface.addView(page,body);
+        }else pageBody=page;
+        surface.addView(pageBody,body);
         return header;
     }
     private void updateHeaderProject(JSONObject project){
@@ -603,7 +615,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             repository.getText().toString(),branch.getText().toString()));
         LinearLayout footer=new LinearLayout(this);footer.setGravity(Gravity.END);
         footer.setPadding(dp(14),dp(6),dp(14),dp(6));footer.setBackgroundColor(SHELL);
-        int footerIndex=surface.indexOfChild((View)page.getParent())+1;
+        int footerIndex=surface.indexOfChild(pageBody)+1;
         surface.addView(footer,footerIndex);
         View line=new View(this);line.setBackgroundColor(LINE);
         surface.addView(line,footerIndex,new LinearLayout.LayoutParams(-1,dp(1)));
@@ -1949,7 +1961,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void directSession(JSONObject direct){
         String id=direct.optString("id");boolean agent=direct.optBoolean("release_agent");
-        screen(agent?"Release-Agent":"Direct",this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
+        conversationScreen(agent?"Release-Agent":"Direct",this::showSection,find("projects",direct.optString("project_id")));openDirect=id;
         LinearLayout header=(LinearLayout)surface.getChildAt(0);
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject run=find("commands",IntentFlow.field(direct,"current_command_id"));
@@ -2159,7 +2171,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         composing=true;
         if(pickedImage!=null){android.net.Uri uri=pickedImage;pickedImage=null;addImage(uri);}
         LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setPadding(dp(10),0,dp(10),0);
-        surface.addView(actions,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
+        surface.addView(actions,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
         var preferences=getPreferences(MODE_PRIVATE);
         IntentSubmitMode[] mode={queued?IntentSubmitMode.SAVE:IntentSubmitMode.QUEUE};
         if(!queued)for(IntentSubmitMode choice:IntentSubmitMode.OPTIONS)
@@ -2288,7 +2300,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void session(JSONObject latest,JSONObject ticket,Runnable back,InboxEntry entry,long implementationRevision) {
         JSONObject project=ticket==null?commandProject(latest):find("projects",ticket.optString("project_id"));
-        screen("OpenCode",back,project);
+        conversationScreen("OpenCode",back,project);
         inboxEntry=entry;
         String id=IntentFlow.field(latest,"id");
         openRun=latest==null?null:id;openTicket=ticket==null?null:ticket.optString("id");
@@ -2393,7 +2405,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean follow;
         private final LinearLayout transcript;
         private final LinearLayout messages=column(),questions,extra,thinking=new LinearLayout(MainActivity.this);
-        private final ScrollView scroll=(ScrollView)page.getParent();
+        private final ConversationViewport.TranscriptScroll scroll=((ConversationViewport)pageBody).scroll;
         private final TextView olderLink=label(MainActivity.this,"",14,BLUE);
         private final ConversationHistory.Reader history=new ConversationHistory.Reader();
         private final Runnable poll=()->request(false);
@@ -2425,7 +2437,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean showNormalEditor;
         private boolean renderedEmpty;
         private List<ConversationHistory.Message> renderedMessages=List.of();
-        private boolean inFlight,forceNext,snapshotNext,stickToEnd=true,scrollScheduled,failed;
+        private boolean inFlight,forceNext,snapshotNext,failed;
         private long implementationRevision=-1;
         private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
         private java.util.concurrent.Future<?> pendingRead;
@@ -2500,7 +2512,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if(direct!=null&&direct.isNull("selection")&&observedDirect!=null&&!observedDirect.isNull("selection")){
                             directSession(observedDirect);finish();return;
                         }
-                        boolean bottom=!loadingOlder&&(manual||stickToEnd||atEnd()||initialHistory&&loaded!=null);
                         if(discussionStarted&&reopeningRevision==discussionRevision){
                             if(reopeningPrompt!=null&&editor!=null)rememberSentPrompt(latest.optString("id"),editor.key,reopeningPrompt,false);
                             reopeningRevision=0;reopeningPrompt=null;
@@ -2511,9 +2522,13 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         }
                         if(latest!=null||observedDirect!=null||waitingForRun&&currentTicket!=null||entry!=null&&entry.problem()!=null)
                             update(flow,latest,currentTicket,observedDirect);
-                        if(loaded!=null){applyHistory(loaded);failed=false;if(!lastMessages.isEmpty())initialHistory=false;}
-                        else if(manual||!failed){toast("OpenCode-Verlauf konnte nicht geladen werden.");failed=true;}
-                        if(bottom)scrollToEnd();
+                        boolean firstEntries=false;
+                        if(loaded!=null){
+                            applyHistory(loaded);failed=false;
+                            firstEntries=initialHistory&&!lastMessages.isEmpty();
+                            if(firstEntries)initialHistory=false;
+                        }else if(manual||!failed){toast("OpenCode-Verlauf konnte nicht geladen werden.");failed=true;}
+                        if(!loadingOlder&&(manual||firstEntries))scrollToEnd();
                         finish();
                     });
                 }catch(Exception failure){
@@ -2561,7 +2576,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(liveConversation!=this)return;
                     TranscriptAnchor anchor=result==null?null:transcriptAnchor();
                     loadingOlder=false;connectionHandler.removeCallbacks(animateOlder);
-                    if(result!=null){applyHistory(result);restoreTranscriptAnchor(anchor);}
+                    if(result!=null){
+                        if(anchor!=null)scroll.pauseFollowing();
+                        applyHistory(result);restoreTranscriptAnchor(anchor);
+                    }
                     else{updateOlderLink();if(foreground)toast("Ältere OpenCode-Einträge konnten nicht geladen werden.");}
                     finish();
                 });
@@ -2596,20 +2614,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             });
             scroll.invalidate();
         }
-        private boolean atEnd(){return !scroll.canScrollVertically(1);}
-        void scrollToEnd(){
-            stickToEnd=false;
-            if(scrollScheduled)return;
-            scrollScheduled=true;
-            scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener(){
-                @Override public boolean onPreDraw(){
-                    scroll.getViewTreeObserver().removeOnPreDrawListener(this);scrollScheduled=false;
-                    if(liveConversation==LiveConversation.this)scroll.scrollTo(0,page.getHeight());
-                    return true;
-                }
-            });
-            scroll.invalidate();
-        }
+        void scrollToEnd(){scroll.jumpToEnd();}
         void connectionChanged(){updateOlderLink();update(new IntentFlow(snapshot),run,ticket,direct);if(online)requestSnapshot();}
         void update(IntentFlow flow,JSONObject latest,JSONObject currentTicket,JSONObject currentDirect){
             run=latest;ticket=currentTicket;direct=currentDirect;
@@ -2923,7 +2928,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             List<JSONObject> files=records(saved==null?null:saved.optJSONArray("files"));
             LinearLayout editor=new LinearLayout(this);editor.setOrientation(LinearLayout.VERTICAL);
             editor.setBackgroundColor(android.graphics.Color.BLACK);editor.setPadding(dp(10),dp(8),dp(10),dp(8));
-            surface.addView(editor,surface.indexOfChild((View)page.getParent())+1,new LinearLayout.LayoutParams(-1,-2));
+            surface.addView(editor,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,-2));
             TextView count=label(this,"",13,MUTED);truncate(count);count.setPadding(0,0,0,dp(6));editor.addView(count);
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.BOTTOM);row.setBaselineAligned(false);editor.addView(row);
             EditText input=openCodePrompt(this,"OpenCode-Prompt",IntentFlow.field(saved,"prompt"),1,5);

@@ -1337,6 +1337,80 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void openCodeFromIntentFollowsNewEntriesOnlyAtTheEnd() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            var sample=new JSONObject(snapshot(false));
+            sample.put("manual_sessions",new org.json.JSONArray().put("run"));
+            sample.getJSONArray("commands").getJSONObject(0).put("state","accepted");
+            sample.getJSONArray("tickets").getJSONObject(0).put("status","in_progress").put("execution_command","run");
+            factory.reply(SNAPSHOT,200,sample.toString());
+            factory.reply("GET /v1/tasks/intent/history",200,"{\"entries\":[]}");
+            String window="GET /v1/commands/run/archive/window?conversation=true",jump="Zum aktuellsten Eintrag";
+            var entries=new org.json.JSONArray();
+            for(int i=1;i<=60;i++)entries.put(conversationEntry("row-"+i,i,i,"Antwort "+i));
+            factory.reply(window,200,new JSONObject().put("latest_sequence",60).put("entries",entries).toString());
+            factory.reply(window+"&after=60",200,"{\"next_after\":60,\"entries\":[]}");
+
+            vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
+            click("Anmelden");click("Navigation öffnen");click("Intents");click("Testintent");
+            click("Weitere Intent-Aktionen");
+            Rect item=new Rect();dialogNode("OpenCode anzeigen").getBoundsInScreen(item);
+            tap(new int[]{item.centerX(),item.centerY()});
+            View newest=waitLabel("Antwort 60");
+            var scroll=ancestor(newest,android.widget.ScrollView.class);
+            var prompt=waitView("OpenCode-Prompt",true);
+            assertNewestEntryVisible(scroll,newest);
+            assertFalse(controlExists(jump));
+
+            replyConversationEntry(factory,window,61);
+            assertNewestEntryVisible(scroll,waitLabel("Antwort 61"));
+            assertFalse(controlExists(jump));
+
+            instrument.runOnMainSync(()->scroll.scrollTo(0,0));
+            View overlay=waitView(jump,false);
+            instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                View viewport=(View)scroll.getParent();
+                View composer=(View)prompt.getParent().getParent();
+                assertSame(viewport,overlay.getParent());
+                assertTrue(Math.abs(viewport.getWidth()-overlay.getLeft()-overlay.getRight())<=1);
+                assertTrue(overlay.getBottom()<scroll.getBottom());
+                assertEquals(viewport.getBottom(),composer.getTop());
+            });
+            replyConversationEntry(factory,window,62);
+            View last=waitLabel("Antwort 62");
+            instrument.waitForIdleSync();
+            instrument.runOnMainSync(()->{
+                assertEquals(0,scroll.getScrollY());
+                assertTrue(overlay.isShown());
+                assertFalse(last.getGlobalVisibleRect(new Rect()));
+            });
+            tap(center(overlay));
+            assertNewestEntryVisible(scroll,last);
+            assertFalse(controlExists(jump));
+            replyConversationEntry(factory,window,63);
+            assertNewestEntryVisible(scroll,waitLabel("Antwort 63"));
+        });
+    }
+
+    private static void replyConversationEntry(DelayedFactory factory,String window,int sequence)throws Exception{
+        factory.reply(window+"&after="+sequence,200,new JSONObject().put("next_after",sequence)
+            .put("entries",new org.json.JSONArray()).toString());
+        factory.reply(window+"&after="+(sequence-1),200,new JSONObject().put("next_after",sequence)
+            .put("entries",new org.json.JSONArray().put(conversationEntry("row-"+sequence,sequence,sequence,"Antwort "+sequence))).toString());
+    }
+
+    private void assertNewestEntryVisible(android.widget.ScrollView scroll,View newest)throws Exception{
+        long deadline=SystemClock.uptimeMillis()+5000;
+        boolean[] visible={false};
+        do{
+            instrument.runOnMainSync(()->visible[0]=scroll.getScrollY()>0&&!scroll.canScrollVertically(1)
+                &&newest.getGlobalVisibleRect(new Rect()));
+            if(!visible[0])Thread.sleep(30);
+        }while(!visible[0]&&SystemClock.uptimeMillis()<deadline);
+        assertTrue("The newest entry must be visible at the end of the transcript",visible[0]);
+    }
+
     @Test public void openCodePagesHistoryWithoutMovingTheVisibleEntry() throws Exception {
         withDelayedFactory((factory,vault)->{
             openDemoSessions(factory,vault);
@@ -1420,7 +1494,8 @@ public final class AppFlowTest {
             EditText draft=(EditText)waitView("OpenCode-Prompt",true);
             View send=waitView("Prompt senden",false);
             ViewGroup row=(ViewGroup)draft.getParent(),composer=(ViewGroup)row.getParent(),surface=(ViewGroup)composer.getParent();
-            android.widget.ScrollView scroll=(android.widget.ScrollView)surface.getChildAt(2);
+            var scroll=ancestor(waitLabel("Erste Antwort"),android.widget.ScrollView.class);
+            View viewport=(View)scroll.getParent();
             int[] heights=new int[2];
             fill("OpenCode-Prompt","Zeile 1");instrument.waitForIdleSync();
             instrument.runOnMainSync(()->{
@@ -1430,7 +1505,7 @@ public final class AppFlowTest {
                 assertTrue(send.getLeft()>=draft.getRight());
                 assertEquals(draft.getBottom(),send.getBottom());
                 assertEquals("Prompt senden",send.getTooltipText());
-                assertEquals(scroll.getBottom(),composer.getTop());
+                assertEquals(viewport.getBottom(),composer.getTop());
                 View frame=(View)surface.getParent();
                 assertEquals(frame.getWidth()-frame.getPaddingLeft()-frame.getPaddingRight(),scroll.getWidth());
                 ViewGroup page=(ViewGroup)scroll.getChildAt(0);
