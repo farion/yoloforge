@@ -375,10 +375,9 @@ impl Dialog {
             Self::ModelDefaultsConfigured { .. } => crate::tr!("Default-Modelle eingerichtet").into(),
             Self::Read { title, .. } => crate::i18n::label(title).into(),
         };
-        let title=if let Self::Task(task)=&*self {
+        let title=if let Self::Task(task) | Self::IntentHistory { task, .. } = &*self {
             task.draft.ticket.and_then(|id|app.snapshot.as_ref()?.tickets.iter().find(|t|t.id==id))
-                .filter(|ticket|!ticket.key.is_empty())
-                .map_or(title.clone(),|ticket|format!("{} · {title}",ticket.key))
+                .map(|ticket| task_summary(app.snapshot.as_deref().unwrap(), ticket)).unwrap_or(title)
         } else {title};
         let mut header_close = false;
         let modal_id = match self {

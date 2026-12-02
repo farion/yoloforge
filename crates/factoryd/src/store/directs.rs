@@ -376,6 +376,7 @@ pub(super) fn save_intent(
         priority: 1, status: TicketState::Backlog, draft: !intent.enqueue,
         created_unix_ms: now, updated_unix_ms: now, depends_on: vec![], images: vec![], files: vec![],
         execution_command: None, requested_session: None, session_prompt_request: None,
+        intent_title: None, intent_title_requested_unix_ms: intent.enqueue.then_some(now),
         routing_note: if intent.enqueue { "Wartet auf Orchestrator" } else { "Entwurf — noch nicht freigegeben" }.into(),
     };
     let models = super::models::for_task(tx, ticket.id, owner.project_id, None, ticket.draft)?;

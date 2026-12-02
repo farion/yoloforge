@@ -229,7 +229,8 @@ pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
         "SELECT NOT EXISTS(SELECT 1 FROM active_projects WHERE id=$2)
         OR EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)
         OR EXISTS(SELECT 1 FROM scheduler_runs WHERE ticket_id=$1)
-        OR EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=$1)
+        OR EXISTS(SELECT 1 FROM task_routing WHERE ticket_id=$1
+            AND ((data)::jsonb #>> ARRAY['input']) NOT LIKE 'title-only:%')
         OR EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND kind='task.routing')",
         params![t.id.to_string(), t.project_id.to_string()],
         |r| r.get::<_, bool>(0),
@@ -771,7 +772,14 @@ impl Store {
                 let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2",params![id.to_string(),now],|r|r.get(0)).optional()?;
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
-            }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
+            }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
+            if t.prompt.as_deref() != Some(b.prompt.as_str()) || t.files != submission.files || t.images != b.images {
+                t.intent_title = None;
+                t.intent_title_requested_unix_ms = None;
+            }
+            if !submission.draft && t.intent_title_requested_unix_ms.is_none() {
+                t.intent_title_requested_unix_ms = Some(now);
+            }
             t.draft = submission.draft;
             t.session_prompt_request = direct.then_some(b.request_id);
             t.files = submission.files.clone();

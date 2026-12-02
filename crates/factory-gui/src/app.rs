@@ -99,11 +99,11 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
-    fn intent_title(&self, snapshot: &Snapshot) -> Option<String> {
+    pub(crate) fn title_intent<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a Ticket> {
         let tickets = || snapshot.tickets.iter().filter(|ticket| ticket.project_id == self.project);
         // A tab opened from an Intent keeps that context even when several
         // Intents have run in the same OpenCode session.
-        let ticket = self.intent.and_then(|id| tickets().find(|ticket| ticket.id == id)).or_else(|| {
+        self.intent.and_then(|id| tickets().find(|ticket| ticket.id == id)).or_else(|| {
             let commands = || snapshot.commands.iter().filter(|command|
                 command.kind == CommandKind::RunAgent && command.session_root() == self.root);
             let command = self.selected_execution.and_then(|id| commands().find(|command| command.id == id))
@@ -114,18 +114,13 @@ impl SessionTab {
                     .max_by_key(|ticket| (ticket.created_unix_ms, ticket.id)))
                 .or_else(|| session_last_task(snapshot, command))
                 .filter(|ticket| ticket.project_id == self.project)
-        })?;
-        let title = if ticket.title.trim().is_empty() {
-            Cow::Owned(task_intent_text(ticket))
-        } else {
-            Cow::Borrowed(ticket.title.trim())
-        };
-        match (ticket.key.is_empty(), title.is_empty()) {
-            (true, true) => None,
-            (true, false) => Some(title.into_owned()),
-            (false, true) => Some(ticket.key.clone()),
-            (false, false) => Some(format!("{}: {title}", ticket.key)),
-        }
+        })
+    }
+
+    fn intent_title(&self, snapshot: &Snapshot) -> Option<String> {
+        let ticket = self.title_intent(snapshot)?;
+        let title = task_intent_text(ticket);
+        Some(if ticket.key.is_empty() { title } else { format!("{}: {title}", ticket.key) })
     }
 
     pub(crate) fn display_title(&self, snapshot: Option<&Snapshot>) -> Cow<'_, str> {
@@ -3189,6 +3184,14 @@ impl App {
             ctx.set_zoom_factor(zoom);
         }
         self.receive();
+        if let Some(snapshot) = &self.snapshot {
+            let now = intent_title_clock();
+            if let Some(delay) = snapshot.tickets.iter().filter_map(|ticket| intent_title_age(ticket, now))
+                .map(|age| 100 - age % 100).min()
+            {
+                ctx.request_repaint_after(Duration::from_millis(delay));
+            }
+        }
         // Delivery recovery must not depend on snapshot events: a timed-out
         // write may produce no event at all, especially on a quiet Factory.
         self.reconcile_deliveries(Instant::now(), false);

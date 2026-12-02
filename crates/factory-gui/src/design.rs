@@ -487,6 +487,14 @@ pub fn tab_with_icon_blocked(
     (tab, close.is_some_and(|close| close.clicked()))
 }
 
+pub fn session_tab(ui: &mut egui::Ui, status: Option<(&str, Color32)>, text: &str,
+    selected: bool, width: f32, blocked: Option<&str>,
+) -> (egui::Response, bool) {
+    let (tab, close) = tab_control(ui, status.map(|(label, color)| TabIcon::Pill(label, color)),
+        text, selected, width, Some(TabAction::Close), None, blocked);
+    (tab, close.is_some_and(|close| close.clicked()))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunTabStatus {
     Working,
@@ -517,6 +525,7 @@ pub fn run_tab(
 #[derive(Clone, Copy)]
 enum TabIcon<'a> {
     Glyph(&'a str),
+    Pill(&'a str, Color32),
     Status(RunTabStatus, bool),
 }
 
@@ -556,6 +565,7 @@ fn tab_control(
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
     let label = match icon {
         Some(TabIcon::Status(status, _)) => std::borrow::Cow::Owned(format!("{text} — {}", status.label())),
+        Some(TabIcon::Pill(status, _)) => std::borrow::Cow::Owned(format!("{status} · {text}")),
         _ => std::borrow::Cow::Borrowed(text),
     };
     response.widget_info(|| {
@@ -592,12 +602,18 @@ fn tab_control(
     } else {
         crate::app::MUTED
     };
-    let icon_space = if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
+    let pill = match icon {
+        Some(TabIcon::Pill(text, color)) => Some((compact_status_galley(ui, text, color, width * 0.36), color)),
+        _ => None,
+    };
+    let icon_space = if let Some((galley, _)) = &pill {
+        galley.size().x + COMPACT_STATUS_PADDING.sum().x + 8.0
+    } else if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
     let close_space = if action.is_some() { 32.0 } else { 0.0 };
-    let has_glyph = matches!(icon, Some(TabIcon::Glyph(_)));
+    let session_title = matches!(action, Some(TabAction::Close));
     let galley = ui.painter().layout_job(elided_text_job(
-        if has_glyph { single_line_title(text) } else { text.to_owned() },
-        egui::FontId::proportional(if has_glyph { SESSION_TITLE_FONT_SIZE } else { 16.0 }),
+        if session_title { single_line_title(text) } else { text.to_owned() },
+        egui::FontId::proportional(if session_title { SESSION_TITLE_FONT_SIZE } else { 16.0 }),
         color,
         (rect.width() - 2.0 * TAB_PADDING_X - icon_space - close_space).max(0.0),
         1,
@@ -606,7 +622,9 @@ fn tab_control(
         rect.min + egui::vec2(TAB_PADDING_X + icon_space, 0.0),
         rect.max - egui::vec2(TAB_PADDING_X + close_space, 0.0),
     );
-    let text_rect = egui::Rect::from_center_size(content_rect.center(), galley.size());
+    let text_rect = if pill.is_some() {
+        egui::Rect::from_min_size(egui::pos2(content_rect.left(), content_rect.center().y - galley.size().y / 2.0), galley.size())
+    } else { egui::Rect::from_center_size(content_rect.center(), galley.size()) };
     let position = text_rect.min;
     let _text_center = position+galley.size()/2.0;
     #[cfg(test)]
@@ -614,6 +632,14 @@ fn tab_control(
         (text_rect.left(),text_rect.right(),rect)));
     ui.painter().galley(position, galley, color);
     match icon {
+        Some(TabIcon::Pill(..)) => {
+            if let Some((galley, color)) = pill {
+                let size = galley.size() + COMPACT_STATUS_PADDING.sum();
+                let position = egui::pos2(rect.left() + TAB_PADDING_X, rect.center().y - size.y / 2.0);
+                ui.painter().rect_filled(egui::Rect::from_min_size(position, size), 6, color.gamma_multiply(0.15));
+                ui.painter().galley(position + COMPACT_STATUS_PADDING.left_top(), galley, color);
+            }
+        }
         Some(TabIcon::Glyph(icon)) => { ui.painter().text(
             egui::pos2(text_rect.left() - 8.0, rect.center().y),
             egui::Align2::RIGHT_CENTER,icon,egui::FontId::proportional(20.0),color,

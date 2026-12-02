@@ -56,6 +56,26 @@ fn clip(s: &str, max: usize) -> String {
     }
     s[..end].into()
 }
+
+fn intent_title(value: &serde_json::Value) -> Option<String> {
+    let title = value.as_str()?;
+    if title.chars().any(|c| c.is_control() && !c.is_whitespace()) {
+        return None;
+    }
+    let title = title.split_whitespace().take(5).collect::<Vec<_>>().join(" ");
+    let title = clip(&title, 120).trim_end().to_owned();
+    (!title.is_empty()).then_some(title)
+}
+
+fn save_title(tx: &Transaction<'_>, ticket: &mut Ticket, value: &serde_json::Value) -> Result<()> {
+    if ticket.intent_title.is_none() {
+        if let Some(title) = intent_title(value) {
+            ticket.intent_title = Some(title);
+            super::scheduler::save_ticket(tx, ticket)?;
+        }
+    }
+    Ok(())
+}
 fn project_path_access_denied(error: &str) -> bool {
     // Older runners report these failures as text. Match the operation and
     // OS code, not the localized message or the user-controlled path.
@@ -207,6 +227,24 @@ pub(super) fn route(
         return Ok(Route::New);
     }
     let available = if fresh_retry { Vec::new() } else { candidates(tx, t.project_id)? };
+    evaluate(tx, p, t, seed, available, false)
+}
+
+/// A preselected destination must not wait on cosmetic metadata or be rerouted.
+pub(super) fn title_fixed_intent(tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket) -> Result<()> {
+    let editing: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2)",
+        params![t.id.to_string(), super::super::unix_ms()], |row| row.get(0))?;
+    if editing { return Ok(()); }
+    evaluate(tx, p, t, None, Vec::new(), true).map(|_| ())
+}
+
+fn evaluate(
+    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
+    available: Vec<RunnerCommand>, title_only: bool,
+) -> Result<Route> {
+    let note = |tx: &Transaction<'_>, t: &mut Ticket, text: &str| {
+        if title_only { Ok(()) } else { note(tx, t, text) }
+    };
     let project_data: String = tx.query_row(
         "SELECT data FROM active_projects WHERE id=$1",
         [t.project_id.to_string()],
@@ -217,7 +255,7 @@ pub(super) fn route(
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
     let local_mcps = super::mcp::for_ticket(tx, t.id, t.project_id)?;
     let mut implementer_profile = project.profile.clone();
-    if let Some(model) = pins.as_ref().and_then(|m| m.implementer.as_ref()) {
+    if let Some(model) = pins.as_ref().and_then(|m| m.implementer.as_ref()).filter(|_| !title_only) {
         match super::models::require_available(tx, model) {
             Err(StoreError::Invalid(reason)) => {
                 note(tx, t, reason)?;
@@ -227,7 +265,10 @@ pub(super) fn route(
         }
         super::models::apply(&mut implementer_profile, model);
     }
-    let orchestrator = pins.as_ref().and_then(|m| m.orchestrator.as_ref());
+    let title_model = if title_only && pins.as_ref().is_none_or(|m| m.orchestrator.is_none()) {
+        super::models::role_selection(tx, t.project_id, "orchestrator")?
+    } else { None };
+    let orchestrator = pins.as_ref().and_then(|m| m.orchestrator.as_ref()).or(title_model.as_ref());
     if let Some(model) = orchestrator {
         match super::models::require_available(tx, model) {
             Err(StoreError::Invalid(reason)) => {
@@ -302,7 +343,9 @@ pub(super) fn route(
         format!("{:x}", Sha256::digest(serde_json::to_vec(&(serialized, &local_mcps, &repo_skills.factory))?))
     };
     // Give already waiting intents one evaluation under the new discard policy.
-    let input = format!("routing-v2:{input}");
+    let input = if title_only {
+        format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
+    } else { format!("routing-v2:{input}") };
     let context = serde_json::to_string(&(&catalog, p.max_parallel))?;
     let now = super::super::unix_ms();
     let raw: Option<String> = tx
@@ -315,7 +358,10 @@ pub(super) fn route(
     let mut previous = raw
         .map(|s| serde_json::from_str::<Evaluation>(&s))
         .transpose()?;
-    if previous.as_ref().is_some_and(|e| e.input != input) {
+    if let Some(old) = previous.as_ref().filter(|e| e.input != input) {
+        if title_only && !old.input.starts_with("title-only:") {
+            return Ok(Route::Pending);
+        }
         close_clarification(tx, t.id)?;
         previous = None;
     }
@@ -335,7 +381,14 @@ pub(super) fn route(
         if !e.resolved {
             if let Some(CommandOutput::Agent { agent }) = &c.result {
                 if agent.phase == AgentPhase::Succeeded {
-                    e.decision = serde_json::from_str(agent.summary.trim()).ok();
+                    if let Ok(serde_json::Value::Object(mut result)) = serde_json::from_str(agent.summary.trim()) {
+                        if let Some(title) = result.remove("intent_title") {
+                            save_title(tx, t, &title)?;
+                        }
+                        if !title_only {
+                            e.decision = serde_json::from_value(serde_json::Value::Object(result)).ok();
+                        }
+                    }
                 }
             }
             e.resolved = true;
@@ -348,6 +401,7 @@ pub(super) fn route(
                 &serde_json::json!({"command_id":e.command,"decision":e.decision}),
             )?;
         }
+        if title_only { return Ok(Route::Pending); }
         match &e.decision {
             Some(Decision::Session { session_id, .. })
                 if e.candidates.contains(session_id) && available.iter()
@@ -432,6 +486,9 @@ pub(super) fn route(
             return Ok(Route::Pending);
         }
     }
+    if title_only && !matches!(t.status, TicketState::Backlog | TicketState::Ready | TicketState::InProgress) {
+        return Ok(Route::Pending);
+    }
     let controller: Option<String> = tx
         .query_row(
             "SELECT stream_id FROM orchestrators WHERE project_id=$1",
@@ -452,7 +509,7 @@ pub(super) fn route(
         }
     }
     let owner = if let Some(owner) = controller.filter(|owner|
-        p.runner_ids.contains(&owner.runner_id) && owner.checkpoint.as_ref() == seed
+        p.runner_ids.contains(&owner.runner_id) && (title_only || owner.checkpoint.as_ref() == seed)
         && Some(owner.id) != failed_workspace
     ) {
         owner
@@ -477,7 +534,7 @@ pub(super) fn route(
         owner
     };
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
-    super::supervisor::ensure_automatic(tx, t.project_id, owner.id)?;
+    if !title_only { super::supervisor::ensure_automatic(tx, t.project_id, owner.id)?; }
     if busy {
         note(tx, t, "Wartet auf laufenden Orchestrator")?;
         return Ok(Route::Pending);
@@ -534,7 +591,7 @@ pub(super) fn route(
     }
     if orchestrator.is_none() && (project.profile.provider_id.is_empty() || project.profile.model_id.is_empty()) {
         let reason = "Orchestrator wartet: Im Ausführungsprofil fehlt ein Modell";
-        if t.routing_note != reason {
+        if !title_only && t.routing_note != reason {
             note(tx, t, reason)?;
             event(tx, "scheduler.blocked", t.id.to_string(),
                 &serde_json::json!({"reason": reason, "missing_model": true}))?;
@@ -542,8 +599,12 @@ pub(super) fn route(
         return Ok(Route::Pending);
     }
     let task = t.prompt.as_deref().unwrap_or(&t.description);
-    let prompt = embedded_prompt!("orchestrator/route-task.md", max_parallel = p.max_parallel,
-        candidates = serde_json::to_string(&catalog)?, task = serde_json::to_string(&task)?);
+    let prompt = if title_only {
+        embedded_prompt!("orchestrator/title-intent.md", task = serde_json::to_string(&clip(task, 16_000))?)
+    } else {
+        embedded_prompt!("orchestrator/route-task.md", max_parallel = p.max_parallel,
+            candidates = serde_json::to_string(&catalog)?, task = serde_json::to_string(&task)?)
+    };
     let mut c = Store::enqueue_with_model(
         tx,
         owner.id,
@@ -559,7 +620,7 @@ pub(super) fn route(
     )?;
     let spec = c.agent_spec.as_mut().ok_or(StoreError::Internal)?;
     spec.role = "orchestrator".into();
-    spec.prompt.push_str(embedded_prompt!("orchestrator/routing-decision-rules.md"));
+    if !title_only { spec.prompt.push_str(embedded_prompt!("orchestrator/routing-decision-rules.md")); }
     spec.images = t.images.clone();
     // Routing needs attachment names, not arbitrary binary data for a read-only model.
     if !t.files.is_empty() {

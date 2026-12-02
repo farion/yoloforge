@@ -1,4 +1,5 @@
 {
+  "Kein Titel": ["Kein Titel", "No title"],
   "Lokale Factory läuft, aber der Runner-Zugang wird abgelehnt. Unter Settings die Geräte/Zugänge prüfen.": ["Lokale Factory läuft, aber der Runner-Zugang wird abgelehnt. Unter Settings die Geräte/Zugänge prüfen.", "The local Factory is running, but runner access was rejected. Check Devices/Access in Settings."],
   "Lokale Factory läuft, aber der OpenCode-Port des Runners ist belegt. Details im Log; prüfen unter Infrastruktur.": ["Lokale Factory läuft, aber der OpenCode-Port des Runners ist belegt. Details im Log; prüfen unter Infrastruktur.", "The local Factory is running, but the runner's OpenCode port is occupied. See the Log and check Infrastructure."],
   "Runner-Zugang konnte nicht geprüft werden. Unter Settings die Geräte/Zugänge prüfen.": ["Runner-Zugang konnte nicht geprüft werden. Unter Settings die Geräte/Zugänge prüfen.", "Could not verify runner access. Check Devices/Access in Settings."],

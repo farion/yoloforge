@@ -1520,6 +1520,22 @@ impl Store {
             }
             // Recovery may update the execution command or commission a repair.
             all = tickets(&tx, p.project_id)?;
+            if !p.runner_ids.is_empty() {
+                let mut fixed = all.values_mut().filter(|ticket| !ticket.draft && ticket.prompt.is_some()
+                    && ticket.requested_session.is_some() && ticket.intent_title.is_none()
+                    && ticket.intent_title_requested_unix_ms.is_some()).collect::<Vec<_>>();
+                fixed.sort_by_key(|ticket| (ticket.created_unix_ms, ticket.id));
+                for ticket in fixed {
+                    tx.execute_batch("SAVEPOINT fixed_intent_title")?;
+                    match super::routing::title_fixed_intent(&tx, &p, ticket) {
+                        Ok(()) => {},
+                        Err(StoreError::WorkConflict | StoreError::Invalid(_) | StoreError::RevisionConflict(_)) =>
+                            tx.execute_batch("ROLLBACK TO fixed_intent_title")?,
+                        Err(error) => return Err(error),
+                    }
+                    tx.execute_batch("RELEASE fixed_intent_title")?;
+                }
+            }
             // Advance only our own prepared streams; never adopt a manual assignment.
             let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=$1 AND r.agent_id IS NULL ORDER BY r.rowid NULLS FIRST")?;
             let preparing = stmt

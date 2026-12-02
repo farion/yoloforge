@@ -41,18 +41,16 @@ public final class AppFlowTest {
         assertEquals(-1,flow.stage(ticket,200_000));
     }
 
-    @Test public void intentLabelPrefersItsPublishedAgentResult() throws Exception {
-        JSONObject task = new JSONObject().put("prompt", "Original prompt");
-        JSONObject agent = new JSONObject().put("phase", "succeeded").put("summary", " Result summary \n");
-        JSONObject command = new JSONObject().put("kind", "run_agent").put("state", "succeeded")
-                .put("result", new JSONObject().put("agent", agent));
-        assertEquals("Result summary", MainActivity.taskLabel(task, command));
-        assertEquals("Original prompt", MainActivity.taskLabel(task, null));
-        agent.put("summary", " \n ");
-        assertEquals("Original prompt", MainActivity.taskLabel(task, command));
-        agent.put("phase", "failed").put("summary", "Technical failure");
-        command.put("state", "failed");
-        assertEquals("Original prompt", MainActivity.taskLabel(task, command));
+    @Test public void intentTitleAnimatesForTenSecondsThenAcceptsALateTitle() throws Exception {
+        JSONObject task = new JSONObject().put("prompt", "Original prompt")
+            .put("intent_title_requested_unix_ms", 1000);
+        String first=MainActivity.intentTitle(task,1000);
+        assertTrue(first.matches("[A-Z]{10}"));
+        assertNotEquals(first,MainActivity.intentTitle(task,1100));
+        assertTrue(MainActivity.intentTitle(task,10_999).matches("[A-Z]{10}"));
+        assertEquals("Kein Titel",MainActivity.intentTitle(task,11_000));
+        task.put("intent_title","Originalauftrag zusammenfassen");
+        assertEquals("Originalauftrag zusammenfassen",MainActivity.intentTitle(task,12_000));
     }
 
     @Test public void nativePushOnlyDisplaysForTheCurrentFactoryLogin() throws Exception {
@@ -280,7 +278,7 @@ public final class AppFlowTest {
     private static String snapshot(boolean paused) throws Exception {
         return new JSONObject("{\"streams\":[{\"id\":\"stream\",\"project_id\":\"demo\",\"goal\":\"Testsession\"}],"
             +"\"commands\":[{\"id\":\"run\",\"stream_id\":\"stream\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}],"
-            +"\"tickets\":[{\"id\":\"intent\",\"project_id\":\"demo\",\"status\":\"backlog\",\"prompt\":\"Testintent\"}]}")
+            +"\"tickets\":[{\"id\":\"intent\",\"project_id\":\"demo\",\"status\":\"backlog\",\"prompt\":\"Testintent\",\"intent_title\":\"Testintent\"}]}")
             .put("projects",new org.json.JSONArray().put(demo(paused))).toString();
     }
 
@@ -499,8 +497,8 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             sample.getJSONArray("tickets")
-                .put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Testentwurf\"}"))
-                .put(new JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\"}"))
+                .put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Testentwurf\",\"intent_title\":\"Testentwurf\"}"))
+                .put(new JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\",\"intent_title\":\"Testarchiv\"}"))
                 .put(new JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"prompt\":\"Anderes Projekt\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
             click("Anmelden");click("Navigation öffnen");selectProject("Projekt auswählen","Testprojekt");
@@ -525,7 +523,7 @@ public final class AppFlowTest {
         });
     }
 
-    @Test public void intentCardsAlignNumberAndStatusAbovePrompt() throws Exception {
+    @Test public void intentCardsAlignNumberTitleAndStatusOnTheSameRow() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             var tickets=sample.getJSONArray("tickets");
@@ -535,7 +533,7 @@ public final class AppFlowTest {
             selectDemo();click("Intents");
             assertIntentPills("Testintent","DEMO-1","Eingereiht");
             click("Entwurf (1)");
-            assertIntentPills("Unnummerierter Entwurf",null,"Entwurf");
+            assertIntentPills("Kein Titel",null,"Entwurf");
         });
     }
 
@@ -635,7 +633,7 @@ public final class AppFlowTest {
             assertFilterTabs(1,"Offen (1)","Archiv (1)");
 
             click("Offen (1)");fill("Inbox durchsuchen …","");click("Testintent");
-            waitLabel("OpenCode");assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
+            waitLabel("Testintent");assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
             assertLabel("Worktree fehlgeschlagen");
             View action=windowControl("Lösung annehmen",false);
             try(var recovery=factory.hold("POST /v1/tasks/intent/accept-solution",200,"{}")){
@@ -649,7 +647,7 @@ public final class AppFlowTest {
                 factory.reply(SNAPSHOT,200,sample.toString());
             }
             waitForDetach(action);assertFalse(controlExists("Lösung annehmen"));
-            assertLabel("OpenCode");click("Zurück");waitLabel("Inbox");
+            assertLabel("Testintent");click("Zurück");waitLabel("Inbox");
         });
     }
 
@@ -854,12 +852,12 @@ public final class AppFlowTest {
             Rect badgeBounds=intentLabelBounds(card,status);
             Rect bodyBounds=intentLabelBounds(card,title);
             assertEquals("Status pill must align with the card's right content edge",card.getWidth()-card.getPaddingRight(),badgeBounds.right);
-            assertTrue("Status pill must appear above the intent text",badgeBounds.bottom<=bodyBounds.top);
+            assertEquals("Status pill and title should share a row",badgeBounds.centerY(),bodyBounds.centerY(),1);
             if(reference!=null){
                 Rect numberBounds=intentLabelBounds(card,reference);
                 assertEquals("Intent number must align with the card's left content edge",card.getPaddingLeft(),numberBounds.left);
                 assertEquals("Both pills must be on the same row",numberBounds.centerY(),badgeBounds.centerY());
-                assertTrue("Intent number must appear to the left of the status pill",numberBounds.right<badgeBounds.left);
+                assertTrue("Intent number and title should precede the status",numberBounds.right<bodyBounds.left&&bodyBounds.right<=badgeBounds.left);
             }
         });
     }
@@ -1089,7 +1087,7 @@ public final class AppFlowTest {
             var tickets=sample.getJSONArray("tickets");
             for(int i=0;i<36;i++)tickets.put(new JSONObject().put("id","execute-"+i).put("project_id","demo")
                 .put("status","in_progress").put("created_unix_ms",i).put("execution_command","run")
-                .put("prompt","Implementierung "+i));
+                .put("prompt","Implementierung "+i).put("intent_title","Implementierung "+i));
             tickets.put(new JSONObject().put("id","other-intent").put("project_id","other")
                 .put("status","backlog").put("prompt","Anderer Intent"));
             factory.reply(SNAPSHOT,200,sample.toString());
@@ -1131,7 +1129,7 @@ public final class AppFlowTest {
                 executionScroll.scrollTo(0,0);
             });
             try(var gate=factory.hold(conversation,200,"{\"entries\":[]}")){
-                tap(center(first));gate.await();waitLabel("OpenCode");
+                tap(center(first));gate.await();waitLabel("Implementierung 0");
                 assertEquals(0,factory.count("GET /v1/tasks/execute-0/history"));
             }
             click("Zurück");
@@ -1139,7 +1137,7 @@ public final class AppFlowTest {
             assertSnapped(reopened,1);
             swipe(reopened,.12f,.48f,.88f,.50f);assertSnapped(reopened,0);
             int reads=factory.count(conversation);
-            tap(center(windowControl("Testintent",false)));waitLabel("OpenCode");
+            tap(center(windowControl("Testintent",false)));waitLabel("Testintent");
             assertLabel("Testprojekt");assertFalse(controlExists("Navigation öffnen"));
             assertLabel("Für diesen Intent gibt es noch keine OpenCode-Session.");
             assertEquals(reads,factory.count(conversation));
@@ -1158,7 +1156,7 @@ public final class AppFlowTest {
                 factory.reply(SNAPSHOT,200,sample.toString());
                 instrument.runOnMainSync(refresh::performClick);gate.await();
             }
-            waitLabel("Testsession");waitLabel("Antwort aus der neuen Session");
+            waitLabel("Testintent");waitLabel("Antwort aus der neuen Session");
             assertSame(back,windowControl("Zurück",false));
             assertFalse(controlExists("Für diesen Intent gibt es noch keine OpenCode-Session."));
             click("Zurück");

@@ -11,6 +11,7 @@ pub(super) fn intent_activity(tx: &Transaction<'_>) -> Result<std::collections::
                 AND v.source_id=((t.data)::jsonb #>> ARRAY['execution_command'])
                 AND ((t.data)::jsonb #>> ARRAY['status'])='validating' LIMIT 1),
              CASE WHEN (((r.data)::jsonb #>> ARRAY['resolved'])::boolean::integer)=0
+                AND ((r.data)::jsonb #>> ARRAY['input']) NOT LIKE 'title-only:%'
                 AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
                 AND ((t.data)::jsonb #>> ARRAY['execution_command']) IS NULL
                 THEN ((r.data)::jsonb #>> ARRAY['command']) END,

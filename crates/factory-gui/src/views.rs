@@ -619,7 +619,7 @@ impl App {
         }
     }
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
-        use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT, TERMINAL_WINDOW};
+        use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 
         const MIN_TAB_WIDTH: f32 = 220.0;
         const MAX_TAB_WIDTH: f32 = 380.0;
@@ -698,8 +698,16 @@ impl App {
                              for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
                                  ui.push_id(tab.root, |ui| {
                                     let title = tab.display_title(self.snapshot.as_deref());
-                                    let (response, closed) = design::tab_with_icon_blocked(
-                                         ui, Some(TERMINAL_WINDOW), &title, self.active_tab == index + 1, tab_width, true, design::offline(self.online),
+                                    let status = self.snapshot.as_deref().and_then(|s| {
+                                        if let Some(ticket) = tab.title_intent(s) {
+                                            Some(task_display_status(s, ticket))
+                                        } else {
+                                            s.commands.iter().rev().find(|c| c.kind == CommandKind::RunAgent && c.session_root() == tab.root)
+                                                .map(|c| session_status(s, c))
+                                        }
+                                    });
+                                    let (response, closed) = design::session_tab(
+                                         ui, status.map(|s| (s, intent_pill_color(s))), &title, self.active_tab == index + 1, tab_width, design::offline(self.online),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -903,6 +911,7 @@ impl App {
                 buckets[&t.id].index() == self.task_filter
                     && (needle.is_empty()
                         || t.title.to_lowercase().contains(&needle)
+                        || t.intent_title.as_deref().is_some_and(|title| title.to_lowercase().contains(&needle))
                         || t.key.to_lowercase().contains(&needle)
                         || t.description.to_lowercase().contains(&needle)
                         || t.prompt.as_deref().is_some_and(|prompt| prompt.to_lowercase().contains(&needle)))
@@ -1354,7 +1363,7 @@ impl App {
                 for entry in discussions {
                     let root = entry.command.session_root();
                     let key = entry.ticket.map_or("", |t| t.key.as_str());
-                    let title = entry.ticket.map(|t| t.title.clone()).filter(|t| !t.trim().is_empty())
+                    let title = entry.ticket.map(task_intent_text)
                         .unwrap_or_else(|| session_title(&s, entry.command));
                     ui.push_id(("discussion-inbox", root), |ui| {
                         design::task_row_frame().show(ui, |ui| {
@@ -2476,7 +2485,7 @@ impl App {
                     };
                     (!preview.is_empty() && !preview.starts_with("[yoloforge:")).then_some(preview)
                 });
-                let title = result.map_or_else(|| task_intent_text(ticket), |text| design::elide_first_line(text, 80));
+                let title = task_intent_text(ticket);
                 let question = active.filter(|(active_id, _)| *active_id == id).and_then(|(_, question)| question);
                 let status = question.unwrap_or_else(|| task_display_status(&snapshot, ticket));
                 let color = if is_selected || question.is_some() { intent_pill_color(status) } else { MUTED };

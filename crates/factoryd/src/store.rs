@@ -231,6 +231,8 @@ impl Store {
                 requested_session: None,
                 session_prompt_request: None,
                 routing_note: String::new(),
+                intent_title: None,
+                intent_title_requested_unix_ms: None,
                 prompt: None,
                 images: vec![],
                 depends_on: vec![],
@@ -599,6 +601,7 @@ impl Store {
             let mut stmt = tx.prepare("SELECT r.ticket_id,((r.data)::jsonb #>> ARRAY['command'])
                 FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
                 WHERE (((r.data)::jsonb #>> ARRAY['resolved'])::boolean::integer)=0
+                AND ((r.data)::jsonb #>> ARRAY['input']) NOT LIKE 'title-only:%'
                 AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
                 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;

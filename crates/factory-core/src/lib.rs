@@ -1126,6 +1126,12 @@ pub struct Ticket {
     pub session_prompt_request: Option<RequestId>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub routing_note: String,
+    /// Orchestrator-generated label, independent of the prompt and result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_title: Option<String>,
+    /// Start of the display placeholder window, set on admission (not on reads).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_title_requested_unix_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

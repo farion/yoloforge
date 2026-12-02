@@ -172,8 +172,14 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
     let spec = routing.agent_spec.as_ref().unwrap();
     assert_eq!(spec.role, "orchestrator");
     assert!(spec.prompt.contains(&format!("\nTask: {}\n", serde_json::to_string(&prompt).unwrap())));
-    decide(&store, &routing, r#"{"action":"new","reason":"New workspace"}"#);
+    assert!(spec.prompt.contains("intent_title"));
+    assert!(ticket.intent_title_requested_unix_ms.is_some());
+    decide(&store, &routing, r#"{"intent_title":"  Änderungen   mit\n Details ohne Push später  ","action":"new","reason":"New workspace"}"#);
     store.scheduler_tick().unwrap();
+    let titled = store.task_payload(ticket.id).unwrap();
+    assert_eq!(titled.intent_title.as_deref(), Some("Änderungen mit Details ohne Push"));
+    assert_eq!(titled.prompt.as_deref(), Some(prompt.as_str()));
+    assert_eq!(titled.intent_title_requested_unix_ms, ticket.intent_title_requested_unix_ms);
     prepare(&store, &store.pending(runner).unwrap()[0]);
     store.scheduler_tick().unwrap();
     let worker = store.pending(runner).unwrap().pop().unwrap();
@@ -2373,6 +2379,14 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     s.scheduler_tick().unwrap();
     assert!(s.desktop_snapshot().unwrap().intent_problems.iter().all(|problem| problem.ticket_id != follow.id),
         "Waiting for an active session is not an Inbox problem");
+    let naming = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|a| a.role == "orchestrator" && a.prompt.contains("destination for this intent has already been selected"))).unwrap();
+    decide(&s, &naming, r#"{"intent_title":"Add multiplication","action":"discard","reason":"Must not be used"}"#);
+    s.scheduler_tick().unwrap();
+    let titled = s.task_payload(follow.id).unwrap();
+    assert_eq!(titled.intent_title.as_deref(), Some("Add multiplication"));
+    assert_eq!(titled.requested_session, Some(c.id));
+    assert_eq!(titled.status, TicketState::Backlog);
     let orphan = s.save_task(task("A formerly fixed follow-up", Some(c.id))).unwrap();
     let missing = CommandId::new();
     {
@@ -2390,6 +2404,9 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     let separate = before.execution_command.and_then(|id| s.snapshot().unwrap().commands.into_iter().find(|run| run.id == id)).unwrap();
     assert_eq!(separate.kind, CommandKind::PrepareWorkspace);
     assert_ne!(separate.stream_id, c.stream_id);
+    let orphan_naming = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|a| a.role == "orchestrator" && a.prompt.contains("formerly fixed follow-up"))).unwrap();
+    decide(&s, &orphan_naming, r#"{"intent_title":"Formerly fixed follow-up"}"#);
     s.delete_task(orphan.id, DeleteTask { request_id: RequestId::new() }).unwrap();
     assert!(!s
         .snapshot()
@@ -2440,7 +2457,8 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert_eq!(fixed.requested_session, Some(c.id));
     assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == fixed.id
         && problem.solution == Some(IntentSolution::ReassignSession)));
-    assert_eq!(snapshot.commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator")).count(), routing_count);
+    assert_eq!(snapshot.commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator"
+        && !a.prompt.contains("destination for this intent has already been selected"))).count(), routing_count);
     let automatic = s.save_task(task("Add division", None)).unwrap();
     s.scheduler_tick().unwrap();
     let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()

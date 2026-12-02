@@ -566,14 +566,33 @@ pub fn task_preview_source<'a>(snapshot: &'a Snapshot, ticket: &'a Ticket) -> &'
         .unwrap_or_else(|| ticket.prompt.as_deref().unwrap_or(&ticket.description))
 }
 
-pub fn task_text(snapshot: &Snapshot, ticket: &Ticket) -> String {
-    if let Some(summary) = snapshot.task_result_summary(ticket) {
-        return crate::design::elide_first_line(summary, 80);
-    }
+pub fn task_text(_snapshot: &Snapshot, ticket: &Ticket) -> String {
     task_intent_text(ticket)
 }
 
 pub fn task_intent_text(ticket: &Ticket) -> String {
+    task_intent_text_at(ticket, intent_title_clock())
+}
+
+pub(crate) fn intent_title_clock() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_millis() as u64
+}
+
+pub(crate) fn intent_title_age(ticket: &Ticket, now: u64) -> Option<u64> {
+    if ticket.draft || ticket.intent_title.is_some() { return None; }
+    let age = now.checked_sub(ticket.intent_title_requested_unix_ms?)?;
+    (age < 10_000).then_some(age)
+}
+
+pub(crate) fn task_intent_text_at(ticket: &Ticket, now: u64) -> String {
+    if let Some(title) = &ticket.intent_title { return title.clone(); }
+    if let Some(age) = intent_title_age(ticket, now) {
+        let frame = age / 100;
+        return (0..10).map(|i| (b'A' + ((frame * (7 + i * 2) + i * 13 + i * i) % 26) as u8) as char).collect();
+    }
+    if ticket.prompt.is_some() { return crate::tr!("Kein Titel").into(); }
+    // Technical tickets have an explicitly supplied title, not a generated one.
     let source = task_intent_source(ticket);
     if ticket.title.trim().is_empty() {
         return crate::design::elide_first_line(source, 80);
@@ -1295,8 +1314,7 @@ pub fn session_requires_new_worktree(s: &Snapshot, root: CommandId) -> bool {
 
 pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
     if let Some(ticket) = merger_ticket(s, c) {
-        return if ticket.key.is_empty() { ticket.title.clone() }
-            else { format!("{} · {}", ticket.key, ticket.title) };
+        return task_summary(s, ticket);
     }
     if c.kind == CommandKind::PrepareWorkspace {
         return crate::tr!("Orchestrator-Vorbereitung").into();

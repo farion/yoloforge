@@ -72,6 +72,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private final Map<String,List<String>> projectDrafts=new HashMap<>();
     private Runnable saveProjectDraft;
     private String screenTitle;
+    private TextView screenHeading;
     private enum Section { OVERVIEW, INTENTS, INBOX, SESSIONS, ACTIVITY, RELEASES, NOTIFICATIONS, INFRASTRUCTURE, LOG }
     private Section section=Section.OVERVIEW;
     private boolean sessionArchive;
@@ -417,6 +418,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         header.addView(headerProject,new LinearLayout.LayoutParams(-2,-2));
         updateHeaderProject("Anmeldung".equals(title)?null:project);
         TextView heading=label(this,"Anmeldung".equals(title)?getString(R.string.page_title,title):title,19,TEXT);
+        screenHeading=heading;
         truncate(heading);
         if(android.os.Build.VERSION.SDK_INT>=28)heading.setAccessibilityHeading(true);
         header.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
@@ -1107,8 +1109,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             list.removeAllViews();
             String query=search.getText().toString().trim().toLowerCase(Locale.ROOT);
             for(JSONObject ticket:buckets.get(intentBucket)){
-                String title=taskLabel(ticket,flow.command(ticket));
-                if(matchesQuery(query,ticket.optString("key"),title,intentPrompt(ticket)))intentCard(list,flow,ticket,title,false);
+                if(matchesQuery(query,ticket.optString("key"),IntentFlow.field(ticket,"intent_title"),intentPrompt(ticket)))
+                    intentCard(list,flow,ticket,false);
             }
             if(list.getChildCount()==0)emptyList(list,query.isEmpty()?"Keine Intents in dieser Ansicht.":"Keine passenden Intents.");
         };
@@ -1135,14 +1137,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         IntentFlow flow=new IntentFlow(snapshot);
         JSONObject command=flow.command(ticket),run=flow.currentRun(ticket);
         LinearLayout header=screen("Intent",this::showSection,find("projects",ticket.optString("project_id")));
+        bindIntentTitle(screenHeading,ticket,true);
         openTicket=ticket.optString("id");
         intentDetailActions(header,flow,ticket,command,run);
-        String reference=ticketReference(ticket);
-        if(!reference.isEmpty()){
-            LinearLayout.LayoutParams number=new LinearLayout.LayoutParams(-2,-2);
-            number.bottomMargin=dp(8);
-            page.addView(pill(this,reference,MUTED),number);
-        }
         String status=flow.status(ticket);
         page.addView(pill(this,status,IntentFlow.pillColor(status)),new LinearLayout.LayoutParams(-2,-2));
         int tabsAt=page.getChildCount();
@@ -1487,12 +1484,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String role=role(command);
             String badge=sessionArchive?"Geschlossen":flow.sessionStatus(command);
             int color=IntentFlow.pillColor(badge);
-            String title=sessionTitle(command);
-            if(!(title+" "+role).toLowerCase(Locale.ROOT).contains(query))continue;
+            JSONObject ticket=activity?null:flow.sessionIntent(sessionRoot(command));
+            String title=ticket==null?sessionTitle(command):IntentFlow.field(ticket,"intent_title");
+            String reference=IntentFlow.field(ticket,"key");
+            if(!matchesQuery(query,title,reference,role))continue;
             empty=false;
-            inboxEntry(list,activity?R.drawable.ic_pulse:R.drawable.ic_terminal_window,"",title,
+            inboxEntry(list,activity?R.drawable.ic_pulse:R.drawable.ic_terminal_window,reference,title,
                 activity?("supervisor".equals(role)?"Supervisor":"Memorizer"):"direct".equals(role)?"Direct":"OpenCode",
-                badge,color,()->session(command));
+                badge,color,()->session(command),ticket);
         }
         for(JSONObject direct:directs){
             if(sessionArchive!="archived".equals(direct.optString("state")))continue;
@@ -1596,7 +1595,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             columns[i].setCount(lane.size());
             LinearLayout cards=columns[i].cards;
             cards.removeAllViews();
-            for(JSONObject ticket:lane)intentCard(cards,flow,ticket,intentPrompt(ticket),overviewPreview);
+            for(JSONObject ticket:lane)intentCard(cards,flow,ticket,overviewPreview);
         }
     }
     private void overviewIndicator(IntentFlow flow,LinearLayout row){
@@ -1626,7 +1625,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private static String ticketReference(JSONObject ticket){
         return IntentFlow.field(ticket,"key");
     }
-    private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,String title,boolean preview){
+    private void intentCard(LinearLayout list,IntentFlow flow,JSONObject ticket,boolean preview){
         String status=flow.status(ticket);
         int statusColor=IntentFlow.color(status);
         boolean overview=section==Section.OVERVIEW;
@@ -1645,27 +1644,23 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         card.setPadding(dp(12),padding,dp(12),padding);
         String reference=ticketReference(ticket);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);header.setBaselineAligned(false);
-        if(!overview)card.addView(header,new LinearLayout.LayoutParams(-1,-2));
-        if(overview&&!reference.isEmpty()){
-            card.addView(pill(this,reference,MUTED),new LinearLayout.LayoutParams(-2,-2));
-        }else if(!reference.isEmpty()){
-            FrameLayout referenceSlot=new FrameLayout(this);
-            LinearLayout.LayoutParams referenceLayout=new LinearLayout.LayoutParams(0,-2,1);
-            referenceLayout.setMarginEnd(dp(8));
-            header.addView(referenceSlot,referenceLayout);
-            referenceSlot.addView(pill(this,reference,MUTED),new FrameLayout.LayoutParams(-2,-2,Gravity.START));
+        card.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        if(!reference.isEmpty()){
+            LinearLayout.LayoutParams number=new LinearLayout.LayoutParams(-2,-2);
+            number.setMarginEnd(dp(8));
+            header.addView(pill(this,reference,MUTED),number);
         }
+        TextView body=label(this,"",14,TEXT);truncate(body);
+        header.addView(body,new LinearLayout.LayoutParams(0,-2,1));
+        bindIntentTitle(body,ticket,false,card);
         TextView badge=pill(this,status,IntentFlow.pillColor(status));
         if(flow.working(assigned)){
             var gear=getDrawable(overview?R.drawable.ic_gear_six:R.drawable.ic_gear);if(gear!=null){gear=gear.mutate();gear.setTint(statusColor);gear.setBounds(0,0,dp(14),dp(14));}
             badge.setCompoundDrawablesRelative(gear,null,null,null);badge.setCompoundDrawablePadding(dp(4));
         }
         if(!overview)header.addView(badge,new LinearLayout.LayoutParams(-2,-2));
-        TextView body=label(this,title,14,TEXT);body.setMaxLines(3);body.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        body.setPadding(0,dp(overview?4:6),0,dp(4));card.addView(body);
         if(overview)card.addView(badge,new LinearLayout.LayoutParams(-2,-2));
-        card.setTooltipText((reference.isEmpty()?"":reference+" · ")+title);
-        card.setContentDescription(title);
+        card.setTooltipText(inboxPreview(intentPrompt(ticket)));
         TextView meta=label(this,actor+(model.isEmpty()?"":" · "+model),12,MUTED);truncate(meta);
         if(overview)meta.setPadding(0,dp(4),0,0);
         card.addView(meta);
@@ -2117,21 +2112,44 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return epoch<=0?"":android.text.format.DateFormat.getDateFormat(this).format(new Date(epoch))+" "+
             android.text.format.DateFormat.getTimeFormat(this).format(new Date(epoch));
     }
-    static String taskLabel(JSONObject task, JSONObject command) {
-        if (!task.optBoolean("draft") && command != null
-                && "run_agent".equals(command.optString("kind"))
-                && "succeeded".equals(command.optString("state"))) {
-            JSONObject spec = command.optJSONObject("agent_spec");
-            JSONObject result = command.optJSONObject("result");
-            JSONObject agent = result == null ? null : result.optJSONObject("agent");
-            if ((spec == null || !spec.optBoolean("read_only")) && agent != null
-                    && "succeeded".equals(agent.optString("phase")) && !agent.isNull("summary")) {
-                String summary = agent.optString("summary").trim();
-                if (!summary.isEmpty()) return summary;
-            }
+    private static long intentTitleAge(JSONObject ticket,long now) {
+        if(ticket.optBoolean("draft")||!IntentFlow.field(ticket,"intent_title").isEmpty()
+            ||ticket.isNull("intent_title_requested_unix_ms"))return -1;
+        return now-ticket.optLong("intent_title_requested_unix_ms");
+    }
+    static String intentTitle(JSONObject ticket,long now) {
+        String title=IntentFlow.field(ticket,"intent_title");
+        if(!title.isEmpty())return title;
+        long age=intentTitleAge(ticket,now);
+        if(age>=0&&age<10_000){
+            StringBuilder ascii=new StringBuilder(10);
+            for(int i=0;i<10;i++)ascii.append((char)('A'+((age/100)*(7+i*2)+i*13+i*i)%26));
+            return ascii.toString();
         }
-        String prompt = task.isNull("prompt") ? "" : task.optString("prompt");
-        return prompt.trim().isEmpty() ? task.optString("title") : prompt;
+        if(ticket.isNull("prompt")){
+            String technicalTitle=IntentFlow.field(ticket,"title");
+            if(!technicalTitle.isEmpty())return technicalTitle;
+        }
+        return "Kein Titel";
+    }
+    private void bindIntentTitle(TextView view,JSONObject ticket,boolean reference) {
+        bindIntentTitle(view,ticket,reference,null);
+    }
+    private void bindIntentTitle(TextView view,JSONObject ticket,boolean reference,View accessibleCard) {
+        String key=reference?ticketReference(ticket):"";
+        String prefix=key.isEmpty()?"":key+" · ";
+        int started=generation;
+        Object binding=new Object();view.setTag(binding);
+        new Runnable(){
+            @Override public void run(){
+                if(generation!=started||view.getTag()!=binding)return;
+                long now=System.currentTimeMillis();
+                String text=prefix+intentTitle(ticket,now);view.setText(text);view.setTooltipText(text);
+                if(accessibleCard!=null)accessibleCard.setContentDescription(text);
+                long age=intentTitleAge(ticket,now);
+                if(age>=0&&age<10_000)connectionHandler.postDelayed(()->{if(view.isAttachedToWindow())run();},100-age%100);
+            }
+        }.run();
     }
     private void compose() {compose(null,null);}
     private enum IntentSubmitMode {
@@ -2148,6 +2166,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         Runnable back=ticket==null?this::showSection:()->intentDetails(ticket);
         LinearLayout header=screen(ticket==null?"neuer Intent":queued?"Intent bearbeiten":"Entwurf bearbeiten",back,
             find("projects",ticket==null?projectId:ticket.optString("project_id")));images.clear();promptFiles.clear();
+        if(ticket!=null)bindIntentTitle(screenHeading,ticket,true);
         editTicket=ticket;editToken=token;editFiles=ticket==null?null:ticket.optJSONArray("files");
         JSONObject draft=null;try{draft=vault.get(draftKey());}catch(Exception e){toast("Gespeicherter Entwurf nicht lesbar");}
         if(draft==null)draft=ticket;
@@ -2310,6 +2329,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         info.setPadding(dp(14),dp(14),dp(14),dp(8));info.setBackgroundColor(PANEL);
         LiveConversation live=new LiveConversation(id,null,back,transcript,
             id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
+        live.titleStatus=pill(this,"",MUTED);
+        live.titleStatus.setMaxWidth(dp(104));
+        truncate(live.titleStatus);
+        LinearLayout.LayoutParams statusSpace=new LinearLayout.LayoutParams(-2,-2);
+        statusSpace.setMarginEnd(dp(8));
+        header.addView(live.titleStatus,header.indexOfChild(screenHeading),statusSpace);
         live.implementationRevision=implementationRevision;
         live.info=info;liveConversation=live;
         bindSessionMenu(header,live);
@@ -2422,6 +2447,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         };
         private final List<Runnable> questionDrafts=new ArrayList<>();
         private LinearLayout info;
+        private TextView titleStatus;
         private JSONObject run,ticket,direct;
         private SessionControls controls;
         private long reopeningRevision;
@@ -2641,18 +2667,29 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 transcript.setVisibility(run==null&&reopeningPrompt==null&&!"done".equals(IntentFlow.field(ticket,"status"))?View.GONE:View.VISIBLE);
                 String status=run==null&&implementationRevision>=0?
                     "Umsetzung eingereiht":flow.conversationStatus(run,ticket);
-                String title=run!=null?sessionTitle(run):ticket!=null?intentPrompt(ticket):"OpenCode";
+                JSONObject namedIntent=ticket!=null?ticket:run==null?null:flow.sessionIntent(IntentFlow.root(run));
+                String title=namedIntent==null?(run!=null?sessionTitle(run):"OpenCode"):IntentFlow.field(namedIntent,"intent_title");
                 List<IntentFlow.RunChoice> choices=ticket==null||run==null?List.of():flow.runChoices(ticket);
                 InboxRecovery recovery=entry==null?null:InboxRecovery.resolve(flow,ticket,entry.problem(),online,MainActivity.this::problemOpen);
-                String key=(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+choices.stream()
+                String key=(run==null?"waiting":"session")+"\n"+title+"\n"+status+"\n"+
+                    IntentFlow.field(namedIntent,"id")+"\n"+IntentFlow.field(namedIntent,"intent_title_requested_unix_ms")+"\n"+choices.stream()
                     .map(choice->choice.label()+"/"+choice.matches(run)+"/"+choice.run().optString("id"))
                     .collect(java.util.stream.Collectors.joining("\n"))+(recovery==null?"":"\n"+recovery.renderKey());
                 if(!key.equals(infoKey)){
                     infoKey=key;info.removeAllViews();
-                    TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
-                    TextView badge=pill(MainActivity.this,status,IntentFlow.pillColor(status));
-                    LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
-                    badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
+                    titleStatus.setVisibility(namedIntent==null?View.GONE:View.VISIBLE);
+                    if(namedIntent!=null){
+                        bindIntentTitle(screenHeading,namedIntent,true);
+                        TextView style=pill(MainActivity.this,status,IntentFlow.pillColor(status));
+                        titleStatus.setText(status);titleStatus.setTextColor(style.getCurrentTextColor());
+                        titleStatus.setBackground(style.getBackground());titleStatus.setTooltipText(status);
+                    }else{
+                        screenHeading.setTag(null);screenHeading.setText("OpenCode");screenHeading.setTooltipText(null);
+                        TextView name=label(MainActivity.this,title,17,TEXT);truncate(name);info.addView(name);
+                        TextView badge=pill(MainActivity.this,status,IntentFlow.pillColor(status));
+                        LinearLayout.LayoutParams badgeSpace=new LinearLayout.LayoutParams(-2,-2);
+                        badgeSpace.setMargins(0,dp(8),0,dp(6));info.addView(badge,badgeSpace);
+                    }
                     if(run==null)addControl(info,label(MainActivity.this,implementationRevision>=0?
                         "Umsetzung eingereiht. Warte auf die Implementer-Session …":"Für diesen Intent gibt es noch keine OpenCode-Session.",14,MUTED),true);
                     else if(ticket!=null)sessionRunPicker(info,flow,ticket,run,back,entry);
@@ -3229,24 +3266,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 JSONObject p=problems.optJSONObject(i);
                 if(!problemVisible(p,archive)||!seen.add(p.optString("ticket_id")+":"+p.optString("command_id")))continue;
                 JSONObject t=find("tickets",p.optString("ticket_id"));
-                String key=t.optString("key"),title=taskLabel(t,null);
-                if(!matchesQuery(query,title,key,p.optString("reason")))continue;
-                inboxEntry(entries,R.drawable.ic_warning_circle,key,title,p.optString("reason"),
-                    archive?"Archiv":"Handlungsbedarf",archive?MUTED:RED,()->problem(p));
+                String key=t.optString("key");
+                if(!matchesQuery(query,IntentFlow.field(t,"intent_title"),intentPrompt(t),key,p.optString("reason")))continue;
+                inboxEntry(entries,R.drawable.ic_warning_circle,key,"",p.optString("reason"),
+                    archive?"Archiv":"Handlungsbedarf",archive?MUTED:RED,()->problem(p),t);
             }
         }
         if(inboxFilter!=2){
             for(var discussion:new IntentFlow(snapshot).inboxDiscussions(projectId)){
                 if(archive==discussion.open())continue;
                 JSONObject command=discussion.command(),ticket=discussion.ticket();
-                String title=ticket==null?sessionTitle(command):taskLabel(ticket,command);
+                String title=ticket==null?sessionTitle(command):IntentFlow.field(ticket,"intent_title");
                 String key=IntentFlow.field(ticket,"key");
-                if(!matchesQuery(query,title,key,sessionTitle(command),"Diskussion"))continue;
+                if(!matchesQuery(query,title,key,ticket==null?"":intentPrompt(ticket),sessionTitle(command),"Diskussion"))continue;
                 boolean handoff=IntentFlow.DISCUSSION_HANDOFF.equals(new IntentFlow(snapshot).status(ticket));
                 String detail=handoff?(online?"Diskussion abgeschlossen · Umsetzung einreihen":
                     "Keine Verbindung zur Factory · Nach Wiederverbindung Umsetzung einreihen"):"Diskussion";
                 inboxEntry(entries,R.drawable.ic_chat_circle_text,key,title,detail,
-                    archive?"Archiv":handoff?"Übergabe":"Input nötig",archive?MUTED:AMBER,()->session(command,ticket,this::questions));
+                    archive?"Archiv":handoff?"Übergabe":"Input nötig",archive?MUTED:AMBER,()->session(command,ticket,this::questions),ticket);
             }
             JSONArray questions=array("questions");
             for(int i=0;i<questions.length();i++){
@@ -3293,6 +3330,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         list.addView(empty,new LinearLayout.LayoutParams(-1,-2));
     }
     private TextView inboxEntry(LinearLayout list,int glyph,String key,String title,String details,String status,int color,Runnable action){
+        return inboxEntry(list,glyph,key,title,details,status,color,action,null);
+    }
+    private TextView inboxEntry(LinearLayout list,int glyph,String key,String title,String details,String status,int color,Runnable action,JSONObject ticket){
         String titlePreview=inboxPreview(title);
         LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
         card.setPaddingRelative(dp(14),dp(12),dp(14),dp(12));card.setBackground(interactive(this,CELL,2));
@@ -3305,13 +3345,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         }
         TextView titleView=label(this,titlePreview,16,TEXT);truncate(titleView);
         top.addView(titleView,new LinearLayout.LayoutParams(0,-2,1));
+        if(ticket!=null)bindIntentTitle(titleView,ticket,false,card);
         LinearLayout.LayoutParams pillParams=new LinearLayout.LayoutParams(-2,-2);pillParams.setMarginStart(dp(6));
         TextView badge=pill(this,status,color);badge.setMaxWidth(dp(115));top.addView(badge,pillParams);
         if(!details.isEmpty()){
             TextView metadata=label(this,inboxPreview(details),13,MUTED);
             truncate(metadata);metadata.setPaddingRelative(dp(28),dp(5),0,0);card.addView(metadata);
         }
-        card.setContentDescription(titlePreview);card.setFocusable(true);card.setOnClickListener(v->action.run());addControl(list,card,true);
+        if(ticket==null)card.setContentDescription(titlePreview);
+        card.setFocusable(true);card.setOnClickListener(v->action.run());addControl(list,card,true);
         return badge;
     }
     private static String inboxPreview(String text){

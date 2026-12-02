@@ -3386,7 +3386,7 @@ fn ticket_numbers_are_neutral_pills_searchable_and_never_change_the_prompt() {
     }
     let mut text=vec![];
     for shape in &output.unwrap().shapes {shape_text(&shape.shape,&mut text);}
-    assert!(text.iter().any(|text|text.starts_with("WOAI-7 · Intent anzeigen")));
+    assert!(text.iter().any(|text|text == &format!("WOAI-7 {summary}")));
     assert!(app.settings.pending.is_empty());
 }
 
@@ -3782,8 +3782,12 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     }).collect();
     assert!(!header_text.iter().any(|text| text.galley.job.text == "Factory"
         && text.pos.y < session.0.bottom()));
-    assert!(header_text.iter().any(|text| text.galley.job.text == egui_phosphor::regular::TERMINAL_WINDOW
+    assert!(!header_text.iter().any(|text| text.galley.job.text == egui_phosphor::regular::TERMINAL_WINDOW
         && text.pos.y <= session.0.bottom()));
+    let status = task_display_status(app.snapshot.as_ref().unwrap(), &app.snapshot.as_ref().unwrap().tickets[0]);
+    let status = header_text.iter().find(|text| text.galley.job.text == status && text.pos.y < session.0.bottom()).unwrap();
+    let tab_title = header_text.iter().find(|text| text.galley.job.text.starts_with("YOLO-123:") && text.pos.y < session.0.bottom()).unwrap();
+    assert!(status.pos.x + status.galley.size().x < tab_title.pos.x);
     assert!(!header_text.iter().any(|text| text.galley.job.text == "Ansicht und Archiv"));
     assert!(session.0.width() > 220.0, "Use spare space in the tab strip");
     for (in_tab_strip, font) in [(true, egui::FontId::proportional(14.0)), (false, egui::FontId::monospace(14.0))] {
@@ -3792,7 +3796,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
         assert_eq!(title.galley.job.sections[0].format.font_id, font);
         assert_eq!(title.galley.rows.len(), 1);
         let displayed: String = title.galley.rows[0].glyphs.iter().map(|glyph| glyph.chr).collect();
-        assert!(displayed.starts_with("YOLO-123: Titel Ein sehr langer Intent-Titel"), "{displayed}");
+        assert!(displayed.starts_with("YOLO-123: Titel"), "{displayed}");
         assert!(title.galley.elided && displayed.ends_with('…'));
     }
     assert!(output.shapes.iter().any(|s| matches!(&s.shape,
@@ -4183,10 +4187,11 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let command = snapshot.commands[0].clone();
     let intent = snapshot.tickets[0].id;
-    let title = "Bildvergrößerung und Vorschau für sehr große Bilder verbessern";
+    let title = "Bildvergrößerung und Anhangsvorschau verbessern";
     let expected = format!("YOLO-123: {title}");
     snapshot.tickets[0].key = "YOLO-123".into();
-    snapshot.tickets[0].title = title.into();
+    snapshot.tickets[0].prompt = Some("Bitte die Vorschau bei großen Bildern verbessern.".into());
+    snapshot.tickets[0].intent_title = Some(title.into());
     snapshot.tickets[0].execution_command = None;
     snapshot.streams[0].ticket_ids.clear();
     snapshot.session_titles.insert(command.session_id(), "OpenCode-Vorschau".into());
@@ -4220,7 +4225,7 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
     app.view_intent(intent);
     assert!(matches!(app.dialog, Some(Dialog::IntentView(root)) if root == command.session_root()));
     assert_eq!(app.window_title(), expected.as_str());
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].title = "Bildvorschau aktualisieren".into();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].intent_title = Some("Bildvorschau aktualisieren".into());
     assert_eq!(app.window_title(), "YOLO-123: Bildvorschau aktualisieren");
 }
 
@@ -4647,7 +4652,7 @@ fn task_list_shows_only_one_tooltip_for_elided_title_and_prompt() {
     let title = "Ein langer Titel für die Intentliste. ".repeat(12);
     let prompt = "Ein langer Prompt mit normalem Text. ".repeat(20);
     let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
-    ticket.title = title.clone();
+    ticket.intent_title = Some(title.clone());
     ticket.prompt = Some(prompt.clone());
 
     let ctx = app.backend.context().clone();
@@ -4695,6 +4700,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     let prompt = format!("{}\nLetzte Zeile", "Ein langer Prompt mit normalem Text. ".repeat(30));
     let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
     ticket.key = "TEST-1".into();
+    ticket.intent_title = Some("Aufgabe Grüße".into());
     ticket.prompt = Some(prompt.clone());
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
@@ -5087,7 +5093,7 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         let text = texts(&output);
         let history_bounds = rect("test-intent-history-bounds");
         assert!(screen.contains_rect(history_bounds), "{size:?}: {history_bounds:?}");
-        assert!(text.iter().any(|text| text == "Verlauf"));
+        assert!(text.iter().any(|text| text == &task_intent_text(&app.snapshot.as_ref().unwrap().tickets[0])));
         assert!(text.iter().any(|text| text == "Intent wurde eingeplant"));
         assert!(!text.iter().any(|text| text.contains("Vollständiger Prompt") || text == "Prompten"));
         let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
@@ -5442,6 +5448,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let root = snapshot.commands[0].id;
         let intent = snapshot.tickets[0].id;
         snapshot.tickets[0].key = "PARITY-42".into();
+        snapshot.tickets[0].intent_title = Some("Vorschau verbessern".into());
         let mut discussion = snapshot.commands[0].clone();
         discussion.id = CommandId::new();
         let spec = discussion.agent_spec.as_mut().unwrap();
@@ -5471,6 +5478,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         snapshot.commands.push(review);
 
         let ctx = app.backend.context().clone();
+        ctx.style_mut(|style| style.animation_time = 0.0);
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
@@ -5510,6 +5518,13 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let _ = draw(&mut app, vec![]);
         let output = draw(&mut app, vec![]);
         assert_header_fill(&output, promote, size.x - 2.0 * crate::design::DIALOG_OUTER_GAP);
+        let dialog_title = rect(egui::Id::new("test-intent-title"));
+        let dialog_status = rect(egui::Id::new("test-intent-title-pill"));
+        let dialog_close = rect(close);
+        assert!(dialog_status.right() < dialog_title.left() && dialog_title.right() < dialog_close.left());
+        let mut text = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|text| text.contains("PARITY-42") && text.contains("Vorschau verbessern")));
         assert!(rect(reviewer).bottom() < transcript().top());
         let _ = draw(&mut app, click_events(rect(promote).center()));
         assert!(app.dialog.is_none());
@@ -5695,6 +5710,7 @@ fn read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops(
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let ticket = &mut s.tickets[0];
     ticket.prompt = Some("Gespeicherter Auftrag\nGrüße 界".into());
+    ticket.intent_title = Some("Gespeicherter Auftrag".into());
     ticket
         .files
         .push(PromptFile::from_bytes("original.txt".into(), "Dateiinhalt".as_bytes()).unwrap());
@@ -5750,7 +5766,7 @@ fn read_only_task_dialog_preserves_private_drafts_and_journal_and_rejects_drops(
     }
     assert!(text
         .iter()
-        .any(|t| t == crate::tr!("Aufgabe anzeigen · schreibgeschützt")));
+        .any(|t| t == "Gespeicherter Auftrag"));
     assert!(text.iter().any(|t| t == "Gespeicherter Auftrag\nGrüße 界"));
     for forbidden in [
         "Einreihen",
@@ -5817,22 +5833,23 @@ fn read_only_task_shows_prompt_offline_and_loads_deferred_attachments_without_wr
 }
 
 #[test]
-fn prompt_summary_marks_truncated_prefixes_without_changing_original_content() {
+fn intent_title_animates_for_at_most_ten_seconds_without_replacing_the_prompt() {
     let app = fixture();
     let snapshot = app.snapshot.as_ref().unwrap();
     let mut ticket = snapshot.tickets[0].clone();
-    ticket.title = "Grüße 界".repeat(10);
-    let original = format!("{} und noch mehr Auftragstext", ticket.title);
+    let original = "Grüße 界 und noch mehr Auftragstext".to_owned();
     ticket.prompt = Some(original.clone());
-    assert_eq!(task_summary(snapshot, &ticket), format!("{}…", ticket.title));
+    ticket.intent_title_requested_unix_ms = Some(1_000);
+    let first = task_intent_text_at(&ticket, 1_000);
+    assert_eq!(first.len(), 10);
+    assert!(first.bytes().all(|b| b.is_ascii_uppercase()));
+    assert_ne!(first, task_intent_text_at(&ticket, 1_100));
+    assert_eq!(task_intent_text_at(&ticket, 10_999).len(), 10);
+    assert_eq!(task_intent_text_at(&ticket, 11_000), crate::tr!("Kein Titel"));
+    ticket.intent_title = Some("Grüße erfassen".into());
+    assert_eq!(task_intent_text_at(&ticket, 12_000), "Grüße erfassen");
+    assert_eq!(task_summary(snapshot, &ticket), "Grüße erfassen");
     assert_eq!(ticket.prompt.as_deref(), Some(original.as_str()));
-    ticket.title = "Kurzer Auftrag".into();
-    ticket.prompt = Some("Kurzer Auftrag".into());
-    assert_eq!(task_summary(snapshot, &ticket), "Kurzer Auftrag");
-    ticket.prompt = Some("Kurzer Auftrag\nWeitere Bedingungen".into());
-    assert_eq!(task_summary(snapshot, &ticket), "Kurzer Auftrag…");
-    ticket.title.clear();
-    assert_eq!(task_intent_text(&ticket), "Kurzer Auftrag…");
 }
 
 #[test]
@@ -5842,9 +5859,10 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let ticket = &mut snapshot.tickets[0];
     ticket.title = "Originalauftrag".into();
+    ticket.intent_title = Some("Kurzer Auftrag".into());
     ticket.prompt = Some("Originalauftrag mit Details".into());
     let id = ticket.id;
-    assert_eq!(task_text(snapshot, &snapshot.tickets[0]), "Originalauftrag…");
+    assert_eq!(task_text(snapshot, &snapshot.tickets[0]), "Kurzer Auftrag");
 
     let command = &mut snapshot.commands[0];
     let mut agent = command.agent_progress.clone().unwrap();
@@ -5856,7 +5874,7 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     unrelated.id = TicketId::new();
     unrelated.execution_command = None;
     snapshot.streams[0].ticket_ids.push(unrelated.id);
-    assert_eq!(task_text(snapshot, &unrelated), "Originalauftrag…");
+    assert_eq!(task_text(snapshot, &unrelated), "Kurzer Auftrag");
 
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App| {
@@ -5879,10 +5897,10 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
         text
     };
     app.query = "eindeutiges suchwort".into();
-    assert!(!draw(&mut app).iter().any(|text| text.contains("Ergebnis der Arbeit") || text == "Originalauftrag…"));
+    assert!(!draw(&mut app).iter().any(|text| text.contains("Ergebnis der Arbeit") || text == "Kurzer Auftrag"));
     app.query = "mit details".into();
     let text = draw(&mut app);
-    assert!(text.iter().any(|text| text == "Originalauftrag…"));
+    assert!(text.iter().any(|text| text == "Kurzer Auftrag"));
     assert!(!text.iter().any(|text| text.contains("Ergebnis der Arbeit")));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else { unreachable!() };
@@ -5892,7 +5910,7 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     let questions = std::mem::take(&mut snapshot.questions);
     app.task_filter = TaskBucket::Archive.index();
     let text = draw(&mut app);
-    assert!(text.iter().any(|text| text == "Originalauftrag…"), "{text:?}");
+    assert!(text.iter().any(|text| text == "Kurzer Auftrag"), "{text:?}");
     assert!(!text.iter().any(|text| text.contains(PUBLICATION_CONFIRMED_PREFIX) || text.contains("interne Details")));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let Some(CommandOutput::Agent { agent }) = &mut snapshot.commands[0].result else { unreachable!() };
@@ -5903,7 +5921,7 @@ fn intent_result_stays_out_of_the_overview_and_is_short_in_the_intent_history() 
     app.query.clear();
     app.settings.page = Page::Overview;
     let text = draw(&mut app);
-    assert!(text.iter().any(|text| text == "Originalauftrag…"));
+    assert!(text.iter().any(|text| text == "Kurzer Auftrag"));
     assert!(!text.iter().any(|text| text.contains("Ergebnis der Arbeit")
         || text.contains("Eindeutiges Suchwort")));
     app.view_task(id);
