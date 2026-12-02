@@ -105,7 +105,7 @@ final class IntentFlow {
             &&spec!=null&&(spec.optBoolean("manual_turn")||spec.optBoolean("discussion")||manual(root(command))
                 ||List.of("direct","release-agent").contains(role(command)))
             &&supports(capability)&&runner!=null&&contains(runner.optJSONArray("capabilities"),capability)
-            &&!promptBlocked(root(command));
+            &&(discussion(command)?discussionQuestionBlocker(command)==null:!promptBlocked(root(command)));
     }
     JSONObject sessionIntent(String root){
         for(JSONObject ticket:list("tickets"))if(root.equals(root(command(ticket))))return ticket;
@@ -115,6 +115,19 @@ final class IntentFlow {
         Set<String> ids=new HashSet<>();for(JSONObject c:sessionRuns(root))ids.add(field(c,"id"));
         return list("questions").stream().anyMatch(q->(ids.contains(field(q,"command_id"))||("ses_factory_"+root.replace("-","")).equals(field(q,"session_id")))
             &&(MainActivity.questionOpen(q)||answerQueued(q)||"unknown".equals(field(q,"state"))));
+    }
+    String discussionQuestionBlocker(JSONObject run){
+        // The Factory checks questions on the assigned turn, not the whole transcript.
+        // An unknown delivery only blocks another prompt while that turn is still accepted.
+        List<JSONObject> questions=questions(run);
+        if(questions.stream().anyMatch(MainActivity::questionOpen))return "Beantworte zuerst die offene Frage in dieser Session.";
+        if(questions.stream().anyMatch(IntentFlow::answerQueued))return "Warte, bis OpenCode die gespeicherte Antwort verarbeitet hat.";
+        if(questions.stream().anyMatch(q->"pending".equals(field(q,"state"))))return "Warte, bis die Factory die offene Frage verarbeitet hat.";
+        if(questions.stream().anyMatch(q->unknownActiveAnswer(run,q)))return "Die Zustellung der letzten Antwort ist noch ungeklärt.";
+        return null;
+    }
+    private static boolean unknownActiveAnswer(JSONObject run,JSONObject question){
+        return "accepted".equals(field(run,"state"))&&"unknown".equals(field(question,"state"));
     }
     boolean canAssign(JSONObject command){
         if(!agent(command)||readOnly(command)||Arrays.asList("merger","direct","release-agent","approved-publication").contains(role(command)))return false;
@@ -411,7 +424,7 @@ final class IntentFlow {
         if("failed".equals(state))return "Fehlgeschlagen";
         if(needsAnswer(command))return DISCUSSION_INPUT;
         List<JSONObject> questions=questions(command);
-        if(questions.stream().anyMatch(q->"unknown".equals(field(q,"state"))))return "Zustellung ungeklärt";
+        if(questions.stream().anyMatch(q->unknownActiveAnswer(command,q)))return "Zustellung ungeklärt";
         if(questions.stream().anyMatch(IntentFlow::answerQueued))return "Antwort gespeichert – wartet auf OpenCode";
         if("prepare_workspace".equals(field(command,"kind")))return "Wird vorbereitet";
         if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return "Projekt pausiert";
