@@ -37,7 +37,7 @@ Diese Designregeln des Nutzers gelten bei UI-Arbeiten in diesem Repository:
   verständlichen Toast zeigen. Technische HTTP-Details gehören in die Diagnose.
   Lokale Eingabehinweise dürfen direkt am Feld stehen.
 - Verbindungswechsel kurz als Toast melden. Der dauerhafte Offline-Status
-  steht im Footer und am Serverknoten der Infrastruktur. Ansichten zeigen
+  steht im Header und am Serverknoten der Infrastruktur. Ansichten zeigen
   verfügbare Cache-Daten ohne wiederholte Offline-Hinweise.
 - Einstellungen mit explizitem Speichern haben einen einheitlichen Button
   „Speichern“, unten rechts außerhalb des scrollbaren Inhalts.

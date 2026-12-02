@@ -14,6 +14,7 @@ const HEADER_PADDING: i8 = 10;
 const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
+const HEADER_STATUS_MAX_WIDTH: f32 = 320.0;
 
 struct SessionPromptState {
     show_composer: bool,
@@ -151,142 +152,6 @@ impl App {
                     }),
             )
             .show(ctx, |ui| self.header_tabs(ui));
-        let _footer = egui::TopBottomPanel::bottom("connection-status")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(design::FOOTER_MARGIN))
-            .show(ctx, |ui| {
-                let row = ui.horizontal(|ui| {
-                    let connect = design::icon_button(
-                        ui,
-                        egui_phosphor::regular::PLUGS_CONNECTED,
-                        crate::tr!("Verbindungsübersicht"),
-                        None,
-                    );
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d| {
-                        d.insert_temp(egui::Id::new("test-footer-connect"), connect.rect)
-                    });
-                    if connect.clicked() {
-                        self.dialog = Some(Dialog::ConnectionInfo);
-                    }
-                    let width = (ui.available_width() - 230.0
-                        - design::ICON_BUTTON_SIZE - ui.spacing().item_spacing.x).max(30.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(width, 36.0),
-                        egui::Layout::left_to_right(egui::Align::Center),
-                        |ui| {
-                            if !self.online { ui.set_max_width(220.0); }
-                            let text = ui
-                                .vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    let color = if self.online {
-                                        GREEN
-                                    } else if self.connecting {
-                                        BLUE
-                                    } else {
-                                        AMBER
-                                    };
-                                    let status_text = if !self.online {
-                                        if self.connecting {
-                                            crate::connection_info::connecting_label().into()
-                                        } else {
-                                            "Offline".into()
-                                        }
-                                    } else if let Some(snapshot) = &snapshot {
-                                        let version = snapshot.server_version.trim();
-                                        let version = if version.is_empty() {
-                                            crate::tr!("unbekannt").into()
-                                        } else if version.starts_with('v') {
-                                            version.into()
-                                        } else {
-                                            format!("v{version}")
-                                        };
-                                        let count = snapshot.runners.iter()
-                                            .filter(|runner| !self.runner_removed(runner.id)).count();
-                                        let runners = if count == 1 {
-                                            crate::tr!("1 Runner").into()
-                                        } else {
-                                            crate::tr!("{count} Runner", count = count)
-                                        };
-                                        crate::tr!("Verbunden - Serverversion {version} - {runners}",
-                                            version = version, runners = runners)
-                                    } else {
-                                        crate::tr!("Verbunden").into()
-                                    };
-                                    let status = ui.add(egui::Label::new(
-                                        RichText::new(&status_text).color(color),
-                                    ).truncate()).on_hover_text(status_text);
-                                    let url = ui
-                                        .add(
-                                            egui::Label::new(
-                                                RichText::new(&self.server).color(color),
-                                            )
-                                            .truncate(),
-                                        )
-                                        .on_hover_text(&self.server);
-                                    #[cfg(test)]
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(
-                                            egui::Id::new("test-footer-lines"),
-                                            (status.rect, url.rect),
-                                        )
-                                    });
-                                    #[cfg(not(test))]
-                                    let _ = (status, url);
-                                })
-                                .response;
-                            #[cfg(test)]
-                            ui.ctx().data_mut(|d| {
-                                d.insert_temp(egui::Id::new("test-footer-text"), text.rect)
-                            });
-                            #[cfg(not(test))]
-                            let _ = text;
-                        },
-                    );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let about = design::icon_button(
-                            ui, egui_phosphor::regular::INFO, crate::tr!("About"), None,
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(
-                            egui::Id::new("test-footer-about"), about.rect,
-                        ));
-                        if about.clicked() {
-                            self.dialog = Some(Dialog::About);
-                        }
-                        let settings = design::icon_button(
-                            ui, egui_phosphor::regular::GEAR, crate::tr!("Factory-Einstellungen"), design::offline(self.online),
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(
-                            egui::Id::new("test-footer-settings"), settings.rect,
-                        ));
-                        if settings.clicked() {
-                            self.dialog = Some(Dialog::FactorySettings);
-                        }
-                        let _version = ui.label(
-                             RichText::new(concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")))
-                                .color(MUTED),
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(egui::Id::new("test-footer-version"), _version.rect)
-                        });
-                    });
-                });
-                if !self.online && !self.connecting {
-                    let galley = ui.painter().layout_job(design::elided_text_job(
-                        crate::offline::footer_notice().into(),
-                        egui::TextStyle::Body.resolve(ui.style()), AMBER,
-                        (row.response.rect.width() - 560.0).max(80.0), 1,
-                    ));
-                    let rect = egui::Rect::from_center_size(row.response.rect.center(), galley.size());
-                    ui.painter().galley(rect.min, galley, AMBER);
-                    #[cfg(test)]
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-offline-footer-notice"), rect));
-                }
-            });
-        #[cfg(test)]
-        ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-footer-panel"), _footer.response.rect));
         if self.active_tab == 0 {
             egui::SidePanel::left("sidebar")
                 .exact_width(300.0)
@@ -297,8 +162,10 @@ impl App {
                         .inner_margin(18),
                 )
                 .show(ctx, |ui| {
-                    egui::ScrollArea::vertical()
+                    let viewport_height = ui.available_height();
+                    let _menu = egui::ScrollArea::vertical()
                         .id_salt("sidebar-scroll")
+                        .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = design::MAIN_MENU_ITEM_GAP;
                             let page = self.page();
@@ -484,7 +351,26 @@ impl App {
                                     self.set_page(page);
                                 }
                             }
+                            // Fill only unused space. When the menu overflows, the version
+                            // stays after the last item and scrolls with the menu.
+                            let version_height = ui.text_style_height(&egui::TextStyle::Body);
+                            let extra = ui.max_rect().top() + viewport_height
+                                - ui.cursor().top() - version_height;
+                            if extra > 0.0 {
+                                ui.add_space(extra);
+                            }
+                            let _version = ui.colored_label(
+                                MUTED, concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
+                            );
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|d| d.insert_temp(
+                                egui::Id::new("test-sidebar-version"), _version.rect,
+                            ));
                         });
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d| d.insert_temp(
+                        egui::Id::new("test-sidebar-viewport"), _menu.inner_rect,
+                    ));
                 });
         }
         let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
@@ -618,21 +504,124 @@ impl App {
             }
         }
     }
+    fn header_connection_status(&self) -> (String, Color32) {
+        if self.online {
+            let Some(snapshot) = &self.snapshot else {
+                return (crate::tr!("Verbunden").into(), GREEN);
+            };
+            let version = snapshot.server_version.trim();
+            let version = if version.is_empty() {
+                crate::tr!("unbekannt").into()
+            } else if version.starts_with('v') {
+                version.into()
+            } else {
+                format!("v{version}")
+            };
+            let (mut online, mut total) = (0, 0);
+            for runner in &snapshot.runners {
+                if !self.runner_removed(runner.id) {
+                    total += 1;
+                    online += usize::from(runner.connection == ConnectionState::Online);
+                }
+            }
+            (crate::tr!("Verbunden - Server {version} - Runner {online}/{total}",
+                version = version, online = online, total = total), GREEN)
+        } else if self.connecting {
+            let endpoint = url::Url::parse(&self.server).ok();
+            let host = endpoint.as_ref().and_then(url::Url::host_str).unwrap_or(&self.server);
+            (crate::tr!("Verbinde ... {host}", host = host), BLUE)
+        } else {
+            (crate::tr!("Offline").into(), AMBER)
+        }
+    }
+
+    fn header_actions(&mut self, ui: &mut egui::Ui, status: &str, color: Color32,
+        galley: std::sync::Arc<egui::Galley>, width: f32,
+    ) {
+        let rect = ui.available_rect_before_wrap();
+        let left = rect.right() - width;
+        let mut actions = ui.new_child(egui::UiBuilder::new()
+            .id_salt("header-actions")
+            .max_rect(egui::Rect::from_min_size(
+                egui::pos2(left, rect.top()), egui::vec2(width, design::ICON_BUTTON_SIZE),
+            ))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let about = design::flat_icon_button(
+            &mut actions, egui_phosphor::regular::INFO, crate::tr!("About"), None,
+        );
+        let settings = design::flat_icon_button(
+            &mut actions, egui_phosphor::regular::GEAR,
+            crate::tr!("Factory-Einstellungen"), design::offline(self.online),
+        );
+        let (rect, connection) = actions.allocate_exact_size(galley.size(), egui::Sense::click());
+        let title = crate::tr!("Verbindungsübersicht");
+        connection.widget_info(|| egui::WidgetInfo::labeled(
+            egui::WidgetType::Link, true, format!("{title}: {status}"),
+        ));
+        let mut text = egui::epaint::TextShape::new(rect.min, galley, color);
+        if connection.hovered() || connection.has_focus() {
+            let link_color = actions.visuals().hyperlink_color;
+            text = text.with_override_text_color(link_color)
+                .with_underline(egui::Stroke::new(1.0_f32, link_color));
+        }
+        actions.painter().add(text);
+        let connection = connection.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("{status}\n{title}"));
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(egui::Id::new("test-header-about"), about.rect);
+            d.insert_temp(egui::Id::new("test-header-settings"), settings.rect);
+            d.insert_temp(egui::Id::new("test-header-connect"), connection.rect);
+        });
+        if about.clicked() {
+            self.dialog = Some(Dialog::About);
+        } else if settings.clicked() {
+            self.dialog = Some(Dialog::FactorySettings);
+        } else if connection.clicked() {
+            self.dialog = Some(Dialog::ConnectionInfo);
+        }
+    }
+
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
         use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 
         const MIN_TAB_WIDTH: f32 = 220.0;
         const MAX_TAB_WIDTH: f32 = 380.0;
+        const LOGO_GAP: f32 = 8.0;
         let state_id = ui.id().with("session-tab-strip-state");
         let delta_id = state_id.with("pending-scroll");
-        let row_height = HEADER_LOGO_HEIGHT + HEADER_PADDING as f32;
+        let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT);
+        let (status, color) = self.header_connection_status();
+        let galley = ui.painter().layout_job(design::elided_text_job(
+            status.clone(), egui::TextStyle::Body.resolve(ui.style()), color,
+            HEADER_STATUS_MAX_WIDTH, 1,
+        ));
+        let gap = ui.spacing().item_spacing.x;
+        let controls = 2.0 * (design::ICON_BUTTON_SIZE + gap);
+        let actions_width = galley.size().x + controls;
+        let tab_count = self.tabs.iter().filter(|tab| !tab.preview).count();
+        let tab_room = ui.available_width() - logo_size.x - LOGO_GAP - 2.0 * gap - actions_width;
+        // On narrow windows, give the tabs their own row before they get too
+        // little room to reveal a full tab (including the close control).
+        let stacked = tab_count > 0 && tab_room < MIN_TAB_WIDTH + if tab_count > 1 {
+            controls + 2.0 * gap
+        } else { 0.0 };
+        let row_height = (HEADER_LOGO_HEIGHT + HEADER_PADDING as f32).max(if stacked {
+            design::ICON_BUTTON_SIZE + gap + design::SECTION_TAB_HEIGHT
+        } else { 0.0 });
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
-            let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT);
+            self.header_actions(ui, &status, color, galley, actions_width);
+            if !stacked {
+                ui.set_max_width(ui.available_width() - actions_width - gap);
+            }
             let (logo_id, logo_slot) = ui.allocate_space(egui::vec2(logo_size.x, row_height));
-            let logo_rect = egui::Rect::from_min_size(logo_slot.min, logo_size);
+            let logo_rect = egui::Rect::from_min_size(
+                egui::pos2(logo_slot.left(), logo_slot.bottom() - HEADER_PADDING as f32 - logo_size.y),
+                logo_size,
+            );
             let logo = ui.interact(logo_rect, logo_id, egui::Sense::click());
             // Keep the tab strip steady while the image loader decodes the PNG.
             egui::Image::from_bytes(
@@ -650,12 +639,11 @@ impl App {
             }
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-header-logo"), logo_rect));
-            ui.add_space(8.0);
+            ui.add_space(LOGO_GAP);
 
             ui.add_enabled_ui(self.online, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-            let tab_count = self.tabs.iter().filter(|tab| !tab.preview).count();
             // Give titles more room when the strip has spare space, without
             // making tabs narrower or changing the scroll layout when it is full.
             let tab_width = if tab_count == 0 { MIN_TAB_WIDTH } else {

@@ -11,10 +11,6 @@ use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
 
-pub fn footer_notice() -> &'static str {
-    crate::tr!("Offline-Modus: Aufgaben können nur lokal vorbereitet werden.")
-}
-
 impl App {
     pub fn available_projects(&self) -> &[Project] {
         self.snapshot

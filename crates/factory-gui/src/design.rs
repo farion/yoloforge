@@ -9,7 +9,6 @@ pub use action_state::{
 
 pub const INPUT_MARGIN: egui::Margin = egui::Margin::symmetric(13, 11);
 pub const ICON_BUTTON_SIZE: f32 = 36.0;
-pub const FOOTER_MARGIN: egui::Margin = egui::Margin::symmetric(10, 10);
 pub const DIALOG_PADDING: i8 = 24;
 pub const DIALOG_OUTER_GAP: f32 = 32.0;
 const DIALOG_LOADING_SCRIM: Color32 = Color32::from_black_alpha(200);
@@ -1481,9 +1480,20 @@ pub fn session_choice(
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    icon_button_impl(ui, icon, label, blocked, false)
+}
+
+pub fn flat_icon_button(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>) -> egui::Response {
+    icon_button_impl(ui, icon, label, blocked, true)
+}
+
+fn icon_button_impl(ui: &mut egui::Ui, icon: &str, label: &str, blocked: Option<&str>, flat: bool) -> egui::Response {
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding = egui::vec2(6.0, 6.0);
+            if flat {
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            }
             button(
                 ui,
                 egui::Button::new(RichText::new(icon).size(20.0))

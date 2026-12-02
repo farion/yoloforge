@@ -878,20 +878,17 @@
     "Verbindung wird aufgebaut...",
     "Connecting..."
   ],
-  "Verbunden - Serverversion {version} - {runners}": [
-    "Verbunden - Serverversion {version} - {runners}",
-    "Connected - Server version {version} - {runners}"
+  "Verbunden - Server {version} - Runner {online}/{total}": [
+    "Verbunden - Server {version} - Runner {online}/{total}",
+    "Connected - Server {version} - Runners {online}/{total}"
   ],
-  "1 Runner": [
-    "1 Runner",
-    "1 runner"
+  "Verbinde ... {host}": [
+    "Verbinde ... {host}",
+    "Connecting ... {host}"
   ],
+  "Offline": ["Offline", "Offline"],
   "Busy": ["Busy", "Busy"],
   "Idle": ["Idle", "Idle"],
-  "{count} Runner": [
-    "{count} Runner",
-    "{count} runners"
-  ],
   "Zugriff": [
     "Zugriff",
     "Access"
@@ -955,10 +952,6 @@
   "Sehr lange Patchzeile · vollständiger Text in Abschnitten": [
     "Sehr lange Patchzeile · vollständiger Text in Abschnitten",
     "Very long patch line · full text in sections"
-  ],
-  "Offline-Modus: Aufgaben können nur lokal vorbereitet werden.": [
-    "Offline-Modus: Intents können nur lokal vorbereitet werden.",
-    "Offline mode: Intents can only be prepared locally."
   ],
   "Nicht mehr verfügbares Projekt": [
     "Nicht mehr verfügbares Projekt",

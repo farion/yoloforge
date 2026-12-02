@@ -568,7 +568,7 @@ fn task_model_choice_is_below_the_prompt_without_surrounding_labels() {
 }
 
 #[test]
-fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
+fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     let mut app = fixture();
     let snapshot = app.snapshot.clone().unwrap();
     app.cache_projects(&snapshot.projects);
@@ -601,13 +601,11 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
         ctx.data_mut(|d| d.get_temp(egui::Id::new("test-list-empty-state"))).unwrap();
     assert!(bounds.height() > 200.0);
     assert!((bounds.center() - state.center()).length() < 1.0, "{bounds:?} {state:?}");
-    assert!(text.iter().any(|t| t == crate::offline::footer_notice()));
-    let notice: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-offline-footer-notice"))).unwrap();
-    let footer: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-footer-panel"))).unwrap();
-    assert!(footer.contains_rect(notice));
-    assert!((notice.center().x - footer.center().x).abs() < 2.0);
-    let connection: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-footer-connect"))).unwrap();
-    assert!((notice.center().y - connection.center().y).abs() < 2.0, "The notice belongs in the existing footer row");
+    let connection: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-header-connect"))).unwrap();
+    assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::Shape::Text(text) if connection.contains(text.pos)
+            && text.galley.job.text == "Offline" && text.fallback_color == crate::app::AMBER)));
+    assert!(!text.iter().any(|t| t.starts_with("Offline-Modus:")));
     for (navigation, page) in [
         ("test-project-navigation", Page::Releases),
         ("test-factory-navigation", Page::Infrastructure),
@@ -621,7 +619,8 @@ fn offline_shell_redirects_disables_navigation_and_centers_the_orange_notice() {
     }
     app.set_page(Page::Settings);
     assert!(app.dialog.is_none());
-    let settings: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-footer-settings"))).unwrap();
+    let settings: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-header-settings"))).unwrap();
+    assert_hover_tooltip(&ctx, settings.center(), crate::tr!("Keine Verbindung zum Server."), |events| render(&mut app, events));
     let _ = render(&mut app, click_events(settings.center()));
     assert!(app.dialog.is_none());
     let (_, menu): (egui::Rect, egui::Rect) = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
@@ -1579,10 +1578,8 @@ fn open_session_prompt_uses_the_task_editor_and_submits_a_manual_turn() {
     assert_eq!(restored.draft.files, vec![file.clone()]);
     let submit: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
     let panel: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
-    let footer: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-footer-panel"))).unwrap();
     assert!(panel.contains_rect(submit));
-    assert!(panel.bottom() <= footer.top());
-    assert!(footer.top() - panel.bottom() < 32.0);
+    assert!((900.0 - panel.bottom()).abs() < 32.0);
     let editor: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-task-prompt"))).unwrap();
     let visible_editor = editor.intersect(panel);
     assert!(visible_editor.is_positive());
@@ -3824,11 +3821,12 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
 }
 
 #[test]
-fn footer_shows_connection_attempts_and_live_server_details() {
+fn header_shows_connection_attempts_and_live_server_details() {
     use crate::backend::Event;
 
     let mut app = fixture();
     let ctx = app.backend.context().clone();
+    app.server = "https://yoloforge.trigon-media.com:443/subpath".into();
     let draw = |app: &mut App| ctx.run(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -3838,10 +3836,11 @@ fn footer_shows_connection_attempts_and_live_server_details() {
         },
         |ctx| app.draw_shell(ctx),
     );
-    let has_footer_label = |output: &egui::FullOutput, label: &str| {
-        let footer = ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-footer-panel"))).unwrap();
+    let has_status = |output: &egui::FullOutput, label: &str| {
+        let status = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-connect"))).unwrap();
         output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::Text(text) if footer.contains(text.pos) && text.galley.job.text == label))
+            egui::Shape::Text(text) if status.contains(text.pos) && text.galley.job.text == label
+                && text.galley.rows.len() == 1 && !text.galley.elided))
     };
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_version = "0.1.11".into();
@@ -3850,59 +3849,97 @@ fn footer_shows_connection_attempts_and_live_server_details() {
     runner.connection = ConnectionState::Unreachable;
     snapshot.runners.push(runner);
     let output = draw(&mut app);
-    assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.11 - 2 Runner"));
-    assert!(has_footer_label(&output, concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION"))));
+    assert!(has_status(&output, "Verbunden - Server v0.1.11 - Runner 1/2"));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_version = "v0.1.12".into();
     snapshot.runners.pop();
     let output = draw(&mut app);
-    assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+    assert!(has_status(&output, "Verbunden - Server v0.1.12 - Runner 1/1"));
     let snapshot = app.snapshot.as_deref().unwrap().clone();
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.receive();
     let output = draw(&mut app);
-    assert!(has_footer_label(&output, "Offline"));
-    assert!(!has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+    assert!(has_status(&output, "Offline"));
 
-    let connecting = "Verbindung wird aufgebaut...";
+    let connecting = "Verbinde ... yoloforge.trigon-media.com";
     app.backend.emit_for_test(Event::ConnectionAttemptStarted);
     app.receive();
     let output = draw(&mut app);
-    assert!(has_footer_label(&output, connecting));
-    assert!(!has_footer_label(&output, "Offline"));
-    assert!(!has_footer_label(&output, crate::offline::footer_notice()));
+    assert!(has_status(&output, connecting));
     crate::i18n::set_language(crate::i18n::Language::English);
-    assert!(has_footer_label(&draw(&mut app), "Connecting..."));
+    assert!(has_status(&draw(&mut app), "Connecting ... yoloforge.trigon-media.com"));
     crate::i18n::set_language(crate::i18n::Language::German);
 
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.receive();
     let output = draw(&mut app);
-    assert!(has_footer_label(&output, "Offline"));
-    assert!(!has_footer_label(&output, connecting));
+    assert!(has_status(&output, "Offline"));
 
     app.backend.emit_for_test(Event::ConnectionAttemptStarted);
     app.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
     app.receive();
     let output = draw(&mut app);
     assert!(!app.connecting);
-    assert!(has_footer_label(&output, "Verbunden - Serverversion v0.1.12 - 1 Runner"));
+    assert!(has_status(&output, "Verbunden - Server v0.1.12 - Runner 1/1"));
 
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.backend.emit_for_test(Event::ConnectionAttemptStarted);
     app.receive();
     assert!(app.connecting);
-    // An attempt queued before disconnect must not change the footer afterward.
+    // An attempt queued before disconnect must not change the header afterward.
     app.backend.emit_for_test(Event::ConnectionAttemptStarted);
     app.disconnect();
     app.receive();
     let output = draw(&mut app);
-    assert!(has_footer_label(&output, "Offline"));
-    assert!(!has_footer_label(&output, connecting));
+    assert!(has_status(&output, "Offline"));
 }
 
 #[test]
-fn footer_info_opens_about_with_current_version_and_github_link() {
+fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let _ = draw(&mut app, vec![]);
+    let idle = draw(&mut app, vec![]);
+    let rect = |key| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+    let (status, settings, info) = (rect("test-header-connect"), rect("test-header-settings"), rect("test-header-about"));
+    assert!(status.right() < settings.left() && settings.right() < info.left());
+    assert!((info.right() - 810.0).abs() < 1.0 && (info.top() - 10.0).abs() < 1.0);
+    assert!((info.center().y - status.center().y).abs() < 1.0);
+    let underline = |output: &egui::FullOutput| {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if status.contains(text.pos) => Some(text.underline.width),
+            _ => None,
+        }).unwrap()
+    };
+    assert_eq!(underline(&idle), 0.0);
+    let hovered = draw(&mut app, vec![egui::Event::PointerMoved(status.center())]);
+    assert!(underline(&hovered) > 0.0);
+    assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
+    let _ = draw(&mut app, click_events(status.center()));
+    assert!(matches!(app.dialog.take(), Some(Dialog::ConnectionInfo)));
+    for (button, icon) in [(settings, egui_phosphor::regular::GEAR), (info, egui_phosphor::regular::INFO)] {
+        assert!(idle.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if button.contains(t.pos) && t.galley.job.text == icon)));
+        let backgrounds = |output: &egui::FullOutput| output.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.center().distance(button.center()) < 1.0
+                && r.rect.width() <= button.width() + 4.0 && r.fill != egui::Color32::TRANSPARENT => Some(r.fill),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert!(backgrounds(&idle).is_empty());
+        let hovered = draw(&mut app, vec![egui::Event::PointerMoved(button.center())]);
+        assert_eq!(backgrounds(&hovered), vec![crate::design::HOVER_FILL]);
+    }
+    let _ = draw(&mut app, click_events(settings.center()));
+    assert!(matches!(app.dialog, Some(Dialog::FactorySettings)));
+}
+
+#[test]
+fn header_info_opens_about_with_current_version_and_github_link() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
@@ -3924,8 +3961,8 @@ fn footer_info_opens_about_with_current_version_and_github_link() {
     );
     draw(&mut app, vec![]);
     let rect = |key| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
-    let about = rect("test-footer-about");
-    assert!(rect("test-footer-settings").right() < about.left());
+    let about = rect("test-header-about");
+    assert!(rect("test-header-settings").right() < about.left());
     draw(&mut app, click_events(about.center()));
     assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::About)));
     let output = draw(&mut app, vec![]);
@@ -3999,9 +4036,12 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     let (viewport, content, initial_offset) = scroll();
     let pinned = logo();
     assert!(initial_offset > 0.0);
-    assert!((initial_offset - (content - viewport.width())).abs() < 1.0);
+    assert!((initial_offset - (content - viewport.width())).abs() < 1.0,
+        "offset {initial_offset}, content {content}, viewport {viewport:?}");
     assert!(pinned.right() < arrow("Tabs nach links").left());
-    assert!(arrow("Tabs nach rechts").right() <= 820.0);
+    let info = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-about"))).unwrap();
+    let right_arrow = arrow("Tabs nach rechts");
+    assert!(right_arrow.top() >= info.bottom() && right_arrow.right() <= 820.0);
     assert!((arrow("Tabs nach rechts").left() - viewport.right() - ctx.style().spacing.item_spacing.x).abs() < 1.0);
     let last: egui::Rect = ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(
         egui::Id::new(("test-header-tab", app.tabs.len())),
@@ -7710,8 +7750,8 @@ fn notifications_live_below_overview_with_an_unread_count_and_no_header_button()
     )).unwrap();
     assert!(project.bottom() < time.top());
     assert_eq!(project.left(), time.left());
-    assert!(!text.iter().any(|t| t == "Einstellungen"), "Settings now live in the footer");
-    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-footer-settings"))).is_some());
+    assert!(!text.iter().any(|t| t == "Einstellungen"), "Settings now live in the header");
+    assert!(ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-settings"))).is_some());
     assert!(app.settings.pending.is_empty());
 }
 
@@ -7770,7 +7810,46 @@ fn notification_open_and_check_mark_read_without_a_confirmation_dialog() {
 }
 
 #[test]
-fn project_menu_is_an_adjacent_icon_with_only_basic_actions_and_footer_version() {
+fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let time = std::cell::Cell::new(0.0);
+    let draw = |app: &mut App, height, events| ctx.run(egui::RawInput {
+        time: Some({ let next = time.get() + 1.0 / 60.0; time.set(next); next }),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, height))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    let version = || rect(egui::Id::new("test-sidebar-version"));
+    let viewport = || rect(egui::Id::new("test-sidebar-viewport"));
+    let last = || rect(egui::Id::new(("test-factory-navigation", Page::Diagnostics)));
+    let output = draw(&mut app, 900.0, vec![]);
+    assert!(version().top() > last().bottom());
+    assert_eq!(version().left(), last().left());
+    assert!((viewport().bottom() - version().bottom()).abs() < 1.0, "{:?} {:?}", viewport(), version());
+    assert!((900.0 - viewport().bottom() - 18.0).abs() < 1.0);
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if version().contains(t.pos) && t.galley.job.text == concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")))));
+
+    let _ = draw(&mut app, 360.0, vec![]);
+    assert!(version().bottom() > viewport().bottom());
+    let relative_y = version().top() - last().bottom();
+    let _ = draw(&mut app, 360.0, vec![
+        egui::Event::PointerMoved(viewport().center()),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -1000.0),
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]);
+    for _ in 0..30 { let _ = draw(&mut app, 360.0, vec![]); }
+    assert!(viewport().contains_rect(version()));
+    assert!((version().top() - last().bottom() - relative_y).abs() < 1.0);
+}
+
+#[test]
+fn project_menu_is_an_adjacent_icon_with_only_basic_actions() {
     let mut app = fixture();
     let ctx = app.backend.context().clone();
     let size = egui::vec2(1360.0, 900.0);
@@ -7797,51 +7876,6 @@ fn project_menu_is_an_adjacent_icon_with_only_basic_actions_and_footer_version()
         "{select:?} {menu:?}"
     );
     assert!(menu.width() < 50.0);
-    let version = ctx
-        .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-footer-version")))
-        .unwrap();
-    let settings = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
-        egui::Id::new("test-footer-settings"),
-    )).unwrap();
-    let about = ctx.data_mut(|d| d.get_temp::<egui::Rect>(
-        egui::Id::new("test-footer-about"),
-    )).unwrap();
-    assert!(about.right() > size.x - 16.0 && about.bottom() > size.y - 40.0);
-    assert!(version.right() < settings.left() && settings.right() < about.left());
-    let footer = ctx
-        .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-footer-panel")))
-        .unwrap();
-    let connect = ctx
-        .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-footer-connect")))
-        .unwrap();
-    assert!(
-        connect.top() - footer.top() >= 10.0,
-        "{footer:?} {connect:?}"
-    );
-    assert!(
-        footer.bottom() - connect.bottom() >= 10.0,
-        "{footer:?} {connect:?}"
-    );
-    let text = ctx
-        .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-footer-text")))
-        .unwrap();
-    assert!(
-        text.left() >= connect.right() && text.left() - connect.right() <= 12.0,
-        "Footer text must sit directly beside connect: {connect:?} {text:?}"
-    );
-    let (status, url) = ctx
-        .data_mut(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-footer-lines")))
-        .unwrap();
-    assert!((status.left() - url.left()).abs() < 1.0);
-    assert!(url.top() >= status.bottom());
-    assert!(
-        (version.center().y - footer.center().y).abs() < 1.0,
-        "Version must be vertically centered in the footer: {version:?} {footer:?}"
-    );
-    assert!(
-        (version.height() - url.height()).abs() < 1.0,
-        "Version must use normal text size: {version:?} {url:?}"
-    );
     let pos = menu.center();
     let _ = draw(
         &mut app,
@@ -8815,7 +8849,7 @@ fn footer_settings_open_a_trimmed_dialog_and_keep_navigation_when_reopened() {
     }
     let row = ctx
         .data_mut(|d| {
-            d.get_temp::<egui::Rect>(egui::Id::new("test-footer-settings"))
+            d.get_temp::<egui::Rect>(egui::Id::new("test-header-settings"))
         })
         .unwrap();
     let pos = row.center();
