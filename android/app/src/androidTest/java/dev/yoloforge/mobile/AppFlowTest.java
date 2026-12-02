@@ -41,16 +41,13 @@ public final class AppFlowTest {
         assertEquals(-1,flow.stage(ticket,200_000));
     }
 
-    @Test public void intentTitleAnimatesForTenSecondsThenAcceptsALateTitle() throws Exception {
-        JSONObject task = new JSONObject().put("prompt", "Original prompt")
-            .put("intent_title_requested_unix_ms", 1000);
-        String first=MainActivity.intentTitle(task,1000);
-        assertTrue(first.matches("[A-Z]{10}"));
-        assertNotEquals(first,MainActivity.intentTitle(task,1100));
-        assertTrue(MainActivity.intentTitle(task,10_999).matches("[A-Z]{10}"));
-        assertEquals("Kein Titel",MainActivity.intentTitle(task,11_000));
+    @Test public void intentTitleUsesAStaticPlaceholderUntilGenerated() throws Exception {
+        JSONObject task = new JSONObject().put("prompt", "Original prompt");
+        assertEquals("Intent wird bearbeitet...",MainActivity.intentTitle(task));
+        task.put("intent_title_requested_unix_ms",System.currentTimeMillis());
+        assertEquals("Intent wird bearbeitet...",MainActivity.intentTitle(task));
         task.put("intent_title","Originalauftrag zusammenfassen");
-        assertEquals("Originalauftrag zusammenfassen",MainActivity.intentTitle(task,12_000));
+        assertEquals("Originalauftrag zusammenfassen",MainActivity.intentTitle(task));
     }
 
     @Test public void nativePushOnlyDisplaysForTheCurrentFactoryLogin() throws Exception {
@@ -533,7 +530,7 @@ public final class AppFlowTest {
             selectDemo();click("Intents");
             assertIntentPills("Testintent","DEMO-1","Eingereiht");
             click("Entwurf (1)");
-            assertIntentPills("Kein Titel",null,"Entwurf");
+            assertIntentPills("Intent wird bearbeitet...",null,"Entwurf");
         });
     }
 

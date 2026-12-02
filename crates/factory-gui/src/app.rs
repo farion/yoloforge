@@ -3139,14 +3139,6 @@ impl App {
             ctx.set_zoom_factor(zoom);
         }
         self.receive();
-        if let Some(snapshot) = &self.snapshot {
-            let now = intent_title_clock();
-            if let Some(delay) = snapshot.tickets.iter().filter_map(|ticket| intent_title_age(ticket, now))
-                .map(|age| 100 - age % 100).min()
-            {
-                ctx.request_repaint_after(Duration::from_millis(delay));
-            }
-        }
         // Delivery recovery must not depend on snapshot events: a timed-out
         // write may produce no event at all, especially on a quiet Factory.
         self.reconcile_deliveries(Instant::now(), false);

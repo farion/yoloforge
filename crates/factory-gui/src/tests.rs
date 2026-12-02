@@ -5959,21 +5959,17 @@ fn read_only_task_shows_prompt_offline_and_loads_deferred_attachments_without_wr
 }
 
 #[test]
-fn intent_title_animates_for_at_most_ten_seconds_without_replacing_the_prompt() {
+fn intent_title_shows_a_static_placeholder_until_generated_without_replacing_the_prompt() {
     let app = fixture();
     let snapshot = app.snapshot.as_ref().unwrap();
     let mut ticket = snapshot.tickets[0].clone();
     let original = "Grüße 界 und noch mehr Auftragstext".to_owned();
     ticket.prompt = Some(original.clone());
+    assert_eq!(task_intent_text(&ticket), crate::tr!("Intent wird bearbeitet..."));
     ticket.intent_title_requested_unix_ms = Some(1_000);
-    let first = task_intent_text_at(&ticket, 1_000);
-    assert_eq!(first.len(), 10);
-    assert!(first.bytes().all(|b| b.is_ascii_uppercase()));
-    assert_ne!(first, task_intent_text_at(&ticket, 1_100));
-    assert_eq!(task_intent_text_at(&ticket, 10_999).len(), 10);
-    assert_eq!(task_intent_text_at(&ticket, 11_000), crate::tr!("Kein Titel"));
+    assert_eq!(task_intent_text(&ticket), crate::tr!("Intent wird bearbeitet..."));
     ticket.intent_title = Some("Grüße erfassen".into());
-    assert_eq!(task_intent_text_at(&ticket, 12_000), "Grüße erfassen");
+    assert_eq!(task_intent_text(&ticket), "Grüße erfassen");
     assert_eq!(task_summary(snapshot, &ticket), "Grüße erfassen");
     assert_eq!(ticket.prompt.as_deref(), Some(original.as_str()));
 }

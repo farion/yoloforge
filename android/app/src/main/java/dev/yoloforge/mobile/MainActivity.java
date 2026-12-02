@@ -2112,44 +2112,24 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         return epoch<=0?"":android.text.format.DateFormat.getDateFormat(this).format(new Date(epoch))+" "+
             android.text.format.DateFormat.getTimeFormat(this).format(new Date(epoch));
     }
-    private static long intentTitleAge(JSONObject ticket,long now) {
-        if(ticket.optBoolean("draft")||!IntentFlow.field(ticket,"intent_title").isEmpty()
-            ||ticket.isNull("intent_title_requested_unix_ms"))return -1;
-        return now-ticket.optLong("intent_title_requested_unix_ms");
-    }
-    static String intentTitle(JSONObject ticket,long now) {
+    static String intentTitle(JSONObject ticket) {
         String title=IntentFlow.field(ticket,"intent_title");
         if(!title.isEmpty())return title;
-        long age=intentTitleAge(ticket,now);
-        if(age>=0&&age<10_000){
-            StringBuilder ascii=new StringBuilder(10);
-            for(int i=0;i<10;i++)ascii.append((char)('A'+((age/100)*(7+i*2)+i*13+i*i)%26));
-            return ascii.toString();
-        }
         if(ticket.isNull("prompt")){
             String technicalTitle=IntentFlow.field(ticket,"title");
             if(!technicalTitle.isEmpty())return technicalTitle;
         }
-        return "Kein Titel";
+        return "Intent wird bearbeitet...";
     }
     private void bindIntentTitle(TextView view,JSONObject ticket,boolean reference) {
         bindIntentTitle(view,ticket,reference,null);
     }
     private void bindIntentTitle(TextView view,JSONObject ticket,boolean reference,View accessibleCard) {
         String key=reference?ticketReference(ticket):"";
-        String prefix=key.isEmpty()?"":key+" · ";
-        int started=generation;
-        Object binding=new Object();view.setTag(binding);
-        new Runnable(){
-            @Override public void run(){
-                if(generation!=started||view.getTag()!=binding)return;
-                long now=System.currentTimeMillis();
-                String text=prefix+intentTitle(ticket,now);view.setText(text);view.setTooltipText(text);
-                if(accessibleCard!=null)accessibleCard.setContentDescription(text);
-                long age=intentTitleAge(ticket,now);
-                if(age>=0&&age<10_000)connectionHandler.postDelayed(()->{if(view.isAttachedToWindow())run();},100-age%100);
-            }
-        }.run();
+        String text=(key.isEmpty()?"":key+" · ")+intentTitle(ticket);
+        view.setText(text);
+        view.setTooltipText(text);
+        if(accessibleCard!=null)accessibleCard.setContentDescription(text);
     }
     private void compose() {compose(null,null);}
     private enum IntentSubmitMode {
