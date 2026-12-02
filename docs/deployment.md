@@ -62,6 +62,43 @@ Playbooks. Benötigt werden Docker lokal, SSH ohne Passwortabfrage und die
 bestehenden `sudo -n`-Rechte für das Upload-Staging. `--dry-run` greift weder
 auf den Server zu noch verändert es Git.
 
+## Gemeinsames Ressourcenbudget auf rs9tm
+
+Factory-Container, PostgreSQL-Container und nativer Runner gehören auf dem
+geteilten Host gemeinsam zur systemd-Gruppe `yoloforge.slice`. Ein Limit allein
+am Runner schützt nicht vor dem Gesamtverbrauch von API, Datenbank und Builds.
+Die Betreiber-Ansible-Rolle unter `/opt/install/ansible/roles/yoloforge` setzt
+`cgroup_parent: yoloforge.slice` für beide Container und `Slice=yoloforge.slice`
+für den Runner. Nach einer Änderung der Container-Zuordnung müssen die Container
+neu erstellt werden; ein bloßer Prozessneustart verschiebt ihre cgroup nicht.
+
+Das konfigurierte Budget beträgt zusammen **2560 MiB**, mit `MemoryHigh=2048M`
+und höchstens zwei CPU-Kernen. Die Einzelgrenzen sind 1024 MiB für die Factory,
+512 MiB für PostgreSQL und 1024 MiB für den Runner. Dieser bekommt höchstens
+einen CPU-Kern, `CARGO_BUILD_JOBS=1`, niedrigere Priorität und keine Debugsymbole
+für Entwicklungs-/Test-Builds. Ein Build, dessen einzelner Compiler-Prozess nicht
+ins Budget passt, kann scheitern; das Budget garantiert keine erfolgreiche
+Kompilierung beliebig großer Projekte. `OOMPolicy=kill` beendet bei einem
+Runner-OOM den ganzen zugehörigen Prozessbaum; das Startlimit verhindert eine
+unbegrenzte schnelle Neustartschleife.
+
+Die gemeinsame Gruppe begrenzt Lese-/Schreib-I/O auf je 20 MB/s und 1000 IOPS,
+sowohl für das verschlüsselte Loop-Gerät hinter `/opt/localbox` als auch für
+die Root-Platte. `TMPDIR` des Runners liegt unter dessen privatem `tmp`-Ordner.
+Die Factory verwendet vier Datenbankverbindungen und begrenzte glibc-Arenen.
+Die Einstellungen stehen in `group_vars/yoloforge.yml`, `tasks/resources.yml`
+und den Compose-/systemd-Templates der Betreiber-Rolle; ein Git-Push ist dafür
+nicht erforderlich. Änderungen an fremden Diensten sind nicht Teil dieses
+Budgets, und deren Wachstum kann weiterhin den Host belasten.
+
+Die API baut vollständige und Desktop-Snapshots nur einzeln auf, einschließlich
+JSON-Serialisierung außerhalb der asynchronen HTTP-Worker. Nach zwei Sekunden
+Wartezeit wird zusätzliche Last mit HTTP 503 und `Retry-After: 2` abgewiesen.
+Client-Abbrüche geben das Budget erst nach Ende der tatsächlich laufenden
+Arbeit frei. Desktop-Snapshots entfernen Anhangsbytes bereits in der SQL-Projektion;
+Originaldaten und Lazy-Loading-Endpunkte bleiben unverändert. Health und Presence
+werden nicht vom Snapshot-Limit blockiert.
+
 `yoloforge` ist der neue CLI-Einstieg; die folgenden `factory`-Befehle verwenden
 den kompatiblen Alias. Bestehende Datenpfade, Dienstnamen und Protokollkennungen
 bleiben kompatibel. Ab v0.1.1 sind die Komponenten getrennt:

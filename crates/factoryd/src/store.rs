@@ -511,7 +511,9 @@ impl Store {
             r.get(0)
         })?;
         let projects = records(&tx, "SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
-        let tickets: Vec<Ticket> = records(&tx, "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST")?;
+        let tickets: Vec<Ticket> = records(&tx, if include_usage { snapshots::TICKETS } else {
+            "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST"
+        })?;
         let intent_problems = desktop::intent_problems(&tx)?;
         let draft_resets = records(&tx, "SELECT data FROM draft_resets WHERE completed=0 ORDER BY rowid NULLS FIRST")?;
         let mut editable_tasks = std::collections::BTreeMap::new();
@@ -522,7 +524,9 @@ impl Store {
         }
         let streams = records(&tx, "SELECT data FROM streams ORDER BY rowid NULLS FIRST")?;
         let commands: Vec<RunnerCommand> =
-            records(&tx, "SELECT data FROM commands ORDER BY rowid NULLS FIRST")?;
+            records(&tx, if include_usage { snapshots::COMMANDS } else {
+                "SELECT data FROM commands ORDER BY rowid NULLS FIRST"
+            })?;
         let questions = records(&tx, "SELECT data FROM questions ORDER BY rowid NULLS FIRST")?;
         let controls = records(&tx, "SELECT data FROM controls ORDER BY rowid NULLS FIRST")?;
         let scheduler_policies =
@@ -768,6 +772,7 @@ mod termination;
 mod input_purges;
 mod token_budgets;
 mod usage;
+mod snapshots;
 mod work;
 mod workspace_recovery;
 
