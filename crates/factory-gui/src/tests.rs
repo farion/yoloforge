@@ -1474,6 +1474,10 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let _ = draw(&mut app, vec![]);
         let waiting_root = displayed_root(&app);
         assert_ne!(waiting_root, discussion_root);
+        app.set_page(Page::Overview);
+        app.view_intent(ticket);
+        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(displayed_root(&app), waiting_root);
         let waiting_text = crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.");
         let waiting = render(&mut app, vec![]);
         let (notice, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
@@ -1532,6 +1536,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
         let _ = draw(&mut app, vec![]);
         assert_eq!(displayed_root(&app), implementation_root);
+        assert_eq!(app.tabs.len(), 1);
         let tab = app.tabs.iter().find(|tab| tab.root == implementation_root).unwrap();
         assert_eq!(tab.selected_execution, Some(implementation_root));
         let (archive_request, mode) = tab.loading[&implementation_root];
