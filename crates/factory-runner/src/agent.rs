@@ -32,6 +32,17 @@ pub struct Execution {
     idle_without_result_since_ms: Option<u64>,
     #[serde(default)]
     queued_prompt: Option<(u64, RequestId)>,
+    #[serde(default)]
+    queued_input_prompt: Option<(RequestId, String)>,
+    /// Exact enriched text is durable before sending; old executions retain legacy receipts.
+    #[serde(default)]
+    input_prompt: Option<String>,
+    #[serde(default)]
+    pub(crate) input_batches: std::collections::BTreeMap<String, Vec<PromptFile>>,
+    #[serde(default)]
+    pub(crate) inputs_cleaned: bool,
+    #[serde(default)]
+    pub(crate) input_cleanup_after_ms: u64,
 }
 
 fn queues_followups(command: &RunnerCommand) -> bool {
@@ -57,7 +68,7 @@ pub(crate) async fn seal_followups(factory: &FactoryClient, registration: Regist
     Ok(poll_followup(factory, registration, record, true).await?.is_none())
 }
 
-async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedSessionPrompt) -> Result<()> {
+async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedSessionPrompt, prompt: &str) -> Result<()> {
     let input = &next.input;
     let id = queued_prompt_message_id(input.request_id);
     // A receipt may have been lost after OpenCode took custody of the prompt.
@@ -75,12 +86,12 @@ async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedS
         None
     };
     if let Some(payload) = payload {
-        ensure!(payload["text"] == input.prompt
+        ensure!((payload["text"] == prompt || payload["text"] == input.prompt)
             && (input.images.is_empty() || payload["metadata"]["factory_images"] == image_digest(&input.images))
             && (input.files.is_empty() || payload["metadata"]["factory_files"] == files_digest(&input.files)),
             "Queued OpenCode prompt differs");
     } else {
-        client.queue_prompt_with_files(session, &id, &input.prompt, &input.images, &input.files).await?;
+        client.prompt_with_materialized_files(session, &id, prompt, &input.images, &input.files, true).await?;
     }
     Ok(())
 }
@@ -113,6 +124,7 @@ fn progress(
 }
 
 pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: Option<(&FactoryClient, RegistrationId)>) -> Result<AgentProgress> {
+    ensure!(!record.inputs_purged, "Ein gelöschter Auftrag darf nicht erneut ausgeführt werden");
     // Keep the last confirmed question snapshot across polls and restarts.
     // An empty native projection is not evidence that the user answered.
     let command = record.command.clone();
@@ -192,6 +204,11 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             remote_mcp_registration: None,
             idle_without_result_since_ms: None,
             queued_prompt: None,
+            queued_input_prompt: None,
+            input_prompt: None,
+            input_batches: Default::default(),
+            inputs_cleaned: false,
+            input_cleanup_after_ms: 0,
         });
         tokio::task::block_in_place(|| journal.save(record))?;
     }
@@ -701,15 +718,31 @@ async fn advance(
             current == execution.workspace,
             "Workspace identity changed before prompt"
         );
+        // Mark cache ownership before filesystem writes, including partial preparation failures.
+        record.agent.as_mut().unwrap().input_prompt = Some(spec.prompt.clone());
+        tokio::task::block_in_place(|| journal.save(record))?;
+        let prompt = match tokio::task::block_in_place(|| {
+            crate::input_files::restore(journal, std::path::Path::new(&current.path))?;
+            crate::input_files::prepare(std::path::Path::new(&current.path), command.id, &spec.prompt, &spec.files)
+        }) {
+            Ok(prompt) => prompt,
+            Err(error) => {
+                eprintln!("Input preparation for {} failed: {error:#}", command.id);
+                return Ok(progress(&command, AgentPhase::Failed,
+                    "Anhänge konnten nicht auf dem Runner bereitgestellt werden. Freien Speicher und Zugriffsrechte prüfen und den Intent erneut starten."));
+            }
+        };
+        record.agent.as_mut().unwrap().input_prompt = Some(prompt.clone());
         record.agent.as_mut().unwrap().prompt_attempted = true;
         tokio::task::block_in_place(|| journal.save(record))?;
         client
-            .prompt_with_files(
+            .prompt_with_materialized_files(
                 &session_id,
                 &message_id,
-                &spec.prompt,
+                &prompt,
                 &spec.images,
                 &spec.files,
+                false,
             )
             .await?;
         return Ok(progress(
@@ -725,7 +758,7 @@ async fn advance(
         .and_then(|v| v.as_f64());
     let admitted = if let Some(message) = &message {
         ensure!(
-            message["text"] == spec.prompt && message["type"] == "user",
+            message["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt) && message["type"] == "user",
             "Projected prompt differs"
         );
         ensure!(
@@ -748,7 +781,7 @@ async fn advance(
             .find(|m| m["id"] == message_id);
         if let Some(pending) = pending {
             ensure!(
-                pending["payload"]["text"] == spec.prompt,
+                pending["payload"]["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
                 "Inbox prompt differs"
             );
             ensure!(
@@ -791,7 +824,29 @@ async fn advance(
             if let Some(next) = poll_followup(factory, registration, record, false).await? {
                 let current = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, false))?;
                 ensure!(current == execution.workspace, "Workspace identity changed before queued prompt");
-                deliver_followup(client, &session_id, &next).await?;
+                if !next.input.files.is_empty() {
+                    record.agent.as_mut().unwrap().input_batches.entry(files_digest(&next.input.files))
+                        .or_insert_with(|| next.input.files.clone());
+                    record.agent.as_mut().unwrap().inputs_cleaned = false;
+                    tokio::task::block_in_place(|| journal.save(record))?;
+                }
+                let prepared = match tokio::task::block_in_place(|| {
+                    crate::input_files::restore(journal, std::path::Path::new(&current.path))?;
+                    crate::input_files::prepare(std::path::Path::new(&current.path), command.id, &next.input.prompt, &next.input.files)
+                }) {
+                    Ok(prompt) => prompt,
+                    Err(error) => {
+                        eprintln!("Queued input preparation for {} failed: {error:#}", command.id);
+                        return Ok(progress(&command, AgentPhase::Unknown,
+                            "Runner-Anhänge nicht verfügbar. Freien Speicher und Zugriffsrechte prüfen; Factory versucht die Bereitstellung erneut. Veränderte Kopien müssen vor einem Neustart gesichert werden."));
+                    }
+                };
+                let prompt = record.agent.as_ref().unwrap().queued_input_prompt.as_ref()
+                    .filter(|(request, _)| *request == next.input.request_id)
+                    .map(|(_, text)| text.clone()).unwrap_or(prepared);
+                record.agent.as_mut().unwrap().queued_input_prompt = Some((next.input.request_id, prompt.clone()));
+                tokio::task::block_in_place(|| journal.save(record))?;
+                deliver_followup(client, &session_id, &next, &prompt).await?;
                 record.agent.as_mut().unwrap().queued_prompt = Some((next.sequence, next.input.request_id));
                 record_idle_observation(journal, record, false)?;
                 tokio::task::block_in_place(|| journal.save(record))?;
@@ -1016,7 +1071,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let input = factory_protocol::PromptSession {
             request_id: RequestId::new(), prompt: "Follow up".into(), images: vec![],
-            files: vec![PromptFile::from_bytes("notes.txt".into(), b"Details").unwrap()],
+            files: vec![PromptFile::from_bytes("clip.mkv".into(), b"Details").unwrap(),
+                PromptFile::from_bytes("notes.txt".into(), b"Context").unwrap()],
         };
         let id = queued_prompt_message_id(input.request_id);
         let projected = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
@@ -1031,7 +1087,10 @@ mod tests {
             .route("/api/session/ses_test/prompt", post(move |Json(body): Json<serde_json::Value>| async move {
                 assert_eq!(body["id"], expected);
                 assert_eq!(body["delivery"], "queue");
+                assert_eq!(body["files"].as_array().unwrap().len(), 1);
                 assert_eq!(body["files"][0]["name"], "notes.txt");
+                assert!(body["text"].as_str().unwrap().contains("00.mkv"));
+                assert!(body["metadata"]["factory_files"].is_string());
                 let mut inbox = projected.lock().unwrap();
                 assert!(inbox.is_none(), "An admitted prompt must not be submitted again");
                 *inbox = Some(json!({"type":"user","id":expected,"delivery":"queue","payload":body}));
@@ -1043,8 +1102,11 @@ mod tests {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let client = OpenCodeClient::from_registration(&registration).unwrap();
         let next = QueuedSessionPrompt { sequence: 1, input };
-        assert!(deliver_followup(&client, "ses_test", &next).await.is_err());
-        deliver_followup(&client, "ses_test", &next).await.unwrap();
+        crate::workspace::git(dir.path(), &["init"]).unwrap();
+        let command = CommandId::new();
+        let prompt = crate::input_files::prepare(dir.path(), command, &next.input.prompt, &next.input.files).unwrap();
+        assert!(deliver_followup(&client, "ses_test", &next, &prompt).await.is_err());
+        deliver_followup(&client, "ses_test", &next, &prompt).await.unwrap();
         server.abort();
     }
 
@@ -1236,6 +1298,11 @@ mod tests {
             prompt_attempted: true,
             interrupt_attempted: false,
             queued_prompt: None,
+            queued_input_prompt: None,
+            input_prompt: None,
+            input_batches: Default::default(),
+            inputs_cleaned: false,
+            input_cleanup_after_ms: 0,
         });
         journal.save(&record).unwrap();
         drop(journal);

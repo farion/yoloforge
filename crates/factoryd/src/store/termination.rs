@@ -43,6 +43,32 @@ fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
     )
 }
 impl Store {
+    /// Retain inputs through questions/review. Only terminal intents without an active
+    /// command on the same stream may release their runner-local cache.
+    pub fn input_cleanup_allowed(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<bool> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [id.to_string()], |row| row.get(0))?;
+        let command: RunnerCommand = serde_json::from_str(&raw)?;
+        if command.runner_id != runner || command.ownership_epoch != epoch {
+            return Err(StoreError::WorkConflict);
+        }
+        if !matches!(command.state, CommandState::Succeeded | CommandState::Failed) {
+            return Ok(false);
+        }
+        let owner = super::work::stream(&tx, command.stream_id)?;
+        if owner.runner_id != runner || owner.ownership_epoch != epoch {
+            return Ok(true); // Old, terminal execution: the new owner has its own transferred originals.
+        }
+        Ok(tx.query_row(
+            "SELECT
+             EXISTS(SELECT 1 FROM stream_tickets WHERE stream_id=$1)
+             AND NOT EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+                 WHERE st.stream_id=$1 AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('done','cancelled'))
+             AND NOT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
+            [command.stream_id.to_string()], |row| row.get(0))?)
+    }
+
     pub fn runtime_binding(&self, id: CommandId) -> Result<Option<RuntimeBinding>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;

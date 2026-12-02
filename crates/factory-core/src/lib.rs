@@ -12,6 +12,8 @@ pub use project_logo::*;
 pub mod prompts;
 mod archive_files;
 pub use archive_files::*;
+mod input_purge;
+pub use input_purge::*;
 pub const TASK_IMAGES_CAPABILITY: &str = "task-images-v1";
 pub const CONTEXT_PLANNING_CAPABILITY: &str = "context-planning-v1";
 pub const LOCAL_PROJECT_CAPABILITY: &str = "local-project-create-v1";

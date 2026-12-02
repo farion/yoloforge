@@ -3006,10 +3006,17 @@ impl App {
                 },
                 Event::Local(result) => match result {
                     Ok(c) => {
+                        let runner_error = c.runner_error;
                         if let Err(e) = self.connect_with_credential(c.server, c.token, Some(c.credential_file)) {
                             self.notice_error(e);
                         } else {
                             self.dialog = None;
+                            if let Some(error) = runner_error {
+                                let message = crate::local_runners::local_factory_runner_notice(&error);
+                                self.action_errors.push((crate::overview::now_ms(), error));
+                                if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                                self.notice_error(message);
+                            }
                         }
                     }
                     Err(e) => {

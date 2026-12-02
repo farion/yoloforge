@@ -396,6 +396,7 @@ pub struct LocalConnection {
     pub server: String,
     pub token: String,
     pub credential_file: PathBuf,
+    pub runner_error: Option<String>,
 }
 
 pub const LOCAL_FACTORY_URL: &str = "http://127.0.0.1:17433";
@@ -598,12 +599,16 @@ pub async fn start_local() -> Result<LocalConnection> {
         ensure!(ready, crate::tr!("Lokaler Server startet nicht. Diagnose: {}", root.join("factoryd.log").display()));
     }
     client.desktop_snapshot().await.map_err(|error| anyhow::anyhow!("{}", crate::tr!("Lokaler Server auf Port 17433 läuft, ist aber nicht mit dieser GUI kompatibel oder nicht erreichbar ({error}). Eine ältere laufende factoryd-Version zuerst gezielt neu starten; es werden keine fremden oder laufenden Prozesse automatisch beendet.", error = error)))?;
-    crate::local_runners::ensure_builtin(&client, &server, &root).await?;
+    // The control API is healthy. Keep it reachable even when its worker cannot
+    // authenticate/start, otherwise the user cannot open Settings to repair access.
+    let runner_error = crate::local_runners::ensure_builtin(&client, &server, &root).await
+        .err().map(|error| format!("{error:#}"));
     startup.0 = false;
     Ok(LocalConnection {
         server,
         token,
         credential_file: token_path,
+        runner_error,
     })
 }
 

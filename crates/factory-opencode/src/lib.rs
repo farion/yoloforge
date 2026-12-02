@@ -460,6 +460,16 @@ impl OpenCodeClient {
         ensure!(self.session(id).await?.is_none(), "OpenCode session removal not confirmed");
         Ok(())
     }
+    /// Session deletion cascades to children. Refuse rather than erase an unscoped fork.
+    pub async fn ensure_no_session_children(&self, id: &str) -> Result<()> {
+        safe_id(id)?;
+        let response = self.request(Method::GET, &format!("/api/session?parentID={id}&limit=1"), None)
+            .await?.context("OpenCode child-session query unavailable")?;
+        ensure!(response["data"].as_array().is_some_and(|children| children.is_empty())
+            && response["cursor"]["next"].is_null(),
+            "Die Session hat verknüpfte Kind-Sessions. Diese zuerst unabhängig sichern und ihre Löschung ausdrücklich freigeben.");
+        Ok(())
+    }
     /// Open the original terminal client on an existing, location-checked session.
     /// Credentials are inherited through the child environment, never command-line arguments.
     pub async fn terminal_command(
@@ -623,7 +633,7 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, false).await
+        self.submit_prompt(session, id, text, images, files, false, false).await
     }
 
     pub async fn queue_prompt_with_files(
@@ -634,7 +644,22 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
     ) -> Result<()> {
-        self.submit_prompt(session, id, text, images, files, true).await
+        self.submit_prompt(session, id, text, images, files, true, false).await
+    }
+
+    /// Runner already verified and materialized files; text contains their usable local paths.
+    /// Preserve original digests for receipt reconciliation, but do not send opaque binaries
+    /// to the model provider as native attachments.
+    pub async fn prompt_with_materialized_files(
+        &self,
+        session: &str,
+        id: &str,
+        text: &str,
+        images: &[factory_core::PromptImage],
+        files: &[factory_core::PromptFile],
+        queue: bool,
+    ) -> Result<()> {
+        self.submit_prompt(session, id, text, images, files, queue, true).await
     }
 
     async fn submit_prompt(
@@ -645,6 +670,7 @@ impl OpenCodeClient {
         images: &[factory_core::PromptImage],
         files: &[factory_core::PromptFile],
         queue: bool,
+        materialized: bool,
     ) -> Result<()> {
         safe_id(session)?;
         safe_id(id)?;
@@ -661,6 +687,10 @@ impl OpenCodeClient {
                 .chain(
                     files
                         .iter()
+                        .filter(|f| !materialized || (
+                            (f.mime.starts_with("text/") || matches!(f.mime.as_str(), "application/pdf" | "application/json"))
+                            && f.data.len() <= factory_core::IMAGE_BYTES * 4 / 3 + 4
+                        ))
                         .map(|f| serde_json::json!({"uri":f.uri(),"name":f.name}))
                 )
                 .collect::<Vec<_>>());

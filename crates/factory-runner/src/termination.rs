@@ -26,7 +26,13 @@ fn finished(journal: &Journal, record: &mut Record, t: &RuntimeTermination) -> R
     );
     record.result = Some(result);
     record.reported = true;
-    tokio::task::block_in_place(|| journal.save(record))
+    tokio::task::block_in_place(|| {
+        journal.save(record)?;
+        if let Some(execution) = &record.agent {
+            crate::input_files::cleanup(std::path::Path::new(&execution.workspace.path), record.command.id)?;
+        }
+        Ok(())
+    })
 }
 pub async fn process(
     client: &FactoryClient,

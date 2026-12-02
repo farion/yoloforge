@@ -111,6 +111,19 @@ impl Store {
                     pinned_mcps = serde_json::from_str::<Turn>(&old)?.mcps;
                 }
             }
+            if direct.release_agent && direct.root_command_id.is_some() {
+                let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1",
+                    [direct.current_command_id.ok_or(StoreError::WorkConflict)?.to_string()], |row| row.get(0))?;
+                let previous: RunnerCommand = serde_json::from_str(&raw)?;
+                if release_protocol::unsent_agent_turn(&previous)
+                    && previous.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_none())
+                {
+                    // The initial workspace preflight failed before a native session
+                    // could be created. Preserve the chosen configuration, not a dead root.
+                    pinned_mcps = Some(McpProfile::from_agent(previous.agent_spec.as_ref().ok_or(StoreError::Internal)?));
+                    direct.root_command_id = None;
+                }
+            }
             let turn = Turn { prompt: body.prompt.clone(), images: body.images.clone(), files: body.files.clone(), mcps: pinned_mcps };
             let stream_id = direct.stream_id.ok_or(StoreError::Internal)?;
             if direct.root_command_id.is_none() {

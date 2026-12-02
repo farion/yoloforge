@@ -111,6 +111,7 @@ pub(super) fn record_notification(
     let mut question_id = None;
     let mut ticket_id: Option<TicketId> = None;
     let title;
+    let purge_title;
     let dedup;
     if matches!(kind, "question.created" | "question.updated") {
         let q: Question = serde_json::from_value(payload.clone())?;
@@ -134,6 +135,14 @@ pub(super) fn record_notification(
         ticket_id = Some(problem.ticket_id);
         title = "Intent braucht Aufmerksamkeit";
         dedup = format!("intent-attention/{}/{}", problem.ticket_id, problem.command_id);
+    } else if matches!(kind, "attachments.purge_blocked" | "attachments.purged") {
+        ticket_id = id.parse().ok();
+        purge_title = if kind == "attachments.purged" { "Anhänge des gelöschten Intents wurden entfernt.".into() }
+            else { format!("Anhänge noch nicht gelöscht: {} {}",
+                payload["blocker"].as_str().unwrap_or("Löschbestätigung fehlt."),
+                payload["solution"].as_str().unwrap_or("Den zugehörigen Runner verbinden.")) };
+        title = &purge_title;
+        dedup = format!("input-purge/{id}/{:x}", Sha256::digest(purge_title.as_bytes()));
     } else if kind == "scheduler.blocked" {
         ticket_id = id.parse().ok();
         if payload["missing_model"] == true {
@@ -168,7 +177,7 @@ pub(super) fn record_notification(
         project_id: project.and_then(|s| s.parse().ok()),
         command_id,
         question_id,
-        ticket_id,
+        ticket_id: if kind.starts_with("attachments.") { None } else { ticket_id },
         title: title.into(),
         kind: kind.into(),
         created_unix_ms: super::super::unix_ms(),

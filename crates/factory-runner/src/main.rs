@@ -8,6 +8,8 @@ use factory_protocol::{
 };
 use std::{path::PathBuf, time::Duration};
 mod agent;
+mod input_files;
+mod input_purges;
 mod archive;
 mod draft_reset;
 mod archive_blobs;
@@ -283,6 +285,9 @@ async fn commands(
             termination::process(client, journal, &mut record, args, registration).await?;
         }
     }
+    if let Err(error) = input_purges::step(client, journal, args, registration).await {
+        eprintln!("Original input purge deferred: {error:#}");
+    }
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
     for record in outbox {
         report(client, journal, registration, record, args).await?;
@@ -290,6 +295,9 @@ async fn commands(
     // Run before dispatch: active agents and several other command paths
     // return early and must not starve completed discussions' final scans.
     archive::backfill(client, journal, args, registration).await?;
+    if let Err(error) = input_files::collect(client, journal, args, registration).await {
+        eprintln!("Input cleanup deferred: {error:#}");
+    }
     // Process one command per poll in round-robin order.
     let pending = client.pending_wait(args.id, registration, 10).await?;
     let selected = if pending.is_empty() {

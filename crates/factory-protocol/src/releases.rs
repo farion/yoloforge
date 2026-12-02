@@ -14,6 +14,17 @@ pub const MANIFEST: &str = ".factory/release.json";
 pub const LOG_LIMIT: usize = 1024 * 1024;
 pub const AGENT_INSTRUCTIONS: &str = factory_core::embedded_prompt!("release/configure.md");
 
+/// These exact runner results are emitted only before prompt admission. They
+/// cannot be used as native predecessors and have no message archive to await.
+/// Do not generalize this to ordinary failures or uncertain prompt delivery.
+pub fn unsent_agent_turn(command: &RunnerCommand) -> bool {
+    command.state == CommandState::Failed
+        && command.agent_spec.as_ref().is_some_and(|spec| spec.role == AGENT_ROLE)
+        && matches!(&command.result, Some(CommandOutput::Agent { agent })
+            if agent.phase == AgentPhase::Failed
+                && (agent.summary == CONTINUATION_NOT_SENT || workspace_identity_failure(&agent.summary)))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {

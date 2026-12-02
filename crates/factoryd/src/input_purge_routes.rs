@@ -1,0 +1,41 @@
+use super::*;
+use factory_protocol::input_purges::*;
+
+pub(super) async fn status(State(app): State<App>, Path(ticket): Path<TicketId>) -> Response {
+    db_call(RequestId::new(), move || app.store.input_purge_status(ticket)).await
+}
+
+pub(super) async fn scope(
+    State(app): State<App>, Path(ticket): Path<TicketId>,
+    body: Result<Json<ConfirmInputPurgeScope>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid purge scope confirmation");
+    };
+    db_call(body.request_id, move || app.store.confirm_input_purge_scope(ticket, body)).await
+}
+
+pub(super) async fn pending(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard, Err(error) => return *error,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || {
+        store.advance_input_purges()?;
+        store.pending_input_purges(runner)
+    }).await
+}
+
+pub(super) async fn report(
+    State(app): State<App>, Path((runner, request)): Path<(RunnerId, RequestId)>, headers: HeaderMap,
+    body: Result<Json<InputPurgeReport>, JsonRejection>,
+) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard, Err(error) => return *error,
+    };
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid input purge report");
+    };
+    let store = app.store.clone();
+    db_call(request, move || store.report_input_purge(runner, request, body)).await
+}

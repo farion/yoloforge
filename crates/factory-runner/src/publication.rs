@@ -592,6 +592,7 @@ fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_
     } else {
         ensure!(git(&work, &["ls-files", "--unmerged"])?.is_empty(),
             "Arbeitsbereich enthaelt ungeloeste Konflikte");
+        crate::input_files::verify_untracked(&work)?;
         let temp = tempfile::tempdir_in(root)?;
         let index = temp.path().join("index");
         let index = git_path(&index)?;
@@ -764,7 +765,8 @@ pub(crate) fn cleanup_merged_worktree(j: &Journal, r: &Record, args: &Args) -> R
     git(target, &["merge-base", "--is-ancestor", &plan.commit, &branch])?;
     safe_checkout_filters(path)?;
     ensure!(git(path, &["ls-files", "--unmerged"])?.is_empty(), "Worktree has unresolved changes");
-    ensure!(git(path, &["ls-files", "--others", "--ignored", "--exclude-standard"])?.is_empty(),
+    crate::input_files::verify_untracked(path)?;
+    ensure!(git(path, &["ls-files", "--others", "--ignored", "--exclude-standard", "--", ".", ":(exclude).factory-inputs"])?.is_empty(),
         "Worktree contains ignored files that were not merged");
     let dir = tempfile::tempdir_in(root)?;
     let index = dir.path().join("index");
@@ -851,6 +853,7 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
             unchanged_target(&target, &spec.base_branch, &current)?;
         }
         let work = Path::new(&workspace.path);
+        crate::input_files::verify_untracked(work)?;
         ensure!(
             git(work, &["ls-files", "--unmerged"])?.is_empty(),
             "Arbeitsbereich enthaelt ungeloeste Konflikte"
