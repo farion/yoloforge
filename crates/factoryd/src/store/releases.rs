@@ -622,6 +622,23 @@ mod tests {
         assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nConfigure releases"));
         assert_eq!(spec.user_prompt.as_deref(), Some("Configure releases"));
         ack(&first);
+        // A first turn rejected before workspace/session creation has no archive
+        // either. The next explicit prompt must not remain pinned to that dead root.
+        complete(&first, agent_result(&first, AgentPhase::Failed, WORKSPACE_IDENTITY_FAILURE));
+        prompt(None, "Configure releases");
+        let retry_prepare = next();
+        assert_eq!(retry_prepare.kind, CommandKind::PrepareWorkspace);
+        ack(&retry_prepare);
+        complete(&retry_prepare, CommandOutput::Workspace { workspace: Workspace {
+            path: first.workspace_spec.as_ref().unwrap().setup.as_ref().unwrap().repository_path.clone(),
+            branch: AGENT_WORKSPACE.into(), base_commit: "a".repeat(40),
+        } });
+        let replacement = next();
+        assert_ne!(replacement.session_id(), first.session_id());
+        assert_eq!(replacement.agent_spec.as_ref().unwrap().prompt,
+            format!("{AGENT_INSTRUCTIONS}\n\nConfigure releases"));
+        let first = replacement;
+        ack(&first);
         store
             .report_archive(
                 runner,
@@ -639,16 +656,17 @@ mod tests {
             )
             .unwrap();
         complete(&first, agent_result(&first, AgentPhase::Succeeded, "Done"));
-        prompt(None, "Refine the script");
-        let continuation = next();
-        assert_eq!(continuation.session_id(), first.session_id());
-        assert_eq!(continuation.agent_spec.as_ref().unwrap().prompt, "Refine the script");
-        assert!(continuation.agent_spec.as_ref().unwrap().user_prompt.is_none());
-        ack(&continuation);
-        complete(
-            &continuation,
-            agent_result(&continuation, AgentPhase::Failed, CONTINUATION_NOT_SENT),
-        );
+        for failure in [CONTINUATION_NOT_SENT, WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE] {
+            prompt(None, "Refine the script");
+            let continuation = next();
+            assert_eq!(continuation.session_id(), first.session_id());
+            assert_eq!(continuation.agent_spec.as_ref().unwrap().prompt, "Refine the script");
+            assert!(continuation.agent_spec.as_ref().unwrap().user_prompt.is_none());
+            assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+            ack(&continuation);
+            // Deliberately no archive: these turns never reached OpenCode.
+            complete(&continuation, agent_result(&continuation, AgentPhase::Failed, failure));
+        }
         prompt(None, "Refine the script");
         let continuation = next();
         assert_eq!(continuation.session_id(), first.session_id());
@@ -660,7 +678,7 @@ mod tests {
         );
         let replacement = next();
         assert_ne!(replacement.session_id(), first.session_id());
-        let spec = replacement.agent_spec.unwrap();
+        let spec = replacement.agent_spec.as_ref().unwrap();
         assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nRefine the script"));
         assert_eq!(spec.user_prompt.as_deref(), Some("Refine the script"));
         assert_eq!(
@@ -668,5 +686,13 @@ mod tests {
             direct.id
         );
         assert!(store.snapshot().unwrap().tickets.is_empty());
+        // An ordinary failure is NOT proof that a prompt was unsent. Without
+        // its archive, another prompt must remain fenced rather than replayed.
+        ack(&replacement);
+        complete(&replacement, agent_result(&replacement, AgentPhase::Failed, "Prompt delivery uncertain"));
+        assert!(matches!(store.prompt_direct(direct.id, PromptDirect {
+            request_id: RequestId::new(), prompt: "Do not blindly replay".into(),
+            selection: None, images: vec![], files: vec![],
+        }), Err(StoreError::WorkConflict)));
     }
 }

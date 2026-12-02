@@ -80,6 +80,7 @@ pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<(
     event(tx, "task.routing", t.id.to_string(), t)
 }
 fn save(tx: &Transaction<'_>, id: TicketId, e: &Evaluation) -> Result<()> {
+    super::input_purges::remember(tx, id, e.command)?;
     tx.execute("INSERT INTO task_routing(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(e)?])?;
     Ok(())
 }

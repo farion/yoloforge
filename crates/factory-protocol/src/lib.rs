@@ -801,6 +801,7 @@ pub struct SubmitTask {
     pub files: Vec<PromptFile>,
 }
 pub mod models;
+pub mod input_purges;
 pub mod mcp;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -74,6 +74,9 @@ pub(super) fn command(
         )
         .optional()?;
     let value: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+    if super::input_purges::requested(tx, value.session_root())? {
+        return Err(StoreError::WorkConflict);
+    }
     let owner = stream(tx, value.stream_id)?;
     if value.runner_id != runner
         || owner.runner_id != runner
@@ -772,9 +775,7 @@ impl Store {
                 // A turn rejected before submission never changed the native
                 // session and has no archive to wait for.
                 let mut parent = parent;
-                while (release_agent && parent.state == CommandState::Failed
-                    && matches!(&parent.result, Some(CommandOutput::Agent { agent }) if
-                        agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT))
+                while (release_agent && factory_protocol::releases::unsent_agent_turn(&parent))
                     || (manual_turn && unsent_discussion_reply(&parent))
                 {
                     let Some(prior) = parent.agent_spec.as_ref().and_then(|s| s.continuation.as_ref()) else {
@@ -933,6 +934,9 @@ impl Store {
                 serde_json::to_string(value)?
             ],
         )?;
+        if value.kind == CommandKind::RunAgent {
+            for ticket in &owner.ticket_ids { super::input_purges::remember(tx, *ticket, value.id)?; }
+        }
         save_stream(tx, owner, StreamState::Queued)?;
         event(tx, "command.created", value.id.to_string(), value)
     }

@@ -53,6 +53,7 @@ pub(crate) async fn backfill_record(
     factory: &FactoryClient, journal: &Journal, args: &Args,
     registration: RegistrationId, mut record: Record,
 ) -> Result<()> {
+    if record.inputs_purged { return Ok(()); }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as u64;
@@ -145,6 +146,7 @@ pub async fn step(
     args: &Args,
     registration: RegistrationId,
 ) -> Result<bool> {
+    if record.inputs_purged { return Ok(true); }
     if record.command.kind != CommandKind::RunAgent
         || record.agent.as_ref().is_none_or(|a| !a.prompt_attempted)
     {

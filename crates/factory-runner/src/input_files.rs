@@ -1,0 +1,318 @@
+//! Runner-local copies of user input. Originals remain in Factory's durable task payload.
+use anyhow::{ensure, Context, Result};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use factory_core::{files_digest, validate_files, CommandId, PromptFile};
+use std::{fs, io::Write, path::Path};
+
+const ROOT: &str = ".factory-inputs";
+const MARKER: &str = "Factory runner input cache v1\n";
+
+pub fn verify_untracked(workspace: &Path) -> Result<()> {
+    ensure!(crate::workspace::git(workspace, &["ls-files", "--", ROOT])?.is_empty()
+        && crate::workspace::git(workspace, &["ls-tree", "HEAD", "--", ROOT]).unwrap_or_default().is_empty(),
+        "Runner-Anhänge wurden in Git aufgenommen; vor dem Review aus dem Index/Commit entfernen");
+    Ok(())
+}
+
+fn directory(path: &Path) -> Result<()> {
+    match fs::create_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e.into()),
+    }
+    ensure!(fs::symlink_metadata(path)?.is_dir() && path.canonicalize()? == path,
+        "Anhangverzeichnis ist kein reguläres Runner-Verzeichnis");
+    Ok(())
+}
+
+/// Deterministic paths and atomic admission make lost prompt receipts retry-safe.
+pub fn prepare(workspace: &Path, command: CommandId, text: &str, files: &[PromptFile]) -> Result<String> {
+    if files.is_empty() { return Ok(text.into()); }
+    validate_files(files).map_err(anyhow::Error::msg)?;
+    let workspace = workspace.canonicalize()?;
+    verify_untracked(&workspace)?;
+    let root = workspace.join(ROOT);
+    match fs::symlink_metadata(&root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            directory(&root)?;
+            let mut marker = fs::OpenOptions::new().create_new(true).write(true).open(root.join(".owner"))?;
+            marker.write_all(MARKER.as_bytes())?;
+            marker.sync_all()?;
+        }
+        Err(error) => return Err(error.into()),
+        Ok(_) => directory(&root)?,
+    }
+    verify_owner(&root)?;
+    // Keep inputs out of every publication index, without modifying tracked .gitignore.
+    let common = crate::workspace::common_dir(&workspace)?;
+    let info = common.join("info");
+    directory(&info)?;
+    let exclude = info.join("exclude");
+    match fs::symlink_metadata(&exclude) {
+        Ok(meta) => ensure!(meta.is_file() && exclude.canonicalize()? == exclude,
+            "Git-Ausschlussdatei ist nicht regulär"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let rule = format!("/{ROOT}/");
+    if !fs::read_to_string(&exclude).unwrap_or_default().lines().any(|line| line == rule) {
+        let mut exclusions = fs::OpenOptions::new().create(true).append(true).open(exclude)?;
+        writeln!(exclusions, "\n{rule}")?;
+        exclusions.sync_all()?;
+    }
+    let owner = root.join(command.to_string());
+    directory(&owner)?;
+    let dest = owner.join(files_digest(files));
+    if !dest.exists() {
+        let stage = tempfile::Builder::new().prefix(".stage-").tempdir_in(&owner)?;
+        for (index, file) in files.iter().enumerate() {
+            let path = stage.path().join(local_name(index, file));
+            let mut output = fs::OpenOptions::new().create_new(true).write(true).open(path)?;
+            output.write_all(&STANDARD.decode(&file.data)?)?;
+            output.sync_all()?;
+        }
+        fs::rename(stage.path(), &dest)?;
+        #[cfg(unix)]
+        for path in [&dest, &owner, &root, &workspace] {
+            fs::File::open(path)?.sync_all()?;
+        }
+    }
+    ensure!(fs::symlink_metadata(&dest)?.is_dir() && dest.canonicalize()? == dest,
+        "Anhangablage wurde ersetzt");
+    let mut manifest = String::new();
+    for (index, file) in files.iter().enumerate() {
+        let path = dest.join(local_name(index, file));
+        let bytes = STANDARD.decode(&file.data)?;
+        ensure!(fs::symlink_metadata(&path)?.is_file() && path.canonicalize()? == path
+            && fs::metadata(&path)?.len() == bytes.len() as u64 && fs::read(&path)? == bytes,
+            "Runner-Anhang stimmt nicht mit dem Original überein");
+        manifest.push_str(&format!("{}\n", serde_json::json!({
+            "name": file.name, "mime": file.mime, "bytes": bytes.len(), "path": path
+        })));
+    }
+    Ok(factory_core::embedded_prompt!("shared/runner-input-files.md", prompt = text, files = manifest))
+}
+
+fn local_name(index: usize, file: &PromptFile) -> String {
+    // Never use a user-controlled basename as a filesystem component (Windows included).
+    let extension = file.name.rsplit_once('.').map(|(_, ext)| ext)
+        .filter(|ext| !ext.is_empty() && ext.len() <= 16 && ext.bytes().all(|c| c.is_ascii_alphanumeric()));
+    format!("{index:02}{}", extension.map(|ext| format!(".{ext}")).unwrap_or_default())
+}
+
+/// Reopening a completed session restores earlier paths, including queued attachments.
+pub fn restore(journal: &crate::journal::Journal, workspace: &Path) -> Result<()> {
+    for mut record in journal.input_sources(workspace)? {
+        let Some(execution) = &record.agent else { continue; };
+        if let Some(spec) = &record.command.agent_spec {
+            prepare(workspace, record.command.id, "", &spec.files)?;
+        }
+        for files in execution.input_batches.values() {
+            prepare(workspace, record.command.id, "", files)?;
+        }
+        if execution.inputs_cleaned {
+            record.agent.as_mut().unwrap().inputs_cleaned = false;
+            journal.save(&record)?;
+        }
+    }
+    Ok(())
+}
+
+/// One bounded candidate per poll. Never infer task completion from a local result alone.
+pub async fn collect(
+    factory: &factory_protocol::client::FactoryClient,
+    journal: &crate::journal::Journal,
+    args: &crate::Args,
+    registration: factory_core::RegistrationId,
+) -> Result<()> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
+    let Some(mut record) = journal.input_cleanup_candidate(now)? else { return Ok(()); };
+    let effective = crate::setup::effective(args, &record.command)?;
+    let args = &effective;
+    record.agent.as_mut().unwrap().input_cleanup_after_ms = now.saturating_add(60_000);
+    journal.save(&record)?;
+    if !factory.input_cleanup_allowed(record.command.runner_id, registration, record.command.id,
+        record.command.ownership_epoch).await? { return Ok(()); }
+    let execution = record.agent.as_ref().unwrap();
+    if journal.input_sources(Path::new(&execution.workspace.path))?.iter()
+        .any(|other| other.command.id != record.command.id && (!other.reported || other.result.is_none())) {
+        return Ok(());
+    }
+    let client = factory_opencode::OpenCodeClient::from_registration(
+        args.opencode_registration.as_ref().context("OpenCode registration missing for input cleanup")?,
+    )?;
+    ensure!(execution.endpoint == client.endpoint(), "Input cleanup endpoint changed");
+    let id = record.command.session_id();
+    if let Some(session) = client.session(&id).await? {
+        ensure!(session["metadata"]["factory_command"] == record.command.session_root().to_string()
+            && session["location"]["directory"] == execution.workspace.path,
+            "Input cleanup session identity changed");
+        if client.active(&id).await? { return Ok(()); }
+        for kind in ["inbox", "form", "permission"] {
+            if !client.session_items(&id, kind).await?.as_array().is_some_and(|items| items.is_empty()) {
+                return Ok(());
+            }
+        }
+    }
+    tokio::task::block_in_place(|| cleanup(Path::new(&execution.workspace.path), record.command.id))?;
+    record.agent.as_mut().unwrap().inputs_cleaned = true;
+    journal.save(&record)
+}
+
+/// Called only after confirmed runtime termination or an idle, terminal intent.
+pub fn cleanup(workspace: &Path, command: CommandId) -> Result<()> {
+    if !workspace.exists() { return Ok(()); }
+    let resolved = workspace.canonicalize()?;
+    ensure!(crate::workspace::git_path(&resolved)? == crate::workspace::git_path(workspace)?,
+        "Worktree-Pfad wurde ersetzt; keine Bereinigung");
+    let workspace = resolved;
+    let root = workspace.join(ROOT);
+    if !root.try_exists()? { return Ok(()); }
+    ensure!(fs::symlink_metadata(&root)?.is_dir() && root.canonicalize()? == root,
+        "Anhangverzeichnis wurde ersetzt; keine Bereinigung");
+    verify_owner(&root)?;
+    let owner = root.join(command.to_string());
+    if !owner.try_exists()? { return Ok(()); }
+    ensure!(fs::symlink_metadata(&owner)?.is_dir() && owner.canonicalize()? == owner,
+        "Anhangbesitzer wurde ersetzt; keine Bereinigung");
+    fs::remove_dir_all(&owner).context("Runner-Anhänge konnten nicht bereinigt werden")
+}
+
+fn verify_owner(root: &Path) -> Result<()> {
+    let marker = root.join(".owner");
+    ensure!(fs::symlink_metadata(&marker)?.is_file() && marker.canonicalize()? == marker
+        && fs::read(&marker)? == MARKER.as_bytes(),
+        "Anhangverzeichnis gehört nicht diesem Runner; keine Übernahme oder Bereinigung");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn workspace() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        crate::workspace::git(dir.path(), &["init"]).unwrap();
+        dir
+    }
+
+    #[test]
+    fn exact_bytes_stable_paths_duplicate_names_and_no_git_changes() {
+        let dir = workspace();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap(),
+            PromptFile::from_bytes("clip.mkv".into(), b"other").unwrap()];
+        let prompt = prepare(dir.path(), command, "Inspect", &files).unwrap();
+        assert_eq!(prompt, prepare(dir.path(), command, "Inspect", &files).unwrap());
+        assert!(prompt.contains("00.mkv") && prompt.contains("01.mkv"));
+        assert!(crate::workspace::git(dir.path(), &["status", "--porcelain"]).unwrap().is_empty());
+        crate::workspace::git(dir.path(), &["add", "--all"]).unwrap();
+        assert!(crate::workspace::git(dir.path(), &["ls-files"]).unwrap().is_empty());
+        let other = CommandId::new();
+        prepare(dir.path(), other, "", &files).unwrap();
+        cleanup(dir.path(), command).unwrap();
+        assert!(dir.path().join(ROOT).join(other.to_string()).exists());
+        assert_eq!(prompt, prepare(dir.path(), command, "Inspect", &files).unwrap());
+    }
+
+    #[test]
+    fn modified_copy_blocks_delivery_instead_of_overwriting() {
+        let dir = workspace();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        prepare(dir.path(), command, "", &files).unwrap();
+        let path = dir.path().join(ROOT).join(command.to_string()).join(files_digest(&files)).join("00.mkv");
+        fs::write(&path, "changed").unwrap();
+        assert!(prepare(dir.path(), command, "", &files).is_err());
+        assert_eq!(fs::read(path).unwrap(), b"changed");
+    }
+
+    #[test]
+    fn queued_originals_survive_restart_cleanup_and_reopening() {
+        use crate::journal::Journal;
+        use factory_core::*;
+        let dir = workspace();
+        let state = tempfile::tempdir().unwrap();
+        let path = state.path().join("journal.db");
+        let runner = RunnerId::new();
+        let command: RunnerCommand = serde_json::from_value(serde_json::json!({
+            "id": CommandId::new(), "stream_id": StreamId::new(), "runner_id": runner,
+            "ownership_epoch": 1, "kind": "run_agent", "state": "pending", "created_unix_ms": 1
+        })).unwrap();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"queued video").unwrap()];
+        let journal = Journal::open(&path, "http://localhost", runner).unwrap();
+        let mut record = journal.receive(command.clone()).unwrap();
+        record.agent = Some(serde_json::from_value(serde_json::json!({
+            "workspace": {"path":dir.path(), "branch":"factory/test", "base_commit":"a".repeat(40)},
+            "endpoint":"http://localhost", "session_attempted":true, "prompt_attempted":true,
+            "input_prompt":"Original prompt", "input_batches":{files_digest(&files):files}
+        })).unwrap());
+        record.result = Some(OpenCodeStatus::NotConfigured.into());
+        record.reported = true;
+        record.archive.finished = true;
+        journal.save(&record).unwrap();
+        restore(&journal, dir.path()).unwrap();
+        let copy = dir.path().join(ROOT).join(command.id.to_string()).join(files_digest(&files)).join("00.mkv");
+        assert_eq!(fs::read(&copy).unwrap(), b"queued video");
+        assert!(journal.input_cleanup_candidate(0).unwrap().is_some());
+        cleanup(dir.path(), command.id).unwrap();
+        record.agent.as_mut().unwrap().inputs_cleaned = true;
+        journal.save(&record).unwrap();
+        assert!(journal.input_cleanup_candidate(0).unwrap().is_none());
+        drop(journal);
+        assert!(!copy.exists());
+        let journal = Journal::open(&path, "http://localhost", runner).unwrap();
+        restore(&journal, dir.path()).unwrap();
+        assert_eq!(fs::read(copy).unwrap(), b"queued video");
+        assert!(!journal.record(command.id).unwrap().unwrap().agent.unwrap().inputs_cleaned);
+    }
+
+    #[test]
+    fn preexisting_unowned_directory_is_not_adopted_or_deleted() {
+        let dir = workspace();
+        fs::create_dir(dir.path().join(ROOT)).unwrap();
+        fs::write(dir.path().join(ROOT).join("user.txt"), "keep").unwrap();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        assert!(prepare(dir.path(), command, "", &files).is_err());
+        assert!(cleanup(dir.path(), command).is_err());
+        assert_eq!(fs::read(dir.path().join(ROOT).join("user.txt")).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn forced_input_staging_is_rejected_before_publication() {
+        let dir = workspace();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        prepare(dir.path(), command, "", &files).unwrap();
+        crate::workspace::git(dir.path(), &["add", "--force", "--", ROOT]).unwrap();
+        assert!(verify_untracked(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dangling_git_exclude_symlink_never_creates_its_target() {
+        let dir = workspace();
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("not-created");
+        let exclude = dir.path().join(".git/info/exclude");
+        fs::remove_file(&exclude).unwrap();
+        std::os::unix::fs::symlink(&target, exclude).unwrap();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        assert!(prepare(dir.path(), CommandId::new(), "", &files).is_err());
+        assert!(!target.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_root_is_rejected_without_writing_or_deleting_outside() {
+        let dir = workspace();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(ROOT)).unwrap();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        assert!(prepare(dir.path(), command, "", &files).is_err());
+        assert!(cleanup(dir.path(), command).is_err());
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    }
+}

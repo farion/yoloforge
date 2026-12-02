@@ -2034,6 +2034,27 @@ fn runner_failures_remain_in_diagnostics_after_successful_factory_polls() {
 }
 
 #[test]
+fn healthy_local_factory_stays_accessible_when_its_runner_fails() {
+    let mut app = fixture();
+    app.online = false;
+    app.dialog = Some(crate::dialogs::Dialog::LocalFactory { starting: true });
+    let diagnostic = "Factory-Modellzugang nicht verfügbar: HTTP 401 Unauthorized";
+    app.backend.emit_for_test(crate::backend::Event::Local(Ok(crate::persistence::LocalConnection {
+        server: "http://127.0.0.1:9".into(),
+        token: "isolated-local-factory-test-token-".repeat(2),
+        credential_file: std::path::PathBuf::from("fixture-local-token"),
+        runner_error: Some(diagnostic.into()),
+    })));
+    app.receive();
+    assert!(app.connection_active(), "Do not force a healthy Factory offline because its worker failed");
+    assert!(app.dialog.is_none(), "Settings must remain reachable for access repair");
+    assert!(app.action_errors.iter().any(|(_, error)| error == diagnostic));
+    let message = &app.notices.last().unwrap().0;
+    assert!(message.contains("Lokale Factory läuft"));
+    assert!(!message.contains("401") && !message.contains("Unauthorized"));
+}
+
+#[test]
 fn connection_overview_disconnects_directly_and_keeps_cached_data() {
     let mut app = fixture();
     app.online = true;

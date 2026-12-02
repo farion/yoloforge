@@ -292,6 +292,9 @@ fn start_instance(runner: &LocalRunner, instance: Option<InstanceId>) -> Result<
             }),
         )?;
     }
+    if owned_factory {
+        migrate_builtin_model_key(&root, &managed)?;
+    }
     let mut options = fs::OpenOptions::new();
     options.append(true).create(true);
     #[cfg(unix)]
@@ -619,11 +622,81 @@ async fn create(client: &FactoryClient, runner: &mut LocalRunner) -> Result<()> 
         atomic_json(&credential_path, &credential)?;
         credential
     };
-    if !root.join("runner.token").exists() {
-        crate::persistence::write_new(&root.join("runner.token"), credential.token.as_bytes())?;
+    validate_runner_credential(runner.id, &credential)?;
+    let token_path = root.join("runner.token");
+    let old_token = read_runner_token(&token_path)?;
+    if old_token.as_deref() != Some(credential.token.as_str()) {
+        if old_token.is_some() {
+            // A stale token file must not win over the saved enrollment receipt.
+            // Verify that receipt is still granted before replacing an existing secret;
+            // never silently re-enroll a revoked or foreign runner.
+            let devices = client.devices().await.context(crate::tr!(
+                "Runner-Zugang konnte nicht geprüft werden. Unter Settings die Geräte/Zugänge prüfen."
+            ))?;
+            let device = devices.iter().find(|device| device.id == credential.device.id)
+                .context(crate::tr!("Runner-Zugang ist dieser Factory nicht bekannt. Unter Settings die Geräte/Zugänge prüfen."))?;
+            validate_runner_device(runner.id, device)?;
+        }
+        write_runner_token(&token_path, &credential.token)?;
     }
     runner.device = Some(credential.device.id);
     Ok(())
+}
+
+fn validate_runner_device(runner: RunnerId, device: &Device) -> Result<()> {
+    ensure!(device.role == DeviceRole::Runner && device.runner_id == Some(runner),
+        crate::tr!("Gespeicherter Zugang gehört nicht zu diesem Runner. Die Zuordnung unter Infrastruktur prüfen."));
+    ensure!(!device.revoked,
+        crate::tr!("Runner-Zugang wurde widerrufen. Unter Settings die Geräte/Zugänge prüfen; keine automatische Neuregistrierung."));
+    Ok(())
+}
+
+fn validate_runner_credential(runner: RunnerId, credential: &DeviceCredential) -> Result<()> {
+    validate_runner_device(runner, &credential.device)?;
+    ensure!((32..=100).contains(&credential.token.len()) && credential.token.bytes().all(|byte| byte.is_ascii_graphic()),
+        crate::tr!("Gespeicherter Runner-Zugang ist beschädigt. Unter Settings die Geräte/Zugänge prüfen."));
+    Ok(())
+}
+
+fn read_runner_token(path: &Path) -> Result<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+        Ok(metadata) => {
+            ensure!(metadata.is_file() && metadata.len() <= 130, crate::tr!("Runner-Zugang muss eine private reguläre Datei sein."));
+            factory_platform::ensure_private(path)?;
+            Ok(Some(fs::read_to_string(path)?.trim_end_matches(['\n', '\r']).to_owned()))
+        }
+    }
+}
+
+fn write_runner_token(path: &Path, token: &str) -> Result<()> {
+    let parent = path.parent().context(crate::tr!("Verzeichnis fehlt"))?;
+    let mut file = tempfile::NamedTempFile::new_in(parent)?;
+    factory_platform::private_file(file.path())?;
+    file.write_all(token.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    factory_platform::sync_dir(parent)?;
+    Ok(())
+}
+
+/// Older integrated installations used the admin token or the central model key.
+/// Migrate only those known generated paths, never a user's custom key/configuration.
+fn migrate_builtin_model_key(root: &Path, managed: &Path) -> Result<()> {
+    let mut settings: serde_json::Value = serde_json::from_slice(&fs::read(managed)?)?;
+    let configured = settings.get("model_key_file").and_then(serde_json::Value::as_str).map(PathBuf::from);
+    let target = root.join("runner.token");
+    let legacy = [root.join("token"), root.join("factory.sqlite3.opencode/model.key")];
+    let same_path = |a: &Path, b: &Path| a == b || a.canonicalize().ok().zip(b.canonicalize().ok())
+        .is_some_and(|(a, b)| a == b);
+    if configured.as_ref().is_some_and(|path| same_path(path, &target)) { return Ok(()); }
+    if configured.as_ref().is_some_and(|path| !legacy.iter().any(|known| same_path(path, known))) {
+        return Ok(());
+    }
+    ensure!(settings.is_object(), crate::tr!("Ungültige lokale Runner-Konfiguration"));
+    settings["model_key_file"] = serde_json::json!(target);
+    atomic_json(managed, &settings)
 }
 
 async fn remove(
@@ -760,6 +833,19 @@ fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<S
     })
 }
 
+pub(crate) fn local_factory_runner_notice(diagnostic: &str) -> &'static str {
+    // Startup diagnostics include a bounded, append-only log tail. Do not
+    // mistake an old port collision for the most recent authentication failure.
+    let latest = diagnostic.rsplit("\nError:").next().unwrap_or(diagnostic);
+    if latest.contains("401") && latest.contains("model-gateway/catalog") {
+        crate::tr!("Lokale Factory läuft, aber der Runner-Zugang wird abgelehnt. Unter Settings die Geräte/Zugänge prüfen.")
+    } else if latest.contains("Factory-OpenCode kann 127.0.0.1:") && latest.contains("10048") {
+        crate::tr!("Lokale Factory läuft, aber der OpenCode-Port des Runners ist belegt. Details im Log; prüfen unter Infrastruktur.")
+    } else {
+        crate::tr!("Lokale Factory läuft, aber der lokale Runner konnte nicht starten. Details im Log; prüfen unter Infrastruktur.")
+    }
+}
+
 fn incompatible_registration(error: &anyhow::Error) -> bool {
     let diagnostic = format!("{error:#}");
     diagnostic.contains("Factory rejected the runner registration")
@@ -840,6 +926,76 @@ pub(crate) fn fixture(id: RunnerId, server: &str) -> LocalRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn credential(runner: RunnerId) -> DeviceCredential {
+        DeviceCredential { device: Device {
+            id: DeviceId::new(), name: "Test runner".into(), role: DeviceRole::Runner,
+            runner_id: Some(runner), created_unix_ms: 1, revoked: false,
+        }, token: "validated-runner-credential-".repeat(2) }
+    }
+
+    #[test]
+    fn runner_token_can_be_reconciled_without_changing_identity_or_journal() {
+        let root = tempfile::tempdir().unwrap();
+        let id = RunnerId::new();
+        let credential = credential(id);
+        let path = root.path().join("runner.token");
+        let journal = root.path().join("runner.sqlite3");
+        fs::write(&journal, b"existing execution history").unwrap();
+        write_runner_token(&path, "old-control-token-file-value-".repeat(2).as_str()).unwrap();
+        validate_runner_credential(id, &credential).unwrap();
+        assert_ne!(read_runner_token(&path).unwrap().as_deref(), Some(credential.token.as_str()));
+        write_runner_token(&path, &credential.token).unwrap();
+        assert_eq!(read_runner_token(&path).unwrap().as_deref(), Some(credential.token.as_str()));
+        factory_platform::ensure_private(&path).unwrap();
+        assert_eq!(fs::read(journal).unwrap(), b"existing execution history");
+        assert_eq!(credential.device.runner_id, Some(id));
+    }
+
+    #[test]
+    fn credential_repair_rejects_revocation_foreign_identity_and_admin_access() {
+        let id = RunnerId::new();
+        let mut credential = credential(id);
+        credential.device.revoked = true;
+        assert!(validate_runner_credential(id, &credential).is_err());
+        credential.device.revoked = false;
+        credential.device.runner_id = Some(RunnerId::new());
+        assert!(validate_runner_credential(id, &credential).is_err());
+        credential.device.runner_id = Some(id);
+        credential.device.role = DeviceRole::Admin;
+        assert!(validate_runner_credential(id, &credential).is_err());
+        credential.device.role = DeviceRole::Runner;
+        credential.token = "damaged".into();
+        assert!(validate_runner_credential(id, &credential).is_err());
+    }
+
+    #[test]
+    fn builtin_upgrade_migrates_generated_keys_without_changing_port_or_custom_configuration() {
+        let root = tempfile::tempdir().unwrap();
+        let managed = root.path().join("managed-opencode.json");
+        for legacy in ["token", "factory.sqlite3.opencode/model.key"] {
+            let source = root.path().join(legacy);
+            fs::create_dir_all(source.parent().unwrap()).unwrap();
+            fs::write(&source, b"private fixture key").unwrap();
+            let settings = serde_json::json!({
+                "port":55598, "model_key_file":source,
+                "binary":"custom-opencode.exe", "config":"custom-profile.jsonc"
+            });
+            atomic_json(&managed, &settings).unwrap();
+            migrate_builtin_model_key(root.path(), &managed).unwrap();
+            let updated: serde_json::Value = serde_json::from_slice(&fs::read(&managed).unwrap()).unwrap();
+            assert_eq!(updated["model_key_file"], serde_json::json!(root.path().join("runner.token")));
+            for key in ["port", "binary", "config"] { assert_eq!(updated[key], settings[key]); }
+            let once = fs::read(&managed).unwrap();
+            migrate_builtin_model_key(root.path(), &managed).unwrap();
+            assert_eq!(fs::read(&managed).unwrap(), once);
+        }
+        let custom = serde_json::json!({"port":55598,"model_key_file":root.path().join("explicit-custom.key")});
+        atomic_json(&managed, &custom).unwrap();
+        let before = fs::read(&managed).unwrap();
+        migrate_builtin_model_key(root.path(), &managed).unwrap();
+        assert_eq!(fs::read(managed).unwrap(), before, "Do not replace an explicitly configured custom key");
+    }
 
     #[test]
     fn recovery_start_requires_an_existing_unlocked_journal() {
@@ -925,6 +1081,18 @@ mod tests {
         assert!(!incompatible_registration(&anyhow::anyhow!(
             "Gespeicherter Runner-Zugang fehlt"
         )));
+    }
+
+    #[test]
+    fn local_factory_notice_uses_the_latest_failure_and_keeps_http_details_in_diagnostics() {
+        let port = "Factory-OpenCode kann 127.0.0.1:55598 nicht öffnen\nCaused by: os error 10048";
+        let access = "Factory-Modellzugang nicht verfügbar\nHTTP 401 Unauthorized http://127.0.0.1:17433/v1/model-gateway/catalog";
+        let message = local_factory_runner_notice(&format!("Error: {port}\nError: {access}"));
+        assert!(message.contains("Runner-Zugang wird abgelehnt"));
+        assert!(!message.contains("401") && !message.contains("17433") && !message.contains("55598"));
+        let message = local_factory_runner_notice(&format!("Error: {access}\nError: {port}"));
+        assert!(message.contains("OpenCode-Port"));
+        assert!(!message.contains("Zugang wird abgelehnt"));
     }
 
     #[test]

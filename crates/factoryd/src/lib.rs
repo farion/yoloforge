@@ -41,6 +41,7 @@ mod scheduler_routes;
 mod skill_routes;
 mod supervisor_routes;
 mod termination_routes;
+mod input_purge_routes;
 mod work_routes;
 mod project_sync_routes;
 use access::*;
@@ -262,15 +263,18 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{runner}/releases/checkouts", get(releases::checkouts))
         .route("/v1/runners/{runner}/releases/listen", post(releases::listen))
         .route("/v1/runners/{runner}/releases/{id}", post(releases::update))
-        .route("/v1/directs", post(direct_routes::create))
-        .route("/v1/directs/{id}/prompt", post(direct_routes::prompt))
+        .route("/v1/directs", post(direct_routes::create)
+            .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
+        .route("/v1/directs/{id}/prompt", post(direct_routes::prompt)
+            .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/commands/{id}/manual", post(review_routes::set_session_manual))
         .route("/v1/tasks/{id}/discussion", post(review_routes::set_discussion))
-        .route("/v1/tasks/{id}/discussion-prompt", post(review_routes::reopen_discussion_with_prompt))
+        .route("/v1/tasks/{id}/discussion-prompt", post(review_routes::reopen_discussion_with_prompt)
+            .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/commands/{id}/queued-prompt", post(review_routes::queue_session_prompt)
-            .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
+            .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/commands/{id}/manual-prompt", post(review_routes::manual_prompt)
-            .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)))
+            .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)))
         .route("/v1/directs/{id}/archive", post(direct_routes::archive))
         .route(
             "/v1/notifications/status",
@@ -375,17 +379,17 @@ pub fn router_with_shutdown(
         )
         .route(
             "/v1/tasks",
-            post(review_routes::task).layer(axum::extract::DefaultBodyLimit::max(6 * 1024 * 1024)),
+            post(review_routes::task).layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)),
         )
         .route(
             "/v1/tasks/submit",
             post(review_routes::submit_task)
-                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+                .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)),
         )
         .route(
             "/v1/tasks/submit-with-model",
             post(model_routes::submit)
-                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+                .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)),
         )
         .route(
             "/v1/projects/{id}/scheduler",
@@ -399,6 +403,11 @@ pub fn router_with_shutdown(
             "/v1/runners/{runner}/runtime-cleanups",
             get(termination_routes::pending),
         )
+        .route("/v1/runners/{runner}/commands/{id}/input-cleanup", get(termination_routes::input_cleanup))
+        .route("/v1/tasks/{id}/input-purge", get(input_purge_routes::status))
+        .route("/v1/tasks/{id}/input-purge/scope", axum::routing::put(input_purge_routes::scope))
+        .route("/v1/runners/{runner}/input-purges", get(input_purge_routes::pending))
+        .route("/v1/runners/{runner}/input-purges/{request}", axum::routing::put(input_purge_routes::report))
         .route("/v1/streams/{id}/handoff", post(checkpoint_routes::handoff))
         .route(
             "/v1/runners/{runner}/commands/{command}/checkpoint-bundle",
@@ -474,7 +483,7 @@ pub fn router_with_shutdown(
         .route(
             "/v1/commands/{root}/prompt",
             post(review_routes::prompt_session)
-                .layer(axum::extract::DefaultBodyLimit::max(12 * 1024 * 1024)),
+                .layer(axum::extract::DefaultBodyLimit::max(TASK_INPUT_BODY_BYTES)),
         )
         .fallback(|| async {
             error(

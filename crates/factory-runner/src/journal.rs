@@ -1,4 +1,4 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ impl Drop for Journal {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Record {
+    #[serde(default)]
+    pub inputs_purged: bool,
     /// The server already accepted this command, but its local write-ahead
     /// history was absent. Never infer that no external side effect occurred.
     #[serde(default)]
@@ -80,7 +82,7 @@ impl Journal {
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
         let tx = db.transaction()?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 10, "runner journal schema is too new");
+        ensure!(version <= 11, "runner journal schema is too new");
         if version == 0 {
             tx.execute_batch("CREATE TABLE identity(id INTEGER PRIMARY KEY CHECK(id=1),server TEXT NOT NULL,runner TEXT NOT NULL);
                 CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
@@ -117,6 +119,9 @@ impl Journal {
         if version < 10 {
             tx.execute_batch("CREATE TABLE IF NOT EXISTS target_git_executions(id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=10;")?;
         }
+        if version < 11 {
+            tx.execute_batch("CREATE TABLE input_purge_receipts(request_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=11;")?;
+        }
         let (saved_server, saved_runner): (String, String) =
             tx.query_row("SELECT server,runner FROM identity WHERE id=1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -128,7 +133,7 @@ impl Journal {
         tx.commit()?;
         Ok(Self { db, _lock: lock })
     }
-    pub fn receive(&self, command: RunnerCommand) -> Result<Record> {
+    pub fn receive(&self, mut command: RunnerCommand) -> Result<Record> {
         let previous: Option<String> = self
             .db
             .query_row(
@@ -139,6 +144,11 @@ impl Journal {
             .optional()?;
         if let Some(previous) = previous {
             let record: Record = serde_json::from_str(&previous)?;
+            if record.inputs_purged {
+                ensure!(matches!(command.state, CommandState::Succeeded | CommandState::Failed),
+                    "A purged command must never be executed again");
+                if let Some(spec) = &mut command.agent_spec { spec.files.clear(); spec.images.clear(); }
+            }
             let old = &record.command;
             ensure!(
                 old.runner_id == command.runner_id
@@ -154,6 +164,7 @@ impl Journal {
             return Ok(record);
         }
         let record = Record {
+            inputs_purged: false,
             target_git_started: false,
             recovery_required: command.state != CommandState::Pending
                 && command.kind != CommandKind::CheckOpenCode,
@@ -196,6 +207,26 @@ impl Journal {
         self.db.execute("INSERT INTO commands(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
             params![record.command.id.to_string(),serde_json::to_string(record)?])?;
         Ok(())
+    }
+    pub fn input_sources(&self, workspace: &Path) -> Result<Vec<Record>> {
+        let mut stmt = self.db.prepare("SELECT data FROM commands WHERE json_extract(data,'$.agent.workspace.path')=?1 AND COALESCE(json_extract(data,'$.inputs_purged'),0)=0")?;
+        let rows = stmt.query_map([workspace.to_str().context("Non-UTF8 input workspace")?], |r| r.get::<_, String>(0))?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    pub fn input_cleanup_candidate(&self, now: u64) -> Result<Option<Record>> {
+        let raw: Option<String> = self.db.query_row(
+            "SELECT data FROM commands WHERE json_extract(data,'$.reported')=1
+             AND json_extract(data,'$.result') IS NOT NULL
+             AND (json_extract(data,'$.archive.finished')=1 OR json_extract(data,'$.agent.prompt_attempted')=0)
+             AND COALESCE(json_extract(data,'$.agent.inputs_cleaned'),0)=0
+             AND json_extract(data,'$.agent.input_prompt') IS NOT NULL
+             AND (json_array_length(json_extract(data,'$.command.agent_spec.files'))>0
+                  OR EXISTS(SELECT 1 FROM json_each(json_extract(commands.data,'$.agent.input_batches'))))
+             AND COALESCE(json_extract(data,'$.agent.input_cleanup_after_ms'),0)<=?1
+             ORDER BY COALESCE(json_extract(data,'$.agent.input_cleanup_after_ms'),0),rowid LIMIT 1",
+            [now.min(i64::MAX as u64)], |r| r.get(0)).optional()?;
+        raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into)).transpose()
     }
     pub fn unreported(&self) -> Result<Vec<Record>> {
         let mut stmt = self.db.prepare("SELECT data FROM commands WHERE json_extract(data,'$.reported')=0 AND json_extract(data,'$.result') IS NOT NULL ORDER BY rowid")?;

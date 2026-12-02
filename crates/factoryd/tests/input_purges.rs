@@ -1,0 +1,216 @@
+use factory_core::*;
+use factory_protocol::{*, input_purges::*};
+use factoryd::store::{Store, StoreError};
+use serde_json::json;
+
+fn project(store: &Store) -> Project {
+    let p = store.create_project(CreateProject { request_id: RequestId::new(), key: None, logo: None,
+        runner_mapping: None, name: "Input purge".into(), repository: "/repo".into(), base_branch: "main".into() }).unwrap();
+    store.update_profile(p.id, UpdateProfile { request_id: RequestId::new(), expected_revision: p.revision,
+        profile: ExecutionProfile { provider_id: "openai".into(), model_id: "test".into(), ..Default::default() } }).unwrap()
+}
+
+fn task(store: &Store, project: ProjectId, draft: bool) -> (Ticket, SubmitTask) {
+    let body = SubmitTask { edit_token: None, draft,
+        task: SaveTask { request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+            project_id: project, requested_session: None, prompt: "Inspect this video".into(), images: vec![] },
+        files: vec![PromptFile::from_bytes("private.mkv".into(), b"private attachment bytes").unwrap()],
+    };
+    (store.submit_task(body.clone()).unwrap(), body)
+}
+
+fn delete(store: &Store, ticket: &Ticket) {
+    store.delete_task(ticket.id, DeleteTask { request_id: RequestId::new() }).unwrap();
+}
+
+fn executed(store: &Store, ticket: &Ticket) -> RunnerCommand {
+    let runner = RunnerId::new();
+    let stream = store.create_stream(CreateStream { request_id: RequestId::new(), project_id: ticket.project_id,
+        runner_id: runner, goal: "Purge test".into(), ticket_ids: vec![ticket.id] }).unwrap();
+    let prep = store.enqueue(stream.id, EnqueueCommand { request_id: RequestId::new(), expected_revision: stream.revision,
+        kind: CommandKind::PrepareWorkspace, prompt: None }).unwrap();
+    store.acknowledge(runner, prep.id, AckCommand { request_id: RequestId::new(), ownership_epoch: 1 }).unwrap();
+    store.complete(runner, prep.id, CommandResult { request_id: RequestId::new(), ownership_epoch: 1,
+        result: CommandOutput::Workspace { workspace: Workspace {
+            path: "/runner/work".into(), branch: stream.branch, base_commit: "a".repeat(40),
+        } } }).unwrap();
+    let revision = store.snapshot().unwrap().streams.iter().find(|value| value.id == stream.id).unwrap().revision;
+    let command = store.enqueue(stream.id, EnqueueCommand { request_id: RequestId::new(), expected_revision: revision,
+        kind: CommandKind::RunAgent, prompt: Some("Inspect".into()) }).unwrap();
+    store.acknowledge(runner, command.id, AckCommand { request_id: RequestId::new(), ownership_epoch: 1 }).unwrap()
+}
+
+fn finish(store: &Store, command: &RunnerCommand) {
+    store.complete(command.runner_id, command.id, CommandResult { request_id: RequestId::new(), ownership_epoch: 1,
+        result: CommandOutput::Agent { agent: AgentProgress { session_id: command.session_id(),
+            message_id: agent_message_id(command.id), phase: AgentPhase::Failed, summary: "Stopped test".into() } },
+    }).unwrap();
+}
+
+#[test]
+fn draft_purge_removes_receipts_and_history_but_not_identical_foreign_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("purge.state");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, body) = task(&store, p.id, true);
+    let (other, _) = task(&store, p.id, true); // Same bytes, independent ownership.
+    delete(&store, &ticket);
+    store.advance_input_purges().unwrap();
+    assert!(store.input_purge_status(ticket.id).unwrap().complete);
+    let replay = store.submit_task(body).unwrap();
+    assert!(replay.files.is_empty(), "A cached request must never resurrect the original");
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    let raw: String = db.query_row("SELECT data FROM tickets WHERE id=$1", [other.id.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<Ticket>(&raw).unwrap().files, other.files);
+    let mut stmt = db.prepare("SELECT payload FROM events WHERE aggregate_id=$1").unwrap();
+    for raw in stmt.query_map([ticket.id.to_string()], |row| row.get::<_, String>(0)).unwrap() {
+        assert!(!raw.unwrap().contains(&ticket.files[0].data));
+    }
+    let (count,): (u64,) = (db.query_row("SELECT count(*) FROM input_purge_jobs", [], |row| row.get(0)).unwrap(),);
+    assert_eq!(count, 0);
+    store.advance_input_purges().unwrap();
+    assert!(store.input_purge_status(ticket.id).unwrap().complete);
+}
+
+#[test]
+fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("purge.state");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, _) = task(&store, p.id, false);
+    let command = executed(&store, &ticket);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+        VALUES($1,'original-message','old-fingerprint',1,1,$2)", factoryd::database::params![
+        command.id.to_string(), json!({"id":"original-message","type":"user","text":"Keep archive text",
+            "files":[{"name":"private.mkv","uri":ticket.files[0].uri()}]}).to_string()]).unwrap();
+    db.execute("INSERT INTO archive_blobs(command_id,sha256,data,bytes,received,complete) VALUES($1,$2,$3,8,8,1)",
+        factoryd::database::params![command.id.to_string(), "a".repeat(64), "{}"]).unwrap();
+    db.execute("INSERT INTO archive_blob_chunks(command_id,sha256,\"offset\",data) VALUES($1,$2,0,$3)",
+        factoryd::database::params![command.id.to_string(), "a".repeat(64), b"original".to_vec()]).unwrap();
+    // Explicitly retain the same provenance used by scheduler-created executions.
+    let mut tracked = ticket.clone();
+    tracked.execution_command = Some(command.id);
+    db.execute("UPDATE tickets SET data=$1 WHERE id=$2", factoryd::database::params![
+        serde_json::to_string(&tracked).unwrap(), ticket.id.to_string()]).unwrap();
+    finish(&store, &command);
+    delete(&store, &tracked);
+    store.advance_input_purges().unwrap();
+    let jobs = store.pending_input_purges(command.runner_id).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert!(jobs[0].commands.iter().any(|value| value.id == command.id && value.may_have_session));
+    assert!(!store.input_purge_status(ticket.id).unwrap().complete);
+    let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
+    assert!(raw.contains(&ticket.files[0].data), "Original remains until its remote copies are confirmed deleted");
+    assert!(matches!(store.report_input_purge(RunnerId::new(), jobs[0].request_id,
+        InputPurgeReport { complete: true, blocker: None }), Err(StoreError::WorkConflict)));
+    let result = store.report_input_purge(command.runner_id, jobs[0].request_id,
+        InputPurgeReport { complete: true, blocker: None }).unwrap();
+    assert!(result.complete);
+    let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
+    assert!(!raw.contains(&ticket.files[0].data));
+    assert!(serde_json::from_str::<RunnerCommand>(&raw).unwrap().agent_spec.unwrap().files.is_empty());
+    let raw: String = db.query_row("SELECT data FROM archive_messages WHERE command_id=$1",
+        [command.id.to_string()], |row| row.get(0)).unwrap();
+    assert!(!raw.contains(&ticket.files[0].data));
+    assert!(raw.contains("Keep archive text"));
+    let chunks: u64 = db.query_row("SELECT count(*) FROM archive_blob_chunks WHERE command_id=$1",
+        [command.id.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(chunks, 0);
+    assert!(matches!(store.observe_agent(command.runner_id, command.id, ObserveAgent { ownership_epoch: 1,
+        progress: AgentProgress { session_id: command.session_id(), message_id: agent_message_id(command.id),
+            phase: AgentPhase::Running, summary: "Late writer".into() } }), Err(StoreError::WorkConflict)));
+    assert!(store.report_input_purge(command.runner_id, jobs[0].request_id,
+        InputPurgeReport { complete: true, blocker: None }).unwrap().complete);
+}
+
+#[test]
+fn retired_routing_reference_does_not_lose_the_originals_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("purge.state");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, _) = task(&store, p.id, false);
+    let command = executed(&store, &ticket);
+    finish(&store, &command);
+    // No execution_command on the ticket, no current task_routing row: the
+    // append-only command ownership still identifies the historical copy.
+    delete(&store, &ticket);
+    store.advance_input_purges().unwrap();
+    let jobs = store.pending_input_purges(command.runner_id).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert!(jobs[0].commands.iter().any(|entry| entry.id == command.id));
+}
+
+#[test]
+fn migration_seeds_existing_deleted_intents_without_restoring_their_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("purge.state");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, body) = task(&store, p.id, true);
+    delete(&store, &ticket);
+    drop(store);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute_batch("DROP TABLE input_purge_jobs; DROP TABLE input_purge_commands; DROP TABLE input_purges;
+        DROP TABLE intent_input_commands; UPDATE factory_schema SET version=65;").unwrap();
+    let store = Store::open_test(&path).unwrap();
+    assert!(!store.input_purge_status(ticket.id).unwrap().complete);
+    store.advance_input_purges().unwrap();
+    assert!(store.input_purge_status(ticket.id).unwrap().complete);
+    assert!(store.submit_task(body).unwrap().files.is_empty());
+}
+
+#[test]
+fn ambiguous_legacy_copy_needs_explicit_attribution_before_a_native_session_can_be_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("purge.state");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, _) = task(&store, p.id, false);
+    let command = executed(&store, &ticket);
+    finish(&store, &command);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute("DELETE FROM intent_input_commands WHERE command_id=$1", [command.id.to_string()]).unwrap();
+    // Simulate an old routing retry with neither an intent key nor a surviving reference.
+    db.execute("UPDATE commands SET data=((data)::jsonb - 'intent_key')::text WHERE id=$1", [command.id.to_string()]).unwrap();
+    delete(&store, &ticket);
+    store.advance_input_purges().unwrap();
+    let status = store.input_purge_status(ticket.id).unwrap();
+    assert!(!status.complete && status.blocker.unwrap().contains("nicht eindeutig zugeordnet"));
+    assert!(store.pending_input_purges(command.runner_id).unwrap().is_empty());
+    assert!(store.confirm_input_purge_scope(ticket.id, ConfirmInputPurgeScope {
+        request_id: RequestId::new(), commands: vec![command.id],
+    }).unwrap());
+    store.advance_input_purges().unwrap();
+    assert_eq!(store.pending_input_purges(command.runner_id).unwrap().len(), 1);
+}
+
+#[test]
+fn shared_session_is_retained_and_explains_how_to_release_the_reference() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("purge.state");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, _) = task(&store, p.id, false);
+    let (other, _) = task(&store, p.id, true);
+    let command = executed(&store, &ticket);
+    finish(&store, &command);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    for mut task in [ticket.clone(), other.clone()] {
+        task.execution_command = Some(command.id);
+        db.execute("UPDATE tickets SET data=$1 WHERE id=$2", factoryd::database::params![
+            serde_json::to_string(&task).unwrap(), task.id.to_string()]).unwrap();
+    }
+    delete(&store, &ticket);
+    store.advance_input_purges().unwrap();
+    let status = store.input_purge_status(ticket.id).unwrap();
+    assert!(!status.complete);
+    assert!(status.blocker.unwrap().contains("anderen Intent"));
+    assert!(status.solution.unwrap().contains("unabhängigen Session"));
+    assert!(store.pending_input_purges(command.runner_id).unwrap().is_empty());
+    let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
+    assert!(raw.contains(&ticket.files[0].data));
+}

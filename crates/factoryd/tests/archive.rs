@@ -4,6 +4,35 @@ use factoryd::store::{Store, StoreError};
 use serde_json::json;
 
 #[test]
+fn input_cleanup_retains_files_through_review_and_is_runner_fenced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("inputs.state");
+    let store = Store::open_test(&path).unwrap();
+    let c = command(&store);
+    assert!(!store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap());
+    finish_agent(&store, &c, "Task completed".into());
+    // Unassociated sessions are not implicitly disposable.
+    assert!(!store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap());
+    let mut ticket = store.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: c.workspace_spec.as_ref().unwrap().project_id,
+        title: "Input lifetime".into(), description: String::new(),
+        acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    db.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
+        factoryd::database::params![c.stream_id.to_string(), ticket.id.to_string()]).unwrap();
+    for (state, allowed) in [(TicketState::InProgress, false), (TicketState::Review, false),
+        (TicketState::Blocked, false), (TicketState::Done, true), (TicketState::Cancelled, true)] {
+        ticket.status = state;
+        db.execute("UPDATE tickets SET data=$1 WHERE id=$2",
+            factoryd::database::params![serde_json::to_string(&ticket).unwrap(), ticket.id.to_string()]).unwrap();
+        assert_eq!(store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap(), allowed);
+    }
+    assert!(matches!(store.input_cleanup_allowed(RunnerId::new(), c.id, c.ownership_epoch), Err(StoreError::WorkConflict)));
+    assert!(matches!(store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch + 1), Err(StoreError::WorkConflict)));
+}
+
+#[test]
 fn snapshot_uses_the_durable_failure_event_for_archive_age() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("archive-age.state");

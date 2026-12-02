@@ -52,6 +52,7 @@ fn delete_intent_in(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
 
 fn tombstone_intent(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     super::draft_resets::require_not_resetting(tx, ticket.id)?;
+    super::input_purges::request(tx, ticket)?;
     super::routing::close_clarification(tx, ticket.id)?;
     super::questions::close_intent_clarifications(tx, ticket.id)?;
     let id = ticket.id.to_string();
@@ -246,6 +247,10 @@ impl Store {
                 tombstone_intent(tx, &mut ticket)?;
                 stop_deleted_intent(tx, &ticket)?;
             }
+            // Do not put originals back into the deletion receipt. Historical copies
+            // are removed by the durable, runner-confirmed purge.
+            ticket.files.clear();
+            ticket.images.clear();
             Ok(ticket)
         });
         if result.is_ok() { self.wake_scheduler(); }

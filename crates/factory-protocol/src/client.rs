@@ -614,6 +614,41 @@ impl FactoryClient {
         )
         .await
     }
+    pub async fn input_cleanup_allowed(
+        &self,
+        runner: RunnerId,
+        registration: RegistrationId,
+        command: CommandId,
+        epoch: u64,
+    ) -> Result<bool, ClientError> {
+        Self::decode(self.http
+            .get(format!("{}/v1/runners/{runner}/commands/{command}/input-cleanup", self.base))
+            .header(RUNNER_HEADER, registration.to_string())
+            .query(&[("epoch", epoch)])
+            .send().await).await
+    }
+
+    pub async fn pending_input_purges(
+        &self, runner: RunnerId, registration: RegistrationId,
+    ) -> Result<Vec<input_purges::InputPurgeJob>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/input-purges", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).send().await).await
+    }
+
+    pub async fn input_purge_status(
+        &self, ticket: TicketId,
+    ) -> Result<input_purges::InputPurgeStatus, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/tasks/{ticket}/input-purge", self.base)).send().await).await
+    }
+
+    pub async fn report_input_purge(
+        &self, runner: RunnerId, registration: RegistrationId, request: RequestId,
+        body: &input_purges::InputPurgeReport,
+    ) -> Result<input_purges::InputPurgeStatus, ClientError> {
+        Self::decode(self.http.put(format!("{}/v1/runners/{runner}/input-purges/{request}", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await
+    }
+
     pub async fn terminal_cleanup_commands(
         &self,
         runner: RunnerId,

@@ -2,8 +2,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 pub const IMAGE_BYTES: usize = 4 * 1024 * 1024;
-pub const TASK_FILES_CAPABILITY: &str = "task-files-v1";
-pub const TASK_FILE_BYTES: usize = 4 * 1024 * 1024;
+pub const TASK_FILES_CAPABILITY: &str = "task-files-v2";
+pub const TASK_FILE_BYTES: usize = 64 * 1024 * 1024;
+/// Base64 file payload, four images, and JSON/prompt overhead.
+pub const TASK_INPUT_BODY_BYTES: usize = 96 * 1024 * 1024;
 
 /// Explicit user-provided input, never an arbitrary path on a runner host.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -15,7 +17,7 @@ pub struct PromptFile {
 impl PromptFile {
     pub fn from_bytes(name: String, bytes: &[u8]) -> Result<Self, &'static str> {
         if bytes.len() > TASK_FILE_BYTES {
-            return Err("Dateien insgesamt höchstens 4 MiB");
+            return Err("Dateien insgesamt höchstens 64 MiB");
         }
         if name.is_empty()
             || name.len() > 255
@@ -34,6 +36,11 @@ impl PromptFile {
             "pdf" => "application/pdf",
             "json" => "application/json",
             "csv" => "text/csv",
+            "mkv" => "video/x-matroska",
+            "mp4" | "m4v" => "video/mp4",
+            "webm" => "video/webm",
+            "mov" => "video/quicktime",
+            "avi" => "video/x-msvideo",
             "md" => "text/markdown",
             "txt" | "rs" | "py" | "js" | "ts" | "toml" | "yaml" | "yml" | "log" => "text/plain",
             _ => "application/octet-stream",
@@ -63,9 +70,12 @@ pub fn validate_files(files: &[PromptFile]) -> Result<(), &'static str> {
             .map_err(|_| "Ungültige Dateidaten")?;
         total += bytes.len();
         if total > TASK_FILE_BYTES {
-            return Err("Dateien insgesamt höchstens 4 MiB");
+            return Err("Dateien insgesamt höchstens 64 MiB");
         }
-        if PromptFile::from_bytes(file.name.clone(), &bytes)? != *file {
+        let expected = PromptFile::from_bytes(file.name.clone(), &bytes)?;
+        // Older persisted tasks classified videos as opaque binaries.
+        if expected != *file && !(file.mime == "application/octet-stream" && expected.mime.starts_with("video/")
+            && expected.data == file.data) {
             return Err("Dateityp oder Kodierung stimmt nicht");
         }
     }
@@ -158,5 +168,16 @@ mod tests {
         assert!(validate_files(&[corrupt]).is_err());
         assert!(PromptFile::from_bytes("large.pdf".into(), &vec![0; TASK_FILE_BYTES + 1]).is_err());
         assert_ne!(files_digest(&[file]), files_digest(&[]));
+    }
+
+    #[test]
+    fn videos_have_mime_types_and_legacy_payloads_remain_valid() {
+        let mut file = PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap();
+        assert_eq!(file.mime, "video/x-matroska");
+        validate_files(&[file.clone()]).unwrap();
+        file.mime = "application/octet-stream".into();
+        validate_files(&[file]).unwrap();
+        let large = PromptFile::from_bytes("clip.mp4".into(), &vec![0; IMAGE_BYTES + 1]).unwrap();
+        validate_files(&[large]).unwrap();
     }
 }

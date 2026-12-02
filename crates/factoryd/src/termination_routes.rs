@@ -1,4 +1,18 @@
 use super::*;
+pub(super) async fn input_cleanup(
+    State(app): State<App>,
+    Path((runner, id)): Path<(RunnerId, CommandId)>,
+    headers: HeaderMap,
+    Query(query): Query<QueryEpoch>,
+) -> Response {
+    let _guard = match work_routes::runner_access(&app, runner, &headers).await {
+        Ok(guard) => guard,
+        Err(error) => return *error,
+    };
+    let store = app.store.clone();
+    db_call(RequestId::new(), move || store.input_cleanup_allowed(runner, id, query.epoch)).await
+}
+
 pub(super) async fn pending(
     State(app): State<App>,
     Path(runner): Path<RunnerId>,
