@@ -24,18 +24,41 @@ final class ConversationHistory {
     static final class Reader {
         private final Map<String,Window> cache=new HashMap<>();
         private List<String> sources=List.of();
+        private String liveSource="";
+        private List<Message> liveTail=List.of();
 
-        Page read(Api client,List<String> sources,boolean force)throws Exception{
+        Page read(Api client,List<String> sources,boolean force,String active)throws Exception{
             this.sources=sources;
+            if(!liveSource.equals(active)&&!sources.contains(liveSource))liveTail=List.of();
+            Exception failure=null;
             for(int i=sources.size()-1;i>=0;i--){
                 checkCancelled();
                 String id=sources.get(i);Window previous=cache.get(id);
-                if(previous==null){
-                    if(i==sources.size()-1)cache.put(id,latest(client,id));
-                }else if(force||!previous.complete()){
-                    cache.put(id,previous.sequence()<0?excerpt(client,id):delta(client,id,previous));
+                try{
+                    if(previous==null){
+                        if(i==sources.size()-1)cache.put(id,latest(client,id));
+                    }else if(force||!previous.complete()){
+                        cache.put(id,previous.sequence()<0?excerpt(client,id):delta(client,id,previous));
+                    }
+                }catch(InterruptedException cancelled){throw cancelled;}
+                catch(Exception error){failure=error;}
+            }
+            Window current=cache.get(active);
+            // The lossless archive scans oldest first. Its cursor can lag the
+            // current turn, so use the bounded newest sample as a temporary tail.
+            if(!active.isEmpty()&&sources.contains(active)&&(current==null||!current.complete()&&current.sequence()>=0)){
+                checkCancelled();
+                try{
+                    liveTail=excerpt(client,active).messages();liveSource=active;
+                }catch(Exception error){
+                    checkCancelled();
+                    if(!(error instanceof Api.HttpFailure http&&http.status==404))
+                        android.util.Log.w("YoloForge","OpenCode live sample read failed",error);
                 }
             }
+            Window sampled=cache.get(liveSource);
+            if(sampled!=null&&sampled.complete())liveTail=List.of();
+            if(failure!=null&&cache.isEmpty()&&liveTail.isEmpty())throw failure;
             return page();
         }
 
@@ -68,8 +91,34 @@ final class ConversationHistory {
         private Page page(){
             List<List<Message>> batches=new ArrayList<>();
             for(String id:sources){Window window=cache.get(id);if(window!=null)batches.add(window.messages());}
-            return new Page(ordered(batches),older()!=null);
+            List<Message> rows=ordered(batches);
+            if(!liveTail.isEmpty()&&sources.contains(liveSource)){
+                Map<String,Integer> ids=new HashMap<>();
+                for(int i=0;i<rows.size();i++)ids.put(rows.get(i).value().optString("id"),i);
+                int start=liveTail.size();
+                while(start>0&&!ids.containsKey(liveTail.get(start-1).value().optString("id")))start--;
+                if(start>0){
+                    Message sample=liveTail.get(start-1);
+                    int i=ids.get(sample.value().optString("id"));
+                    Message row=rows.get(i);
+                    if(extendsPlainAssistantText(row.value(),sample.value()))
+                        rows.set(i,new Message(row.source(),sample.value(),row.sequence(),row.created()));
+                }
+                rows.addAll(liveTail.subList(start,liveTail.size()));
+            }
+            return new Page(rows,older()!=null);
         }
+    }
+
+    // Keep lossless tool parts and attachment metadata. Only extend a plain,
+    // unfinished response when the excerpt demonstrably continues its text.
+    private static boolean extendsPlainAssistantText(JSONObject archived,JSONObject sample){
+        if(!"assistant".equals(archived.optString("type",archived.optString("role")))||!archived.isNull("error"))return false;
+        JSONObject time=archived.optJSONObject("time");
+        if(time!=null&&!time.isNull("completed"))return false;
+        if(!archived.isNull("files")||!archived.isNull(ArchiveContent.KEY))return false;
+        String old=OpenCodeTranscript.plainAssistantText(archived), newer=sample.optString("text").trim();
+        return !old.isBlank()&&newer.length()>old.length()&&newer.startsWith(old)&&!newer.contains("\n[Tool:");
     }
 
     private static String path(String id){return "/v1/commands/"+id;}

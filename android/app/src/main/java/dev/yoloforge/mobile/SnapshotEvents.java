@@ -13,6 +13,7 @@ final class SnapshotEvents implements AutoCloseable {
     private final Thread thread;
 
     private volatile long cursor;
+    private volatile boolean connected;
 
     SnapshotEvents(Api api,long cursor,Runnable changed){
         this.cursor=cursor;
@@ -21,6 +22,7 @@ final class SnapshotEvents implements AutoCloseable {
     }
 
     long cursor(){return cursor;}
+    boolean connected(){return connected;}
 
     private void listen(Api api,Runnable changed){
         long delay=1000;
@@ -35,6 +37,7 @@ final class SnapshotEvents implements AutoCloseable {
                 int status=stream.getResponseCode();
                 if(status==401||status==403||status==404||status==405)return;
                 if(status!=200)throw new java.io.IOException("Event stream unavailable");
+                connected=true;
                 if(reconnect)changed.run();
                 reconnect=true;delay=1000;
                 try(var reader=new BufferedReader(new InputStreamReader(stream.getInputStream(),StandardCharsets.UTF_8))){
@@ -54,6 +57,7 @@ final class SnapshotEvents implements AutoCloseable {
             }catch(Exception ignored){
                 // Never log event payloads or credentials.
             }finally{
+                connected=false;
                 HttpURLConnection stream=connection;
                 connection=null;
                 if(stream!=null)stream.disconnect();
