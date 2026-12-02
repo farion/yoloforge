@@ -847,7 +847,7 @@ impl App {
         SessionTab {
             intent: None,
             preview: false,
-            sidebar_visible: true,
+            sidebar_visible: false,
             awaiting_session: false,
             implementation_after: None,
             discussion_after: None,

@@ -3473,9 +3473,14 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
         |ctx| app.draw_shell(ctx),
     );
     for _ in 0..4 { let _ = draw(&mut app, vec![]); }
-    let sidebar = || ctx.data_mut(|d| d.get_temp::<(egui::Rect, f32)>(
-        egui::Id::new("test-session-sidebar-width"),
+    let sidebar_id = egui::Id::new("test-session-sidebar-width");
+    assert!(ctx.data(|d| d.get_temp::<(egui::Rect, f32)>(sidebar_id)).is_none());
+    let toggle = ctx.data(|d| d.get_temp::<egui::Rect>(
+        egui::Id::new("test-intent-sidebar-toggle"),
     )).unwrap();
+    let _ = draw(&mut app, click_events(toggle.center()));
+    let _ = draw(&mut app, vec![]);
+    let sidebar = || ctx.data(|d| d.get_temp::<(egui::Rect, f32)>(sidebar_id)).unwrap();
     assert!((sidebar().0.width() - 500.0).abs() < 1.0);
     assert!((sidebar().1 - 1360.0 * 0.8).abs() < 1.0);
     let row = |id: String| ctx.data_mut(|d| d.get_temp::<egui::Rect>(
@@ -5021,7 +5026,7 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(outer_gap - 1.0);
         assert!(screen.contains_rect(bounds), "{size:?}: {bounds:?}");
         let output = draw(&mut app, vec![]);
-        assert!(texts(&output).iter().any(|text| text == "Zweiter Intent"));
+        assert!(!texts(&output).iter().any(|text| text == "Zweiter Intent"));
         assert!(!texts(&output).iter().any(|text| text == "Intents"));
         let title = rect("test-intent-title");
         let pill = rect("test-intent-title-pill");
@@ -5114,7 +5119,7 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
 }
 
 #[test]
-fn opencode_dialog_has_a_borderless_session_surface_and_can_hide_its_sidebar() {
+fn opencode_dialog_has_a_borderless_session_surface_and_starts_without_a_sidebar() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
@@ -5155,10 +5160,18 @@ fn opencode_dialog_has_a_borderless_session_surface_and_can_hide_its_sidebar() {
         assert!((bounds.min - expected.min).length() <= 1.0 && (bounds.max - expected.max).length() <= 1.0,
             "Expected dialog {expected:?}, got {bounds:?}");
         let output = draw(&mut app, vec![]);
-        assert!(sidebar_is_drawn(&output));
-        let (transcript_id, visible) = transcript();
+        assert!(!sidebar_is_drawn(&output));
+        let (transcript_id, expanded) = transcript();
         let toggle = rect("test-intent-sidebar-toggle");
         assert!(toggle.right() < rect("test-intent-promote").left());
+        let expanded_surface = session_surface(&output, expanded);
+        assert!((expanded_surface.left() - bounds.left()).abs() <= 1.0);
+
+        let output = draw(&mut app, click_events(toggle.center()));
+        assert!(sidebar_is_drawn(&output));
+        let (visible_id, visible) = transcript();
+        assert_eq!(visible_id, transcript_id);
+        assert!(expanded.left() < visible.left() - 100.0);
         let surface = session_surface(&output, visible);
         assert!((surface.right() - bounds.right()).abs() <= 1.0);
         assert!((surface.bottom() - bounds.bottom()).abs() <= 1.0);
@@ -5176,18 +5189,10 @@ fn opencode_dialog_has_a_borderless_session_surface_and_can_hide_its_sidebar() {
 
         let output = draw(&mut app, click_events(toggle.center()));
         assert!(!sidebar_is_drawn(&output));
-        let (expanded_id, expanded) = transcript();
-        assert_eq!(expanded_id, transcript_id);
-        assert!(expanded.left() < visible.left() - 100.0);
-        let expanded_surface = session_surface(&output, expanded);
-        assert!((expanded_surface.left() - bounds.left()).abs() <= 1.0);
+        assert_eq!(transcript(), (transcript_id, expanded));
         assert_eq!(expanded_surface.right_top(), surface.right_top());
         assert_eq!(expanded_surface.bottom(), surface.bottom());
         assert_eq!(rect("test-intent-sidebar-toggle"), toggle);
-
-        let output = draw(&mut app, click_events(toggle.center()));
-        assert!(sidebar_is_drawn(&output));
-        assert_eq!(transcript(), (transcript_id, visible));
         assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
         assert_eq!(app.tabs[0].intent, Some(ticket));
     }
@@ -5498,7 +5503,6 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let _ = draw(&mut app, vec![]);
         let _ = draw(&mut app, vec![]);
         assert!(rect(reviewer).bottom() < transcript().top());
-        let _ = draw(&mut app, click_events(rect(toggle).center()));
         let _ = draw(&mut app, click_events(rect(promote).center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
@@ -5617,6 +5621,11 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
 
         app.view_intent(first_id);
         let _ = draw(&mut app, vec![]);
+        let _ = draw(&mut app, vec![]);
+        let toggle = ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new("test-intent-sidebar-toggle"),
+        )).unwrap();
+        let _ = draw(&mut app, click_events(toggle.center()));
         let output = draw(&mut app, vec![]);
         let (first, next) = (row(first_id), row(next_id));
         assert_eq!(first.x_range(), next.x_range());
@@ -9682,8 +9691,8 @@ fn completed_intent_shows_its_result_without_the_followup_working_indicator() {
         message: json!({"id":"followup-input","type":"user","text":"Ein weiterer Prompt derselben Session"}),
     })]);
     let text = frame(&mut app);
-    // One copy in the Intent sidebar, one in the transcript; no extra fallback.
-    assert_eq!(text.iter().filter(|s| s.as_str() == answer).count(), 2, "{text:?}");
+    // The sidebar is hidden; only the archived answer should be shown.
+    assert_eq!(text.iter().filter(|s| s.as_str() == answer).count(), 1, "{text:?}");
     assert!(text.iter().any(|s| s == "Ein weiterer Prompt derselben Session"), "{text:?}");
     assert!(!text.iter().any(|s| s == "Gesamte Session anzeigen"));
 
@@ -9844,7 +9853,7 @@ fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
     snapshot.tickets[0].execution_command = Some(root);
     let ticket = snapshot.tickets[0].id;
     app.view_intent_run(ticket, Some(root));
-    let token = format!("START{}END", "x".repeat(130));
+    let token = format!("START{}END", "x".repeat(180));
     let prose = format!("Prose {token}");
     let code = format!("thread 'tests::wraps_long_lines' panicked at {token}\nnote: run with `RUST_BACKTRACE=1`");
     let quoted_code = code.replace('\n', "\n> ");
