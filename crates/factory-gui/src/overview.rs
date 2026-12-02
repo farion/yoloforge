@@ -1456,7 +1456,7 @@ fn draw_card_pills(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{app::{AMBER, RED}, dialogs::Dialog, model::Page};
+    use crate::{app::{AMBER, RED}, model::Page};
     use std::sync::Arc;
 
     #[test]
@@ -2299,12 +2299,9 @@ mod tests {
         click(&mut app, size, header);
         assert!(app.tabs.is_empty(), "A lane heading has no task target");
         click(&mut app, size, second);
-        let Some(Dialog::IntentView(root)) = app.dialog else {
-            panic!("Intent dialog missing")
-        };
-        assert_eq!(app.tabs.iter().find(|tab| tab.root == root).unwrap().intent, Some(second_ticket));
-        assert_eq!(app.active_tab, 0);
-        app.dialog = None;
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs[app.active_tab - 1].intent, Some(second_ticket));
+        app.active_tab = 0;
         let question_root = app.snapshot.as_ref().unwrap().commands[0].session_root();
         click(&mut app, size, first);
         assert!(app.dialog.is_none(), "An open question belongs in the normal OpenCode tab");

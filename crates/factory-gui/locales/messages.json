@@ -148,8 +148,6 @@
   "Auftrag abgeschlossen": ["Auftrag abgeschlossen", "Command completed"],
   "Auftrag fehlgeschlagen": ["Auftrag fehlgeschlagen", "Command failed"],
   "Arbeitende Sessions": ["Arbeitende Sessions", "Working sessions"],
-  "Als Tab öffnen": ["Als Tab öffnen", "Open as tab"],
-  "Als Dialog öffnen": ["Als Dialog öffnen", "Open as dialog"],
   "Sidebar ausblenden": ["Sidebar ausblenden", "Hide sidebar"],
   "Sidebar einblenden": ["Sidebar einblenden", "Show sidebar"],
   "Für diesen Intent gibt es noch keine OpenCode-Session.": ["Für diesen Intent gibt es noch keine OpenCode-Session.", "There is no OpenCode session for this intent yet."],

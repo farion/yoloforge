@@ -71,7 +71,6 @@ impl Toast {
 
 pub struct SessionTab {
     pub intent: Option<TicketId>,
-    pub preview: bool,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
@@ -802,7 +801,6 @@ impl App {
         }
         if let Some(index) = self.tabs.iter().position(|t| t.root == root) {
             let tab = &mut self.tabs[index];
-            tab.preview = false;
             if tab.selected_execution != execution {
                 tab.selected_execution = execution;
                 tab.follow = true;
@@ -841,7 +839,6 @@ impl App {
     fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
         SessionTab {
             intent: None,
-            preview: false,
             sidebar_visible: false,
             awaiting_session: false,
             implementation_after: None,
@@ -1274,10 +1271,12 @@ impl App {
     }
 
     pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
-        self.show_intent_run(id, execution, false);
+        if self.select_intent_tab(id, execution) {
+            self.dialog = None;
+        }
     }
 
-    pub(crate) fn show_intent_run(&mut self, id: TicketId, execution: Option<CommandId>, as_tab: bool) {
+    fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
         let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
             let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == id)?;
             let command = match execution {
@@ -1296,27 +1295,28 @@ impl App {
             Some((ticket.project_id, task_intent_text(ticket), session))
         }) else {
             self.notice(crate::tr!("Aufgabe nicht mehr vorhanden."));
-            return;
+            return false;
         };
-        let previous = self.active_tab;
-        let index = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
-            .position(|tab| tab.project == project && tab.root == *root))
-            .or_else(|| self.tabs.iter().position(|tab| tab.project == project
-                && tab.awaiting_session && tab.implementation_after.is_none() && tab.discussion_after.is_none()
-                && tab.intent == Some(id)));
+        let awaiting = self.tabs.iter().position(|tab| tab.project == project
+            && tab.awaiting_session && tab.implementation_after.is_none() && tab.discussion_after.is_none()
+            && tab.intent == Some(id));
+        let existing = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
+            .position(|tab| tab.project == project && tab.root == *root));
+        let index = match (existing, awaiting) {
+            (Some(index), Some(placeholder)) if index != placeholder && execution.is_none() => {
+                self.tabs.remove(placeholder);
+                Some(index - usize::from(index > placeholder))
+            }
+            _ => existing.or(awaiting),
+        };
         let index = index.unwrap_or_else(|| {
             let (root, title) = session.as_ref().map(|(root, _, title)| (*root, title.clone()))
                 // An Intent without a session still needs a stable key for its prompt draft.
                 .unwrap_or_else(|| (CommandId(id.0), title));
             self.push_session_tab(project, root, title, None);
-            let tab = self.tabs.last_mut().unwrap();
-             tab.preview = !as_tab;
             self.tabs.len() - 1
         });
         let tab = &mut self.tabs[index];
-        if as_tab {
-            tab.preview = false;
-        }
         tab.awaiting_session = session.is_none();
         let execution = session.and_then(|(root, execution, title)| {
             tab.root = root;
@@ -1324,36 +1324,22 @@ impl App {
             execution
         });
         tab.select_intent(id, execution);
-        if tab.preview {
-            self.active_tab = previous;
-            self.dialog = Some(Dialog::IntentView(tab.root));
-        } else {
-            self.active_tab = index + 1;
-            self.dialog = None;
-        }
-        self.discard_intent_previews();
+        self.active_tab = index + 1;
+        true
     }
 
     fn follow_discussion_implementation(&mut self, source: CommandId, ticket: &Ticket) {
-        let in_dialog = match &self.dialog {
-            Some(Dialog::IntentView(root)) if *root == source => true,
-            None if self.active_tab.checked_sub(1).and_then(|i| self.tabs.get(i))
-                .is_some_and(|tab| tab.root == source) => false,
-            _ => return, // Don't steal focus if the user left the discussion before the receipt.
-        };
-        let previous = self.active_tab;
+        if self.dialog.is_some() || !self.active_tab.checked_sub(1).and_then(|i| self.tabs.get(i))
+            .is_some_and(|tab| tab.root == source)
+        {
+            return; // Don't steal focus if the user left the discussion before the receipt.
+        }
         let root = CommandId::new();
         self.push_session_tab(ticket.project_id, root, task_intent_text(ticket), None);
         let tab = self.tabs.last_mut().unwrap();
-        tab.preview = in_dialog;
         tab.awaiting_session = true;
         tab.implementation_after = Some(ticket.revision);
         tab.select_intent(ticket.id, None);
-        if in_dialog {
-            self.active_tab = previous;
-            self.dialog = Some(Dialog::IntentView(root));
-        }
-        self.discard_intent_previews();
     }
 
     fn resolve_discussion_transition(&mut self, index: usize) -> usize {
@@ -1377,22 +1363,17 @@ impl App {
             Some((command.session_root(), execution, session_title(s, command)))
         }) else { return index; };
         let placeholder = tab.root;
-        let in_dialog = matches!(self.dialog, Some(Dialog::IntentView(current)) if current == placeholder);
         let active = self.active_tab == index + 1;
         let index = if let Some(existing) = self.tabs.iter().enumerate()
             .find_map(|(i, tab)| (i != index && tab.root == root).then_some(i)) {
-            let promoted = !tab.preview;
             self.tabs.remove(index);
             if self.active_tab > index + 1 { self.active_tab -= 1; }
             let existing = existing - usize::from(existing > index);
-            if promoted { self.tabs[existing].preview = false; }
             if active { self.active_tab = existing + 1; }
             existing
         } else {
             if discussion && root != placeholder {
-                let mut replacement = Self::new_session_tab(tab.project, root, title.clone(), None);
-                replacement.preview = tab.preview;
-                self.tabs[index] = replacement;
+                self.tabs[index] = Self::new_session_tab(tab.project, root, title.clone(), None);
             }
             index
         };
@@ -1413,48 +1394,21 @@ impl App {
         tab.discussion_after = None;
         tab.select_intent(intent, (!discussion).then_some(execution));
         tab.next_poll = Instant::now();
-        if in_dialog { self.dialog = Some(Dialog::IntentView(root)); }
         index
     }
 
-    pub(crate) fn view_intent_history(&mut self, id: TicketId, parent: Option<CommandId>) {
+    pub(crate) fn view_intent_history(&mut self, id: TicketId) {
         let Some(ticket) = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id)) else { return; };
         let Dialog::Task(task) = Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false) else { unreachable!() };
-        self.dialog = Some(Dialog::IntentHistory { task, parent });
-    }
-
-    fn discard_intent_previews(&mut self) {
-        let keep = match &self.dialog {
-            Some(Dialog::IntentView(root)) => Some(*root),
-            Some(Dialog::IntentHistory { parent, .. }) => *parent,
-            Some(Dialog::Form(form)) => form.intent_parent,
-            _ => None,
-        };
-        for index in (0..self.tabs.len()).rev() {
-            if self.tabs[index].preview && Some(self.tabs[index].root) != keep {
-                self.tabs.remove(index);
-                if self.active_tab > index + 1 { self.active_tab -= 1; }
-            }
-        }
+        self.dialog = Some(Dialog::IntentHistory { task });
     }
 
     pub(crate) fn draw_dialog(&mut self, ctx: &egui::Context) {
-        self.discard_intent_previews();
         if let Some(mut dialog) = self.dialog.take() {
-            let active_tab = self.active_tab;
             let close = dialog.show(ctx, self);
-            if close && self.dialog.is_none() && self.active_tab == active_tab {
-                let parent = match &dialog {
-                    Dialog::IntentHistory { parent, .. } => *parent,
-                    Dialog::Form(form) => form.intent_parent,
-                    _ => None,
-                };
-                self.dialog = parent.map(Dialog::IntentView);
-            }
             if !close && self.dialog.is_none() {
                 self.dialog = Some(dialog);
             }
-            self.discard_intent_previews();
         }
         // Draw last so the image owns the backdrop and Escape, not the dialog below.
         if let Some(preview) = self.image_preview.take() {
@@ -1876,21 +1830,6 @@ impl App {
                         || !s.questions.iter().any(|q| q.id == draft.question && q.state == QuestionState::Answered));
                     self.settings_dirty |= self.settings.question_drafts.len() != before;
                     self.snapshot = Some(std::sync::Arc::new(s));
-                    let assigned_intent = match &self.dialog {
-                        Some(Dialog::IntentView(root)) => self.tabs.iter()
-                            .find(|tab| tab.root == *root && tab.awaiting_session
-                                && tab.implementation_after.is_none() && tab.discussion_after.is_none())
-                            .and_then(|tab| tab.intent)
-                            .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
-                                .find(|ticket| ticket.id == *id)
-                                .and_then(|ticket| ticket.execution_command)
-                                .is_some_and(|command| s.commands.iter().any(|c|
-                                    c.id == command && c.kind == CommandKind::RunAgent)))),
-                        _ => None,
-                    };
-                    if let Some(id) = assigned_intent {
-                        self.view_intent(id);
-                    }
                     if direct_preparation_failed {
                         self.notice(crate::tr!("Manuelle Session konnte nicht gestartet werden. Details stehen im Log."));
                     }
@@ -2262,10 +2201,10 @@ impl App {
                                                 .find(|t| t.id == intent && t.revision.0 <= ticket.revision.0)
                                             { *current = ticket; }
                                         }
-                                        if !accept && matches!(&self.dialog, Some(Dialog::IntentView(root))
-                                            if self.tabs.iter().any(|tab| tab.root == *root && tab.intent == Some(intent)))
+                                        if !accept && self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
+                                            .is_some_and(|tab| tab.intent == Some(intent))
                                         {
-                                            self.view_intent(intent);
+                                            self.select_intent_tab(intent, None);
                                         }
                                     }
                                     task_notice = Some(if accept { crate::tr!("Lösung angenommen.") } else { crate::tr!("Intent erneut eingereiht.") }.into());
@@ -3048,12 +2987,16 @@ impl App {
         if !self.online {
             return;
         }
-        // The preview uses the same archive state as a tab, but doesn't activate one.
-        let index = match &self.dialog {
-            Some(Dialog::IntentView(root)) => self.tabs.iter().position(|tab| tab.root == *root),
-            _ => self.active_tab.checked_sub(1),
-        };
-        let index = index.filter(|&index| index < self.tabs.len())
+        let assigned_intent = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
+            .filter(|tab| tab.awaiting_session && tab.implementation_after.is_none() && tab.discussion_after.is_none())
+            .and_then(|tab| tab.intent)
+            .filter(|id| self.snapshot.as_ref().is_some_and(|s| s.tickets.iter()
+                .find(|ticket| ticket.id == *id)
+                .is_some_and(|ticket| current_intent_run(s, ticket).is_some())));
+        if let Some(id) = assigned_intent {
+            self.select_intent_tab(id, None);
+        }
+        let index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len())
             .map(|index| self.resolve_discussion_transition(index));
         let Some(snapshot) = &self.snapshot else {
             return;
@@ -3126,7 +3069,6 @@ impl App {
         }
         let tab = match &self.dialog {
             Some(Dialog::Task(task)) if !task.read_only && task.request.is_none() => return Some(task.id),
-            Some(Dialog::IntentView(root)) => self.tabs.iter().find(|tab| tab.root == *root),
             Some(_) => None,
             None => self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index)),
         }?;
@@ -3162,11 +3104,7 @@ impl App {
     }
 
     pub(crate) fn window_title(&self) -> Cow<'static, str> {
-        let tab = if let Some(Dialog::IntentView(root)) = &self.dialog {
-            self.tabs.iter().find(|tab| tab.root == *root)
-        } else {
-            self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index))
-        };
+        let tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index));
         tab.and_then(|tab| tab.intent_title(self.snapshot.as_deref()?))
             .map_or(Cow::Borrowed(WINDOW_TITLE), Cow::Owned)
     }
@@ -3202,9 +3140,6 @@ impl App {
                     snapshot.directs.iter().find(|direct| direct.id == id))
                 {
                     if let Some(root) = direct.root_command_id {
-                        if matches!(self.dialog, Some(Dialog::IntentView(current)) if current == tab.root) {
-                            self.dialog = Some(Dialog::IntentView(root));
-                        }
                         tab.root = root;
                     }
                     tab.title = crate::directs::title(snapshot, direct);

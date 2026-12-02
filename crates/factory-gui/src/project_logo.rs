@@ -363,7 +363,7 @@ mod tests {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let ticket = snapshot.tickets[0].id;
         snapshot.projects[0].key = "TABKEY".into();
-        app.show_intent_run(ticket, None, true);
+        app.view_intent(ticket);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut crate::app::App| {
             ctx.run(egui::RawInput {

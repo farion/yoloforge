@@ -81,11 +81,11 @@ pub(crate) fn fixture() -> App {
 }
 
 #[test]
-fn image_preview_stays_above_opencode_and_new_intent_dialogs() {
+fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 900.0)] {
         for opencode in [false, true] {
             let mut app = fixture();
-            app.online = false;
+            app.online = opencode;
             let ctx = app.backend.context().clone();
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
             let image = PromptImage {
@@ -120,7 +120,10 @@ fn image_preview_stays_above_opencode_and_new_intent_dialogs() {
             app.previews.insert(thumbnail.clone(), Some(Ok(texture.clone())));
             let draw = |app: &mut App, events| ctx.run(egui::RawInput {
                 screen_rect: Some(screen), events, ..Default::default()
-            }, |ctx| app.draw_dialog(ctx));
+            }, |ctx| {
+                if opencode { app.draw_shell(ctx); }
+                app.draw_dialog(ctx);
+            });
             let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
             for _ in 0..3 { draw(&mut app, vec![]); }
             let thumb = rect(egui::Id::new(("test-image-surface", &thumbnail)));
@@ -145,13 +148,13 @@ fn image_preview_stays_above_opencode_and_new_intent_dialogs() {
             let overlay = text.iter().position(|line| line == &image.name).expect("image title is drawn");
             assert!(parent < overlay, "the image must be painted above the parent");
             if opencode {
-                assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+                assert!(app.dialog.is_none());
                 draw(&mut app, vec![egui::Event::Key {
                     key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false,
                     modifiers: egui::Modifiers::NONE,
                 }]);
-                assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
-                assert_eq!(app.tabs[0].root, root, "the temporary OpenCode tab must survive");
+                assert!(app.dialog.is_none());
+                assert_eq!(app.tabs[app.active_tab - 1].root, root, "the OpenCode tab must survive");
             } else {
                 draw(&mut app, click_events(close.center()));
                 let Some(Dialog::Task(task)) = &app.dialog else { panic!("draft dialog was closed") };
@@ -1230,7 +1233,7 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
 
 #[test]
 fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box() {
-    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+    for (from_intent, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
         let mut app = fixture();
         app.online = true;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1246,12 +1249,12 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         s.tickets[0].execution_command = Some(root);
         s.tickets[0].status = TicketState::InProgress;
         let ticket = s.tickets[0].id;
-        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+        if from_intent { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
 
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {
             let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                events, ..Default::default() }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
+                events, ..Default::default() }, |ctx| app.draw_shell(ctx));
             let mut text = Vec::new();
             for shape in output.shapes { shape_text(&shape.shape, &mut text); }
             text
@@ -1317,11 +1320,9 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
 
 #[test]
 fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
-    for (dialog, main, action, size) in [
-        (false, true, "implement", egui::vec2(1360.0, 900.0)),
-        (false, false, "close", egui::vec2(820.0, 560.0)),
-        (true, false, "close", egui::vec2(820.0, 560.0)),
-        (true, true, "implement", egui::vec2(1360.0, 900.0)),
+    for (main, action, size) in [
+        (true, "implement", egui::vec2(1360.0, 900.0)),
+        (false, "close", egui::vec2(820.0, 560.0)),
     ] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -1337,12 +1338,12 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         ticket.status = TicketState::InProgress;
         ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
         let ticket = ticket.id;
-        app.show_intent_run(ticket, None, !dialog);
+        app.view_intent(ticket);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             ..Default::default()
-        }, |ctx| if dialog { app.draw_dialog(ctx); } else { app.draw_shell(ctx); });
+        }, |ctx| app.draw_shell(ctx));
         let control = |main| ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(
             egui::Id::new(("test-discussion-action", main)))).unwrap();
         let texts = |output: &egui::FullOutput| {
@@ -1356,7 +1357,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
             assert!(!before_menu.iter().any(|text| text == label), "Unexpected {label}");
         }
         assert!(!before_menu.iter().any(|text| text.contains(crate::tr!("OpenCode · schreibgeschützt"))));
-        if !dialog { assert!(before_menu.iter().any(|label| label == "PARITY")); }
+        assert!(before_menu.iter().any(|label| label == "PARITY"));
         let more = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-session-more"))).unwrap();
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
@@ -1376,7 +1377,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         assert!(pill.height() < more.height(), "The status pill must not stretch to the height of the header controls: {pill:?}");
         assert!((pill.center().y - title.center().y).abs() <= 1.0, "The status pill must be vertically centered on the title: {pill:?} vs {title:?}");
         assert!(control(true).1 && control(false).1, "Completed discussion must offer both exits");
-        if !dialog {
+        {
             let (_, transcript) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
             let submit = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
             let editor = completed_turn.shapes.iter().find_map(|shape| match &shape.shape {
@@ -1421,7 +1422,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
 fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its_history() {
     use crate::backend::{ArchiveRead, Event};
 
-    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
@@ -1436,7 +1437,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let mut receipt = stale.tickets[0].clone();
         let ticket = receipt.id;
 
-        app.show_intent_run(ticket, None, !dialog);
+        app.view_intent(ticket);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {
             let output = ctx.run(egui::RawInput {
@@ -1447,10 +1448,9 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
             for shape in output.shapes { shape_text(&shape.shape, &mut text); }
             text
         };
-        let displayed_root = |app: &App| match app.dialog {
-            Some(Dialog::IntentView(root)) if dialog => root,
-            None if !dialog => app.tabs[app.active_tab - 1].root,
-            _ => panic!("The handoff must preserve the presentation"),
+        let displayed_root = |app: &App| {
+            assert!(app.dialog.is_none());
+            app.tabs[app.active_tab - 1].root
         };
         let _ = draw(&mut app, vec![]);
         let _ = draw(&mut app, vec![]);
@@ -1902,7 +1902,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
 fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
     use crate::backend::Event;
 
-    for (dialog, size) in [(true, egui::vec2(820.0, 560.0)), (false, egui::vec2(1360.0, 900.0))] {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into()]);
@@ -1918,7 +1918,7 @@ fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
         let snapshot = snapshot.clone();
         let mut receipt = snapshot.tickets[0].clone();
         let intent = receipt.id;
-        app.show_intent_run(intent, None, !dialog);
+        app.view_intent(intent);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {
             let output = ctx.run(egui::RawInput {
@@ -1982,7 +1982,8 @@ fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
         let text = draw(&mut app, vec![]);
         assert_eq!(app.tabs[0].root, new_root);
         assert_eq!(app.tabs[0].intent, Some(intent));
-        assert_eq!(app.tabs[0].preview, dialog);
+        assert!(app.dialog.is_none());
+        assert_eq!(app.active_tab, 1);
         assert!(text.iter().any(|text| text == prompt), "{text:?}");
     }
 }
@@ -3006,7 +3007,10 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             let draw = |app: &mut App, events| ctx.run(egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 events, ..Default::default()
-            }, |ctx| app.draw_dialog(ctx));
+            }, |ctx| {
+                app.draw_shell(ctx);
+                app.draw_dialog(ctx);
+            });
             let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
             let menu_id = egui::Id::new(("test-session-intent-action", action as u8));
             let open = |app: &mut App| {
@@ -3043,7 +3047,8 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             assert!(app.settings.pending.is_empty());
             let _ = draw(&mut app, vec![]);
             let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
-            assert!(matches!(app.dialog, Some(Dialog::IntentView(r)) if r == root));
+            assert!(app.dialog.is_none());
+            assert_eq!(app.tabs[app.active_tab - 1].root, root);
             assert!(app.settings.pending.is_empty());
             open(&mut app);
             assert!(matches!(app.dialog, Some(Dialog::Form(_))), "{size:?} {action:?}: menu did not reopen confirmation");
@@ -3573,7 +3578,7 @@ fn opencode_pages_history_without_moving_the_transcript() {
 }
 
 #[test]
-fn opencode_dialog_pages_history_without_moving_the_transcript() {
+fn opencode_tab_opened_from_an_intent_pages_history_without_moving_the_transcript() {
     assert_stable_opencode_history(egui::vec2(1360.0, 900.0), true);
 }
 
@@ -3623,7 +3628,7 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     assert!(text.iter().any(|label| label == crate::tr!("Noch keine archivierten Nachrichten verfügbar.")));
 }
 
-fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
+fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool) {
     use crate::backend::{ArchiveRead, Event};
 
     let mut app = fixture();
@@ -3634,7 +3639,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
     let ticket = snapshot.tickets[0].id;
     snapshot.commands[0].state = CommandState::Succeeded;
     snapshot.questions.clear();
-    if dialog {
+    if from_intent {
         app.view_intent_run(ticket, Some(root));
     } else {
         app.open_session(project, root);
@@ -3644,10 +3649,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
         let output = ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
-        }, |ctx| {
-            app.draw_shell(ctx);
-            if dialog { app.draw_dialog(ctx); }
-        });
+        }, |ctx| app.draw_shell(ctx));
         let mut text = Vec::new();
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         let pane = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
@@ -3668,7 +3670,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, dialog: bool) {
     app.tabs[0].next_poll = std::time::Instant::now();
     app.poll_tabs();
     assert_eq!(app.next_request, request + 1, "Do not start a second initial read while one is in flight");
-    if dialog { let _ = draw(&mut app, size, vec![]); }
+    if from_intent { let _ = draw(&mut app, size, vec![]); }
     let (text, initial_pane, _) = draw(&mut app, size, vec![]);
     assert!(text.contains(&initial) && !text.contains(&load), "{text:?}");
 
@@ -4324,7 +4326,8 @@ fn opencode_tab_and_window_start_with_the_assigned_intent() {
 
     app.tabs.clear();
     app.view_intent(intent);
-    assert!(matches!(app.dialog, Some(Dialog::IntentView(root)) if root == command.session_root()));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tabs[app.active_tab - 1].root, command.session_root());
     assert_eq!(app.window_title(), expected.as_str());
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].intent_title = Some("Bildvorschau aktualisieren".into());
     assert_eq!(app.window_title(), "YOLO-123: Bildvorschau aktualisieren");
@@ -5072,12 +5075,10 @@ fn every_task_bucket_opens_the_unified_intent_view() {
                 },
             ],
         );
-        let Some(Dialog::IntentView(root)) = app.dialog else { panic!("Expected the intent preview") };
-        let tab = app.tabs.iter().find(|tab| tab.root == root).unwrap();
+        assert!(app.dialog.is_none());
+        let tab = &app.tabs[app.active_tab - 1];
         assert_eq!(tab.intent, Some(id));
         assert_eq!(tab.awaiting_session, draft);
-        assert!(tab.preview);
-        assert_eq!(app.active_tab, 0);
         let more = egui::Id::new("test-session-more");
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
             ctx.data_mut(|d| d.remove::<egui::Rect>(more));
@@ -5085,7 +5086,7 @@ fn every_task_bucket_opens_the_unified_intent_view() {
                 let _ = ctx.run(egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     ..Default::default()
-                }, |ctx| app.draw_dialog(ctx));
+                }, |ctx| app.draw_shell(ctx));
             }
             assert!(ctx.data(|d| d.get_temp::<egui::Rect>(more)).is_some());
         }
@@ -5095,7 +5096,40 @@ fn every_task_bucket_opens_the_unified_intent_view() {
 }
 
 #[test]
-fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened() {
+fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
+    let mut app = fixture();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    let project = snapshot.projects[0].id;
+    let run = snapshot.commands[0].clone();
+    let root = run.session_root();
+    let intent = snapshot.tickets[0].id;
+    snapshot.tickets[0].status = TicketState::Backlog;
+    snapshot.tickets[0].execution_command = None;
+    app.view_intent(intent);
+    assert!(app.tabs[app.active_tab - 1].awaiting_session);
+
+    // The session is opened separately while assignment to the Intent is still pending.
+    app.open_session(project, root);
+    assert_eq!(app.tabs.len(), 2);
+    app.tabs[1].sidebar_visible = true;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].execution_command = Some(run.id);
+    app.poll_tabs();
+    assert_eq!(app.active_tab, 2, "Assignment must not take focus from another tab");
+
+    app.active_tab = 1;
+    app.dialog = Some(Dialog::ConnectionInfo);
+    app.poll_tabs();
+    assert_eq!(app.tabs.len(), 1);
+    let tab = &app.tabs[app.active_tab - 1];
+    assert_eq!(tab.root, root);
+    assert_eq!(tab.intent, Some(intent));
+    assert!(!tab.awaiting_session);
+    assert!(tab.sidebar_visible, "Preserve the existing session tab state");
+    assert!(matches!(app.dialog, Some(Dialog::ConnectionInfo)));
+}
+
+#[test]
+fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -5113,7 +5147,10 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
-        }, |ctx| app.draw_dialog(ctx));
+        }, |ctx| {
+            app.draw_shell(ctx);
+            app.draw_dialog(ctx);
+        });
         let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(id))).unwrap();
         let texts = |output: &egui::FullOutput| {
             let mut text = Vec::new();
@@ -5123,10 +5160,9 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
 
         app.view_intent(id);
         let _ = draw(&mut app, vec![]);
-        let bounds = rect("test-intent-preview-bounds");
+        assert!(app.dialog.is_none());
         let outer_gap = crate::design::DIALOG_OUTER_GAP;
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size).shrink(outer_gap - 1.0);
-        assert!(screen.contains_rect(bounds), "{size:?}: {bounds:?}");
         let output = draw(&mut app, vec![]);
         assert!(!texts(&output).iter().any(|text| text == "Zweiter Intent"));
         assert!(!texts(&output).iter().any(|text| text == "Intents"));
@@ -5136,13 +5172,10 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
             egui::Shape::Text(text) if text.pos == title.min
                 && text.galley.job.sections[0].format.font_id == egui::FontId::monospace(14.0)
                 && text.galley.rows.len() == 1
-        )), "The OpenCode dialog uses the same compact title at {size:?}");
-        assert!((pill.left() - bounds.left() - f32::from(crate::design::DIALOG_PADDING)).abs() <= 1.0);
+        )), "The OpenCode tab uses a compact title at {size:?}");
         assert!(pill.right() < title.left() && title.right() < rect("test-session-more").left());
         assert!(title.y_range().intersects(pill.y_range()));
-        assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
         let more = rect("test-session-more");
-        assert!(bounds.contains_rect(more) && more.top() < bounds.center().y);
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-history-button"))).is_none());
         let submit = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
         let (_, transcript) = ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
@@ -5174,12 +5207,12 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         let history = rect("test-intent-history-button");
-        assert!(history.top() < bounds.center().y);
+        assert!(history.top() < screen.center().y);
         let _ = draw(&mut app, click_events(history.center()));
-        let Some(Dialog::IntentHistory { task, parent: Some(parent) }) = &app.dialog else {
+        let Some(Dialog::IntentHistory { task }) = &app.dialog else {
             panic!("Expected a separate history dialog");
         };
-        assert_eq!(*parent, root);
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
         let event = crate::backend::Event::TaskHistory(task.id, None, Ok(TaskHistoryPage {
             next_before: None,
             entries: vec![TaskHistoryEntry {
@@ -5198,31 +5231,18 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
         assert!(text.iter().any(|text| text == "Intent wurde eingeplant"));
         assert!(!text.iter().any(|text| text.contains("Vollständiger Prompt") || text == "Prompten"));
         let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
-        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect("test-intent-promote").center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.active_tab, 1);
-        assert!(!app.tabs[0].preview);
         app.active_tab = 0;
         app.view_intent(id);
         assert!(app.dialog.is_none());
         assert_eq!(app.active_tab, 1);
         assert_eq!(app.tabs.len(), 1);
-        app.tabs.clear();
-        app.active_tab = 0;
-        app.view_intent(id);
-        assert!(matches!(app.dialog, Some(Dialog::IntentView(parent)) if parent == root));
-        assert_eq!(app.active_tab, 0);
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect("test-dialog-close-rect").center()));
-        assert!(app.dialog.is_none());
-        assert!(app.tabs.is_empty(), "Closing a preview must not leave a hidden tab");
     }
 }
 
 #[test]
-fn opencode_dialog_has_a_borderless_session_surface_and_starts_without_a_sidebar() {
+fn opencode_tab_starts_full_width_and_resizes_when_the_sidebar_opens() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
@@ -5256,19 +5276,15 @@ fn opencode_dialog_has_a_borderless_session_surface_and_starts_without_a_sidebar
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(screen), events, ..Default::default()
-        }, |ctx| app.draw_dialog(ctx));
+        }, |ctx| app.draw_shell(ctx));
         let _ = draw(&mut app, vec![]);
-        let bounds = rect("test-intent-preview-bounds");
-        let expected = screen.shrink(crate::design::DIALOG_OUTER_GAP);
-        assert!((bounds.min - expected.min).length() <= 1.0 && (bounds.max - expected.max).length() <= 1.0,
-            "Expected dialog {expected:?}, got {bounds:?}");
         let output = draw(&mut app, vec![]);
         assert!(!sidebar_is_drawn(&output));
         let (transcript_id, expanded) = transcript();
         let toggle = rect("test-intent-sidebar-toggle");
-        assert!(toggle.right() < rect("test-intent-promote").left());
+        assert!(toggle.right() <= rect("test-session-more").left());
         let expanded_surface = session_surface(&output, expanded);
-        assert!((expanded_surface.left() - bounds.left()).abs() <= 1.0);
+        assert!((expanded_surface.left() - screen.left()).abs() <= 1.0);
 
         let output = draw(&mut app, click_events(toggle.center()));
         assert!(sidebar_is_drawn(&output));
@@ -5276,19 +5292,14 @@ fn opencode_dialog_has_a_borderless_session_surface_and_starts_without_a_sidebar
         assert_eq!(visible_id, transcript_id);
         assert!(expanded.left() < visible.left() - 100.0);
         let surface = session_surface(&output, visible);
-        assert!((surface.right() - bounds.right()).abs() <= 1.0);
-        assert!((surface.bottom() - bounds.bottom()).abs() <= 1.0);
+        assert!((surface.right() - expanded_surface.right()).abs() <= 1.0);
+        assert!((surface.bottom() - expanded_surface.bottom()).abs() <= 1.0);
         assert!(surface.top() >= toggle.bottom());
         let sidebar_row = ctx.data(|data| data.get_temp::<egui::Rect>(
-            egui::Id::new(("test-intent-preview-row", ticket)),
+            egui::Id::new(("test-session-intent-sidebar-row", ticket)),
         )).unwrap();
         assert!((surface.top() - sidebar_row.top()).abs() <= 1.0);
         assert!(sidebar_row.right() <= surface.left());
-        assert!(!output.shapes.iter().any(|shape| matches!(&shape.shape,
-            egui::Shape::LineSegment { points: [left, right], .. }
-                if left.y == right.y && left.y >= toggle.top() && left.y <= surface.top()
-                    && (right.x - left.x).abs() >= bounds.width() * 0.8
-        )), "There should be no horizontal divider between the header and the session");
 
         let output = draw(&mut app, click_events(toggle.center()));
         assert!(!sidebar_is_drawn(&output));
@@ -5296,7 +5307,8 @@ fn opencode_dialog_has_a_borderless_session_surface_and_starts_without_a_sidebar
         assert_eq!(expanded_surface.right_top(), surface.right_top());
         assert_eq!(expanded_surface.bottom(), surface.bottom());
         assert_eq!(rect("test-intent-sidebar-toggle"), toggle);
-        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
         assert_eq!(app.tabs[0].intent, Some(ticket));
     }
 }
@@ -5342,7 +5354,7 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     let draw = |app: &mut App, events| ctx.run(egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
         events, ..Default::default()
-    }, |ctx| app.draw_dialog(ctx));
+    }, |ctx| app.draw_shell(ctx));
     let texts = |output: egui::FullOutput| {
         let mut text = Vec::new();
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
@@ -5360,11 +5372,11 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     assert!(!text.iter().any(|text| text.contains("Versuch 2")));
 
     let _ = draw(&mut app, click_events(rect(discussion).center()));
-    assert_eq!(app.tabs[0].selected_execution, Some(reply_id));
+    assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(reply_id));
     let _ = draw(&mut app, vec![]);
     let _ = draw(&mut app, vec![]);
     let _ = draw(&mut app, click_events(rect(implementation).center()));
-    assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
+    assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(continued_id));
 
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     run.id = CommandId::new();
@@ -5381,7 +5393,7 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     let _ = draw(&mut app, vec![]);
     let first_choice = rect(egui::Id::new(("test-session-attempt", continued_id)));
     let _ = draw(&mut app, click_events(first_choice.center()));
-    assert_eq!(app.tabs[0].selected_execution, Some(continued_id));
+    assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(continued_id));
 }
 
 #[test]
@@ -5434,7 +5446,7 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
             time: Some(time),
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
-        }, |ctx| app.draw_dialog(ctx));
+        }, |ctx| app.draw_shell(ctx));
         let rect = |role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
         let gear = |output: &egui::FullOutput, role| output.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
@@ -5466,7 +5478,7 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         }
 
         let _ = draw(&mut app, 0.4, click_events(rect("Discussion").center()));
-        assert_eq!(app.tabs[0].selected_execution, Some(discussion_id));
+        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(discussion_id));
         let _ = draw(&mut app, 0.5, vec![]);
         let output = draw(&mut app, 0.6, vec![]);
         assert!(selected(&output, "Discussion"));
@@ -5482,9 +5494,6 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
             assert!(gear(&blocked, role).is_none());
             assert!(!logo(&blocked, role));
         }
-        Arc::make_mut(app.snapshot.as_mut().unwrap()).questions.clear();
-        app.online = false;
-        assert!(moon(&draw(&mut app, 1.0, vec![]), "Discussion"));
     }
 }
 
@@ -5520,7 +5529,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
-        }, |ctx| app.draw_dialog(ctx));
+        }, |ctx| app.draw_shell(ctx));
         let rect = |role| ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
         let _ = draw(&mut app, vec![]);
         let mut text = Vec::new();
@@ -5530,7 +5539,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
         assert!(!text.iter().any(|text| text.contains("Versuch 2")));
         assert!(rect("Git Merge").right() < rect("Merger").left());
         let _ = draw(&mut app, click_events(rect("Git Merge").center()));
-        assert_eq!(app.tabs[0].selected_execution, Some(git_id));
+        assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(git_id));
 
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         agent.id = CommandId::new();
@@ -5541,7 +5550,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
 }
 
 #[test]
-fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
+fn opencode_tab_switches_runs_without_a_dialog() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -5590,8 +5599,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id)).unwrap();
         let toggle = egui::Id::new("test-intent-sidebar-toggle");
         let close = egui::Id::new("test-dialog-close-rect");
-        let promote = egui::Id::new("test-intent-promote");
-        let open_dialog = egui::Id::new("test-session-open-dialog");
+        let more = egui::Id::new("test-session-more");
         let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"]
             .map(|role| egui::Id::new(("test-session-role", role)));
         let reviewer = roles[2];
@@ -5618,36 +5626,21 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         app.view_intent(intent);
         let _ = draw(&mut app, vec![]);
         let output = draw(&mut app, vec![]);
-        assert_header_fill(&output, promote, size.x - 2.0 * crate::design::DIALOG_OUTER_GAP);
-        let dialog_title = rect(egui::Id::new("test-intent-title"));
-        let dialog_status = rect(egui::Id::new("test-intent-title-pill"));
-        let dialog_close = rect(close);
-        assert!(dialog_status.right() < dialog_title.left() && dialog_title.right() < dialog_close.left());
         let mut text = Vec::new();
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|text| text.contains("PARITY-42") && text.contains("Vorschau verbessern")));
         assert!(rect(reviewer).bottom() < transcript().top());
-        let _ = draw(&mut app, click_events(rect(promote).center()));
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
-        ctx.data_mut(|data| {
-            for id in [close, promote, toggle, egui::Id::new("test-intent-title-pill")].into_iter().chain(roles) {
-                data.remove::<egui::Rect>(id);
-            }
-        });
-        let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        assert_header_fill(&output, open_dialog, size.x);
-        assert!(!sidebar_drawn(&output), "Promotion keeps the sidebar hidden");
+        assert_header_fill(&output, more, size.x);
+        assert!(!sidebar_drawn(&output), "The tab starts with the sidebar hidden");
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(close)).is_none());
-        assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());
-        assert!(rect(toggle).right() < rect(open_dialog).left());
         let pill = rect(egui::Id::new("test-intent-title-pill"));
         let title = rect(egui::Id::new("test-intent-title"));
         assert!(pill.right() < title.left() && title.right() < rect(toggle).left());
         for id in roles {
             let bounds = rect(id);
-            assert!(bounds.top() >= rect(open_dialog).bottom());
+            assert!(bounds.top() >= rect(more).bottom());
             assert!(bounds.bottom() < transcript().top());
             assert!(bounds.right() < size.x);
         }
@@ -5656,30 +5649,6 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(sidebar_drawn(&output));
         assert!(transcript().left() > expanded.left() + 100.0);
         assert!((transcript().right() - expanded.right()).abs() < 1.0);
-
-        let (original_tab, original_run) = (app.active_tab, app.tabs[app.active_tab - 1].selected_execution);
-        let _ = draw(&mut app, click_events(rect(open_dialog).center()));
-        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
-        let _ = draw(&mut app, vec![]);
-        let output = draw(&mut app, vec![]);
-        assert!(sidebar_drawn(&output));
-        assert!(rect(toggle).right() < rect(promote).left());
-        assert!(rect(promote).right() < rect(close).left());
-        assert!(rect(reviewer).bottom() < transcript().top());
-        let _ = draw(&mut app, click_events(rect(close).center()));
-        assert!(app.dialog.is_none());
-        assert_eq!(app.active_tab, original_tab);
-        assert_eq!(app.tabs.len(), 1);
-        assert!(!app.tabs[original_tab - 1].preview);
-        assert_eq!(app.tabs[original_tab - 1].selected_execution, original_run);
-
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect(open_dialog).center()));
-        let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, click_events(rect(promote).center()));
-        assert!(app.dialog.is_none());
-        assert_eq!(app.active_tab, original_tab);
-        assert_eq!(app.tabs.len(), 1, "Switching back must reuse the existing tab");
 
         let _ = draw(&mut app, vec![]);
         let more = rect(egui::Id::new("test-session-more"));
@@ -5707,7 +5676,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
 }
 
 #[test]
-fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
+fn intent_tab_sidebar_rows_keep_ticket_pills_status_and_full_width_selection() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -5735,12 +5704,12 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
             events, ..Default::default()
-        }, |ctx| app.draw_dialog(ctx));
+        }, |ctx| app.draw_shell(ctx));
         let row = |id| ctx.data(|data| data.get_temp::<egui::Rect>(
-            egui::Id::new(("test-intent-preview-row", id)),
+            egui::Id::new(("test-session-intent-sidebar-row", id)),
         )).unwrap();
         let pill_color = |id| ctx.data(|data| data.get_temp::<egui::Color32>(
-            egui::Id::new(("test-intent-preview-pill-color", id)),
+            egui::Id::new(("test-session-intent-sidebar-pill-color", id)),
         )).unwrap();
         let has_selection = |output: &egui::FullOutput, row: egui::Rect| {
             output.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -5779,12 +5748,13 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         assert_eq!(pill_color(first_id), crate::app::MUTED);
         assert_eq!(pill_color(next_id), crate::app::MUTED);
 
-        // Clicking inside the padding also selects a row, without closing the dialog.
+        // Clicking inside the padding also selects a row in the same tab.
         let hit = |rect: egui::Rect| rect.left_top() + egui::vec2(7.0, 7.0);
         let _ = draw(&mut app, click_events(hit(first)));
         assert_eq!(app.tabs[0].selected_execution, None, "Keep the full session on reselect");
         let _ = draw(&mut app, click_events(hit(next)));
-        assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
+        assert!(app.dialog.is_none());
+        assert_eq!(app.tabs[app.active_tab - 1].root, root);
         assert_eq!(app.tabs[0].intent, Some(next_id));
         let output = draw(&mut app, vec![]);
         assert!(has_selection(&output, row(next_id)));
@@ -7256,7 +7226,8 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     snapshot.intent_routing_commands.insert(id, root);
     assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Runner offline"));
     app.view_intent(id);
-    assert!(matches!(app.dialog, Some(Dialog::IntentView(session)) if session == root));
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tabs[app.active_tab - 1].root, root);
     assert!(!app.tabs[0].awaiting_session);
 }
 
@@ -9074,8 +9045,8 @@ fn fresh_retry_receipt_replaces_the_failed_preview_with_the_queue() {
         Ok(serde_json::to_value(ticket).unwrap())));
     app.receive();
     assert!(app.settings.pending.is_empty());
-    let Some(Dialog::IntentView(root)) = app.dialog else { panic!("Missing intent preview") };
-    assert!(app.tabs.iter().any(|tab| tab.root == root && tab.awaiting_session));
+    assert!(app.dialog.is_none());
+    assert!(app.tabs[app.active_tab - 1].awaiting_session);
 }
 
 #[test]
@@ -9215,7 +9186,7 @@ fn opencode_question_layout_separates_headings_options_and_followup_questions() 
 
 #[test]
 fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
-    for (size, dialog) in [(egui::vec2(820.0, 560.0), true), (egui::vec2(1100.0, 800.0), false)] {
+    for (size, from_intent) in [(egui::vec2(820.0, 560.0), true), (egui::vec2(1100.0, 800.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let root = snapshot.commands[0].session_root();
@@ -9226,7 +9197,7 @@ fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
             "key":"response", "title":"Pick an answer", "type":"string",
             "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
         }]});
-        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+        if from_intent { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
         let message = |sequence, revision, text: String| Arc::new(ArchivedMessage {
             sequence, sample_revision: revision, captured_unix_ms: sequence,
             message: json!({"id":format!("message-{sequence}"),"type":"assistant","text":text}),
@@ -9235,10 +9206,7 @@ fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| ctx.run(egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default()
-        }, |ctx| {
-            app.draw_shell(ctx);
-            if dialog { app.draw_dialog(ctx); }
-        });
+        }, |ctx| app.draw_shell(ctx));
         let pane = || ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
         let answer_gap = |output: &egui::FullOutput| {
             let (_, viewport) = pane();
@@ -9933,8 +9901,8 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     let button_id = egui::Id::new(("test-task-row-view", ticket));
     let pos = ctx.data(|d| d.get_temp::<egui::Rect>(button_id)).unwrap().center();
     let _ = render(&mut app, click_events(pos));
-    assert!(matches!(app.dialog, Some(Dialog::IntentView(id)) if id == root));
-    assert!(app.tabs[0].preview);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tabs[app.active_tab - 1].root, root);
     assert_eq!(app.tabs[0].selected_execution, None);
     let before_archive = render(&mut app, vec![]);
     assert!(before_archive.iter().any(|s| s == "Antwort aus Ausführung 10."), "{before_archive:?}");
@@ -9962,8 +9930,6 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     }
     assert_eq!(app.tabs[0].archives.len(), executions.len());
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
-    let promote = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-promote"))).unwrap();
-    let _ = render(&mut app, click_events(promote.center()));
     assert!(app.dialog.is_none());
     assert_eq!(app.active_tab, 1);
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
@@ -10000,16 +9966,18 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     let Some(CommandOutput::Agent { agent }) = &mut s.commands.last_mut().unwrap().result else { panic!("Missing Merger result") };
     agent.summary = format!("{PUBLICATION_BLOCKED_PREFIX}\n{LOCAL_PUBLICATION_OVERLAP}: test.rs");
     assert_eq!(task_session_command(s, &s.tickets[0]).unwrap().id, source);
+    let merger = s.commands.last().unwrap().id;
     app.view_intent(ticket);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(merger));
     let text = render(&mut app, vec![]);
-    assert!(text.iter().any(|s| s.contains("Antwort aus Ausführung 10.")), "{text:?}");
     assert!(text.iter().any(|s| s.contains("test.rs")), "{text:?}");
     assert!(!text.iter().any(|s| s.contains(PUBLICATION_BLOCKED_PREFIX)
         || s.contains("Änderungen liegen im Worktree, nicht im Zielbranch.")), "{text:?}");
 }
 
 #[test]
-fn opencode_transcript_wraps_long_lines_inside_the_intent_preview() {
+fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();

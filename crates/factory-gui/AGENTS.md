@@ -140,13 +140,8 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - **OpenCode-Ansicht:** CLI-artiger, durchgehender Monospace-Verlauf über die
    verfügbare Breite mit 14 pt Schrift für Text, Toolausgaben und Patch-Code;
    gemeinsam über `CLI_FONT_SIZE` steuern, ohne die übrige GUI zu verkleinern.
-   Tab und Dialog zeigen dieselben Kopfaktionen; nur der Dialog hat im
-   Inhaltskopf ein Schließen-X. Phasen-Tabs stehen in beiden Ansichten direkt
-   unter dem Inhaltskopf, nicht im Kopfmenü. Die Aktion zum Ansichtswechsel
-   ist bewusst spiegelbildlich: „Als Tab öffnen“ im Dialog, „Als Dialog öffnen“ im Tab.
-   Sie öffnet dieselbe Session im Dialog, ohne den vorhandenen Tab zu schließen.
-   Schließen oder „Als Tab öffnen“ führt zum vorhandenen Tab zurück, ohne ihn
-   zu duplizieren.
+   Sessions öffnen immer direkt im Tab; ein vorhandener Tab wird wiederverwendet.
+   Phasen-Tabs stehen direkt unter dem Inhaltskopf, nicht im Kopfmenü.
   Markdown und Code rendern, Nutzernachrichten mit linker
   Akzentlinie, kompakte benannte Toolzeilen. Keine schmalen Archivkarten und
   keine Rohdaten-/Exportknöpfe pro Nachricht im normalen Lesefluss. Technische

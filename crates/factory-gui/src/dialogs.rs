@@ -72,8 +72,7 @@ pub enum Dialog {
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
     TaskQueue(Box<TaskDialog>),
-    IntentView(CommandId),
-    IntentHistory { task: Box<TaskDialog>, parent: Option<CommandId> },
+    IntentHistory { task: Box<TaskDialog> },
     TaskEditing {
         id: TicketId,
         request: u64,
@@ -168,7 +167,6 @@ struct QuestionAnswer {
     decision: String,
 }
 pub struct FormDialog {
-    pub(crate) intent_parent: Option<CommandId>,
     pub(crate) settings_baseline: Option<Value>,
     pub id: RequestId,
     pub title: String,
@@ -254,7 +252,6 @@ impl Dialog {
     }
     pub fn form(title: &str, help: &str, method: &str, path: String, body: Value) -> Self {
         Self::Form(FormDialog {
-            intent_parent: None,
             settings_baseline: None,
             id: RequestId::new(),
             title: title.into(),
@@ -311,20 +308,9 @@ impl Dialog {
         }
         let mut close = false;
         let viewport = ctx.content_rect();
-        let window_frame = egui::Frame::window(&ctx.style());
-        let frame = if matches!(self, Self::IntentView(_)) {
-            // Only the header and sidebar have padding. The session fills the lower edge.
-            window_frame.inner_margin(0).stroke(egui::Stroke::NONE).corner_radius(egui::CornerRadius {
-                sw: 0, se: 0, ..window_frame.corner_radius
-            })
-        } else {
-            window_frame.inner_margin(design::DIALOG_PADDING)
-        };
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
         let mut content_size = design::dialog_content_size(viewport.size());
-        if matches!(self, Self::IntentView(_)) {
-            content_size = (viewport.size() - egui::Vec2::splat(2.0 * design::DIALOG_OUTER_GAP)
-                - frame.total_margin().sum()).max(egui::Vec2::splat(80.0));
-        } else if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings) {
+        if matches!(self, Self::ProjectSettings(_) | Self::FactorySettings) {
             content_size.x = (viewport.width()
                 - 2.0 * (design::DIALOG_OUTER_GAP + design::DIALOG_PADDING as f32))
                 .clamp(80.0, 1100.0);
@@ -365,7 +351,6 @@ impl Dialog {
             }
             .into(),
             Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
-            Self::IntentView(_) => "OpenCode".into(),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
             Self::ProjectSettings(settings) => settings.title(app),
@@ -383,7 +368,6 @@ impl Dialog {
         let modal_id = match self {
             Self::Form(f) => egui::Id::new(("factory-form", f.id)),
             Self::Task(t) => egui::Id::new(("factory-task", t.id)),
-            Self::IntentView(root) => egui::Id::new(("intent-preview", *root)),
             Self::IntentHistory { task, .. } => egui::Id::new(("intent-history", task.id)),
             Self::Read { request, .. } => egui::Id::new(("factory-read", *request)),
             Self::ProjectSettings(settings) => {
@@ -395,14 +379,7 @@ impl Dialog {
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
             _ => egui::Id::new("factory-dialog"),
         };
-        let mut modal = egui::Modal::new(modal_id).frame(frame);
-        if matches!(self, Self::IntentView(_)) {
-            // Keep the margins stable even while resizing, regardless of the Area's previous size.
-            modal = modal.area(egui::Modal::default_area(modal_id)
-                .anchor(egui::Align2::LEFT_TOP, egui::Vec2::splat(design::DIALOG_OUTER_GAP))
-                .constrain(false)
-                .default_size(content_size + frame.total_margin().sum()));
-        }
+        let modal = egui::Modal::new(modal_id).frame(frame);
         let blocked = matches!(self, Self::Task(task) if task.is_transferring(app))
             .then_some(crate::tr!("Der Intent wird gerade übertragen."))
             .or_else(|| matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
@@ -417,11 +394,6 @@ impl Dialog {
                 // height or its previous small content height.
                  ui.set_max_height(content_size.y);
                 let header_top = ui.cursor().top();
-                   if let Self::IntentView(root) = self {
-                       close = app.tabs.iter().position(|tab| tab.root == *root)
-                           .is_none_or(|index| app.session_dialog(ui, index, content_size.y));
-                      return;
-                  }
                   header_close = design::dialog_header(ui, &title).clicked();
                   ui.separator();
                   let body_height = (content_size.y - (ui.cursor().top() - header_top)).max(40.0);
@@ -641,7 +613,7 @@ impl Dialog {
                     });
                 }
                  Self::Task(_) => {},
-                 Self::IntentView(_) | Self::IntentHistory { .. } => unreachable!(),
+                 Self::IntentHistory { .. } => unreachable!(),
                 Self::ProjectSettings(_)=>{},
                  Self::FactorySettings=>{},
                  Self::ModelSetupRequired=>{},
@@ -696,10 +668,6 @@ impl Dialog {
         #[cfg(test)]
         if matches!(self, Self::ModelSetupRequired) {
             ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-model-setup-rect"), response.response.rect));
-        }
-        #[cfg(test)]
-        if matches!(self, Self::IntentView(_)) {
-            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-preview-bounds"), response.response.rect));
         }
         #[cfg(test)]
         if matches!(self, Self::IntentHistory { .. }) {
