@@ -3771,7 +3771,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(logo.is_positive() && logo.right() < session.0.left());
     assert!(session.0.left() - logo.right() >= ctx.style().spacing.item_spacing.x + 7.5);
     assert!((logo.height() - (56.0 * 4.0 / 3.0 - 20.0)).abs() < 1.0);
-    assert!((session.0.bottom() - logo.bottom() - 10.0).abs() < 1.0);
+    assert!((logo.top() - (session.0.bottom() - logo.bottom())).abs() < 1.0);
     assert_eq!(session.0.height(), crate::design::SECTION_TAB_HEIGHT);
     let output = draw(&mut app, vec![]);
     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -4065,11 +4065,12 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     }
     let ctx = app.backend.context().clone();
     let time = std::cell::Cell::new(0.0);
+    let width = std::cell::Cell::new(820.0);
     let draw = |app: &mut App, events| ctx.run(
         egui::RawInput {
             time: Some({ let next = time.get() + 1.0 / 60.0; time.set(next); next }),
             screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO, egui::vec2(820.0, 560.0),
+                egui::Pos2::ZERO, egui::vec2(width.get(), 560.0),
             )),
             events,
             ..Default::default()
@@ -4100,9 +4101,18 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     assert!((initial_offset - (content - viewport.width())).abs() < 1.0,
         "offset {initial_offset}, content {content}, viewport {viewport:?}");
     assert!(pinned.right() < arrow("Tabs nach links").left());
-    let info = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-about"))).unwrap();
-    let right_arrow = arrow("Tabs nach rechts");
-    assert!(right_arrow.top() >= info.bottom() && right_arrow.right() <= 820.0);
+    let assert_rows = || {
+        let rect = |key| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+        let (status, settings, info) = (rect("test-header-connect"), rect("test-header-settings"), rect("test-header-about"));
+        let right_arrow = arrow("Tabs nach rechts");
+        let viewport = scroll().0;
+        for action in [status, settings, info] {
+            assert!(action.bottom() < viewport.top().min(right_arrow.top()));
+        }
+        assert!(viewport.right() > settings.left());
+        assert!((right_arrow.right() - info.right()).abs() < 1.0);
+    };
+    assert_rows();
     assert!((arrow("Tabs nach rechts").left() - viewport.right() - ctx.style().spacing.item_spacing.x).abs() < 1.0);
     let last: egui::Rect = ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(
         egui::Id::new(("test-header-tab", app.tabs.len())),
@@ -4134,6 +4144,9 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
         for _ in 0..60 { let _ = draw(&mut app, vec![]); }
         assert!(scroll().2 < before);
     }
+    width.set(1200.0);
+    let _ = draw(&mut app, vec![]);
+    assert_rows();
     click(&mut app, pinned.center());
     assert_eq!(app.active_tab, 0);
     assert_eq!(logo(), pinned);

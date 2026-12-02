@@ -620,29 +620,21 @@ impl App {
              HEADER_STATUS_MAX_WIDTH - sync_width, 1,
         ));
         let gap = ui.spacing().item_spacing.x;
-        let controls = 2.0 * (design::ICON_BUTTON_SIZE + gap);
-        let actions_width = galley.size().x + controls + sync_width;
+        let actions_width = galley.size().x + 2.0 * (design::ICON_BUTTON_SIZE + gap) + sync_width;
         let tab_count = self.tabs.iter().filter(|tab| !tab.preview).count();
-        let tab_room = ui.available_width() - logo_size.x - LOGO_GAP - 2.0 * gap - actions_width;
-        // On narrow windows, give the tabs their own row before they get too
-        // little room to reveal a full tab (including the close control).
-        let stacked = tab_count > 0 && tab_room < TAB_WIDTH + if tab_count > 1 {
-            controls + 2.0 * gap
-        } else { 0.0 };
-        let row_height = (HEADER_LOGO_HEIGHT + HEADER_PADDING as f32).max(if stacked {
-            design::ICON_BUTTON_SIZE + gap + design::SECTION_TAB_HEIGHT
-        } else { 0.0 });
+        // Keep the tab strip below the actions at every width, even when it is empty.
+        let tab_row_height = design::SECTION_TAB_HEIGHT.max(design::ICON_BUTTON_SIZE);
+        let row_height = (logo_size.y + HEADER_PADDING as f32).max(
+            design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.y + tab_row_height,
+        );
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
             self.header_actions(ui, &status, color, galley, actions_width, sync);
-            if !stacked {
-                ui.set_max_width(ui.available_width() - actions_width - gap);
-            }
             let (logo_id, logo_slot) = ui.allocate_space(egui::vec2(logo_size.x, row_height));
             let logo_rect = egui::Rect::from_min_size(
-                egui::pos2(logo_slot.left(), logo_slot.bottom() - HEADER_PADDING as f32 - logo_size.y),
+                egui::pos2(logo_slot.left(), logo_slot.center().y - (logo_size.y + HEADER_PADDING as f32) / 2.0),
                 logo_size,
             );
             let logo = ui.interact(logo_rect, logo_id, egui::Sense::click());
