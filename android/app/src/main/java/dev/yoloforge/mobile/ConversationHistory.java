@@ -6,7 +6,7 @@ import org.json.JSONObject;
 /** A recent conversation window, with independent forward and backward cursors. */
 final class ConversationHistory {
     record Message(String source, JSONObject value, long sequence, long created) {}
-    record Page(List<Message> messages, boolean hasOlder) {}
+    record Page(List<Message> messages, boolean hasOlder, boolean confirmedEmpty) {}
     private record Window(long sequence, long before, boolean complete, List<Message> messages) {}
     private record Older(String id, long before) {}
 
@@ -23,35 +23,86 @@ final class ConversationHistory {
 
     static final class Reader {
         private final Map<String,Window> cache=new HashMap<>();
+        // Excerpts have no archive cursor. Keep them out of archive delta merges.
+        private final Map<String,List<Message>> emptyWindowExcerpts=new HashMap<>();
         private List<String> sources=List.of();
+        private String liveSource="";
+        private List<Message> liveTail=List.of();
 
-        Page read(Api client,List<String> sources,boolean force)throws Exception{
+        Page read(Api client,List<String> sources,boolean force,String active)throws Exception{
             this.sources=sources;
+            if(!liveSource.equals(active)&&!sources.contains(liveSource))liveTail=List.of();
+            Exception failure=null;
             boolean needRecent=true;
             for(int i=sources.size()-1;i>=0;i--){
                 checkCancelled();
-                String id=sources.get(i);Window previous=cache.get(id),window=previous;
-                if(previous==null){
-                    // A continuation can finish without archiving a message of its own.
-                    if(needRecent)window=latest(client,id);
-                }else if(force||!previous.complete()){
-                    window=force&&previous.sequence()==0?latest(client,id):
-                        previous.sequence()<0?excerptWindow(client,id):delta(client,id,previous);
-                }
-                if(window!=null){
-                    cache.put(id,window);
-                    if(!window.messages().isEmpty()||window.before()>0)needRecent=false;
+                String id=sources.get(i);Window previous=cache.get(id);
+                try{
+                    if(previous==null){
+                        if(needRecent)remember(client,id,latest(client,id));
+                    }else if(force||!previous.complete()){
+                        remember(client,id,force&&emptyArchive(previous)?latest(client,id):
+                            previous.sequence()<0?excerpt(client,id):delta(client,id,previous));
+                    }else if(emptyArchive(previous)&&!emptyWindowExcerpts.containsKey(id)){
+                        remember(client,id,previous); // Retry a failed excerpt read even after the archive closes.
+                    }
+                }catch(InterruptedException cancelled){throw cancelled;}
+                catch(Exception error){failure=error;}
+                Window window=cache.get(id);
+                // A continuation can finish without archiving a message of its own.
+                if(window!=null&&(!visibleMessages(id,window).isEmpty()||window.before()>0))needRecent=false;
+            }
+            Window current=cache.get(active);
+            // The lossless archive scans oldest first. Its cursor can lag the
+            // current turn, so use the bounded newest sample as a temporary tail.
+            if(!active.isEmpty()&&sources.contains(active)&&(current==null||
+                !current.complete()&&current.sequence()>=0&&!emptyArchive(current))){
+                checkCancelled();
+                try{
+                    List<Message> sample=excerpt(client,active).messages();
+                    if(!active.equals(liveSource)||!sameExcerpt(sample,liveTail))liveTail=sample;
+                    liveSource=active;
+                }catch(Exception error){
+                    checkCancelled();
+                    if(!(error instanceof Api.HttpFailure http&&http.status==404))
+                        android.util.Log.w("YoloForge","OpenCode live sample read failed",error);
                 }
             }
-            return page();
+            Window sampled=cache.get(liveSource);
+            if(sampled!=null&&(sampled.complete()||emptyArchive(sampled)))liveTail=List.of();
+            if(failure!=null&&cache.isEmpty()&&liveTail.isEmpty())throw failure;
+            return page(failure==null);
+        }
+
+        private void remember(Api client,String id,Window window)throws Exception{
+            cache.put(id,window);
+            if(emptyArchive(window)){
+                List<Message> sample;
+                try{sample=excerpt(client,id).messages();}
+                catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;sample=List.of();}
+                List<Message> previous=emptyWindowExcerpts.get(id);
+                if(previous==null||!sameExcerpt(sample,previous))emptyWindowExcerpts.put(id,sample);
+            }else emptyWindowExcerpts.remove(id);
+        }
+
+        private List<Message> visibleMessages(String id,Window window){
+            return emptyWindowExcerpts.getOrDefault(id,window.messages());
+        }
+
+        // Keep row identity across unchanged polls so the viewport isn't rebuilt.
+        private static boolean sameExcerpt(List<Message> left,List<Message> right){
+            if(left.size()!=right.size())return false;
+            for(int i=0;i<left.size();i++)
+                if(!left.get(i).value().toString().equals(right.get(i).value().toString()))return false;
+            return true;
         }
 
         Page older(Api client)throws Exception{
             Older target=older();
-            if(target==null)return page();
+            if(target==null)return page(false);
             checkCancelled();
             String id=target.id();long before=target.before();
-            if(before==0)cache.put(id,latest(client,id));
+            if(before==0)remember(client,id,latest(client,id));
             else{
                 Window previous=cache.get(id);
                 JSONObject reply=client.request("GET",endpoint(id)+"&before="+before,null);
@@ -60,7 +111,7 @@ final class ConversationHistory {
                 cache.put(id,new Window(previous.sequence(),next,previous.complete(),
                     ordered(List.of(messages(id,reply),previous.messages()))));
             }
-            return page();
+            return page(false);
         }
 
         private Older older(){
@@ -72,11 +123,42 @@ final class ConversationHistory {
             return null;
         }
 
-        private Page page(){
+        private Page page(boolean readSucceeded){
             List<List<Message>> batches=new ArrayList<>();
-            for(String id:sources){Window window=cache.get(id);if(window!=null)batches.add(window.messages());}
-            return new Page(ordered(batches),older()!=null);
+            for(String id:sources){Window window=cache.get(id);if(window!=null)batches.add(visibleMessages(id,window));}
+            List<Message> rows=ordered(batches);
+            if(!liveTail.isEmpty()&&sources.contains(liveSource)){
+                Map<String,Integer> ids=new HashMap<>();
+                for(int i=0;i<rows.size();i++)ids.put(rows.get(i).value().optString("id"),i);
+                int start=liveTail.size();
+                while(start>0&&!ids.containsKey(liveTail.get(start-1).value().optString("id")))start--;
+                if(start>0){
+                    Message sample=liveTail.get(start-1);
+                    int i=ids.get(sample.value().optString("id"));
+                    Message row=rows.get(i);
+                    if(extendsPlainAssistantText(row.value(),sample.value()))
+                        rows.set(i,new Message(row.source(),sample.value(),row.sequence(),row.created()));
+                }
+                rows.addAll(liveTail.subList(start,liveTail.size()));
+            }
+            boolean hasOlder=older()!=null;
+            return new Page(rows,hasOlder,readSucceeded&&!sources.isEmpty()&&!hasOlder&&rows.isEmpty());
         }
+    }
+
+    private static boolean emptyArchive(Window window){
+        return window.sequence()==0&&window.before()==0&&window.messages().isEmpty();
+    }
+
+    // Keep lossless tool parts and attachment metadata. Only extend a plain,
+    // unfinished response when the excerpt demonstrably continues its text.
+    private static boolean extendsPlainAssistantText(JSONObject archived,JSONObject sample){
+        if(!"assistant".equals(archived.optString("type",archived.optString("role")))||!archived.isNull("error"))return false;
+        JSONObject time=archived.optJSONObject("time");
+        if(time!=null&&!time.isNull("completed"))return false;
+        if(!archived.isNull("files")||!archived.isNull(ArchiveContent.KEY))return false;
+        String old=OpenCodeTranscript.plainAssistantText(archived), newer=sample.optString("text").trim();
+        return !old.isBlank()&&newer.length()>old.length()&&newer.startsWith(old)&&!newer.contains("\n[Tool:");
     }
 
     private static String path(String id){return "/v1/commands/"+id;}
@@ -86,12 +168,8 @@ final class ConversationHistory {
         JSONObject page;
         try{page=client.optionalObject(endpoint(id));}
         catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;page=null;}
-        if(page==null)return excerptWindow(client,id);
-        long sequence=page.optLong("next_after",page.optLong("latest_sequence")),before=page.optLong("next_before");
-        List<Message> rows=messages(id,page);
-        // An empty archive does not imply the Factory has no saved transcript excerpt.
-        if(rows.isEmpty()&&sequence==0&&before==0)rows=excerpt(client,id);
-        return new Window(sequence,before,complete(page),rows);
+        if(page==null)return excerpt(client,id);
+        return new Window(page.optLong("next_after",page.optLong("latest_sequence")),page.optLong("next_before"),complete(page),messages(id,page));
     }
 
     private static Window delta(Api client,String id,Window previous)throws Exception{
@@ -109,13 +187,9 @@ final class ConversationHistory {
             }
             long next=page.getLong("next_after");
             if(next<cursor||page.optBoolean("more_newer")&&next==cursor)throw new IllegalStateException("Conversation cursor did not advance");
-            if(!page.optBoolean("more_newer")){
-                // Sequence zero held at most an excerpt, not rows to merge into the full archive.
-                List<Message> rows=changes.isEmpty()?previous.messages():ordered(List.of(
-                    previous.sequence()==0?List.of():previous.messages(),changes));
+            if(!page.optBoolean("more_newer"))
                 return new Window(next,previous.before(),complete(page)&&next>=page.optLong("latest_sequence"),
-                    rows);
-            }
+                    changes.isEmpty()?previous.messages():ordered(List.of(previous.messages(),changes)));
             cursor=next;
         }
     }
@@ -127,18 +201,12 @@ final class ConversationHistory {
 
     // Older servers cannot page backwards. Use their bounded recent excerpt
     // instead of replaying the complete archive from its first revision.
-    private static Window excerptWindow(Api client,String id)throws Exception{
-        return new Window(-1,0,false,excerpt(client,id));
-    }
-
-    private static List<Message> excerpt(Api client,String id)throws Exception{
+    private static Window excerpt(Api client,String id)throws Exception{
         List<Message> all=new ArrayList<>();
-        JSONObject excerpt;
-        try{excerpt=client.optionalObject(path(id)+"/excerpt");}
-        catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;return all;}
+        JSONObject excerpt=client.optionalObject(path(id)+"/excerpt");
         for(JSONObject value:IntentFlow.records(excerpt==null?null:excerpt.optJSONArray("messages")))
             all.add(message(id,value,all.size(),0));
-        return all;
+        return new Window(-1,0,false,all);
     }
 
     private static List<Message> messages(String id,JSONObject page){

@@ -657,6 +657,8 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             JSONObject question=questionToolFixture();
+            JSONObject run=sample.getJSONArray("commands").getJSONObject(0);
+            run.put("state","accepted").put("agent_progress",new JSONObject().put("phase","waiting_input"));
             sample.put("questions",new org.json.JSONArray().put(question));
             factory.reply(SNAPSHOT,200,sample.toString());
             String window="GET /v1/commands/run/archive/window?conversation=true";
@@ -682,27 +684,76 @@ public final class AppFlowTest {
                 assertTrue(modal.getHeight()<decor.getHeight()/2);
                 assertTrue(close.isShown());
             });
-            tap(center(close));waitLabel("Wie soll es weitergehen?");click("Rückfrage öffnen");
+            tap(center(close));waitLabel("Wie soll es weitergehen?");
+            instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet")));
+            click("Rückfrage öffnen");
             try(var answer=factory.hold("POST /v1/questions/tool-question/answer",200,"{}")){
                 tap(center(windowControl("Zeitnah umsetzen",false,true)));answer.await();
                 assertEquals("yes",new JSONObject(answer.body).getJSONObject("answer").getString("q0"));
                 waitLabel("\nZeitnah umsetzen\n");
+                waitLabel("OpenCode arbeitet");
                 question.put("state","answered").put("revision",2).put("answer",new JSONObject().put("q0","yes"));
                 factory.reply(SNAPSHOT,200,sample.toString());
-                factory.reply(window+"&after=2",200,"{\"next_after\":2,\"entries\":[]}");
-                factory.reply(window+"&after=1",200,new JSONObject().put("next_after",2).put("entries",new org.json.JSONArray()
-                    .put(conversationEntry("result",2,2,"Ich setze es um."))).toString());
+                factory.reply("GET /v1/commands/run/excerpt",200,"""
+                    {"messages":[{"id":"tool","kind":"assistant","text":"Ich brauche eine Auswahl."},
+                    {"id":"result","kind":"assistant","text":"Ich setze es um."}]}
+                    """);
             }
             waitLabel("Ich setze es um.");
-            TextView answered=(TextView)windowControl("Beantwortet",false);
+            TextView answered=(TextView)waitLabel("Beantwortet");
             instrument.runOnMainSync(()->{
                 View decor=activity.getWindow().getDecorView();
                 assertEquals(FactoryStyle.MUTED,answered.getCurrentTextColor());
+                assertNotNull(answered.getBackground());
+                assertEquals(((View)answered.getParent()).getWidth(),answered.getRight());
+                assertTrue(labelPosition(decor,"Beantwortet")<labelPosition(decor,"Wie soll es weitergehen?"));
                 assertTrue(labelPosition(decor,"Wie soll es weitergehen?")<labelPosition(decor,"\nZeitnah umsetzen\n"));
                 assertTrue(labelPosition(decor,"\nZeitnah umsetzen\n")<labelPosition(decor,"Ich setze es um."));
             });
+            run.put("state","succeeded");factory.reply(SNAPSHOT,200,sample.toString());
+            waitLabel("Fertig");
+            factory.reply(window+"&after=1",200,new JSONObject().put("next_after",2)
+                .put("status",new JSONObject().put("final_scan_complete",true)).put("entries",new org.json.JSONArray()
+                    .put(conversationEntry("result",2,2,"Archivierte Fortsetzung"))).toString());
+            waitLabel("Archivierte Fortsetzung");
+            instrument.runOnMainSync(()->{
+                View decor=activity.getWindow().getDecorView();
+                assertFalse(hasLabel(decor,"OpenCode arbeitet"));
+                assertFalse(hasLabel(decor,"Ich setze es um."));
+                assertTrue(hasLabel(decor,"Wie soll es weitergehen?"));
+            });
             assertEquals(1,factory.count(window));
             assertEquals(0,factory.count("POST /v1/commands/run/manual-prompt"));
+        });
+    }
+
+    @Test public void openCodeShowsArchivedToolQuestionWithoutAFactoryForm() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            var entry=conversationEntry("archived-question",1,1,"");
+            entry.getJSONObject("message").put("content",new org.json.JSONArray("""
+                [{"type":"tool","name":"question","state":{"status":"completed",
+                  "input":{"questions":[{"question":"Welche Variante soll verwendet werden?"}]}}}]
+                """));
+            factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,
+                new JSONObject().put("next_after",1).put("entries",new org.json.JSONArray().put(entry)).toString());
+            openDemoSessions(factory,vault);click("Testsession");
+            waitLabel("Welche Variante soll verwendet werden?");
+            assertFalse(controlExists("Rückfrage öffnen"));
+        });
+    }
+
+    @Test public void openCodeShowsWorkingDotsBeforeThePromptReceipt() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject sample=new JSONObject(snapshot(false));
+            sample.put("manual_sessions",new org.json.JSONArray().put("run"));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            openDemoSessions(factory,vault);click("Testsession");
+            fill("OpenCode-Prompt","Ein weiterer Prompt");
+            instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet")));
+            try(var gate=factory.hold("POST /v1/commands/run/manual-prompt",409,"{}")){
+                click("Prompt senden");gate.await();
+                waitLabel("OpenCode arbeitet");
+            }
         });
     }
 
@@ -1329,9 +1380,12 @@ public final class AppFlowTest {
             var pager=ancestor(waitLabel("Orchestrator (0)"),androidx.viewpager.widget.ViewPager.class);
             instrument.runOnMainSync(()->pager.setCurrentItem(IntentFlow.RESULT,false));
             View card=windowControl("Testintent",false);
-            factory.reply(SNAPSHOT,503,"{}"); // The visible overview already has all run IDs.
-            tap(center(card));
-            waitLabel("Implementierung abgeschlossen");
+            factory.reply(SNAPSHOT,503,"{}");
+            // A slow refresh must not block opening a run already present in Overview.
+            try(var refresh=factory.hold(SNAPSHOT,503,"{}")){
+                tap(center(card));
+                waitLabel("Implementierung abgeschlossen");
+            }
             assertFalse(controlExists("Ältere Einträge laden..."));
 
             click("Implementierung – Versuch 1 · Lauf wechseln");
@@ -1360,25 +1414,6 @@ public final class AppFlowTest {
         return new JSONObject().put("next_after",1).put("latest_sequence",1)
             .put("status",new JSONObject().put("final_scan_complete",true))
             .put("entries",new org.json.JSONArray().put(conversationEntry("result",1,1,text))).toString();
-    }
-
-    @Test public void conversationReplacesExcerptOnceArchiveMessagesArrive()throws Exception{
-        try(var factory=new DelayedFactory()){
-            String window="GET /v1/commands/run/archive/window?conversation=true";
-            factory.reply(window,200,"{\"next_after\":0,\"entries\":[]}");
-            factory.reply("GET /v1/commands/run/excerpt",200,
-                "{\"messages\":[{\"id\":\"excerpt-id\",\"kind\":\"assistant\",\"text\":\"Auszug\"}]}");
-            factory.reply(window+"&after=0",200,completedHistory("Vollständige Nachricht"));
-            var history=new ConversationHistory.Reader();
-            var client=new Api(factory.endpoint(),"test-key");
-            var sources=java.util.List.of("run");
-            var excerpt=history.read(client,sources,false);
-            assertEquals("Auszug",excerpt.messages().get(0).value().getString("text"));
-            var archived=history.read(client,sources,false);
-            assertEquals(1,archived.messages().size());
-            assertEquals("Vollständige Nachricht",archived.messages().get(0).value().getString("text"));
-            assertEquals(1,factory.count(window+"&after=0"));
-        }
     }
 
     @Test public void archiveImagePreviewOpensOverTheExistingTranscript()throws Exception{
@@ -1457,8 +1492,11 @@ public final class AppFlowTest {
                 assertTrue(overlay.getBottom()<scroll.getBottom());
                 assertEquals(viewport.getBottom(),composer.getTop());
             });
-            replyConversationEntry(factory,window,62);
-            View last=waitLabel("Antwort 62");
+            // A live excerpt must not pull the reader away from older entries.
+            factory.reply("GET /v1/commands/run/excerpt",200,"""
+                {"messages":[{"id":"row-62","kind":"assistant","text":"Live-Antwort 62"}]}
+                """);
+            View last=waitLabel("Live-Antwort 62");
             instrument.waitForIdleSync();
             instrument.runOnMainSync(()->{
                 assertEquals(0,scroll.getScrollY());
@@ -1468,6 +1506,9 @@ public final class AppFlowTest {
             tap(center(overlay));
             assertNewestEntryVisible(scroll,last);
             assertFalse(controlExists(jump));
+            replyConversationEntry(factory,window,62);
+            assertNewestEntryVisible(scroll,waitLabel("Antwort 62"));
+            instrument.runOnMainSync(()->assertFalse(hasLabel(scroll,"Live-Antwort 62")));
             replyConversationEntry(factory,window,63);
             assertNewestEntryVisible(scroll,waitLabel("Antwort 63"));
         });
@@ -1570,7 +1611,7 @@ public final class AppFlowTest {
             factory.reply(SNAPSHOT,200,active.toString());
             String window="GET /v1/commands/run/archive/window?conversation=true";
             factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray().put(conversationEntry("answer",1,1,"Erste Antwort"))).toString());
-            openDemoSessions(factory,vault);click("Testsession");waitLabel("OpenCode arbeitet …");waitLabel("Erste Antwort");
+            openDemoSessions(factory,vault);click("Testsession");View dots=waitLabel("OpenCode arbeitet");waitLabel("Erste Antwort");
             EditText draft=(EditText)waitView("OpenCode-Prompt",true);
             View send=waitView("Prompt senden",false);
             ViewGroup row=(ViewGroup)draft.getParent(),composer=(ViewGroup)row.getParent(),surface=(ViewGroup)composer.getParent();
@@ -1586,6 +1627,8 @@ public final class AppFlowTest {
                 assertEquals(draft.getBottom(),send.getBottom());
                 assertEquals("Prompt senden",send.getTooltipText());
                 assertEquals(viewport.getBottom(),composer.getTop());
+                assertEquals(composer.getBottom(),dots.getTop());
+                assertEquals(composer.getLeft(),dots.getLeft());
                 View frame=(View)surface.getParent();
                 assertEquals(frame.getWidth()-frame.getPaddingLeft()-frame.getPaddingRight(),scroll.getWidth());
                 ViewGroup page=(ViewGroup)scroll.getChildAt(0);
@@ -1640,7 +1683,7 @@ public final class AppFlowTest {
                 assertEquals("Mein Entwurf",draft.getText().toString());
                 assertEquals(FactoryStyle.AMBER,((TextView)badge).getCurrentTextColor());
                 assertFalse(hasLabel(activity.getWindow().getDecorView(),"Diskussion"));
-                assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet …"));
+                assertFalse(hasLabel(activity.getWindow().getDecorView(),"OpenCode arbeitet"));
             });
             click("OpenCode-Aktionen");assertTrue(windowControl("Umsetzung einreihen",false).isEnabled());
             View refresh=windowControl("Aktualisieren",false);
@@ -1674,6 +1717,61 @@ public final class AppFlowTest {
                 .put("entries",new org.json.JSONArray().put(conversationEntry("work",1,1,"Implementer ist gestartet"))).toString());
             factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Implementer ist gestartet");
+        });
+    }
+
+    @Test public void oldDiscussionQuestionsDoNotBlockPromptsOrHandoff() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject state=new JSONObject(snapshot(false));
+            state.put("manual_sessions",new org.json.JSONArray().put("run"));
+            state.put("server_capabilities",new org.json.JSONArray().put("intent-discussion-v1"));
+            JSONObject root=state.getJSONArray("commands").getJSONObject(0);
+            root.put("created_unix_ms",1).put("agent_spec",new JSONObject().put("discussion",true));
+            JSONObject turn=new JSONObject(root.toString()).put("id","turn").put("created_unix_ms",2);
+            turn.getJSONObject("agent_spec").put("continuation",new JSONObject().put("root_command_id","run"));
+            state.getJSONArray("commands").put(turn);
+            JSONObject ticket=state.getJSONArray("tickets").getJSONObject(0);
+            ticket.put("execution_command","turn").put("status","in_progress").put("routing_note","Diskussion offen");
+            state.put("questions",new org.json.JSONArray()
+                .put(new JSONObject().put("id","old-question").put("command_id","run").put("state","unknown"))
+                .put(new JSONObject().put("id","last-question").put("command_id","turn").put("state","unknown")));
+            factory.reply(SNAPSHOT,200,state.toString());
+            String turnArchive="GET /v1/commands/turn/archive/window?conversation=true";
+            String nextArchive="GET /v1/commands/next/archive/window?conversation=true";
+            JSONObject complete=new JSONObject().put("final_scan_complete",true);
+            String unchanged=new JSONObject().put("next_after",1).put("status",complete).put("entries",new org.json.JSONArray()).toString();
+            factory.reply(turnArchive+"&after=1",200,unchanged);
+            factory.reply(nextArchive+"&after=1",200,unchanged);
+            factory.reply(turnArchive,200,new JSONObject().put("latest_sequence",1).put("status",complete)
+                .put("entries",new org.json.JSONArray().put(conversationEntry("first",1,1,"Diskussion beendet"))).toString());
+            openDemoSessions(factory,vault);click("Testsession");waitLabel("Diskussion beendet");
+            waitLabel(IntentFlow.DISCUSSION_HANDOFF);
+
+            JSONObject next=new JSONObject(turn.toString()).put("id","next").put("created_unix_ms",3);
+            fill("OpenCode-Prompt","Bitte noch ein Detail klären.");
+            View send=windowControl("Prompt senden",false);
+            assertTrue(send.isEnabled());
+            try(var prompt=factory.hold("POST /v1/commands/run/manual-prompt",200,new JSONObject().put("command",next).toString())){
+                tap(center(send));prompt.await();
+                assertEquals("Bitte noch ein Detail klären.",new JSONObject(prompt.body).getString("prompt"));
+            }
+            state.getJSONArray("commands").put(next);ticket.put("execution_command","next");
+            factory.reply(nextArchive,200,new JSONObject().put("latest_sequence",1).put("status",complete)
+                .put("entries",new org.json.JSONArray().put(conversationEntry("next-answer",1,2,"Detail geklärt"))).toString());
+            factory.reply(SNAPSHOT,200,state.toString());
+            View answer=waitLabel("Detail geklärt");
+            View enqueue=windowControl("Umsetzung einreihen",false);
+            assertTrue(enqueue.isEnabled());
+            var scroll=ancestor(answer,ConversationViewport.TranscriptScroll.class);
+            instrument.runOnMainSync(scroll::jumpToEnd);
+            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","backlog")
+                .put("execution_command",JSONObject.NULL).put("routing_note","Umsetzung nach Diskussion");
+            try(var handoff=factory.hold("POST /v1/tasks/intent/discussion",200,receipt.toString())){
+                tap(center(enqueue));handoff.await();
+                assertEquals("implement",new JSONObject(handoff.body).getString("action"));
+                state.getJSONArray("tickets").put(0,receipt);factory.reply(SNAPSHOT,200,state.toString());
+            }
+            waitLabel("Umsetzung eingereiht. Warte auf die Implementer-Session …");
         });
     }
 

@@ -52,7 +52,11 @@ final class OpenCodeTranscript {
     }
 
     void append(JSONObject message,String key){
-        appendMessage(message,key);
+        append(message,key,List.of());
+    }
+
+    void append(JSONObject message,String key,List<OpenCodeQuestion> forms){
+        appendMessage(message,key,forms);
         if(preview==null)return;
         try{
             for(JSONObject file:ArchiveContent.files(message)){
@@ -67,7 +71,7 @@ final class OpenCodeTranscript {
         }
     }
 
-    private void appendMessage(JSONObject message,String key){
+    private void appendMessage(JSONObject message,String key,List<OpenCodeQuestion> forms){
         messageKey=key;blockOrdinal=0;
         String role=message.optString("type",message.optString("role",message.optString("kind")));
         String text=string(message,"text");
@@ -125,8 +129,12 @@ final class OpenCodeTranscript {
             JSONObject part=parts.optJSONObject(i);
             if(part==null)continue;
             switch(part.optString("type")){
-                case "tool","tool-call","tool_call","tool-result","tool_result" -> activities.add(new Activity(
-                    java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))?"command":"tool",part,"",null,key+"/"+i));
+                case "tool","tool-call","tool_call","tool-result","tool_result" -> {
+                    activities.add(new Activity(java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))
+                        ?"command":"tool",part,"",null,key+"/"+i));
+                    String question=OpenCodeQuestion.archivedText(part);
+                    if(!question.isEmpty()&&forms.stream().noneMatch(form->form.matchesPart(part))){flushTools();markdown(question);}
+                }
                 case "text" -> {
                     String body=string(part,"text");
                     if(!body.trim().isEmpty()&&!body.equals(text)){flushTools();markdown(body);answered=true;}
@@ -149,14 +157,32 @@ final class OpenCodeTranscript {
 
     void finish(){flushTools();}
 
+    static String plainAssistantText(JSONObject message){
+        StringBuilder text=new StringBuilder(string(message,"text"));
+        JSONArray parts=message.optJSONArray("content");
+        if(parts==null)parts=message.optJSONArray("parts");
+        for(JSONObject part:IntentFlow.records(parts)){
+            if(!"text".equals(part.optString("type")))return "";
+            if(text.length()>0)text.append('\n');
+            text.append(string(part,"text"));
+        }
+        return text.toString().trim();
+    }
+
     void question(String id,String text,String answer,String status){
         flushTools();
         // A question can move from the fallback position to its archived tool
         // call when an older page arrives. Its scroll anchor must move with it.
         messageKey="question/"+id;blockOrdinal=0;
-        markdown(text);
+        LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        if("Beantwortet".equals(status)){
+            TextView badge=pill(context,status,MUTED);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-2,-2);
+            params.gravity=android.view.Gravity.END;params.bottomMargin=dp(4);block.addView(badge,params);
+        }
+        markdown(block,text);addBlock(block);
         if(!answer.isEmpty())user(answer);
-        if(!status.isEmpty())line(rows,status,MUTED).setTag(blockKey());
+        if(!status.isEmpty()&&!"Beantwortet".equals(status))line(rows,status,MUTED).setTag(blockKey());
     }
 
     private void userPrompt(String text){
@@ -205,6 +231,9 @@ final class OpenCodeTranscript {
 
     private void markdown(String body){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
+        markdown(block,body);addBlock(block);
+    }
+    private void markdown(LinearLayout block,String body){
         String fence=null,language="";StringBuilder chunk=new StringBuilder();
         for(String value:body.split("\\r\\n|\\n|\\r",-1)){
             var match=FENCE.matcher(value);
@@ -218,7 +247,6 @@ final class OpenCodeTranscript {
             chunk.append(value).append('\n');
         }
         if(fence==null)prose(block,payload(chunk));else fencedCode(block,payload(chunk),language);
-        addBlock(block);
     }
     private static String payload(StringBuilder lines){return lines.length()==0?"":lines.substring(0,lines.length()-1);}
     private void fencedCode(LinearLayout parent,String body,String language){
