@@ -195,7 +195,8 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn original_purge_is_fenced_restart_safe_and_compacts_the_journal() {
         let state = tempfile::tempdir().unwrap();
-        let work = tempfile::tempdir().unwrap();
+        // Cleanup requires the canonical workspace path used in production.
+        let work = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         crate::workspace::git(work.path(), &["init"]).unwrap();
         fs::write(work.path().join("user-work.txt"), b"keep this work").unwrap();
         let runner = RunnerId::new();

@@ -191,7 +191,9 @@ mod tests {
     use super::*;
 
     fn workspace() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        // Match production's canonical workspace paths: macOS temp roots can
+        // traverse /var symlinks, and Windows temp roots can use short names.
+        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
         crate::workspace::git(dir.path(), &["init"]).unwrap();
         dir
     }
@@ -287,6 +289,22 @@ mod tests {
         prepare(dir.path(), command, "", &files).unwrap();
         crate::workspace::git(dir.path(), &["add", "--force", "--", ROOT]).unwrap();
         assert!(verify_untracked(dir.path()).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_workspace_is_rejected_without_deleting_inputs() {
+        let dir = workspace();
+        let alias = tempfile::tempdir().unwrap();
+        let path = alias.path().join("workspace");
+        std::os::unix::fs::symlink(dir.path(), &path).unwrap();
+        let command = CommandId::new();
+        let files = vec![PromptFile::from_bytes("clip.mkv".into(), b"video").unwrap()];
+        prepare(dir.path(), command, "", &files).unwrap();
+        assert!(cleanup(&path, command).is_err());
+        let copy = dir.path().join(ROOT).join(command.to_string()).join(files_digest(&files)).join("00.mkv");
+        assert_eq!(fs::read(copy).unwrap(), b"video");
+        cleanup(dir.path(), command).unwrap();
     }
 
     #[cfg(unix)]
