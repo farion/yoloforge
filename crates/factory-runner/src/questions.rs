@@ -107,25 +107,23 @@ async fn reconcile(api: &OpenCodeClient, receipt: &Receipt) -> QuestionState {
             QuestionState::Answered
         } else { QuestionState::Unknown };
     }
-    if q.external.kind == QuestionKind::Form {
-        if let Ok(Some(detail)) = api
-            .question_detail(&q.session_id, q.external.kind, &q.external.external_id)
-            .await
-        {
-            let mut original = detail.clone();
-            if let Some(object) = original.as_object_mut() {
-                object.remove("state");
-            }
-            if detail["state"]["status"] == "answered"
-                && original == q.external.payload
-                && q.answer.as_ref() == detail["state"].get("answer")
-            {
-                return QuestionState::Answered;
-            }
-        }
+    if confirmed_form_answer(api, q).await {
+        return QuestionState::Answered;
     }
     // A disappeared permission or still-pending form does not prove delivery.
     QuestionState::Unknown
+}
+
+async fn confirmed_form_answer(api: &OpenCodeClient, q: &Question) -> bool {
+    if q.external.kind != QuestionKind::Form || q.answer.is_none() {
+        return false;
+    }
+    let Ok(Some(mut detail)) = api
+        .question_detail(&q.session_id, q.external.kind, &q.external.external_id)
+        .await else { return false; };
+    let Some(state) = detail.as_object_mut().and_then(|object| object.remove("state")) else { return false; };
+    state["status"] == "answered" && detail == q.external.payload
+        && q.answer.as_ref() == state.get("answer")
 }
 
 pub async fn process(
@@ -176,11 +174,42 @@ pub async fn process(
             .and_then(|q| q.answer_request);
     }
     if selected.is_none() {
-        selected = record
-            .replies
-            .iter()
-            .find(|(_, r)| r.state == Some(QuestionState::Unknown))
-            .map(|(id, _)| *id);
+        // An older, unconfirmable reply must not keep newer forms from being checked.
+        for (id, receipt) in &mut record.replies {
+            if receipt.state == Some(QuestionState::Unknown)
+                && reconcile(&api, receipt).await == QuestionState::Answered
+            {
+                receipt.set_state(QuestionState::Answered);
+                receipt.delivery_request = RequestId::new();
+                receipt.reported = false;
+                selected = Some(*id);
+                break;
+            }
+        }
+        if selected.is_none() {
+            // A form can disappear from the pending snapshot before this runner
+            // records the reply. Accept matching read-back evidence, never resend it.
+            for question in questions.iter().filter(|q| q.state == QuestionState::Unknown) {
+                let Some(id) = question.answer_request else { continue; };
+                if record.replies.contains_key(&id) || !confirmed_form_answer(&api, question).await {
+                    continue;
+                }
+                record.replies.insert(id, Receipt {
+                    question: question.clone(),
+                    delivery_request: RequestId::new(),
+                    state: Some(QuestionState::Answered),
+                    reported: false,
+                    answered_at_ms: None,
+                    reply_started_at_ms: None,
+                    continuation_prompt: None,
+                });
+                selected = Some(id);
+                break;
+            }
+        }
+        if selected.is_some() {
+            tokio::task::block_in_place(|| journal.save(record))?;
+        }
     }
     let Some(answer_id) = selected else {
         return Ok(());
@@ -369,20 +398,25 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn lost_reply_confirmation_is_reconciled_after_restart_without_a_second_post() {
-        reply_recovery(false, QuestionKind::Form).await;
+        reply_recovery(false, QuestionKind::Form, false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_matching_saved_form_answer_is_confirmed_without_a_local_receipt() {
+        reply_recovery(false, QuestionKind::Form, true).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_form_lost_with_opencode_waits_for_the_user_and_resumes_once_in_the_same_session() {
-        reply_recovery(true, QuestionKind::Form).await;
+        reply_recovery(true, QuestionKind::Form, false).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_vanished_permission_never_turns_into_a_queued_user_grant() {
-        reply_recovery(true, QuestionKind::Permission).await;
+        reply_recovery(true, QuestionKind::Permission, false).await;
     }
 
-    async fn reply_recovery(lost_waiter: bool, kind: QuestionKind) {
+    async fn reply_recovery(lost_waiter: bool, kind: QuestionKind, without_receipt: bool) {
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let command_id = CommandId::new();
@@ -468,6 +502,21 @@ mod tests {
         let client =
             FactoryClient::new(&endpoint, "test-only-credential-0123456789abcdef").unwrap();
         let registration = RegistrationId::new();
+        if without_receipt {
+            let mut stored = fake.question.lock().unwrap();
+            stored.state = QuestionState::Unknown;
+            stored.answer = Some(json!({"token":"different"}));
+            drop(stored);
+            let api = OpenCodeClient::from_registration(args.opencode_registration.as_ref().unwrap()).unwrap();
+            assert!(!confirmed_form_answer(&api, &question).await);
+            fake.question.lock().unwrap().answer = question.answer.clone();
+            record.question_snapshot = Some(vec![]);
+            process(&client, &journal, &mut record, &args, registration).await.unwrap();
+            assert_eq!(fake.question.lock().unwrap().state, QuestionState::Answered);
+            assert_eq!(fake.posts.load(Ordering::SeqCst), 0);
+            server.abort();
+            return;
+        }
         if lost_waiter {
             {
                 let mut pending = fake.question.lock().unwrap();
@@ -496,6 +545,13 @@ mod tests {
         }
         let boundary = last_form_reply_boundary(&record).unwrap();
         assert_eq!(fake.posts.load(Ordering::SeqCst), 1);
+        let earlier: RequestId = "00000000-0000-0000-0000-000000000001".parse().unwrap();
+        let mut unconfirmable = record.replies[&answer_request].clone();
+        unconfirmable.question.external.kind = QuestionKind::Permission;
+        unconfirmable.question.answer_request = Some(earlier);
+        unconfirmable.continuation_prompt = None;
+        record.replies.insert(earlier, unconfirmable);
+        journal.save(&record).unwrap();
         drop(journal);
         let journal = Journal::open(&path, &endpoint, runner).unwrap();
         let mut record = journal.receive(command).unwrap();
@@ -503,6 +559,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(fake.question.lock().unwrap().state, QuestionState::Answered);
+        assert_eq!(record.replies[&earlier].state, Some(QuestionState::Unknown));
         let receipt = &record.replies[&answer_request];
         let confirmed_at = receipt.answered_at_ms.unwrap();
         assert!(receipt.is_recently_answered(confirmed_at));

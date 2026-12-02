@@ -305,9 +305,6 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
         if waits_for_answer(s, c, false) {
             return crate::tr!("Diskussion: Antwort benötigt");
         }
-        if questions().any(|q| q.state == QuestionState::Unknown) {
-            return crate::tr!("Zustellung ungeklärt");
-        }
         if questions().any(|q| q.state == QuestionState::AnswerQueued) {
             return question_status(QuestionState::AnswerQueued);
         }
@@ -694,6 +691,10 @@ pub fn question_blocks_prompt(q: &Question) -> bool {
     needs_answer(q) || q.state == QuestionState::AnswerQueued
 }
 
+pub(crate) fn has_saved_answer(q: &Question) -> bool {
+    q.answer.as_ref().is_some_and(|answer| !answer.is_null())
+}
+
 pub struct DiscussionInboxEntry<'a> {
     pub command: &'a RunnerCommand,
     pub ticket: Option<&'a Ticket>,
@@ -855,7 +856,7 @@ fn session_status_with_answer_hint(s: &Snapshot, c: &RunnerCommand, use_phase_hi
         if questions().any(|q| q.state == QuestionState::AnswerQueued) {
             return question_status(QuestionState::AnswerQueued);
         }
-        if questions().any(|q| q.state == QuestionState::Unknown) {
+        if questions().any(|q| q.state == QuestionState::Unknown && has_saved_answer(q)) {
             return question_status(QuestionState::Unknown);
         }
         if questions().any(|q| q.state == QuestionState::Answered) {

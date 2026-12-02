@@ -451,11 +451,16 @@ pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Questio
             };
             ui.label(RichText::new(icon).size(15.0).color(MUTED));
             question_caption(ui, label);
-            let status = crate::model::question_status(question.state);
+            // The history reflects what was saved, not an active delivery warning.
+            let status = match question.state {
+                QuestionState::Unknown if crate::model::has_saved_answer(question) => crate::tr!("Antwort gespeichert"),
+                QuestionState::Unknown => crate::tr!("Nicht mehr offen"),
+                state => crate::model::question_status(state),
+            };
             let color = match question.state {
-                QuestionState::Answered => MUTED,
+                QuestionState::Answered | QuestionState::Unknown => MUTED,
                 QuestionState::AnswerQueued => BLUE,
-                QuestionState::Pending | QuestionState::Unknown => AMBER,
+                QuestionState::Pending => AMBER,
                 QuestionState::Rejected => RED,
             };
             design::compact_status_pill(ui, status, color, ui.available_width());
@@ -535,7 +540,11 @@ fn question_answer(ui: &mut egui::Ui, question: &Question, field: Option<&Value>
             question_caption(ui, crate::tr!("Antwort"));
             ui.add_space(4.0);
             ui.push_id("question-answer", |ui| {
-                read_text(ui, &crate::dialogs::question_answer_text(question, field), true);
+                if question.state == QuestionState::Unknown && !crate::model::has_saved_answer(question) {
+                    read_text(ui, crate::tr!("Keine Antwort gespeichert."), true);
+                } else {
+                    read_text(ui, &crate::dialogs::question_answer_text(question, field), true);
+                }
             });
         });
 }
