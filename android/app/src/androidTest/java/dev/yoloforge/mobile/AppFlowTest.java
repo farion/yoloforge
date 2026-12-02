@@ -1656,6 +1656,61 @@ public final class AppFlowTest {
         });
     }
 
+    @Test public void oldDiscussionQuestionsDoNotBlockPromptsOrHandoff() throws Exception {
+        withDelayedFactory((factory,vault)->{
+            JSONObject state=new JSONObject(snapshot(false));
+            state.put("manual_sessions",new org.json.JSONArray().put("run"));
+            state.put("server_capabilities",new org.json.JSONArray().put("intent-discussion-v1"));
+            JSONObject root=state.getJSONArray("commands").getJSONObject(0);
+            root.put("created_unix_ms",1).put("agent_spec",new JSONObject().put("discussion",true));
+            JSONObject turn=new JSONObject(root.toString()).put("id","turn").put("created_unix_ms",2);
+            turn.getJSONObject("agent_spec").put("continuation",new JSONObject().put("root_command_id","run"));
+            state.getJSONArray("commands").put(turn);
+            JSONObject ticket=state.getJSONArray("tickets").getJSONObject(0);
+            ticket.put("execution_command","turn").put("status","in_progress").put("routing_note","Diskussion offen");
+            state.put("questions",new org.json.JSONArray()
+                .put(new JSONObject().put("id","old-question").put("command_id","run").put("state","unknown"))
+                .put(new JSONObject().put("id","last-question").put("command_id","turn").put("state","unknown")));
+            factory.reply(SNAPSHOT,200,state.toString());
+            String turnArchive="GET /v1/commands/turn/archive/window?conversation=true";
+            String nextArchive="GET /v1/commands/next/archive/window?conversation=true";
+            JSONObject complete=new JSONObject().put("final_scan_complete",true);
+            String unchanged=new JSONObject().put("next_after",1).put("status",complete).put("entries",new org.json.JSONArray()).toString();
+            factory.reply(turnArchive+"&after=1",200,unchanged);
+            factory.reply(nextArchive+"&after=1",200,unchanged);
+            factory.reply(turnArchive,200,new JSONObject().put("latest_sequence",1).put("status",complete)
+                .put("entries",new org.json.JSONArray().put(conversationEntry("first",1,1,"Diskussion beendet"))).toString());
+            openDemoSessions(factory,vault);click("Testsession");waitLabel("Diskussion beendet");
+            waitLabel(IntentFlow.DISCUSSION_HANDOFF);
+
+            JSONObject next=new JSONObject(turn.toString()).put("id","next").put("created_unix_ms",3);
+            fill("OpenCode-Prompt","Bitte noch ein Detail klären.");
+            View send=windowControl("Prompt senden",false);
+            assertTrue(send.isEnabled());
+            try(var prompt=factory.hold("POST /v1/commands/run/manual-prompt",200,new JSONObject().put("command",next).toString())){
+                tap(center(send));prompt.await();
+                assertEquals("Bitte noch ein Detail klären.",new JSONObject(prompt.body).getString("prompt"));
+            }
+            state.getJSONArray("commands").put(next);ticket.put("execution_command","next");
+            factory.reply(nextArchive,200,new JSONObject().put("latest_sequence",1).put("status",complete)
+                .put("entries",new org.json.JSONArray().put(conversationEntry("next-answer",1,2,"Detail geklärt"))).toString());
+            factory.reply(SNAPSHOT,200,state.toString());
+            View answer=waitLabel("Detail geklärt");
+            View enqueue=windowControl("Umsetzung einreihen",false);
+            assertTrue(enqueue.isEnabled());
+            var scroll=ancestor(answer,ConversationViewport.TranscriptScroll.class);
+            instrument.runOnMainSync(scroll::jumpToEnd);
+            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","backlog")
+                .put("execution_command",JSONObject.NULL).put("routing_note","Umsetzung nach Diskussion");
+            try(var handoff=factory.hold("POST /v1/tasks/intent/discussion",200,receipt.toString())){
+                tap(center(enqueue));handoff.await();
+                assertEquals("implement",new JSONObject(handoff.body).getString("action"));
+                state.getJSONArray("tickets").put(0,receipt);factory.reply(SNAPSHOT,200,state.toString());
+            }
+            waitLabel("Umsetzung eingereiht. Warte auf die Implementer-Session …");
+        });
+    }
+
     @Test public void delayedArchiveAndHistoryPagesKeepTheirTooltipAndBlockDuplicates() throws Exception {
         withDelayedFactory((factory,vault)->{
             openDemoSessions(factory,vault);

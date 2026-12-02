@@ -2357,13 +2357,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         boolean canTakeOver=!manual&&flow.canTakeOver(ticket,latest);
         boolean queued=manual&&deferred==null&&flow.nativePromptQueue(latest);
         String offline=online?null:"Keine Verbindung zur Factory.";
+        String questionBlocked=discussionOpen?flow.discussionQuestionBlocker(latest)
+            :flow.promptBlocked(root)?"Beantworte zuerst die offene Frage in dieser Session.":null;
         String blocked=offline!=null?offline
-            :flow.promptBlocked(root)?"Beantworte zuerst die offene Frage in dieser Session."
+            :questionBlocked!=null?questionBlocked
             :waiting?"Warte, bis der vorherige Prompt an OpenCode übergeben wurde."
             :deferred!=null?"Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu."
-            :discussionOpen&&!queued&&!flow.idle(root)?"In dieser Session läuft noch ein Auftrag.":null;
-        String discussionBlocked=offline!=null?offline:
-            !flow.idle(root)||!"succeeded".equals(IntentFlow.field(latest,"state"))?"Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.":null;
+            :discussionOpen&&!queued&&IntentFlow.live(latest)?"In dieser Session läuft noch ein Auftrag.":null;
+        String discussionBlocked=offline!=null?offline:questionBlocked!=null?questionBlocked:
+            !"succeeded".equals(IntentFlow.field(latest,"state"))?"Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.":null;
         String handoffBlocked=offline!=null?offline:waiting||!flow.idle(root)?"In dieser Session läuft noch ein Auftrag."
             :!IntentFlow.hasReviewSnapshot(latest)?"Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.":null;
         return new SessionControls(manual||canTakeOver&&chat?(queued?queuedPromptPath(root):"/v1/commands/"+root+MANUAL_PROMPT):null,
