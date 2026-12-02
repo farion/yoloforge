@@ -2837,6 +2837,9 @@ impl App {
         let mut row_positions = Vec::new();
         let mut load_older = false;
         let mut toggled_activity = false;
+        // A second layout pass must not replay interaction with the question or composer.
+        let passive_frame = ui.input(|input| !input.pointer.any_down()
+            && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
             // Cut content at the black viewport on both axes, without egui's
             // extra clip margin leaking scrolling text into the header.
@@ -2930,6 +2933,7 @@ impl App {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
             }
             });
+            viewport.top()
         });
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
@@ -2962,6 +2966,17 @@ impl App {
         if !toggled_activity && over_transcript && wheel != 0.0 {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
                 >= scroll.content_size.y - 4.0;
+        }
+        // egui updates the sticky offset after laying out the transcript. When a
+        // background refresh changes its height, don't present the pass drawn at
+        // the old offset (which can briefly push the open question out of view).
+        let end = (scroll.content_size.y - scroll.inner_rect.height()).max(0.0);
+        if follow && passive_frame && !history_prepended && !toggled_activity && new_prompt.is_none()
+            && (scroll.state.offset.y - end).abs() <= 0.5
+            && (scroll.state.offset.y - scroll.inner).abs() > 0.5
+        {
+            ui.ctx().request_discard("keep the OpenCode transcript pinned to the end");
+            if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
         }
         self.put_list(list_key, list);
         ui.data_mut(|data| data.insert_temp(anchor_id, next_anchor));

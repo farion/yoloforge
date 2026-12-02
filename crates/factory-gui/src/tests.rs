@@ -9027,6 +9027,65 @@ fn opencode_question_layout_separates_headings_options_and_followup_questions() 
 }
 
 #[test]
+fn opencode_keeps_an_open_question_pinned_during_archive_updates() {
+    for (size, dialog) in [(egui::vec2(820.0, 560.0), true), (egui::vec2(1100.0, 800.0), false)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let root = snapshot.commands[0].session_root();
+        let ticket = snapshot.tickets[0].id;
+        snapshot.tickets[0].execution_command = Some(root);
+        snapshot.questions.truncate(1);
+        snapshot.questions[0].external.payload = json!({"fields":[{
+            "key":"response", "title":"Pick an answer", "type":"string",
+            "options":[{"value":"first", "label":"First answer"}, {"value":"second", "label":"Second answer"}]
+        }]});
+        if dialog { app.view_intent(ticket); } else { app.open_session(app.settings.project.unwrap(), root); }
+        let message = |sequence, revision, text: String| Arc::new(ArchivedMessage {
+            sequence, sample_revision: revision, captured_unix_ms: sequence,
+            message: json!({"id":format!("message-{sequence}"),"type":"assistant","text":text}),
+        });
+        app.tabs[0].archives.insert(root, (1..=40).map(|n| message(n, 1, format!("Antwort {n}"))).collect());
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            if dialog { app.draw_dialog(ctx); }
+        });
+        let pane = || ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let answer_gap = |output: &egui::FullOutput| {
+            let (_, viewport) = pane();
+            let answer = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-question-option", "Second answer")))).unwrap();
+            let mut text = vec![];
+            for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+            assert!(viewport.contains_rect(answer) && text.iter().any(|label| label == "Second answer"),
+                "Question option {answer:?} must be visible in {viewport:?}");
+            viewport.bottom() - answer.bottom()
+        };
+        for _ in 0..4 { let _ = draw(&mut app, vec![]); }
+        let gap = answer_gap(&draw(&mut app, vec![]));
+        for revision in 2..6 {
+            *app.tabs[0].archives.get_mut(&root).unwrap().last_mut().unwrap() =
+                message(40, revision, "Zusätzliche Zeile\n\n".repeat(revision as usize));
+            let current = answer_gap(&draw(&mut app, vec![]));
+            assert!((current - gap).abs() <= 1.0, "The question jumped: {gap} -> {current} at {size:?}");
+        }
+
+        let (id, viewport) = pane();
+        let _ = draw(&mut app, vec![egui::Event::PointerMoved(viewport.center()), egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 250.0), modifiers: egui::Modifiers::NONE,
+        }]);
+        // Let egui's wheel smoothing finish before comparing the reading offset.
+        for _ in 0..40 { let _ = draw(&mut app, vec![]); }
+        assert!(!app.tabs[0].follow, "Scrolling back must stop following the question");
+        let reading_offset = egui::scroll_area::State::load(&ctx, id).unwrap().offset.y;
+        *app.tabs[0].archives.get_mut(&root).unwrap().last_mut().unwrap() = message(40, 6, "Neue Zeile\n\n".repeat(8));
+        let _ = draw(&mut app, vec![]);
+        assert_eq!(egui::scroll_area::State::load(&ctx, id).unwrap().offset.y, reading_offset);
+    }
+}
+
+#[test]
 fn opencode_radio_question_previews_choices_and_keeps_a_separate_custom_draft() {
     for (size, submit_custom) in [(egui::vec2(620.0, 570.0), true), (egui::vec2(1100.0, 800.0), false)] {
         let mut app = fixture();
