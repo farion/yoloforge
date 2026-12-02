@@ -375,21 +375,39 @@ public final class ContractTest {
                 renderer.append(prompt);renderer.append(answer);renderer.append(publication);renderer.finish();
                 var labels=new ArrayList<android.widget.TextView>();collectLabels(rows,labels);
                 assertFalse(labels.stream().anyMatch(v->v.getText().toString().contains("Interne Vorgabe")));
-                assertTrue(labels.stream().anyMatch(v->v.getText().toString().equals("\nOriginal\n")));
+                var original=labels.stream().filter(v->"Original\n".contentEquals(v.getText())).findFirst().orElseThrow();
                 var toggle=labels.stream().filter(v->v instanceof android.widget.Button&&"Factory Prompt".contentEquals(v.getText()))
                     .findFirst().orElseThrow(()->new AssertionError("Missing Factory Prompt toggle"));
-                var details=((android.widget.LinearLayout)toggle.getParent()).getChildAt(1);
+                var factory=(android.widget.LinearLayout)toggle.getParent();
+                var content=(android.widget.LinearLayout)factory.getParent();
+                var promptBox=(android.widget.LinearLayout)rows.getChildAt(0);
+                assertSame(promptBox.getChildAt(1),content);
+                assertSame(content,original.getParent());
+                assertSame(factory,content.getChildAt(0));
+                assertNotNull(promptBox.getBackground());
+                var details=factory.getChildAt(1);
                 assertEquals(android.view.View.GONE,details.getVisibility());
+                assertEquals("Factory Prompt · ausklappen",toggle.getContentDescription());
+                layoutTranscript(rows,width);
+                int collapsedHeight=promptBox.getHeight();
+                assertEquals(android.view.View.VISIBLE,original.getVisibility());
+                assertTrue(original.getHeight()>0);
+                assertEquals(collapsedHeight,promptBox.getChildAt(0).getHeight());
                 assertTrue(toggle.performClick());
                 assertEquals(android.view.View.VISIBLE,details.getVisibility());
+                assertEquals("Factory Prompt · einklappen",toggle.getContentDescription());
                 var expanded=new ArrayList<android.widget.TextView>();collectLabels(details,expanded);
                 assertTrue(expanded.stream().anyMatch(v->"Interne Vorgabe".contentEquals(v.getText())));
+                layoutTranscript(rows,width);
+                assertTrue(promptBox.getHeight()>collapsedHeight);
+                assertEquals(promptBox.getHeight(),promptBox.getChildAt(0).getHeight());
+                assertTrue(original.getTop()>=factory.getBottom());
                 assertTrue(toggle.performClick());
                 assertEquals(android.view.View.GONE,details.getVisibility());
+                layoutTranscript(rows,width);
+                assertEquals(collapsedHeight,promptBox.getHeight());
                 assertTrue(labels.stream().anyMatch(v->v.getText().toString().contains("1.0 s · Änderungen übernommen")));
                 var cell=labels.stream().filter(v->v.getText().toString().startsWith("Wert: a|b")).findFirst().orElseThrow();
-                rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);
-                rows.layout(0,0,width,rows.getMeasuredHeight());
                 assertNotNull(cell.getLayout());if(width==220)assertTrue(cell.getLineCount()>1);
                 assertTrue(labels.stream().anyMatch(v->v.getText().toString().trim().equals("20  -old = True")));
                 var added=labels.stream().filter(v->v.getText().toString().trim().equals("30  +new = False")).findFirst().orElseThrow();
@@ -400,6 +418,10 @@ public final class ContractTest {
             }
         }catch(Throwable error){failure[0]=error;}});
         if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
+    private static void layoutTranscript(android.view.View rows,int width){
+        rows.measure(android.view.View.MeasureSpec.makeMeasureSpec(width,android.view.View.MeasureSpec.EXACTLY),0);
+        rows.layout(0,0,width,rows.getMeasuredHeight());
     }
     private static void collectLabels(android.view.View view,List<android.widget.TextView> labels){
         if(view instanceof android.widget.TextView text)labels.add(text);
