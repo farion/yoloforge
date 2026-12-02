@@ -1617,11 +1617,13 @@ pub fn content_header<const N: usize>(
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let close_slot = usize::from(with_close);
     let available = (width - (N + close_slot) as f32 * control_step).max(1.0);
-    let status_width = status.map_or(0.0, |(text, color)| (ui.painter()
-        .layout_no_wrap(text.to_owned(), egui::FontId::proportional(COMPACT_STATUS_FONT_SIZE), color)
-        .size().x + COMPACT_STATUS_PADDING.sum().x + 1.0).min(available * 0.45));
-    let gap = if status.is_some() { 10.0 } else { 0.0 };
-    let title_width = (available - status_width - gap).max(1.0);
+    let status = status.map(|(text, color)| {
+        (text, color, compact_status_galley(ui, text, color, available * 0.45))
+    });
+    let title_offset = status.as_ref().map_or(0.0, |(_, _, galley)| {
+        galley.size().x + COMPACT_STATUS_PADDING.sum().x + 10.0
+    });
+    let title_width = (available - title_offset).max(1.0);
     let galley = if single_line {
         ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::monospace(SESSION_TITLE_FONT_SIZE),
             ui.visuals().text_color(), title_width, 1))
@@ -1657,19 +1659,18 @@ pub fn content_header<const N: usize>(
         icon_center,
         egui::Vec2::splat(ICON_BUTTON_SIZE),
     );
-    let title_pos = row.left_top() + egui::vec2(0.0, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
+    let title_pos = row.left_top() + egui::vec2(title_offset, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
         .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
-    if let Some((text, color)) = status {
-        let galley = compact_status_galley(ui, text, color, status_width);
-        let pill_height = galley.size().y + COMPACT_STATUS_PADDING.sum().y;
-        let origin = egui::pos2(title_rect.right() + gap, title_rect.center().y - pill_height / 2.0);
+    if let Some((text, color, galley)) = status {
+        let pill_size = galley.size() + COMPACT_STATUS_PADDING.sum();
+        let origin = egui::pos2(row.left(), title_rect.center().y - pill_size.y / 2.0);
         // The tab header is a horizontal control row. Don't inherit its height for the pill.
         let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
             .layout(egui::Layout::top_down(egui::Align::LEFT))
-            .max_rect(egui::Rect::from_min_size(origin, egui::vec2(status_width, pill_height))));
+            .max_rect(egui::Rect::from_min_size(origin, pill_size)));
         let _response = show_compact_status_pill(&mut pill, text, color, galley);
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-title-pill"), _response.rect));

@@ -1358,7 +1358,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
-        assert!(title.right() < pill.left() && pill.right() < more.left());
+        assert!(pill.right() < title.left() && title.right() < more.left());
         assert!(title.y_range().intersects(more.y_range()));
         assert!(pill.height() < more.height(), "The status pill must not stretch to the height of the header controls: {pill:?}");
         assert!((pill.center().y - title.center().y).abs() <= 1.0, "The status pill must be vertically centered on the title: {pill:?} vs {title:?}");
@@ -5030,7 +5030,8 @@ fn intent_preview_has_a_separate_history_dialog_and_can_be_promoted_and_reopened
                 && text.galley.job.sections[0].format.font_id == egui::FontId::monospace(14.0)
                 && text.galley.rows.len() == 1
         )), "The OpenCode dialog uses the same compact title at {size:?}");
-        assert!(title.right() < pill.left() && pill.right() < rect("test-intent-promote").left());
+        assert!((pill.left() - bounds.left() - f32::from(crate::design::DIALOG_PADDING)).abs() <= 1.0);
+        assert!(pill.right() < title.left() && title.right() < rect("test-session-more").left());
         assert!(title.y_range().intersects(pill.y_range()));
         assert!(rect("test-intent-promote").right() < rect("test-dialog-close-rect").left());
         let more = rect("test-session-more");
@@ -5513,7 +5514,9 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(close)).is_none());
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());
         assert!(rect(toggle).right() < rect(open_dialog).left());
-        assert!(rect(egui::Id::new("test-intent-title-pill")).right() < rect(toggle).left());
+        let pill = rect(egui::Id::new("test-intent-title-pill"));
+        let title = rect(egui::Id::new("test-intent-title"));
+        assert!(pill.right() < title.left() && title.right() < rect(toggle).left());
         for id in roles {
             let bounds = rect(id);
             assert!(bounds.top() >= rect(open_dialog).bottom());
