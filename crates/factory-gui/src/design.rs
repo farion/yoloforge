@@ -1684,6 +1684,7 @@ fn single_line_title(title: &str) -> String {
 }
 
 /// Header actions are ordered from the right edge (or close button) toward the title.
+/// A status pill sits immediately to the left of those actions.
 pub fn content_header<const N: usize>(
     ui: &mut egui::Ui, title: &str, actions: [(&str, &str); N],
     status: Option<(&str, Color32)>, single_line: bool, with_close: bool,
@@ -1691,14 +1692,15 @@ pub fn content_header<const N: usize>(
     let width = ui.available_width();
     let control_step = ICON_BUTTON_SIZE + ui.spacing().item_spacing.x;
     let close_slot = usize::from(with_close);
-    let available = (width - (N + close_slot) as f32 * control_step).max(1.0);
+    let controls_width = (N + close_slot) as f32 * control_step;
+    let available = (width - controls_width).max(1.0);
     let status = status.map(|(text, color)| {
         (text, color, compact_status_galley(ui, text, color, available * 0.45))
     });
-    let title_offset = status.as_ref().map_or(0.0, |(_, _, galley)| {
+    let status_width = status.as_ref().map_or(0.0, |(_, _, galley)| {
         galley.size().x + COMPACT_STATUS_PADDING.sum().x + 10.0
     });
-    let title_width = (available - title_offset).max(1.0);
+    let title_width = (available - status_width).max(1.0);
     let galley = if single_line {
         ui.painter().layout_job(elided_text_job(single_line_title(title), egui::FontId::monospace(SESSION_TITLE_FONT_SIZE),
             ui.visuals().text_color(), title_width, 1))
@@ -1734,14 +1736,14 @@ pub fn content_header<const N: usize>(
         icon_center,
         egui::Vec2::splat(ICON_BUTTON_SIZE),
     );
-    let title_pos = row.left_top() + egui::vec2(title_offset, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
+    let title_pos = row.left_top() + egui::vec2(0.0, if with_close { title_y } else { (height - galley.size().y) / 2.0 });
     let title_rect = egui::Rect::from_min_size(title_pos, galley.size());
     ui.interact(title_rect, id.with("title"), egui::Sense::hover())
         .on_hover_text(title)
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, ui.is_enabled(), title));
     if let Some((text, color, galley)) = status {
         let pill_size = galley.size() + COMPACT_STATUS_PADDING.sum();
-        let origin = egui::pos2(row.left(), title_rect.center().y - pill_size.y / 2.0);
+        let origin = egui::pos2(row.right() - controls_width - pill_size.x, title_rect.center().y - pill_size.y / 2.0);
         // The tab header is a horizontal control row. Don't inherit its height for the pill.
         let mut pill = ui.new_child(egui::UiBuilder::new().id_salt("title-status")
             .layout(egui::Layout::top_down(egui::Align::LEFT))

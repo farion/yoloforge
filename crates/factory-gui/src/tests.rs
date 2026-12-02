@@ -1372,7 +1372,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
-        assert!(pill.right() < title.left() && title.right() < more.left());
+        assert!(title.right() < pill.left() && pill.right() < more.left());
         assert!(title.y_range().intersects(more.y_range()));
         assert!(pill.height() < more.height(), "The status pill must not stretch to the height of the header controls: {pill:?}");
         assert!((pill.center().y - title.center().y).abs() <= 1.0, "The status pill must be vertically centered on the title: {pill:?} vs {title:?}");
@@ -5170,6 +5170,7 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
         snapshot.commands[0].state = CommandState::Succeeded;
         let id = snapshot.tickets[0].id;
         snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        snapshot.tickets[0].title = "Ein sehr langer Intent-Titel ".repeat(12);
         let mut related = snapshot.tickets[0].clone();
         related.id = TicketId::new();
         related.title = "Zweiter Intent".into();
@@ -5203,8 +5204,9 @@ fn intent_tab_has_a_separate_history_dialog_and_is_reused() {
             egui::Shape::Text(text) if text.pos == title.min
                 && text.galley.job.sections[0].format.font_id == egui::FontId::monospace(14.0)
                 && text.galley.rows.len() == 1
+                && text.galley.elided
         )), "The OpenCode tab uses a compact title at {size:?}");
-        assert!(pill.right() < title.left() && title.right() < rect("test-session-more").left());
+        assert!(title.right() < pill.left() && pill.right() < rect("test-intent-sidebar-toggle").left());
         assert!(title.y_range().intersects(pill.y_range()));
         let more = rect("test-session-more");
         assert!(ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-history-button"))).is_none());
@@ -5680,7 +5682,10 @@ fn opencode_tab_switches_runs_without_opening_another_tab() {
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(close)).is_none());
         let pill = rect(egui::Id::new("test-intent-title-pill"));
         let title = rect(egui::Id::new("test-intent-title"));
-        assert!(pill.right() < title.left() && title.right() < rect(toggle).left());
+        let sidebar = rect(toggle);
+        assert!(title.right() < pill.left() && pill.right() < sidebar.left() && sidebar.right() < rect(more).left());
+        assert!(((sidebar.left() - pill.right()) - (rect(more).left() - sidebar.right())).abs() <= 1.0,
+            "The pill should have the same spacing as the actions at {size:?}");
         for id in roles {
             let bounds = rect(id);
             assert!(bounds.top() >= rect(more).bottom());
