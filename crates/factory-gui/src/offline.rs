@@ -55,7 +55,7 @@ impl App {
     }
 
     pub(crate) fn enter_offline_mode(&mut self) {
-        if !matches!(self.settings.page, Page::Tasks | Page::Synchronization) || self.active_tab != 0 {
+        if self.settings.page != Page::Tasks || self.active_tab != 0 {
             self.set_page(Page::Tasks);
         }
         let allowed = matches!(

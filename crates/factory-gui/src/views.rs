@@ -258,10 +258,10 @@ impl App {
                                              s, project, page, &self.settings.archived_orchestrator_failures),
                                      )
                                  };
-                                    let blocked = if matches!(page, Page::Tasks | Page::Synchronization) { None } else { design::offline(self.online) };
+                                     let blocked = if page == Page::Tasks { None } else { design::offline(self.online) };
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                        let selected = self.page() == page;
-                                       if page == Page::Synchronization {
+                                        if page == Page::Synchronization && blocked.is_none() {
                                            crate::project_sync_view::navigation(ui, self, selected)
                                        } else if release_running {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,

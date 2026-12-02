@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn single_runner_action_is_scoped_and_offline_view_keeps_cached_rows() {
+    fn single_runner_action_is_scoped_and_sync_view_requires_factory_connection() {
         let size = egui::vec2(1100.0, 760.0);
         let mut app = fixture();
         let project = app.settings.project.unwrap();
@@ -301,15 +301,19 @@ mod tests {
         assert!(enabled);
         frame(&mut app, size, crate::tests::click_events(button.center()));
         assert_eq!(app.settings.pending[0].body["runners"], serde_json::json!([runner]));
-        app.online = false;
-        let output = frame(&mut app, size, vec![]);
-        assert_eq!(app.settings.page, Page::Synchronization);
-        let mut text = vec![];
-        for shape in output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
-        assert!(text.iter().any(|s| s == "Test-Runner"));
-        let (_, enabled) = app.backend.context().data(|d| d.get_temp::<(egui::Rect, bool)>(
-            egui::Id::new("test-sync-repair-all"))).unwrap();
-        assert!(!enabled);
+        app.backend.emit_for_test(crate::backend::Event::Snapshot(Err("network gone".into())));
+        app.receive();
+        assert!(!app.online);
+        assert_eq!(app.page(), Page::Tasks);
+        frame(&mut app, size, vec![]);
+        assert!(app.snapshot.as_ref().unwrap().project_sync.contains_key(&project));
+
+        app.online = true;
+        for _ in 0..3 { frame(&mut app, size, vec![]); }
+        let nav: egui::Rect = app.backend.context().data(|d| d.get_temp(
+            egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
+        frame(&mut app, size, crate::tests::click_events(nav.center()));
+        assert_eq!(app.page(), Page::Synchronization);
     }
 
     #[test]

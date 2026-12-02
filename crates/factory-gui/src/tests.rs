@@ -583,6 +583,7 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     assert!(app.dialog.is_none());
     app.snapshot = None; // A restart still has the server-scoped project cache.
     app.settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+    app.settings.page = Page::Synchronization; // A saved Sync view cannot open before connection.
     assert_eq!(app.project().unwrap().id, snapshot.projects[0].id);
     let ctx = app.backend.context().clone();
     let render = |app: &mut App, events| ctx.run(egui::RawInput {
@@ -590,6 +591,7 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    assert_eq!(app.page(), Page::Tasks);
     let output = render(&mut app, vec![]);
     let mut text = vec![];
     for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
@@ -608,6 +610,7 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     assert!(!text.iter().any(|t| t.starts_with("Offline-Modus:")));
     for (navigation, page) in [
         ("test-project-navigation", Page::Releases),
+        ("test-project-navigation", Page::Synchronization),
         ("test-factory-navigation", Page::Infrastructure),
         ("test-factory-navigation", Page::Diagnostics),
         ("test-factory-navigation", Page::Overview),
@@ -617,6 +620,8 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
         let _ = render(&mut app, click_events(rect.center()));
         assert_eq!(app.page(), Page::Tasks);
     }
+    app.set_page(Page::Synchronization);
+    assert_eq!(app.page(), Page::Tasks);
     app.set_page(Page::Settings);
     assert!(app.dialog.is_none());
     let settings: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-header-settings"))).unwrap();

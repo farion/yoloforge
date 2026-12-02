@@ -596,7 +596,7 @@ impl App {
         self.settings_dirty = true;
     }
     pub fn set_page(&mut self, page: Page) {
-        if !self.online && !matches!(page, Page::Tasks | Page::Synchronization) { return; }
+        if !self.online && page != Page::Tasks { return; }
         if page == Page::Settings {
             self.dialog = Some(Dialog::FactorySettings);
             return;
