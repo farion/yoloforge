@@ -142,6 +142,7 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
    gemeinsam über `CLI_FONT_SIZE` steuern, ohne die übrige GUI zu verkleinern.
    Sessions öffnen immer direkt im Tab; ein vorhandener Tab wird wiederverwendet.
    Phasen-Tabs stehen direkt unter dem Inhaltskopf, nicht im Kopfmenü.
+   Die letzte Tab-Zeile schließt bündig mit der Unterkante der Kopffläche ab.
   Markdown und Code rendern, Nutzernachrichten mit linker
   Akzentlinie, kompakte benannte Toolzeilen. Keine schmalen Archivkarten und
   keine Rohdaten-/Exportknöpfe pro Nachricht im normalen Lesefluss. Technische

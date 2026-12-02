@@ -1422,7 +1422,7 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
 fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its_history() {
     use crate::backend::{ArchiveRead, Event};
 
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+    for (size, wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1360.0, 900.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
@@ -1439,13 +1439,15 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
 
         app.view_intent(ticket);
         let ctx = app.backend.context().clone();
-        let draw = |app: &mut App, events| {
-            let output = ctx.run(egui::RawInput {
+        let render = |app: &mut App, events| {
+            ctx.run(egui::RawInput {
                 events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 ..Default::default()
-            }, |ctx| app.update(ctx));
+            }, |ctx| app.update(ctx))
+        };
+        let draw = |app: &mut App, events| {
             let mut text = vec![];
-            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            for shape in render(app, events).shapes { shape_text(&shape.shape, &mut text); }
             text
         };
         let displayed_root = |app: &App| {
@@ -1473,7 +1475,18 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let waiting_root = displayed_root(&app);
         assert_ne!(waiting_root, discussion_root);
         let waiting_text = crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.");
-        assert!(draw(&mut app, vec![]).iter().any(|text| text == waiting_text));
+        let waiting = render(&mut app, vec![]);
+        let (notice, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == waiting_text => Some((text, shape.clip_rect)),
+            _ => None,
+        }).expect("The waiting notice must be visible");
+        let inset = crate::conversation::SURFACE_INSET;
+        assert!((notice.pos.x - viewport.left() - f32::from(inset.left)).abs() <= 1.0);
+        assert!((notice.pos.y - viewport.top() - f32::from(inset.top)).abs() <= 1.0);
+        assert!(notice.galley.job.sections.iter().all(|section|
+            section.format.font_id == egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)));
+        assert!(notice.pos.x + notice.galley.size().x <= viewport.right() - f32::from(inset.right) + 1.0);
+        assert_eq!(notice.galley.rows.len() > 1, wraps, "Unexpected wrapping in the waiting transcript");
 
         app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
         let _ = draw(&mut app, vec![]);
@@ -3773,7 +3786,7 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     assert!(logo.is_positive() && logo.right() < session.0.left());
     assert!(session.0.left() - logo.right() >= ctx.style().spacing.item_spacing.x + 7.5);
     assert!((logo.height() - (56.0 * 4.0 / 3.0 - 20.0)).abs() < 1.0);
-    assert!((session.0.bottom() - logo.bottom() - 10.0).abs() < 1.0);
+    assert!((logo.top() - (session.0.bottom() - logo.bottom())).abs() < 1.0);
     assert_eq!(session.0.height(), crate::design::SECTION_TAB_HEIGHT);
     let output = draw(&mut app, vec![]);
     assert!(output.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -4067,11 +4080,12 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     }
     let ctx = app.backend.context().clone();
     let time = std::cell::Cell::new(0.0);
+    let width = std::cell::Cell::new(820.0);
     let draw = |app: &mut App, events| ctx.run(
         egui::RawInput {
             time: Some({ let next = time.get() + 1.0 / 60.0; time.set(next); next }),
             screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO, egui::vec2(820.0, 560.0),
+                egui::Pos2::ZERO, egui::vec2(width.get(), 560.0),
             )),
             events,
             ..Default::default()
@@ -4102,9 +4116,18 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
     assert!((initial_offset - (content - viewport.width())).abs() < 1.0,
         "offset {initial_offset}, content {content}, viewport {viewport:?}");
     assert!(pinned.right() < arrow("Tabs nach links").left());
-    let info = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-about"))).unwrap();
-    let right_arrow = arrow("Tabs nach rechts");
-    assert!(right_arrow.top() >= info.bottom() && right_arrow.right() <= 820.0);
+    let assert_rows = || {
+        let rect = |key| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(key))).unwrap();
+        let (status, settings, info) = (rect("test-header-connect"), rect("test-header-settings"), rect("test-header-about"));
+        let right_arrow = arrow("Tabs nach rechts");
+        let viewport = scroll().0;
+        for action in [status, settings, info] {
+            assert!(action.bottom() < viewport.top().min(right_arrow.top()));
+        }
+        assert!(viewport.right() > settings.left());
+        assert!((right_arrow.right() - info.right()).abs() < 1.0);
+    };
+    assert_rows();
     assert!((arrow("Tabs nach rechts").left() - viewport.right() - ctx.style().spacing.item_spacing.x).abs() < 1.0);
     let last: egui::Rect = ctx.data_mut(|d| d.get_temp::<(egui::Rect, bool)>(
         egui::Id::new(("test-header-tab", app.tabs.len())),
@@ -4136,6 +4159,9 @@ fn header_arrows_scroll_continuously_and_fill_the_available_width() {
         for _ in 0..60 { let _ = draw(&mut app, vec![]); }
         assert!(scroll().2 < before);
     }
+    width.set(1200.0);
+    let _ = draw(&mut app, vec![]);
+    assert_rows();
     click(&mut app, pinned.center());
     assert_eq!(app.active_tab, 0);
     assert_eq!(logo(), pinned);
@@ -5551,7 +5577,7 @@ fn git_merge_is_selectable_without_counting_as_a_merger_attempt() {
 
 #[test]
 fn opencode_tab_switches_runs_without_a_dialog() {
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+    for (size, wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1440.0, 1000.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.questions.clear();
@@ -5615,7 +5641,17 @@ fn opencode_tab_switches_runs_without_a_dialog() {
             assert!((header.width() - width).abs() <= 1.0, "{header:?}");
             assert!(header.contains_rect(rect(action)));
             assert!(roles.iter().all(|&id| header.contains_rect(rect(id))));
-            assert!(header.bottom() <= transcript().top() + 1.0);
+            assert_eq!(rect(roles[0]).top() < rect(roles[4]).top(), wraps);
+            let last_row_bottom = roles.iter().map(|&id| rect(id).bottom()).fold(f32::NEG_INFINITY, f32::max);
+            assert!((last_row_bottom - header.bottom()).abs() <= 1.0,
+                "Phase tabs end at {last_row_bottom}, but the header ends at {}", header.bottom());
+            let transcript = transcript();
+            let body = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == egui::Color32::BLACK && rect.rect.contains_rect(transcript) =>
+                    Some(rect.rect.intersect(shape.clip_rect)),
+                _ => None,
+            }).expect("OpenCode should paint a separate transcript background");
+            assert!((body.top() - header.bottom()).abs() <= 1.0, "{header:?} / {body:?}");
         };
         let sidebar_drawn = |output: &egui::FullOutput| {
             let mut text = Vec::new();
@@ -5629,7 +5665,6 @@ fn opencode_tab_switches_runs_without_a_dialog() {
         let mut text = Vec::new();
         for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|text| text.contains("PARITY-42") && text.contains("Vorschau verbessern")));
-        assert!(rect(reviewer).bottom() < transcript().top());
         assert!(app.dialog.is_none());
         assert_eq!(app.tabs[app.active_tab - 1].root, root);
         assert_header_fill(&output, more, size.x);
@@ -5641,7 +5676,7 @@ fn opencode_tab_switches_runs_without_a_dialog() {
         for id in roles {
             let bounds = rect(id);
             assert!(bounds.top() >= rect(more).bottom());
-            assert!(bounds.bottom() < transcript().top());
+            assert!(bounds.bottom() <= transcript().top() + 1.0);
             assert!(bounds.right() < size.x);
         }
         let expanded = transcript();

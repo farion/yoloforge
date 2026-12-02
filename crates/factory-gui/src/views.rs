@@ -382,6 +382,7 @@ impl App {
                 });
         }
         let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
+        let header_padding = if session_index.is_some() { 4 } else { 12 };
         egui::TopBottomPanel::top("breadcrumb")
             .show_separator_line(session_index.is_none())
             .frame(
@@ -391,11 +392,14 @@ impl App {
                     } else {
                         Color32::TRANSPARENT
                     })
-                    .inner_margin(egui::Margin::symmetric(22, if session_index.is_some() { 4 } else { 12 })),
+                    .inner_margin(egui::Margin {
+                        bottom: if session_index.is_some() { 0 } else { header_padding },
+                        ..egui::Margin::symmetric(22, header_padding)
+                    }),
             )
             .show(ctx, |ui| {
                 if let Some(index) = session_index {
-                    self.session_header(ui, index);
+                    self.session_header(ui, index, header_padding);
                 } else {
                     let project = (!self.page().global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
@@ -612,29 +616,21 @@ impl App {
              HEADER_STATUS_MAX_WIDTH - sync_width, 1,
         ));
         let gap = ui.spacing().item_spacing.x;
-        let controls = 2.0 * (design::ICON_BUTTON_SIZE + gap);
-        let actions_width = galley.size().x + controls + sync_width;
+        let actions_width = galley.size().x + 2.0 * (design::ICON_BUTTON_SIZE + gap) + sync_width;
         let tab_count = self.tabs.len();
-        let tab_room = ui.available_width() - logo_size.x - LOGO_GAP - 2.0 * gap - actions_width;
-        // On narrow windows, give the tabs their own row before they get too
-        // little room to reveal a full tab (including the close control).
-        let stacked = tab_count > 0 && tab_room < TAB_WIDTH + if tab_count > 1 {
-            controls + 2.0 * gap
-        } else { 0.0 };
-        let row_height = (HEADER_LOGO_HEIGHT + HEADER_PADDING as f32).max(if stacked {
-            design::ICON_BUTTON_SIZE + gap + design::SECTION_TAB_HEIGHT
-        } else { 0.0 });
+        // Keep the tab strip below the actions at every width, even when it is empty.
+        let tab_row_height = design::SECTION_TAB_HEIGHT.max(design::ICON_BUTTON_SIZE);
+        let row_height = (logo_size.y + HEADER_PADDING as f32).max(
+            design::ICON_BUTTON_SIZE + ui.spacing().item_spacing.y + tab_row_height,
+        );
         ui.allocate_ui_with_layout(
             egui::vec2(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
             self.header_actions(ui, &status, color, galley, actions_width, sync);
-            if !stacked {
-                ui.set_max_width(ui.available_width() - actions_width - gap);
-            }
             let (logo_id, logo_slot) = ui.allocate_space(egui::vec2(logo_size.x, row_height));
             let logo_rect = egui::Rect::from_min_size(
-                egui::pos2(logo_slot.left(), logo_slot.bottom() - HEADER_PADDING as f32 - logo_size.y),
+                egui::pos2(logo_slot.left(), logo_slot.center().y - (logo_size.y + HEADER_PADDING as f32) / 2.0),
                 logo_size,
             );
             let logo = ui.interact(logo_rect, logo_id, egui::Sense::click());
@@ -2223,7 +2219,7 @@ impl App {
         self.session_body(ui, index, ui.available_height());
     }
 
-    fn session_header(&mut self, ui: &mut egui::Ui, index: usize) {
+    fn session_header(&mut self, ui: &mut egui::Ui, index: usize, title_only_padding: i8) {
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
         let intent = snapshot.as_deref().and_then(|s| {
@@ -2276,22 +2272,25 @@ impl App {
         }
         let tab = &self.tabs[index];
         if let Some((s, ticket)) = intent {
-            if let Some(run) = self.session_run_controls(ui, s, ticket, tab.root, tab.selected_execution) {
-                self.view_intent_run(ticket.id, Some(run));
+            let runs = intent_runs(s, ticket);
+            let only_current_discussion = runs.iter().all(|run|
+                intent_run_stage(run) == "Discussion" && run.session_root() == tab.root);
+            let shows_phases = runs.len() > 1 || runs.iter().any(|run|
+                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger"));
+            if shows_phases && !only_current_discussion {
+                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, tab.root, tab.selected_execution) {
+                    self.view_intent_run(ticket.id, Some(run));
+                }
+                return;
             }
         }
+        // A rendered phase row already reaches the frame edge, even if it wraps.
+        ui.expand_to_include_y(ui.min_rect().bottom() + f32::from(title_only_padding));
     }
 
     fn session_run_controls(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
-        root: CommandId, selected: Option<CommandId>,
+        runs: &[&RunnerCommand], root: CommandId, selected: Option<CommandId>,
     ) -> Option<CommandId> {
-        let runs = intent_runs(snapshot, ticket);
-        if runs.iter().all(|run| intent_run_stage(run) == "Discussion" && run.session_root() == root) {
-            return None;
-        }
-        if runs.len() <= 1 && !runs.iter().any(|run| matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger")) {
-            return None;
-        }
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
@@ -2716,11 +2715,20 @@ impl App {
         }
         let working = self.session_working(index, &active_questions);
         if self.tabs[index].awaiting_session && !show_composer {
-            ui.colored_label(MUTED, if self.tabs[index].implementation_after.is_some() {
+            let message = if self.tabs[index].implementation_after.is_some() {
                 crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
             } else {
                 crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session.")
-            });
+            };
+            egui::ScrollArea::vertical()
+                .id_salt(("session-waiting", root))
+                .auto_shrink([false, false])
+                .show_viewport(ui, |ui, viewport| {
+                    let visible = viewport.translate(ui.max_rect().min.to_vec2());
+                    conversation::transcript_surface(ui, visible, |ui| {
+                        ui.colored_label(MUTED, message);
+                    });
+                });
             footer.paint(working);
             return;
         }
@@ -2816,12 +2824,8 @@ impl App {
         let mut load_older = false;
         let mut toggled_activity = false;
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
-            // Cut content at the black viewport on both axes, without egui's
-            // extra clip margin leaking scrolling text into the header.
             let visible = viewport.translate(ui.max_rect().min.to_vec2());
-            ui.set_clip_rect(ui.clip_rect().intersect(visible));
-            egui::Frame::new().inner_margin(conversation::SURFACE_INSET).show(ui, |ui| {
-            conversation::transcript_style(ui);
+            conversation::transcript_surface(ui, visible, |ui| {
             if loading_older || older.is_some() {
                 load_older = conversation::older_history_control(ui, loading_older, older_blocked);
             }
