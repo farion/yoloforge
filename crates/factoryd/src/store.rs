@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 66;
+pub const SCHEMA_VERSION: u32 = 67;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -117,6 +117,10 @@ impl Store {
         if version == 65 {
             tx.execute_batch(include_str!("../postgres/066_input_purges.sql"))?;
             version = 66;
+        }
+        if version == 66 {
+            tx.execute_batch(include_str!("../postgres/067_intent_titles.sql"))?;
+            version = 67;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         releases::fail_active(&tx, None)

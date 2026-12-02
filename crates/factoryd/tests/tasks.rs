@@ -174,7 +174,7 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
     assert!(spec.prompt.contains(&format!("\nTask: {}\n", serde_json::to_string(&prompt).unwrap())));
     assert!(spec.prompt.contains("intent_title"));
     assert!(ticket.intent_title_requested_unix_ms.is_some());
-    decide(&store, &routing, r#"{"intent_title":"  Änderungen   mit\n Details ohne Push später  ","action":"new","reason":"New workspace"}"#);
+    decide(&store, &routing, "```json\n{\"intent_title\":\"  Änderungen   mit\\n Details ohne Push später  \",\"action\":\"new\",\"reason\":\"New workspace\"}\n```");
     store.scheduler_tick().unwrap();
     let titled = store.task_payload(ticket.id).unwrap();
     assert_eq!(titled.intent_title.as_deref(), Some("Änderungen mit Details ohne Push"));
@@ -186,6 +186,57 @@ async fn long_http_prompt_reaches_orchestrator_and_worker_without_truncation() {
     let spec = worker.agent_spec.unwrap();
     assert!(!spec.read_only);
     assert!(spec.prompt.starts_with(&prompt));
+}
+
+#[test]
+fn missing_intent_title_is_retried_without_changing_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db");
+    let store = Store::open_test(&path).unwrap();
+    let project = store.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Title backfill".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&store);
+    let ticket = store.save_task(SaveTask {
+        request_id: RequestId::new(), id: None, expected_revision: Revision(0),
+        project_id: project.id, requested_session: None, prompt: "Bitte die Suche schneller machen".into(), images: vec![],
+    }).unwrap();
+    let runner = RunnerId::new();
+    store.autostart_runner(runner).unwrap();
+    route_new(&store, ticket.id);
+    let executing = store.task_payload(ticket.id).unwrap();
+    assert_eq!(executing.status, TicketState::InProgress);
+    assert!(executing.intent_title.is_none());
+
+    // Simulate an existing intent from before the title timestamp was added.
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    let id = ticket.id.to_string();
+    db.execute("UPDATE tickets SET data=(((data)::jsonb - 'intent_title_requested_unix_ms') ||
+        '{\"created_unix_ms\":0}'::jsonb)::text WHERE id=$1", [&id]).unwrap();
+    let route_before: String = db.query_row("SELECT data FROM task_routing WHERE ticket_id=$1", [&id], |r| r.get(0)).unwrap();
+    let naming = || store.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
+        .is_some_and(|a| a.role == "orchestrator" && a.read_only && a.prompt.contains("title-only request")));
+    store.scheduler_tick().unwrap();
+    let first = naming().unwrap();
+    decide(&store, &first, r#"{"intent_title":" "}"#);
+    store.scheduler_tick().unwrap();
+    assert!(naming().is_none(), "invalid replies should be retried with a delay");
+    db.execute("UPDATE task_title_runs SET data=((data)::jsonb || '{\"after_ms\":0}'::jsonb)::text WHERE ticket_id=$1", [&id]).unwrap();
+    store.scheduler_tick().unwrap();
+    let retry = naming().unwrap();
+    assert_ne!(retry.id, first.id);
+    decide(&store, &retry, r#"{"intent_title":"Suche für alle Projekte beschleunigen jetzt","action":"discard","reason":"not a routing decision"}"#);
+    store.scheduler_tick().unwrap();
+
+    let titled = store.task_payload(ticket.id).unwrap();
+    assert_eq!(titled.intent_title.as_deref(), Some("Suche für alle Projekte beschleunigen"));
+    assert_eq!(titled.prompt, ticket.prompt);
+    assert_eq!(titled.status, executing.status);
+    assert_eq!(titled.execution_command, executing.execution_command);
+    let route_after: String = db.query_row("SELECT data FROM task_routing WHERE ticket_id=$1", [&id], |r| r.get(0)).unwrap();
+    assert_eq!(route_before, route_after);
+    assert!(naming().is_none());
 }
 
 #[test]
@@ -2380,7 +2431,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert!(s.desktop_snapshot().unwrap().intent_problems.iter().all(|problem| problem.ticket_id != follow.id),
         "Waiting for an active session is not an Inbox problem");
     let naming = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
-        .is_some_and(|a| a.role == "orchestrator" && a.prompt.contains("destination for this intent has already been selected"))).unwrap();
+        .is_some_and(|a| a.role == "orchestrator" && a.prompt.contains("title-only request"))).unwrap();
     decide(&s, &naming, r#"{"intent_title":"Add multiplication","action":"discard","reason":"Must not be used"}"#);
     s.scheduler_tick().unwrap();
     let titled = s.task_payload(follow.id).unwrap();
@@ -2458,7 +2509,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == fixed.id
         && problem.solution == Some(IntentSolution::ReassignSession)));
     assert_eq!(snapshot.commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator"
-        && !a.prompt.contains("destination for this intent has already been selected"))).count(), routing_count);
+        && !a.prompt.contains("title-only request"))).count(), routing_count);
     let automatic = s.save_task(task("Add division", None)).unwrap();
     s.scheduler_tick().unwrap();
     let routing = s.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
