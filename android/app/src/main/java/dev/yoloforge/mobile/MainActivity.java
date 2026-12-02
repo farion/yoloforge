@@ -2314,7 +2314,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         live.info=info;liveConversation=live;
         bindSessionMenu(header,live);
         live.update(flow,latest,ticket,null);
-        live.requestSnapshot();
+        if(overviewSession&&latest!=null)live.request(false);else live.requestSnapshot();
     }
     private LinearLayout column(){LinearLayout view=new LinearLayout(this);view.setOrientation(LinearLayout.VERTICAL);return view;}
     private LinearLayout conversationControls(){
@@ -2439,7 +2439,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private List<ConversationHistory.Message> renderedMessages=List.of();
         private boolean inFlight,forceNext,snapshotNext,failed;
         private long implementationRevision=-1;
-        private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
+        private boolean loadingOlder,olderRequested,hasOlder,historyRequested,historyLoaded,initialHistory=true;
         private java.util.concurrent.Future<?> pendingRead;
         private List<ConversationHistory.Message> lastMessages=List.of();
         private final Set<String> expandedTranscriptBlocks=new HashSet<>();
@@ -2471,8 +2471,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(inFlight)return;
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
-            final boolean readSnapshot=snapshotNext||manual||snapshotEvents==null;
-            snapshotNext=false;
+            // Opening a known run only needs its archive; the Overview already supplied its metadata.
+            final boolean useCachedRun=overviewSession&&!historyRequested&&run!=null;
+            final boolean readSnapshot=snapshotNext||manual||(!useCachedRun&&snapshotEvents==null);
+            snapshotNext=false;historyRequested=true;
             JSONObject cached=snapshot;
             inFlight=true;
             String ticketId=openTicket,selectedId=selected;
@@ -2545,7 +2547,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(olderRequested)readOlder();else if(forceNext||snapshotNext)request(false);else if(online)connectionHandler.postDelayed(poll,2000);
         }
         private void applyHistory(ConversationHistory.Page loaded){
-            lastMessages=loaded.messages();hasOlder=loaded.hasOlder();updateOlderLink();renderMessages();
+            lastMessages=loaded.messages();hasOlder=loaded.hasOlder();historyLoaded=true;updateOlderLink();renderMessages();
         }
         private void updateOlderLink(){
             olderLink.setVisibility(loadingOlder||hasOlder?View.VISIBLE:View.GONE);
@@ -2848,7 +2850,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 }
             }catch(Exception e){android.util.Log.w("YoloForge","Could not read pending prompt",e);}
             String key=provisional.toString(),questionState=toolQuestions+"\n"+submittedAnswers;
-            boolean showEmpty=IntentFlow.agent(run)&&!IntentFlow.live(run);
+            boolean showEmpty=historyLoaded&&!hasOlder&&IntentFlow.agent(run)&&!IntentFlow.live(run);
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty)return;
             renderedMessages=lastMessages;provisionalKey=key;renderedQuestions=questionState;renderedEmpty=showEmpty;messages.removeAllViews();
             Map<Integer,List<OpenCodeQuestion>> questionsAt=new HashMap<>();

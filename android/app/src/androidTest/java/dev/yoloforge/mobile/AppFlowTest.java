@@ -1301,6 +1301,86 @@ public final class AppFlowTest {
             .put("text",text).put("time",new JSONObject().put("created",created)));
     }
 
+    @Test public void completedOverviewIntentShowsHistoryForEachRun()throws Exception{
+        withDelayedFactory((factory,vault)->{
+            var sample=new JSONObject(snapshot(false));
+            sample.getJSONArray("tickets").getJSONObject(0).put("status","done").put("execution_command","tail")
+                .put("updated_unix_ms",System.currentTimeMillis());
+            sample.getJSONArray("streams").getJSONObject(0).put("ticket_ids",new org.json.JSONArray().put("intent"));
+            var commands=sample.getJSONArray("commands");
+            var root=commands.getJSONObject(0).put("created_unix_ms",1)
+                .put("agent_progress",new JSONObject().put("phase","succeeded"));
+            commands.put(new JSONObject(root.toString()).put("id","tail").put("created_unix_ms",2)
+                .put("agent_spec",new JSONObject().put("continuation",new JSONObject().put("root_command_id","run"))));
+            commands.put(new JSONObject(root.toString()).put("id","review").put("created_unix_ms",3)
+                .put("agent_spec",new JSONObject().put("role","reviewer").put("review_of","intent")));
+            commands.put(new JSONObject(root.toString()).put("id","merge").put("created_unix_ms",4)
+                .put("agent_spec",new JSONObject().put("role","merger")));
+            factory.reply(SNAPSHOT,200,sample.toString());
+            String empty="{\"status\":{\"final_scan_complete\":true},\"next_after\":0,\"entries\":[]}";
+            factory.reply("GET /v1/commands/tail/archive/window?conversation=true",200,empty);
+            factory.reply("GET /v1/commands/tail/excerpt",200,"null");
+            factory.reply("GET /v1/commands/review/archive/window?conversation=true",200,empty);
+            factory.reply("GET /v1/commands/run/archive/window?conversation=true",200,completedHistory("Implementierung abgeschlossen"));
+            factory.reply("GET /v1/commands/merge/archive/window?conversation=true",200,completedHistory("Merge abgeschlossen"));
+
+            vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
+            click("Anmelden");
+            var pager=ancestor(waitLabel("Orchestrator (0)"),androidx.viewpager.widget.ViewPager.class);
+            instrument.runOnMainSync(()->pager.setCurrentItem(IntentFlow.RESULT,false));
+            View card=windowControl("Testintent",false);
+            factory.reply(SNAPSHOT,503,"{}"); // The visible overview already has all run IDs.
+            tap(center(card));
+            waitLabel("Implementierung abgeschlossen");
+            assertFalse(controlExists("Ältere Einträge laden..."));
+
+            click("Implementierung – Versuch 1 · Lauf wechseln");
+            try(var excerpt=factory.hold("GET /v1/commands/review/excerpt",200,
+                "{\"messages\":[{\"id\":\"review-msg\",\"kind\":\"assistant\",\"text\":\"Review abgeschlossen\"}]}")){
+                tapRunChoice("Reviewer · Versuch 1");
+                excerpt.await();
+                instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),
+                    "Noch keine OpenCode-Nachrichten verfügbar.")));
+            }
+            waitLabel("Review abgeschlossen");
+            instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Implementierung abgeschlossen")));
+            click("Reviewer · Lauf wechseln");
+            tapRunChoice("Merger Versuch 1");
+            waitLabel("Merge abgeschlossen");
+            instrument.runOnMainSync(()->assertFalse(hasLabel(activity.getWindow().getDecorView(),"Review abgeschlossen")));
+        });
+    }
+
+    private void tapRunChoice(String choice)throws Exception{
+        Rect bounds=new Rect();dialogNode(choice).getBoundsInScreen(bounds);
+        tap(new int[]{bounds.centerX(),bounds.centerY()});
+    }
+
+    private static String completedHistory(String text)throws Exception{
+        return new JSONObject().put("next_after",1).put("latest_sequence",1)
+            .put("status",new JSONObject().put("final_scan_complete",true))
+            .put("entries",new org.json.JSONArray().put(conversationEntry("result",1,1,text))).toString();
+    }
+
+    @Test public void conversationReplacesExcerptOnceArchiveMessagesArrive()throws Exception{
+        try(var factory=new DelayedFactory()){
+            String window="GET /v1/commands/run/archive/window?conversation=true";
+            factory.reply(window,200,"{\"next_after\":0,\"entries\":[]}");
+            factory.reply("GET /v1/commands/run/excerpt",200,
+                "{\"messages\":[{\"id\":\"excerpt-id\",\"kind\":\"assistant\",\"text\":\"Auszug\"}]}");
+            factory.reply(window+"&after=0",200,completedHistory("Vollständige Nachricht"));
+            var history=new ConversationHistory.Reader();
+            var client=new Api(factory.endpoint(),"test-key");
+            var sources=java.util.List.of("run");
+            var excerpt=history.read(client,sources,false);
+            assertEquals("Auszug",excerpt.messages().get(0).value().getString("text"));
+            var archived=history.read(client,sources,false);
+            assertEquals(1,archived.messages().size());
+            assertEquals("Vollständige Nachricht",archived.messages().get(0).value().getString("text"));
+            assertEquals(1,factory.count(window+"&after=0"));
+        }
+    }
+
     @Test public void archiveImagePreviewOpensOverTheExistingTranscript()throws Exception{
         withDelayedFactory((factory,vault)->{
             var bitmap=android.graphics.Bitmap.createBitmap(4,4,android.graphics.Bitmap.Config.ARGB_8888);

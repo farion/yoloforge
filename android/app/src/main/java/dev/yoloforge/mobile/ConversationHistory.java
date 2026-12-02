@@ -27,13 +27,20 @@ final class ConversationHistory {
 
         Page read(Api client,List<String> sources,boolean force)throws Exception{
             this.sources=sources;
+            boolean needRecent=true;
             for(int i=sources.size()-1;i>=0;i--){
                 checkCancelled();
-                String id=sources.get(i);Window previous=cache.get(id);
+                String id=sources.get(i);Window previous=cache.get(id),window=previous;
                 if(previous==null){
-                    if(i==sources.size()-1)cache.put(id,latest(client,id));
+                    // A continuation can finish without archiving a message of its own.
+                    if(needRecent)window=latest(client,id);
                 }else if(force||!previous.complete()){
-                    cache.put(id,previous.sequence()<0?excerpt(client,id):delta(client,id,previous));
+                    window=force&&previous.sequence()==0?latest(client,id):
+                        previous.sequence()<0?excerptWindow(client,id):delta(client,id,previous);
+                }
+                if(window!=null){
+                    cache.put(id,window);
+                    if(!window.messages().isEmpty()||window.before()>0)needRecent=false;
                 }
             }
             return page();
@@ -79,8 +86,12 @@ final class ConversationHistory {
         JSONObject page;
         try{page=client.optionalObject(endpoint(id));}
         catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;page=null;}
-        if(page==null)return excerpt(client,id);
-        return new Window(page.optLong("next_after",page.optLong("latest_sequence")),page.optLong("next_before"),complete(page),messages(id,page));
+        if(page==null)return excerptWindow(client,id);
+        long sequence=page.optLong("next_after",page.optLong("latest_sequence")),before=page.optLong("next_before");
+        List<Message> rows=messages(id,page);
+        // An empty archive does not imply the Factory has no saved transcript excerpt.
+        if(rows.isEmpty()&&sequence==0&&before==0)rows=excerpt(client,id);
+        return new Window(sequence,before,complete(page),rows);
     }
 
     private static Window delta(Api client,String id,Window previous)throws Exception{
@@ -98,9 +109,13 @@ final class ConversationHistory {
             }
             long next=page.getLong("next_after");
             if(next<cursor||page.optBoolean("more_newer")&&next==cursor)throw new IllegalStateException("Conversation cursor did not advance");
-            if(!page.optBoolean("more_newer"))
+            if(!page.optBoolean("more_newer")){
+                // Sequence zero held at most an excerpt, not rows to merge into the full archive.
+                List<Message> rows=changes.isEmpty()?previous.messages():ordered(List.of(
+                    previous.sequence()==0?List.of():previous.messages(),changes));
                 return new Window(next,previous.before(),complete(page)&&next>=page.optLong("latest_sequence"),
-                    changes.isEmpty()?previous.messages():ordered(List.of(previous.messages(),changes)));
+                    rows);
+            }
             cursor=next;
         }
     }
@@ -112,12 +127,18 @@ final class ConversationHistory {
 
     // Older servers cannot page backwards. Use their bounded recent excerpt
     // instead of replaying the complete archive from its first revision.
-    private static Window excerpt(Api client,String id)throws Exception{
+    private static Window excerptWindow(Api client,String id)throws Exception{
+        return new Window(-1,0,false,excerpt(client,id));
+    }
+
+    private static List<Message> excerpt(Api client,String id)throws Exception{
         List<Message> all=new ArrayList<>();
-        JSONObject excerpt=client.optionalObject(path(id)+"/excerpt");
+        JSONObject excerpt;
+        try{excerpt=client.optionalObject(path(id)+"/excerpt");}
+        catch(Api.HttpFailure failure){if(failure.status!=404)throw failure;return all;}
         for(JSONObject value:IntentFlow.records(excerpt==null?null:excerpt.optJSONArray("messages")))
             all.add(message(id,value,all.size(),0));
-        return new Window(-1,0,false,all);
+        return all;
     }
 
     private static List<Message> messages(String id,JSONObject page){
