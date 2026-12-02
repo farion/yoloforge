@@ -495,10 +495,18 @@ pub fn tab_with_icon_blocked(
     (tab, close.is_some_and(|close| close.clicked()))
 }
 
-pub fn session_tab(ui: &mut egui::Ui, status: Option<(&str, Color32)>, text: &str,
+#[derive(Clone, Copy)]
+pub struct SessionTabStatus {
+    pub label: Option<&'static str>,
+    pub glyph: &'static str,
+    pub color: Color32,
+    pub working: bool,
+}
+
+pub fn session_tab(ui: &mut egui::Ui, status: SessionTabStatus, text: &str,
     selected: bool, width: f32, blocked: Option<&str>,
 ) -> (egui::Response, bool) {
-    let (tab, close) = tab_control(ui, status.map(|(label, color)| TabIcon::Pill(label, color)),
+    let (tab, close) = tab_control(ui, Some(TabIcon::Session(status)),
         text, selected, width, Some(TabAction::Close), None, blocked);
     (tab, close.is_some_and(|close| close.clicked()))
 }
@@ -533,7 +541,7 @@ pub fn run_tab(
 #[derive(Clone, Copy)]
 enum TabIcon<'a> {
     Glyph(&'a str),
-    Pill(&'a str, Color32),
+    Session(SessionTabStatus),
     Status(RunTabStatus, bool),
 }
 
@@ -573,7 +581,8 @@ fn tab_control(
     let hovered = ui.is_enabled() && ui.rect_contains_pointer(rect);
     let label = match icon {
         Some(TabIcon::Status(status, _)) => std::borrow::Cow::Owned(format!("{text} — {}", status.label())),
-        Some(TabIcon::Pill(status, _)) => std::borrow::Cow::Owned(format!("{status} · {text}")),
+        Some(TabIcon::Session(SessionTabStatus { label: Some(status), .. })) =>
+            std::borrow::Cow::Owned(format!("{text} — {status}")),
         _ => std::borrow::Cow::Borrowed(text),
     };
     response.widget_info(|| {
@@ -610,27 +619,23 @@ fn tab_control(
     } else {
         crate::app::MUTED
     };
-    let pill = match icon {
-        Some(TabIcon::Pill(text, color)) => Some((compact_status_galley(ui, text, color, width * 0.36), color)),
-        _ => None,
-    };
-    let icon_space = if let Some((galley, _)) = &pill {
-        galley.size().x + COMPACT_STATUS_PADDING.sum().x + 8.0
-    } else if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
+    let compact_session = matches!(icon, Some(TabIcon::Session(_)));
+    let icon_space = if compact_session { 24.0 } else if icon.is_some() { TAB_ICON_SPACE } else { 0.0 };
     let close_space = if action.is_some() { 32.0 } else { 0.0 };
     let session_title = matches!(action, Some(TabAction::Close));
-    let galley = ui.painter().layout_job(elided_text_job(
-        if session_title { single_line_title(text) } else { text.to_owned() },
-        egui::FontId::proportional(if session_title { SESSION_TITLE_FONT_SIZE } else { 16.0 }),
-        color,
-        (rect.width() - 2.0 * TAB_PADDING_X - icon_space - close_space).max(0.0),
-        1,
-    ));
     let content_rect = egui::Rect::from_min_max(
         rect.min + egui::vec2(TAB_PADDING_X + icon_space, 0.0),
         rect.max - egui::vec2(TAB_PADDING_X + close_space, 0.0),
     );
-    let text_rect = if pill.is_some() {
+    let font = egui::FontId::proportional(if session_title { SESSION_TITLE_FONT_SIZE } else { 16.0 });
+    let text = if session_title { single_line_title(text) } else { text.to_owned() };
+    let width = content_rect.width().max(0.0);
+    let galley = if compact_session {
+        faded_tab_title(ui, text, font, color, width)
+    } else {
+        ui.painter().layout_job(elided_text_job(text, font, color, width, 1))
+    };
+    let text_rect = if compact_session {
         egui::Rect::from_min_size(egui::pos2(content_rect.left(), content_rect.center().y - galley.size().y / 2.0), galley.size())
     } else { egui::Rect::from_center_size(content_rect.center(), galley.size()) };
     let position = text_rect.min;
@@ -640,12 +645,13 @@ fn tab_control(
         (text_rect.left(),text_rect.right(),rect)));
     ui.painter().galley(position, galley, color);
     match icon {
-        Some(TabIcon::Pill(..)) => {
-            if let Some((galley, color)) = pill {
-                let size = galley.size() + COMPACT_STATUS_PADDING.sum();
-                let position = egui::pos2(rect.left() + TAB_PADDING_X, rect.center().y - size.y / 2.0);
-                ui.painter().rect_filled(egui::Rect::from_min_size(position, size), 6, color.gamma_multiply(0.15));
-                ui.painter().galley(position + COMPACT_STATUS_PADDING.left_top(), galley, color);
+        Some(TabIcon::Session(status)) => {
+            let center = egui::pos2(rect.left() + TAB_PADDING_X + 9.0, rect.center().y);
+            if status.working {
+                paint_gear(ui, center, 18.0, status.color, gear_angle(ui, ui.is_enabled() && ui.is_rect_visible(rect)));
+            } else {
+                ui.painter().text(center, egui::Align2::CENTER_CENTER, status.glyph,
+                    egui::FontId::proportional(18.0), status.color);
             }
         }
         Some(TabIcon::Glyph(icon)) => { ui.painter().text(
@@ -686,6 +692,29 @@ fn tab_control(
             .on_hover_cursor(egui::CursorIcon::PointingHand),
         action_button,
     )
+}
+
+fn faded_tab_title(ui: &egui::Ui, text: String, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let whole = ui.painter().layout_no_wrap(text, font.clone(), color);
+    if whole.size().x <= width { return whole; }
+
+    // Measure complete glyphs, then fade only the last five visible characters.
+    // Alpha blends against the real tab fill, including on hover and selection.
+    let count = whole.rows.first().map_or(0, |row| row.glyphs.iter()
+        .take_while(|glyph| glyph.max_x() <= width).count());
+    let visible: String = whole.job.text.chars().take(count).collect();
+    let visible = visible.trim_end();
+    let count = visible.chars().count();
+    let fade = [0.83, 0.64, 0.44, 0.24, 0.06];
+    let start = visible.char_indices().nth(count.saturating_sub(fade.len()))
+        .map_or(0, |(start, _)| start);
+    let mut job = egui::text::LayoutJob::default();
+    job.append(&visible[..start], 0.0, egui::TextFormat::simple(font.clone(), color));
+    for (ch, opacity) in visible[start..].chars().zip(fade.into_iter().skip(fade.len().saturating_sub(count))) {
+        let mut bytes = [0; 4];
+        job.append(ch.encode_utf8(&mut bytes), 0.0, egui::TextFormat::simple(font.clone(), color.gamma_multiply(opacity)));
+    }
+    ui.painter().layout_job(job)
 }
 
 fn paint_opencode_mark(ui: &egui::Ui, center: egui::Pos2) {

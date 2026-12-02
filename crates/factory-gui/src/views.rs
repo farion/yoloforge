@@ -394,7 +394,7 @@ impl App {
                     } else {
                         Color32::TRANSPARENT
                     })
-                    .inner_margin(egui::Margin::symmetric(22, 12)),
+                    .inner_margin(egui::Margin::symmetric(22, if session_index.is_some() { 4 } else { 12 })),
             )
             .show(ctx, |ui| {
                 if let Some(index) = visible_session_header {
@@ -603,10 +603,7 @@ impl App {
     fn header_tabs(&mut self, ui: &mut egui::Ui) {
         use egui_phosphor::regular::{CARET_LEFT, CARET_RIGHT};
 
-        // The leading status pill also needs space; below this width the ticket
-        // reference crowds out even the first word of the title. Stack earlier.
-        const MIN_TAB_WIDTH: f32 = 280.0;
-        const MAX_TAB_WIDTH: f32 = 380.0;
+        const TAB_WIDTH: f32 = 188.0;
         const LOGO_GAP: f32 = 8.0;
         let state_id = ui.id().with("session-tab-strip-state");
         let delta_id = state_id.with("pending-scroll");
@@ -625,7 +622,7 @@ impl App {
         let tab_room = ui.available_width() - logo_size.x - LOGO_GAP - 2.0 * gap - actions_width;
         // On narrow windows, give the tabs their own row before they get too
         // little room to reveal a full tab (including the close control).
-        let stacked = tab_count > 0 && tab_room < MIN_TAB_WIDTH + if tab_count > 1 {
+        let stacked = tab_count > 0 && tab_room < TAB_WIDTH + if tab_count > 1 {
             controls + 2.0 * gap
         } else { 0.0 };
         let row_height = (HEADER_LOGO_HEIGHT + HEADER_PADDING as f32).max(if stacked {
@@ -666,12 +663,7 @@ impl App {
             ui.add_enabled_ui(self.online, |ui| {
             let gap = ui.spacing().item_spacing.x;
             let remaining = ui.available_width();
-            // Give titles more room when the strip has spare space, without
-            // making tabs narrower or changing the scroll layout when it is full.
-            let tab_width = if tab_count == 0 { MIN_TAB_WIDTH } else {
-                ((remaining + gap) / tab_count as f32 - gap).floor().clamp(MIN_TAB_WIDTH, MAX_TAB_WIDTH)
-            };
-            let content_width = (tab_count as f32 * (tab_width + gap) - gap).max(0.0);
+            let content_width = (tab_count as f32 * (TAB_WIDTH + gap) - gap).max(0.0);
             let overflow = content_width > remaining;
             let viewport_width = (remaining - if overflow {
                 2.0 * (design::ICON_BUTTON_SIZE + gap)
@@ -706,18 +698,11 @@ impl App {
                         if delta != 0.0 { ui.scroll_with_delta(egui::vec2(delta, 0.0)); }
                         ui.horizontal(|ui| {
                              for (index, tab) in self.tabs.iter().enumerate().filter(|(_, tab)| !tab.preview) {
+                                 let status = self.header_tab_status(index);
                                  ui.push_id(tab.root, |ui| {
-                                    let title = tab.display_title(self.snapshot.as_deref());
-                                    let status = self.snapshot.as_deref().and_then(|s| {
-                                        if let Some(ticket) = tab.title_intent(s) {
-                                            Some(task_display_status(s, ticket))
-                                        } else {
-                                            s.commands.iter().rev().find(|c| c.kind == CommandKind::RunAgent && c.session_root() == tab.root)
-                                                .map(|c| session_status(s, c))
-                                        }
-                                    });
-                                    let (response, closed) = design::session_tab(
-                                         ui, status.map(|s| (s, intent_pill_color(s))), &title, self.active_tab == index + 1, tab_width, design::offline(self.online),
+                                     let title = tab.display_title(self.snapshot.as_deref());
+                                     let (response, closed) = design::session_tab(
+                                          ui, status, &title, self.active_tab == index + 1, TAB_WIDTH, design::offline(self.online),
                                     );
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d| d.insert_temp(
@@ -758,6 +743,43 @@ impl App {
             ));
             });
         });
+    }
+
+    fn header_tab_status(&self, index: usize) -> design::SessionTabStatus {
+        use egui_phosphor::regular::{ARROW_RIGHT, CHECK, CLOCK, QUESTION, TERMINAL_WINDOW, WARNING};
+
+        let tab = &self.tabs[index];
+        let mut status = design::SessionTabStatus {
+            label: None, glyph: TERMINAL_WINDOW, color: MUTED, working: false,
+        };
+        let Some(s) = self.snapshot.as_deref() else { return status; };
+        let execution = viewed_execution(s, tab.root, tab.selected_execution);
+        let execution_status = execution.map(|command| session_status(s, command));
+        let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
+        status.label = label;
+        status.color = label.map_or(MUTED, intent_pill_color);
+        status.working = self.online && execution.is_some_and(|command| crate::overview::agent_running(s, command))
+            && self.session_working(index, s.questions.iter().filter(|q| question_blocks_prompt(q) && tab.has_question(s, q)));
+        let question = [crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt")];
+        status.glyph = if !status.working && (label.is_some_and(|s| question.contains(&s))
+            || execution_status.is_some_and(|s| question.contains(&s))) {
+            if !label.is_some_and(|s| question.contains(&s)) {
+                status.label = execution_status;
+            }
+            status.color = AMBER;
+            QUESTION
+        } else if label == Some(crate::tr!("Diskussion: Umsetzung einreihen")) {
+            ARROW_RIGHT
+        } else if status.color == RED || status.color == AMBER {
+            WARNING
+        } else if label.is_some_and(|s| [crate::tr!("Abgeschlossen"), crate::tr!("Fertig")].contains(&s)) {
+            CHECK
+        } else if execution.is_some_and(|c| c.state == CommandState::Pending) {
+            CLOCK
+        } else {
+            TERMINAL_WINDOW
+        };
+        status
     }
 
     pub fn new_task(&mut self) {
@@ -2646,11 +2668,11 @@ impl App {
         model.into_iter().chain(runner.map(|r| r.name.clone())).collect::<Vec<_>>().join(" · ")
     }
 
-    fn session_working(&self, index: usize, active_questions: &[Question]) -> bool {
+    fn session_working<'a>(&self, index: usize, active_questions: impl IntoIterator<Item = &'a Question>) -> bool {
         let tab = &self.tabs[index];
         let Some(s) = self.snapshot.as_ref() else { return false; };
         let selected = tab.selected_execution;
-        if active_questions.iter().any(|q| selected.is_none_or(|id| q.command_id == id)
+        if active_questions.into_iter().any(|q| selected.is_none_or(|id| q.command_id == id)
             && needs_answer(q) && !question_under_automation(q) && !self.question_answer_pending(q)) {
             return false;
         }

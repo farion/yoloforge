@@ -308,7 +308,7 @@ struct Card<'a> {
     success: bool,
 }
 
-fn agent_running(s: &Snapshot, command: &RunnerCommand) -> bool {
+pub(crate) fn agent_running(s: &Snapshot, command: &RunnerCommand) -> bool {
     command.kind == CommandKind::RunAgent
         && command.state == CommandState::Accepted
         && [
