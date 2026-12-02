@@ -2309,7 +2309,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         LinearLayout info=conversationControls(),transcript=conversationTranscript();
         info.setPadding(dp(14),dp(14),dp(14),dp(8));info.setBackgroundColor(PANEL);
         LiveConversation live=new LiveConversation(id,null,back,transcript,
-            (entry==null||entry.question()==null)&&id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
+            id.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id")));
         live.implementationRevision=implementationRevision;
         live.info=info;liveConversation=live;
         bindSessionMenu(header,live);
@@ -2404,7 +2404,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private final InboxEntry entry=inboxEntry;
         private boolean follow;
         private final LinearLayout transcript;
-        private final LinearLayout messages=column(),questions,extra,thinking=new LinearLayout(MainActivity.this);
+        private final LinearLayout messages=column(),questions,extra;
+        private final OpenCodeWorkingDots thinking=new OpenCodeWorkingDots(MainActivity.this);
         private final ConversationViewport.TranscriptScroll scroll=((ConversationViewport)pageBody).scroll;
         private final TextView olderLink=label(MainActivity.this,"",14,BLUE);
         private final ConversationHistory.Reader history=new ConversationHistory.Reader();
@@ -2418,7 +2419,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             }
         };
         private final List<Runnable> questionDrafts=new ArrayList<>();
-        private final TextView working=label(MainActivity.this,"OpenCode arbeitet …",13,MUTED);
         private LinearLayout info;
         private JSONObject run,ticket,direct;
         private SessionControls controls;
@@ -2440,6 +2440,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         private boolean inFlight,forceNext,snapshotNext,failed;
         private long implementationRevision=-1;
         private boolean loadingOlder,olderRequested,hasOlder,initialHistory=true;
+        private long snapshotReadAt;
         private java.util.concurrent.Future<?> pendingRead;
         private List<ConversationHistory.Message> lastMessages=List.of();
         private final Set<String> expandedTranscriptBlocks=new HashSet<>();
@@ -2452,12 +2453,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             olderLink.setMinHeight(dp(44));olderLink.setSingleLine(true);
             olderLink.setOnClickListener(v->loadOlder());updateOlderLink();
             transcript.addView(olderLink,new LinearLayout.LayoutParams(-1,-2));
-            transcript.addView(messages);transcript.addView(thinking);questions=conversationControls();extra=conversationControls();
-            thinking.setGravity(Gravity.CENTER_VERTICAL);thinking.setPadding(0,dp(8),0,0);
-            ProgressBar spinner=new ProgressBar(MainActivity.this);
-            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(BLUE));
-            thinking.addView(spinner,new LinearLayout.LayoutParams(dp(18),dp(18)));
-            working.setPadding(dp(8),0,0,0);thinking.addView(working);
+            transcript.addView(messages);questions=conversationControls();extra=conversationControls();
+            // The composer is inserted immediately after the viewport, above this indicator.
+            surface.addView(thinking,surface.indexOfChild(pageBody)+1,new LinearLayout.LayoutParams(-1,dp(16)));
             thinking.setVisibility(View.GONE);
         }
         void stop(){connectionHandler.removeCallbacks(poll);connectionHandler.removeCallbacks(animateOlder);}
@@ -2471,7 +2469,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(inFlight)return;
             if(olderRequested){readOlder();return;}
             final boolean manual=forceNext;forceNext=false;
-            final boolean readSnapshot=snapshotNext||manual||snapshotEvents==null;
+            boolean active=thinking.getVisibility()==View.VISIBLE||IntentFlow.live(run)||reply!=null;
+            final boolean readSnapshot=snapshotNext||manual||snapshotEvents==null||!snapshotEvents.connected()
+                ||active&&android.os.SystemClock.elapsedRealtime()-snapshotReadAt>=5000;
             snapshotNext=false;
             JSONObject cached=snapshot;
             inFlight=true;
@@ -2480,7 +2480,14 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             long discussionRevision=reopeningRevision;
             pendingRead=conversationWorker.submit(()->{
                 try{
-                    Api client=api();JSONObject fresh=readSnapshot||cached==null?loadSnapshot(client):cached;
+                    Api client=api();JSONObject refreshed=null;
+                    if(readSnapshot||cached==null)try{refreshed=loadSnapshot(client);}
+                    catch(Exception failure){
+                        if(cached==null||manual)throw failure;
+                        android.util.Log.w("YoloForge","OpenCode snapshot refresh failed; using cached state",failure);
+                    }
+                    JSONObject fresh=refreshed==null?cached:refreshed;
+                    boolean snapshotLoaded=refreshed!=null;
                     IntentFlow flow=new IntentFlow(fresh);
                     JSONObject observedDirect=directId==null?null:flow.find("directs",directId);
                     JSONObject currentTicket=ticketId==null?null:flow.find("tickets",ticketId);
@@ -2494,23 +2501,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     boolean discussionStarted=IntentFlow.discussion(discussionRun);
                     if(discussionStarted)observed=discussionRun;
                     JSONObject latest=observed;
-                    ConversationHistory.Page rows=null;
-                    try{rows=history.read(client,ConversationHistory.sources(flow,latest).stream()
-                        .filter(id->!"pending".equals(IntentFlow.field(flow.find("commands",id),"state")))
-                        .collect(java.util.stream.Collectors.toList()),manual);}
-                    catch(InterruptedException cancelled){return;}
-                    catch(Exception failure){android.util.Log.w("YoloForge","OpenCode history read failed",failure);}
-                    ConversationHistory.Page loaded=rows;
                     ui(()->{
                         if(liveConversation!=this||!foreground||archiveImageDialog!=null){
-                            snapshotNext|=readSnapshot;finish();return;
+                            snapshotNext|=readSnapshot;return;
                         }
-                        if(readSnapshot||cached==null){
+                        if(snapshotLoaded){
+                            snapshotReadAt=android.os.SystemClock.elapsedRealtime();
                             JSONObject previous=snapshot;snapshot=fresh;updateSnapshotEvents(fresh,previous);showReleaseFailures(client.base,fresh);
                             if(!online){setOnline(true);toast("Wieder mit Factory verbunden.");}
                         }
                         if(direct!=null&&direct.isNull("selection")&&observedDirect!=null&&!observedDirect.isNull("selection")){
-                            directSession(observedDirect);finish();return;
+                            directSession(observedDirect);return;
                         }
                         if(discussionStarted&&reopeningRevision==discussionRevision){
                             if(reopeningPrompt!=null&&editor!=null)rememberSentPrompt(latest.optString("id"),editor.key,reopeningPrompt,false);
@@ -2519,9 +2520,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                         if((waitingForRun||discussionStarted)&&latest!=null){
                             selected=latest.optString("id");
                             follow=selected.equals(IntentFlow.field(flow.latestRun(IntentFlow.root(latest)),"id"));
-                        }
+                        }else if(followSelected&&directId==null&&latest!=null)selected=latest.optString("id");
                         if(latest!=null||observedDirect!=null||waitingForRun&&currentTicket!=null||entry!=null&&entry.problem()!=null)
                             update(flow,latest,currentTicket,observedDirect);
+                    });
+                    ConversationHistory.Page rows=null;
+                    try{rows=history.read(client,ConversationHistory.sources(flow,latest).stream()
+                        .filter(id->!"pending".equals(IntentFlow.field(flow.find("commands",id),"state")))
+                        .collect(java.util.stream.Collectors.toList()),manual,
+                        "accepted".equals(IntentFlow.field(latest,"state"))?IntentFlow.field(latest,"id"):"");}
+                    catch(InterruptedException cancelled){return;}
+                    catch(Exception failure){android.util.Log.w("YoloForge","OpenCode history read failed",failure);}
+                    ConversationHistory.Page loaded=rows;
+                    ui(()->{
+                        if(liveConversation!=this||!foreground||archiveImageDialog!=null){finish();return;}
                         boolean firstEntries=false;
                         if(loaded!=null){
                             applyHistory(loaded);failed=false;
@@ -2658,14 +2670,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 else if(controls.handoff())extraAction("An Factory übergeben",controls.handoffBlocked(),()->setManual(root,false));
                 else if(extraAction!=null)extraAction.setVisibility(View.GONE);
             }else if(directId!=null&&direct!=null)updateDirect(flow);
-            boolean active=online&&IntentFlow.live(run)&&!flow.promptBlocked(IntentFlow.root(run))&&
-                List.of("Wartet auf Start","In Bearbeitung","Wird gestartet","Wird fortgesetzt","Wird abgeschlossen").contains(flow.sessionStatus(run));
-            working.setText(!IntentFlow.agent(run)?"Worktree wird vorbereitet …":
-                "pending".equals(IntentFlow.field(run,"state"))?"OpenCode startet …":"OpenCode arbeitet …");
-            thinking.setVisibility(active?View.VISIBLE:View.GONE);
             String selectedQuestion=entry==null?null:entry.question();
-            List<JSONObject> open=flow.questions(run).stream().filter(q->q.optString("id").equals(selectedQuestion)
-                ||questionOpen(q)||IntentFlow.answerQueued(q)||"unknown".equals(q.optString("state")))
+            List<JSONObject> open=flow.list("questions").stream().filter(q->q.optString("id").equals(selectedQuestion)
+                ||IntentFlow.field(run,"id").equals(q.optString("command_id"))&&
+                    (questionOpen(q)||IntentFlow.answerQueued(q)||"unknown".equals(q.optString("state"))))
                 .collect(java.util.stream.Collectors.toList());
             updateQuestionTool(flow,open);
             open.removeIf(q->OpenCodeQuestion.from(q)!=null);
@@ -2818,13 +2826,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             for(var row:lastMessages){String id=row.value().optString("id");if(!id.isEmpty())archived.add(id);}
             sentSessionPrompts.keySet().removeAll(archived);
             IntentFlow flow=new IntentFlow(snapshot);
+            JSONObject pending=null;
+            try{pending=vault.get("pending");}catch(Exception e){android.util.Log.w("YoloForge","Could not read pending prompt",e);}
             Set<String> sources=new HashSet<>(ConversationHistory.sources(flow,run));
             JSONObject deferred=flow.deferredManualTurn(IntentFlow.root(run));
-            sentSessionPrompts.forEach((id,sent)->{
+            boolean awaitingRun=false;
+            for(SentSessionPrompt sent:sentSessionPrompts.values()){
                 boolean awaitingSnapshot=editor!=null&&editor.key.equals(sent.draftKey())
                     &&flow.find("commands",sent.command())==null&&!sent.command().equals(IntentFlow.field(deferred,"id"));
+                awaitingRun|=awaitingSnapshot;
                 if(sources.contains(sent.command())||awaitingSnapshot)provisional.add(sent.body());
-            });
+            }
             if(follow&&"pending".equals(IntentFlow.field(deferred,"state"))){
                 String id="msg_factory_"+deferred.optString("id").replace("-","");
                 JSONObject input=sentSessionPrompts.containsKey(id)?sentSessionPrompts.get(id).body():IntentFlow.spec(deferred);
@@ -2840,13 +2852,15 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     if(!archived.contains("msg_factory_"+root.replace("-",""))){rememberSentPrompt(root,null,preparing,false);provisional.add(preparing);}
                 }
             }
-            try{
-                JSONObject pending=vault.get("pending");
-                if(pending!=null&&editor!=null&&editor.key.equals(sessionDraftKey(pending.optString("base"),pending.optString("draft_path")))){
-                    JSONObject body=pending.optJSONObject("body");
-                    if(body!=null&&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-","")))provisional.add(body);
-                }
-            }catch(Exception e){android.util.Log.w("YoloForge","Could not read pending prompt",e);}
+            if(preparing!=null&&direct!=null&&direct.optBoolean("preparation_failed"))preparing=null;
+            boolean sending=pending!=null&&editor!=null&&editor.key.equals(sessionDraftKey(pending.optString("base"),pending.optString("draft_path")));
+            if(sending){
+                JSONObject body=pending.optJSONObject("body");
+                if(body!=null&&!archived.contains("msg_factory_queue_"+body.optString("request_id").replace("-","")))provisional.add(body);
+            }
+            thinking.update(flow,run,follow,pending,submittedAnswers.keySet(),
+                sending||awaitingRun||reopeningPrompt!=null||preparing!=null&&IntentFlow.field(direct,"root_command_id").isEmpty()
+                    ||follow&&"pending".equals(IntentFlow.field(deferred,"state")));
             String key=provisional.toString(),questionState=toolQuestions+"\n"+submittedAnswers;
             boolean showEmpty=IntentFlow.agent(run)&&!IntentFlow.live(run);
             if(lastMessages.equals(renderedMessages)&&key.equals(provisionalKey)&&questionState.equals(renderedQuestions)&&showEmpty==renderedEmpty)return;
@@ -2861,7 +2875,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                     renderer=new OpenCodeTranscript(messages,IntentFlow.spec(find("commands",source)),expandedTranscriptBlocks,
                         MainActivity.this::previewArchiveImage);
                 }
-                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()));
+                renderer.append(row.value(),row.value().optString("id",source+"/"+row.sequence()),questionsAt.getOrDefault(i,List.of()));
                 renderQuestions(renderer,questionsAt.get(i));
             }
             if(renderer!=null)renderer.finish();
@@ -3433,7 +3447,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private JSONObject answerRequest(JSONObject q,JSONObject answer)throws JSONException{
         return newRequest().put("expected_revision",q.getLong("revision")).put("answer",answer);
     }
-    private void sendAnswer(JSONObject q,JSONObject answer)throws Exception{write("/v1/questions/"+q.getString("id")+"/answer",answerRequest(q,answer));}
+    private void sendAnswer(JSONObject q,JSONObject answer)throws Exception{
+        write("/v1/questions/"+q.getString("id")+"/answer",answerRequest(q,answer));
+        if(liveConversation!=null)liveConversation.renderMessages();
+    }
     private void write(String path,JSONObject body)throws Exception {
         write("POST",path,body);
     }
@@ -3449,7 +3466,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 :releaseMutationPath(path)?"Der Release-Auftrag wird gerade übermittelt."
                 :"DELETE".equals(method)?"Das Projekt wird gerade gelöscht.":"Die Projekteinstellungen werden gerade gespeichert.";
             retry(reason);
-        }else retry(sessionPromptPath(path)?null:"Der gespeicherte Auftrag wird gerade übermittelt.");
+        }else retry(sessionPromptPath(path)||liveConversation!=null&&path.startsWith("/v1/questions/")
+            ?null:"Der gespeicherte Auftrag wird gerade übermittelt.");
     }
     private void deliveryNotice(){
         try{
@@ -3606,7 +3624,9 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 if(liveConversation!=null&&liveConversation.editor!=null){
                     liveConversation.editor.delivered(key,sent);liveConversation.renderMessages();
                 }
-                if(generation==started)refresh();
+                if(generation==started){
+                    if(liveConversation!=null)liveConversation.requestSnapshot();else refresh();
+                }
             });return;
         }
         if((releaseMutation||path.equals("/v1/directs"))&&result!=null){

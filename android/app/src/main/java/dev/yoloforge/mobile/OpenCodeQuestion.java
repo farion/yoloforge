@@ -58,15 +58,49 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
         return value;
     }
 
+    private static List<JSONObject> prompts(JSONObject part){
+        if(!"question".equals(part.optString("name",part.optString("tool"))))return List.of();
+        JSONObject input=child(child(part,"state"),"input");
+        if(input==null)input=child(part,"input");
+        return records(input==null?null:input.optJSONArray("questions"));
+    }
+    static String archivedText(JSONObject part){
+        List<String> lines=new ArrayList<>();
+        for(JSONObject prompt:prompts(part)){
+            String text=field(prompt,"question");
+            if(text.isBlank())text=field(prompt,"header");
+            if(!text.isBlank())lines.add(text);
+        }
+        return String.join("\n\n",lines);
+    }
+    boolean matchesPart(JSONObject part){
+        if(!"question".equals(part.optString("name",part.optString("tool"))))return false;
+        return identifiesPart(part)||matchesPrompts(part);
+    }
+    private boolean identifiesPart(JSONObject part){
+        String call=field(child(child(payload,"metadata"),"tool"),"id"), formId=field(child(row,"external"),"external_id");
+        return !call.isEmpty()&&(call.equals(field(part,"id"))||call.equals(field(part,"callID")))
+            ||!formId.isEmpty()&&(formId.equals(field(part,"id"))||formId.equals(field(child(child(part,"state"),"metadata"),"formID")));
+    }
+    private boolean matchesPrompts(JSONObject part){
+        List<JSONObject> prompts=prompts(part);
+        if(prompts.size()!=fields.size())return false;
+        for(int i=0;i<prompts.size();i++){
+            String body=field(fields.get(i),"description");
+            if(!body.isEmpty()? !body.equals(field(prompts.get(i),"question")):
+                !field(fields.get(i),"title").equals(field(prompts.get(i),"header")))return false;
+        }
+        return true;
+    }
+
     int anchor(List<ConversationHistory.Message> rows){
         JSONObject tool=child(child(payload,"metadata"),"tool"), source=child(payload,"source");
-        String messageId=field(tool,"messageID"), call=field(tool,"id");
+        String messageId=field(tool,"messageID");
         String sourceId="tool".equals(field(source,"type"))?field(source,"messageID"):"";
         for(int i=0;i<rows.size();i++){
             String id=rows.get(i).value().optString("id");
             if(!id.isEmpty()&&(id.equals(messageId)||id.equals(sourceId)))return i;
         }
-        String formId=field(child(row,"external"),"external_id");
         int fallback=-1,lastQuestion=-1,matched=-1;boolean ambiguous=false;
         for(int i=0;i<rows.size();i++){
             var row=rows.get(i);JSONObject message=row.value();
@@ -75,21 +109,9 @@ record OpenCodeQuestion(JSONObject row, JSONObject payload, List<JSONObject> fie
             JSONArray parts=message.optJSONArray("content");if(parts==null)parts=message.optJSONArray("parts");
             for(JSONObject part:records(parts)){
                 if(!"question".equals(part.optString("name",part.optString("tool"))))continue;
-                JSONObject state=child(part,"state"), input=child(state,"input");
-                if(input==null)input=child(part,"input");
-                if(!call.isEmpty()&&(call.equals(field(part,"id"))||call.equals(field(part,"callID")))
-                        ||!formId.isEmpty()&&(formId.equals(field(part,"id"))||formId.equals(field(child(state,"metadata"),"formID"))))return i;
+                if(identifiesPart(part))return i;
                 lastQuestion=i;
-                List<JSONObject> prompts=records(input==null?null:input.optJSONArray("questions"));
-                if(prompts.size()==fields.size()){
-                    boolean matches=true;
-                    for(int j=0;j<prompts.size();j++){
-                        String body=field(fields.get(j),"description");
-                        matches &= !body.isEmpty()?body.equals(field(prompts.get(j),"question")):
-                            field(fields.get(j),"title").equals(field(prompts.get(j),"header"));
-                    }
-                    if(matches){ambiguous|=matched>=0&&matched!=i;matched=i;}
-                }
+                if(matchesPrompts(part)){ambiguous|=matched>=0&&matched!=i;matched=i;}
             }
         }
         return matched>=0&&!ambiguous?matched:lastQuestion>=0?lastQuestion:fallback;
