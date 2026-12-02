@@ -3389,13 +3389,13 @@ fn generic_question_cards_use_concrete_titles_and_count_real_subquestions() {
 }
 
 #[test]
-fn session_activity_orders_followups_and_questions_without_leaking_other_sessions() {
+fn session_intents_sort_by_creation_not_execution_and_exclude_other_sessions() {
     let app = fixture();
     let mut s = (**app.snapshot.as_ref().unwrap()).clone();
     let root = s.commands[0].id;
     s.commands[0].created_unix_ms = 10;
+    s.tickets[0].created_unix_ms = 5;
     let first_task = s.tickets[0].clone();
-    let first_questions = s.questions.clone();
     let mut next = s.commands[0].clone();
     next.id = CommandId::new();
     next.created_unix_ms = 20;
@@ -3407,43 +3407,30 @@ fn session_activity_orders_followups_and_questions_without_leaking_other_session
     next_task.execution_command = Some(next.id);
     // Creation time is not execution order: this task was queued earlier.
     next_task.created_unix_ms = 0;
-    let mut next_question = first_questions[0].clone();
-    next_question.id = QuestionId::new();
-    next_question.command_id = next.id;
     let mut foreign = next.clone();
     foreign.id = CommandId::new();
     foreign.agent_spec.as_mut().unwrap().continuation = None;
-    let mut foreign_question = next_question.clone();
-    foreign_question.id = QuestionId::new();
-    foreign_question.command_id = foreign.id;
-    foreign_question.session_id = foreign.session_id();
+    let mut foreign_task = next_task.clone();
+    foreign_task.id = TicketId::new();
+    foreign_task.execution_command = Some(foreign.id);
+    foreign_task.created_unix_ms = 15;
     let mut queued_task = next_task.clone();
     queued_task.id = TicketId::new();
     queued_task.execution_command = None;
     queued_task.requested_session = Some(root);
+    queued_task.created_unix_ms = 10;
     s.commands.insert(0, next);
     s.commands.push(foreign);
     s.tickets.push(next_task.clone());
     s.tickets.push(queued_task.clone());
-    // Even interleaved snapshot rows must be grouped by their execution.
-    s.questions.insert(0, next_question.clone());
-    s.questions.push(foreign_question);
-    let expected = vec![
-        SessionActivity::Task(&first_task),
-        SessionActivity::Question(&first_questions[0]),
-        SessionActivity::Question(&first_questions[1]),
-        SessionActivity::Task(&next_task),
-        SessionActivity::Question(&next_question),
-        SessionActivity::Task(&queued_task),
-    ];
-    assert_eq!(session_activity(&s, root), expected);
-    s.questions[1].state = QuestionState::Answered;
-    let updated = session_activity(&s, root);
-    assert!(matches!(&updated[1], SessionActivity::Question(q) if q.id == first_questions[0].id));
+    s.tickets.push(foreign_task.clone());
+    assert_eq!(session_intents(&s, root, None), vec![&queued_task, &first_task, &next_task]);
+    assert_eq!(session_intents(&s, root, Some(foreign_task.id)),
+        vec![&foreign_task, &queued_task, &first_task, &next_task]);
 }
 
 #[test]
-fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs() {
+fn session_sidebar_shows_only_intents_and_reflects_questions_on_the_current_intent() {
     let mut app = fixture();
     let project = app.settings.project.unwrap();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3454,12 +3441,18 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     s.questions[1].external.payload["title"] = json!("Noch offene Frage");
     let root = s.commands[0].session_root();
     let task_id = s.tickets[0].id;
-    let answered_id = s.questions[0].id;
-    let pending_id = s.questions[1].id;
     let mut second_pending = s.questions[1].clone();
     second_pending.id = QuestionId::new();
-    let second_pending_id = second_pending.id;
     s.questions.push(second_pending);
+    let mut queued = s.tickets[0].clone();
+    queued.id = TicketId::new();
+    let queued_id = queued.id;
+    queued.created_unix_ms = 1;
+    queued.status = TicketState::Ready;
+    queued.execution_command = None;
+    queued.requested_session = Some(root);
+    s.streams[0].ticket_ids.push(queued_id);
+    s.tickets.push(queued);
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| ctx.run(
@@ -3478,12 +3471,12 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
     )).unwrap();
     assert!((sidebar().0.width() - 500.0).abs() < 1.0);
     assert!((sidebar().1 - 1360.0 * 0.8).abs() < 1.0);
-    let row = |id: String| ctx.data_mut(|d| d.get_temp::<egui::Rect>(
-        egui::Id::new(("test-session-activity-row", &id)),
+    let row = |id| ctx.data_mut(|d| d.get_temp::<egui::Rect>(
+        egui::Id::new(("test-session-intent-row", id)),
     )).unwrap();
-    let rows = [row(task_id.to_string()), row(answered_id.to_string()), row(pending_id.to_string())];
-    assert!(rows[0].bottom() <= rows[1].top() && rows[1].bottom() <= rows[2].top());
-    assert!((rows[0].width()-rows[2].width()).abs() < 1.0);
+    let rows = [row(queued_id), row(task_id)];
+    assert!(rows[0].bottom() <= rows[1].top());
+    assert_eq!(rows[0].x_range(), rows[1].x_range());
     assert!(rows.iter().all(|r| r.right() < 500.0));
     let _ = draw(&mut app,vec![egui::Event::PointerMoved(rows[0].center())]);
     let hover = draw(&mut app,vec![]);
@@ -3492,63 +3485,44 @@ fn session_sidebar_shows_equal_width_ordered_rows_and_opens_the_correct_dialogs(
             && rect.fill==egui::Color32::from_rgb(54,65,81)
     )),"The whole sidebar card must highlight on hover");
     let mut sidebar_text=vec![];
-    for shape in &hover.shapes {shape_text(&shape.shape,&mut sidebar_text);}
+    for shape in &hover.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            if sidebar().0.contains(text.pos) {
+                shape_text(&shape.shape, &mut sidebar_text);
+            }
+        }
+    }
     assert!(!sidebar_text.iter().any(|text|text=="Anzeigen" || text=="Beantworten"),
         "Sidebar cards must not retain action buttons");
-    for (id, row, expected, color) in [
-        (answered_id.to_string(), rows[1], "Beantwortet", crate::app::MUTED),
-        (pending_id.to_string(), rows[2], "Offen", crate::app::AMBER),
-        (second_pending_id.to_string(), row(second_pending_id.to_string()), "Offen", crate::app::MUTED),
-    ] {
-        let (pill, kind, status, actual_color) = ctx.data_mut(|d| {
-            d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
-                egui::Id::new(("test-session-activity-pill", &id)),
-            )
-        }).unwrap();
-        assert_eq!(status, expected);
-        assert_eq!(actual_color, color);
-        assert!(pill.left() > kind.right(), "Pill must be right of the small kind label");
-        assert!(pill.height() < 25.0, "Sidebar pill must stay small: {pill:?}");
-        assert!(pill.top() < row.top() + 25.0);
-        assert!((row.right() - pill.right()).abs() < 20.0, "Pill must align top right");
-    }
-    for (id, label, kind) in [
-        (task_id.to_string(), "Anzeigen", 0),
-        (answered_id.to_string(), "OpenCode anzeigen", 1),
-        (pending_id.to_string(), "OpenCode anzeigen", 2),
-    ] {
-        let (rect, action) = ctx.data_mut(|d| d.get_temp::<(egui::Rect, String)>(
-            egui::Id::new(("test-session-activity-action", &id)),
-        )).unwrap();
-        assert_eq!(action, label);
-        let pos = rect.center();
-        let _ = draw(&mut app, vec![
-            egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:true,modifiers:egui::Modifiers::NONE},
-            egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed:false,modifiers:egui::Modifiers::NONE},
-        ]);
-        if kind == 0 {
-            assert!(matches!(app.dialog.take(), Some(Dialog::Task(task)) if task.read_only));
-        } else {
-            assert!(app.dialog.is_none());
-        }
-        assert_eq!(app.active_tab, 1, "Sidebar actions must keep the session open");
-    }
-    let pill_color = |id: String| ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
-        egui::Id::new(("test-session-activity-pill", &id)),
-    ).unwrap().3);
-    assert_eq!(pill_color(task_id.to_string()), crate::app::MUTED);
+    assert!(!sidebar_text.iter().any(|text| text.contains("Frage")), "{sidebar_text:?}");
+    let pill = |id| ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect, String, egui::Color32)>(
+        egui::Id::new(("test-session-intent-pill", id)),
+    ).unwrap());
+    let (badge, kind, status, color) = pill(task_id);
+    assert_eq!(status, "Braucht Antwort");
+    assert_eq!(color, crate::app::AMBER);
+    assert_eq!(pill(queued_id).3, crate::app::MUTED);
+    assert!(badge.left() > kind.right());
+    assert!(badge.height() < 25.0 && badge.top() < rows[1].top() + 25.0);
+    assert!((rows[1].right() - badge.right()).abs() < 20.0);
+    let _ = draw(&mut app, click_events(rows[1].center()));
+    assert!(matches!(app.dialog.take(), Some(Dialog::Task(task)) if task.read_only));
+    assert_eq!(app.active_tab, 1);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions[1].state = QuestionState::AnswerQueued;
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(pill(task_id).2, "Braucht Antwort", "An unanswered question takes priority");
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).questions[2].state = QuestionState::Answered;
+    let _ = draw(&mut app, vec![]);
+    assert_eq!(pill(task_id).2, question_status(QuestionState::AnswerQueued));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions[1].state = QuestionState::Answered;
-    let _ = draw(&mut app, vec![]);
-    assert_eq!(pill_color(pending_id.to_string()), crate::app::MUTED);
-    assert_eq!(pill_color(second_pending_id.to_string()), crate::app::AMBER);
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions[2].state = QuestionState::Answered;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     let _ = draw(&mut app, vec![]);
-    assert_eq!(pill_color(second_pending_id.to_string()), crate::app::MUTED);
-    assert_eq!(pill_color(task_id.to_string()), crate::app::BLUE);
+    assert_eq!(pill(task_id).2, "Implementieren");
+    assert_eq!(pill(task_id).3, crate::app::BLUE);
+    assert_eq!(row(queued_id), rows[0]);
+    assert_eq!(row(task_id), rows[1]);
     assert!(app.settings.pending.is_empty());
     let edge = egui::pos2(sidebar().0.right(), sidebar().0.center().y);
     let _ = draw(&mut app, vec![egui::Event::PointerMoved(edge)]);
@@ -5580,7 +5554,7 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.questions.clear();
+        let questions = std::mem::take(&mut snapshot.questions);
         let root = snapshot.commands[0].id;
         snapshot.commands[0].state = CommandState::Succeeded;
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -5594,6 +5568,7 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         next.key = "YOLO-26".into();
         next.title = "Ein sehr langer Intent-Titel für die linke Liste ".repeat(8);
         next.status = TicketState::Ready;
+        next.created_unix_ms = first.created_unix_ms + 1;
         next.execution_command = None;
         next.requested_session = Some(root);
         snapshot.tickets.push(next);
@@ -5621,7 +5596,7 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         let (first, next) = (row(first_id), row(next_id));
         assert_eq!(first.x_range(), next.x_range());
         assert!((first.height() - next.height()).abs() < 1.0);
-        assert!(first.bottom() < next.top());
+        assert!(next.bottom() < first.top());
         assert!(has_selection(&output, first), "{first:?}: {:?}", output.shapes.iter()
             .filter_map(|shape| match &shape.shape {
                 egui::Shape::Rect(rect) if rect.rect.intersects(first) => Some((rect.rect, rect.fill)),
@@ -5653,6 +5628,18 @@ fn intent_preview_rows_keep_ticket_pills_status_and_full_width_selection() {
         assert!(has_selection(&output, row(next_id)));
         assert_eq!(pill_color(next_id), crate::app::BLUE);
         assert_eq!(pill_color(first_id), crate::app::MUTED);
+
+        // A question belongs to the running Intent, not the selected one.
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.tickets[0].status = TicketState::InProgress;
+        snapshot.commands[0].state = CommandState::Accepted;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
+        snapshot.questions = questions;
+        let output = draw(&mut app, vec![]);
+        assert!(has_selection(&output, row(next_id)));
+        assert!(row(next_id).bottom() < row(first_id).top());
+        assert_eq!(pill_color(first_id), crate::app::AMBER);
+        assert_eq!(pill_color(next_id), crate::app::BLUE);
     }
 }
 
@@ -9734,8 +9721,7 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
     let ticket = s.tickets[0].id;
     let executions = s.commands.iter().map(|c| c.id).collect::<Vec<_>>();
     s.commands.push(delivery.clone());
-    assert!(session_activity(s, root).iter().any(|entry|
-        matches!(entry, SessionActivity::Task(t) if t.id == ticket)),
+    assert!(session_intents(s, root, None).iter().any(|t| t.id == ticket),
         "The published Intent belongs in the original session, not just in the Merger run");
 
     app.task_filter = TaskBucket::Archive.index();

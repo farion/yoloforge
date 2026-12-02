@@ -2111,7 +2111,7 @@ impl App {
             .frame(egui::Frame::new()
                 .fill(egui::Color32::from_rgb(19, 22, 28))
                 .inner_margin(18))
-            .show(ctx, |ui| self.session_activities(ui, index));
+            .show(ctx, |ui| self.session_sidebar_intents(ui, index));
         #[cfg(test)]
         ctx.data_mut(|d| d.insert_temp(
             egui::Id::new("test-session-sidebar-width"),
@@ -2119,112 +2119,53 @@ impl App {
         ));
     }
 
-    fn session_activities(&mut self, ui: &mut egui::Ui, index: usize) {
-        let tab = &self.tabs[index];
-        let (root, project) = (tab.root, tab.project);
+    fn session_sidebar_intents(&mut self, ui: &mut egui::Ui, index: usize) {
+        let root = self.tabs[index].root;
         let Some(snapshot) = self.snapshot.clone() else { return };
-        let activities = session_activity(&snapshot, root);
-        // Questions needing an answer come first, then answers awaiting delivery.
-        // Use the sidebar order to break ties and highlight only one entry.
-        let active_question = activities.iter().filter_map(|activity| match activity {
-            SessionActivity::Question(q) if question_blocks_prompt(q) => Some(*q),
-            _ => None,
-        }).min_by_key(|q| !needs_answer(q)).map(|q| q.id);
-        let active_intent = viewed_execution(&snapshot, root, None)
-            .filter(|command| !session_closed(&snapshot, command))
-            .and_then(|command| session_last_task(&snapshot, command)).map(|ticket| ticket.id);
-                ui.strong(crate::tr!("Aufgaben und Fragen"));
-                ui.add_space(10.0);
-                egui::ScrollArea::vertical().id_salt(("session-activities", root))
-                    .show(ui, |ui| {
+        let intents = session_intents(&snapshot, root, None);
+        let active = session_active_intent(&snapshot, root);
+        ui.strong(Page::Tasks.title());
+        ui.add_space(10.0);
+        egui::ScrollArea::vertical().id_salt(("session-activities", root)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            if intents.is_empty() {
+                ui.colored_label(MUTED, crate::tr!("Noch keine Intents in dieser Session."));
+            }
+            for ticket in intents {
+                let id = ticket.id;
+                let title = task_text(&snapshot, ticket);
+                let current = active.filter(|(active_id, _)| *active_id == id);
+                let status = current.and_then(|(_, question)| question)
+                    .unwrap_or_else(|| task_display_status(&snapshot, ticket));
+                let color = if current.is_some() { intent_pill_color(status) } else { MUTED };
+                let kind = crate::tr!("Intent");
+                let action = crate::tr!("Anzeigen");
+                ui.push_id(id, |ui| {
+                    let row = design::clickable_list_row(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        if activities.is_empty() {
-                            ui.colored_label(MUTED, crate::tr!("Noch keine Aufgaben oder Fragen in dieser Session."));
-                        }
-                        for activity in &activities {
-                            let (id, kind, title, status, action) = match activity {
-                                SessionActivity::Task(task) => (
-                                     task.id.to_string(), crate::tr!("Aufgabe").to_string(), task_text(&snapshot, task),
-                                    task_display_status(&snapshot, task), crate::tr!("Anzeigen"),
-                                ),
-                                SessionActivity::Question(question) => (
-                                    question.id.to_string(),
-                                    if question_field_count(question) > 1 {
-                                        crate::tr!("{} Fragen", question_field_count(question))
-                                    } else { crate::tr!("Frage").to_string() },
-                                    question_summary(question),
-                                    match question.state {
-                                        QuestionState::Pending => crate::tr!("Offen"),
-                                        QuestionState::Rejected => crate::tr!("Abgelehnt"),
-                                        QuestionState::Unknown => crate::tr!("Ungeklärt"),
-                                        _ => question_status(question.state),
-                                    },
-                                    crate::tr!("OpenCode anzeigen"),
-                                ),
-                            };
-                            let color = match activity {
-                                SessionActivity::Question(q) if active_question == Some(q.id) => status_color(status),
-                                SessionActivity::Task(t) if active_question.is_none() && active_intent == Some(t.id) => intent_pill_color(status),
-                                _ => MUTED,
-                            };
-                            ui.push_id(&id, |ui| {
-                                let ticket_key=match activity {
-                                    SessionActivity::Task(task)=>task.key.as_str(),
-                                    SessionActivity::Question(q)=>snapshot.tickets.iter()
-                                        .find(|ticket|ticket.execution_command==Some(q.command_id))
-                                        .map_or("",|ticket|ticket.key.as_str()),
-                                };
-                                let row = design::clickable_list_row(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal_top(|ui| {
-                                        let _kind = ui.small(&kind);
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                            let _pill = design::compact_status_pill(
-                                                 ui, status, color, ui.available_width(),
-                                            );
-                                            #[cfg(test)]
-                                            ui.ctx().data_mut(|d| d.insert_temp(
-                                                egui::Id::new(("test-session-activity-pill", &id)),
-                                                 (_pill.rect, _kind.rect, status.to_string(), color),
-                                            ));
-                                        });
-                                    });
-                                    let width=ui.available_width();
-                                    let full_title = match activity {
-                                        SessionActivity::Task(task) => task_preview_source(&snapshot, task),
-                                        SessionActivity::Question(_) => &title,
-                                    };
-                                     let entry_kind = match activity {
-                                         SessionActivity::Task(_) => design::ListEntryKind::Intent,
-                                         SessionActivity::Question(_) => design::ListEntryKind::Question,
-                                     };
-                                     design::ticket_title(ui,entry_kind,ticket_key,&title,
-                                        egui::FontId::proportional(16.0),width).on_hover_text(full_title);
-                                });
-                                let row = row.response.on_hover_text(action);
-                                row.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,
-                                    ui.is_enabled(),format!("{kind}: {title} – {action}")));
+                        ui.horizontal_top(|ui| {
+                            let _kind = ui.small(kind);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                                let _pill = design::compact_status_pill(ui, status, color, ui.available_width());
                                 #[cfg(test)]
-                                ui.ctx().data_mut(|d|d.insert_temp(
-                                    egui::Id::new(("test-session-activity-action",&id)),(row.rect,action.to_string()),
-                                ));
-                                if row.clicked() {
-                                    match activity {
-                                        SessionActivity::Task(task) => self.view_task(task.id),
-                                        SessionActivity::Question(_) => {
-                                            self.open_question_session(project, root);
-                                        }
-                                    }
-                                }
-                                #[cfg(test)]
-                                ui.ctx().data_mut(|d| d.insert_temp(
-                                    egui::Id::new(("test-session-activity-row", &id)), row.rect,
-                                ));
-                                #[cfg(not(test))]
-                                let _ = row;
+                                ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-session-intent-pill", id)),
+                                    (_pill.rect, _kind.rect, status.to_string(), color)));
                             });
-                        }
-                    });
+                        });
+                        design::ticket_title(ui, design::ListEntryKind::Intent, &ticket.key, &title,
+                            egui::FontId::proportional(16.0), ui.available_width())
+                            .on_hover_text(task_preview_source(&snapshot, ticket));
+                    }).response.on_hover_text(action);
+                    row.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button,
+                        ui.is_enabled(), format!("{kind}: {title} – {status} – {action}")));
+                    #[cfg(test)]
+                    ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-session-intent-row", id)), row.rect));
+                    if row.clicked() {
+                        self.view_task(id);
+                    }
+                });
+            }
+        });
     }
 
     fn session_tab(&mut self, ui: &mut egui::Ui) {
@@ -2486,7 +2427,7 @@ impl App {
             if has_intent {
                 self.intent_list(&mut sidebar, index);
             } else {
-                self.session_activities(&mut sidebar, index);
+                self.session_sidebar_intents(&mut sidebar, index);
             }
             right
         } else {
@@ -2503,14 +2444,8 @@ impl App {
         let selected = tab.intent;
         let root = tab.root;
         let Some(snapshot) = self.snapshot.clone() else { return };
-        let mut tickets: Vec<_> = session_activity(&snapshot, root).into_iter()
-            .filter_map(|activity| match activity {
-                SessionActivity::Task(ticket) => Some(ticket),
-                SessionActivity::Question(_) => None,
-            }).collect();
-        if let Some(id) = selected.filter(|id| !tickets.iter().any(|ticket| ticket.id == *id)) {
-            tickets.extend(snapshot.tickets.iter().find(|ticket| ticket.id == id));
-        }
+        let tickets = session_intents(&snapshot, root, selected);
+        let active = session_active_intent(&snapshot, root);
         egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             for ticket in tickets {
@@ -2526,8 +2461,9 @@ impl App {
                     (!preview.is_empty() && !preview.starts_with("[yoloforge:")).then_some(preview)
                 });
                 let title = result.map_or_else(|| task_intent_text(ticket), |text| design::elide_first_line(text, 80));
-                let status = task_display_status(&snapshot, ticket);
-                let color = if is_selected { intent_pill_color(status) } else { MUTED };
+                let question = active.filter(|(active_id, _)| *active_id == id).and_then(|(_, question)| question);
+                let status = question.unwrap_or_else(|| task_display_status(&snapshot, ticket));
+                let color = if is_selected || question.is_some() { intent_pill_color(status) } else { MUTED };
                 let row = ui.push_id(id, |ui| {
                     design::selectable_list_row(ui, is_selected, |ui| {
                         ui.set_width(ui.available_width());
