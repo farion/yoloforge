@@ -7824,7 +7824,21 @@ fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
     let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
     let version = || rect(egui::Id::new("test-sidebar-version"));
     let viewport = || rect(egui::Id::new("test-sidebar-viewport"));
+    let content_height = || ctx.data(|d| d.get_temp::<f32>(egui::Id::new("test-sidebar-content-height"))).unwrap();
     let last = || rect(egui::Id::new(("test-factory-navigation", Page::Diagnostics)));
+    for scale in [1.0, 1.25, 1.5, 1.75] {
+        ctx.set_pixels_per_point(scale);
+        // egui rescales the input rectangle in the frame that applies the zoom.
+        let _ = draw(&mut app, 900.0, vec![]);
+        for height in [899.6, 900.0, 900.4] {
+            let _ = draw(&mut app, height, vec![]);
+            assert!(content_height() <= viewport().height(),
+                "Unexpected sidebar overflow at {scale}× and {height} pt: {} > {}",
+                content_height(), viewport().height());
+        }
+    }
+    ctx.set_pixels_per_point(1.0);
+    let _ = draw(&mut app, 900.0, vec![]);
     let output = draw(&mut app, 900.0, vec![]);
     assert!(version().top() > last().bottom());
     assert_eq!(version().left(), last().left());
@@ -7834,6 +7848,7 @@ fn sidebar_version_stays_bottom_left_or_scrolls_after_the_menu() {
         if version().contains(t.pos) && t.galley.job.text == concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")))));
 
     let _ = draw(&mut app, 360.0, vec![]);
+    assert!(content_height() > viewport().height());
     assert!(version().bottom() > viewport().bottom());
     let relative_y = version().top() - last().bottom();
     let _ = draw(&mut app, 360.0, vec![

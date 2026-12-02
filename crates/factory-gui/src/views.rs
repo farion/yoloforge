@@ -4,7 +4,7 @@ use crate::{
     dialogs::{json_read, Dialog},
     model::*,
 };
-use egui::{self, Color32, RichText};
+use egui::{self, emath::GuiRounding, Color32, RichText};
 use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
@@ -353,26 +353,32 @@ impl App {
                                     self.set_page(page);
                                 }
                             }
-                            // Fill only unused space. When the menu overflows, the version
-                            // stays after the last item and scrolls with the menu.
-                            let version_height = ui.text_style_height(&egui::TextStyle::Body);
-                            let extra = ui.max_rect().top() + viewport_height
-                                - ui.cursor().top() - version_height;
+                            let version = egui::WidgetText::from(RichText::new(
+                                concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
+                            ).color(MUTED))
+                            .into_galley(ui, None, ui.available_width(), egui::TextStyle::Body);
+                            // Round the available space down so egui's layout rounding
+                            // can't introduce overflow. With no spare room, scroll the
+                            // version together with the menu.
+                            let used_height = ui.next_widget_position().y - ui.min_rect().top();
+                            let extra = (viewport_height - used_height - version.size().y.round_ui())
+                                .floor_ui();
                             if extra > 0.0 {
                                 ui.add_space(extra);
                             }
-                            let _version = ui.colored_label(
-                                MUTED, concat!("YoloForge GUI ", env!("CARGO_PKG_VERSION")),
-                            );
+                            let _version = ui.label(version);
                             #[cfg(test)]
                             ui.ctx().data_mut(|d| d.insert_temp(
                                 egui::Id::new("test-sidebar-version"), _version.rect,
                             ));
                         });
                     #[cfg(test)]
-                    ui.ctx().data_mut(|d| d.insert_temp(
-                        egui::Id::new("test-sidebar-viewport"), _menu.inner_rect,
-                    ));
+                    ui.ctx().data_mut(|d| {
+                        d.insert_temp(egui::Id::new("test-sidebar-viewport"), _menu.inner_rect);
+                        d.insert_temp(
+                            egui::Id::new("test-sidebar-content-height"), _menu.content_size.y,
+                        );
+                    });
                 });
         }
         let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
