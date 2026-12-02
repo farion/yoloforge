@@ -196,36 +196,38 @@ final class OpenCodeTranscript {
             if(end>=0){intro=text.substring(0,end);body=text.substring(end+2);}
         }
         if(original!=null){
-            if(original.isEmpty()){factoryInstructions((intro+"\n\n"+body).trim());return;}
+            if(original.isEmpty()){user("",(intro+"\n\n"+body).trim());return;}
             int offset=body.startsWith(original)?0:body.endsWith(original)?body.length()-original.length():body.indexOf(original);
             if(offset>=0){
                 String instructions=(intro+"\n\n"+body.substring(0,offset).trim()+"\n\n"+body.substring(offset+original.length()).trim()).trim();
-                factoryInstructions(instructions);user(original);return;
+                user(original,instructions);return;
             }
-            factoryInstructions(text);user(original);return;
+            user(original,text);return;
         }
-        if(!intro.isEmpty()){factoryInstructions(intro);user(body);return;}
+        if(!intro.isEmpty()){user(body,intro);return;}
         if(java.util.Arrays.asList("orchestrator","orchestrator-question","orchestrator-memory","reviewer","merger","supervisor","memorizer","approved-publication").contains(role)){
-            factoryInstructions(text);return;
+            user("",text);return;
         }
         int profile=text.indexOf("\n\nProject execution profile:\nToolchain: ");
         if(role.isEmpty()&&profile>0&&(!spec.optBoolean("manual_turn")||spec.optBoolean("discussion"))){
-            factoryInstructions(text.substring(profile).trim());user(text.substring(0,profile));return;
+            user(text.substring(0,profile),text.substring(profile).trim());return;
         }
         user(text);
     }
-    private void factoryInstructions(String text){
-        if(text.isEmpty())return;
-        collapsible("Factory Prompt",true,blockKey(),null,details->code(details,text,MUTED,false));
-    }
-
-    private void user(String text){
+    private void user(String text){user(text,"");}
+    private void user(String text,String instructions){
+        if(text.isEmpty()&&instructions.isEmpty())return;
         LinearLayout block=new LinearLayout(context);block.setBackgroundColor(CELL);
+        block.setBaselineAligned(false);
+        String key=blockKey();block.setTag(key);
         View marker=new View(context);marker.setBackgroundColor(BLUE);
         block.addView(marker,new LinearLayout.LayoutParams(dp(6),-1));
-        TextView prompt=mono("\n"+text+"\n",TEXT);
-        prompt.setPadding(dp(12),0,dp(12),0);
-        block.addView(prompt,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(12),0,dp(12),0);
+        block.addView(content,new LinearLayout.LayoutParams(0,-2,1));
+        if(!instructions.isEmpty())content.addView(collapsible("Factory Prompt",true,key,null,
+            details->code(details,instructions,MUTED,false)));
+        if(!text.isEmpty())line(content,(instructions.isEmpty()?"\n":"")+text+"\n",TEXT);
         addBlock(block);
     }
 
@@ -362,17 +364,22 @@ final class OpenCodeTranscript {
         if(tools>0)counts.add(tools+(tools==1?" Tool":" Tools"));
         if(instructions>0)counts.add(instructions+(instructions==1?" Anweisung":" Anweisungen"));
         String key="activity/"+group.get(group.size()-1).key();
-        collapsible(String.join(" · ",counts),false,key,group,details->{
+        LinearLayout block=collapsible(String.join(" · ",counts),false,key,group,details->{
             for(Activity activity:group){
                 if(activity.output()==null)tool(details,activity.value());else nativeActivity(details,activity);
             }
         });
+        block.setTag(key);addBlock(block);
     }
-    private void collapsible(String caption,boolean factory,String key,List<Activity> group,java.util.function.Consumer<LinearLayout> fill){
+    private LinearLayout collapsible(String caption,boolean factory,String key,List<Activity> group,java.util.function.Consumer<LinearLayout> fill){
         LinearLayout block=new LinearLayout(context);block.setOrientation(LinearLayout.VERTICAL);
-        block.setTag(key);
         boolean initiallyOpen=group==null?expanded.contains(key):group.stream().anyMatch(a->expanded.contains("activity/"+a.key()));
         Button toggle=button(context,"",false);
+        if(factory){
+            toggle.setBackground(interactive(context,0,2));
+            toggle.setPaddingRelative(0,0,0,0);
+            toggle.setTextColor(MUTED);
+        }
         if(group!=null)toggle.setTooltipText(group.stream().limit(8).map(activity->{
             if(!activity.command().isBlank()){
                 String command=activity.command();int end=command.indexOf('\n');
@@ -394,7 +401,7 @@ final class OpenCodeTranscript {
             List<String> keys=group==null?List.of(key):group.stream().map(a->"activity/"+a.key()).collect(java.util.stream.Collectors.toList());
             if(open)expanded.removeAll(keys);else expanded.addAll(keys);
         });
-        addBlock(block);
+        return block;
     }
     private void activityButton(Button toggle,String caption,boolean open,boolean factory){
         toggle.setText(caption);toggle.setContentDescription(caption+(open?" · einklappen":" · ausklappen"));
