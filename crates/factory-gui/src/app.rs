@@ -1278,19 +1278,18 @@ impl App {
 
     pub(crate) fn switch_intent_run(&mut self, index: usize, snapshot: &Snapshot, intent: TicketId, run: &RunnerCommand) {
         let project = self.tabs[index].project;
-        let root = run.session_root();
-        let index = if let Some(existing) = self.tabs.iter().position(|tab| tab.project == project && tab.root == root) {
-            existing
-        } else {
-            // A phase is navigation within this tab. The archive and its in-flight
-            // reads belong to the old root; drafts are stored separately by root.
-            let mut tab = Self::new_session_tab(project, root, session_title(snapshot, run), None);
-            tab.sidebar_visible = self.tabs[index].sidebar_visible;
-            self.tabs[index] = tab;
-            index
-        };
-        self.tabs[index].select_intent(intent, Some(run.id));
-        self.active_tab = index + 1;
+        self.activate_intent_tab(project, intent, run.session_root(), session_title(snapshot, run),
+            Some(run.id), false, Some(index));
+    }
+
+    pub(crate) fn view_intent_question(&mut self, snapshot: &Snapshot, ticket: &Ticket, run: &RunnerCommand) {
+        if !self.online { return; }
+        let index = self.activate_intent_tab(ticket.project_id, ticket.id, run.session_root(),
+            session_title(snapshot, run), None, false, None);
+        let tab = &mut self.tabs[index];
+        tab.scroll_to_end = true;
+        tab.follow = true;
+        tab.next_poll = Instant::now();
     }
 
     fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
@@ -1314,35 +1313,51 @@ impl App {
             self.notice(crate::tr!("Aufgabe nicht mehr vorhanden."));
             return false;
         };
-        let awaiting = self.tabs.iter().position(|tab| tab.project == project
-            && tab.awaiting_session && tab.implementation_after.is_none() && tab.discussion_after.is_none()
-            && tab.intent == Some(id));
-        let existing = session.as_ref().and_then(|(root, _, _)| self.tabs.iter()
-            .position(|tab| tab.project == project && tab.root == *root));
-        let index = match (existing, awaiting) {
-            (Some(index), Some(placeholder)) if index != placeholder && execution.is_none() => {
-                self.tabs.remove(placeholder);
-                Some(index - usize::from(index > placeholder))
+        if execution.is_none() {
+            if let Some(index) = self.tabs.iter().position(|tab| tab.project == project && tab.intent == Some(id)
+                && (tab.implementation_after.is_some() || tab.discussion_after.is_some()))
+            {
+                self.active_tab = index + 1;
+                return true;
             }
-            _ => existing.or(awaiting),
+        }
+        match session {
+            Some((root, execution, title)) => self.activate_intent_tab(project, id, root, title, execution, false, None),
+            // An Intent without a session still needs a stable key for its prompt draft.
+            None => self.activate_intent_tab(project, id, CommandId(id.0), title, None, true, None),
         };
-        let index = index.unwrap_or_else(|| {
-            let (root, title) = session.as_ref().map(|(root, _, title)| (*root, title.clone()))
-                // An Intent without a session still needs a stable key for its prompt draft.
-                .unwrap_or_else(|| (CommandId(id.0), title));
-            self.push_session_tab(project, root, title, None);
-            self.tabs.len() - 1
-        });
-        let tab = &mut self.tabs[index];
-        tab.awaiting_session = session.is_none();
-        let execution = session.and_then(|(root, execution, title)| {
-            tab.root = root;
-            tab.title = title;
-            execution
-        });
-        tab.select_intent(id, execution);
-        self.active_tab = index + 1;
         true
+    }
+
+    fn activate_intent_tab(&mut self, project: ProjectId, intent: TicketId, root: CommandId, title: String,
+        execution: Option<CommandId>, awaiting_session: bool, source: Option<usize>) -> usize
+    {
+        let by_intent = self.tabs.iter().position(|tab| tab.project == project && tab.intent == Some(intent));
+        let by_root = self.tabs.iter().position(|tab| tab.project == project && tab.root == root);
+        let index = if let Some(existing) = by_root {
+            if let Some(old) = by_intent.filter(|&old| old != existing) {
+                // Keep the destination session's archive and in-flight reads.
+                self.tabs.remove(old);
+                existing - usize::from(existing > old)
+            } else {
+                existing
+            }
+        } else if let Some(index) = by_intent.or(source) {
+            // Archive state belongs to the old root; prompt drafts are stored separately.
+            let mut tab = Self::new_session_tab(project, root, title.clone(), None);
+            tab.sidebar_visible = self.tabs[index].sidebar_visible;
+            self.tabs[index] = tab;
+            index
+        } else {
+            self.push_session_tab(project, root, title.clone(), None);
+            self.tabs.len() - 1
+        };
+        let tab = &mut self.tabs[index];
+        tab.awaiting_session = awaiting_session;
+        tab.title = title;
+        tab.select_intent(intent, execution);
+        self.active_tab = index + 1;
+        index
     }
 
     fn follow_discussion_implementation(&mut self, source: CommandId, ticket: &Ticket) {
@@ -1351,12 +1366,9 @@ impl App {
         {
             return; // Don't steal focus if the user left the discussion before the receipt.
         }
-        let root = CommandId::new();
-        self.push_session_tab(ticket.project_id, root, task_intent_text(ticket), None);
-        let tab = self.tabs.last_mut().unwrap();
-        tab.awaiting_session = true;
-        tab.implementation_after = Some(ticket.revision);
-        tab.select_intent(ticket.id, None);
+        let index = self.activate_intent_tab(ticket.project_id, ticket.id, CommandId::new(),
+            task_intent_text(ticket), None, true, self.active_tab.checked_sub(1));
+        self.tabs[index].implementation_after = Some(ticket.revision);
     }
 
     fn resolve_discussion_transition(&mut self, index: usize) -> usize {

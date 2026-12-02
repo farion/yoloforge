@@ -799,8 +799,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         lane.cards.iter().take(count)
     }).filter_map(|card| {
         let ticket = card.ticket;
-        overview_question_session(&s, ticket).or_else(|| current_intent_run(&s, ticket).map(RunnerCommand::session_root))
-            .map(|root| (ticket.id, root))
+        overview_question_command(&s, ticket).or_else(|| current_intent_run(&s, ticket))
+            .map(|run| (ticket.id, run.session_root()))
     }).collect();
     let mut activity_roots = BTreeSet::new();
     if show_activity {
@@ -1030,14 +1030,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     poll_activity(ui, app, &s, activity_roots);
-    if let Some(id) = task {
-        let question_command = s.tickets.iter().find(|ticket| ticket.id == id).and_then(|ticket| {
-            overview_question_session(&s, ticket).map(|root| (ticket.project_id, root))
-        });
-        if let Some((project, root)) = question_command {
-            app.open_question_session(project, root);
+    if let Some(ticket) = task.and_then(|id| s.tickets.iter().find(|ticket| ticket.id == id)) {
+        if let Some(command) = overview_question_command(&s, ticket) {
+            app.view_intent_question(&s, ticket, command);
         } else {
-            app.view_intent(id);
+            app.view_intent(ticket.id);
         }
     }
     // A heartbeat while moving.
@@ -1061,13 +1058,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     }
 }
 
-fn overview_question_session(s: &Snapshot, ticket: &Ticket) -> Option<CommandId> {
+fn overview_question_command<'a>(s: &'a Snapshot, ticket: &Ticket) -> Option<&'a RunnerCommand> {
     let command = task_command(s, ticket);
     s.questions.iter().find(|q| crate::model::inbox_question(q)
         && (command.is_some_and(|c| c.id == q.command_id)
             || crate::model::question_intent(s, q).is_some_and(|intent| intent.id == ticket.id)))
         .and_then(|q| s.commands.iter().find(|c| c.id == q.command_id))
-        .map(RunnerCommand::session_root)
 }
 
 fn text(ui: &egui::Ui, position: Pos2, value: &str, size: f32, color: Color32, width: f32) {
@@ -2187,6 +2183,54 @@ mod tests {
         let wide = render(2000.0);
         assert!(wide > design::FLOW_CARD_SIZE.x);
         assert!((4.0 * (wide - medium) - (2000.0 - 1340.0)).abs() < 1.0);
+    }
+
+    #[test]
+    fn overview_reuses_the_intent_tab_when_the_target_session_changes() {
+        let mut app = crate::tests::fixture();
+        app.factory_flow.motion = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let intent = s.tickets[0].id;
+        let first = s.commands[0].id;
+        let mut next = s.commands[0].clone();
+        next.id = CommandId::new();
+        let second = next.id;
+        s.commands.push(next);
+        let questions = std::mem::take(&mut s.questions);
+
+        let size = egui::vec2(1340.0, 900.0);
+        let ctx = app.backend.context().clone();
+        let reopen = |app: &mut App| {
+            app.set_page(Page::Overview);
+            assert_eq!(app.active_tab, 0);
+            for _ in 0..3 { frame(app, size, vec![]); }
+            let card = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-flow-task", intent)))).unwrap();
+            click(app, size, card);
+            assert_eq!(app.tabs.len(), 1);
+            assert_eq!(app.active_tab, 1);
+            assert_eq!(app.tabs[0].intent, Some(intent));
+        };
+
+        reopen(&mut app);
+        assert_eq!(app.tabs[0].root, first);
+        app.tabs[0].sidebar_visible = true;
+        app.tabs[0].initialized.insert(first);
+
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.tickets[0].execution_command = Some(second);
+        s.intent_routing_commands.insert(intent, second);
+        reopen(&mut app);
+        assert_eq!(app.tabs[0].root, second);
+        assert!(app.tabs[0].sidebar_visible);
+        assert!(app.tabs[0].initialized.is_empty());
+
+        // A question can send the card back to an earlier session of the same Intent.
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.tickets[0].execution_command = Some(first);
+        s.questions = questions;
+        reopen(&mut app);
+        assert_eq!(app.tabs[0].root, first);
+        assert_eq!(app.tabs[0].selected_execution, None);
     }
 
     #[test]
