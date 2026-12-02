@@ -5468,6 +5468,17 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         let transcript = || ctx.data(|data| data.get_temp::<(egui::Id, egui::Rect)>(
             egui::Id::new("test-opencode-scroll"),
         )).unwrap().1;
+        let assert_header_fill = |output: &egui::FullOutput, action, width: f32| {
+            let header = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect) if rect.fill == crate::design::SESSION_HEADER_FILL =>
+                    Some(rect.rect.intersect(shape.clip_rect)),
+                _ => None,
+            }).expect("OpenCode should paint a separate header background");
+            assert!((header.width() - width).abs() <= 1.0, "{header:?}");
+            assert!(header.contains_rect(rect(action)));
+            assert!(roles.iter().all(|&id| header.contains_rect(rect(id))));
+            assert!(header.bottom() <= transcript().top() + 1.0);
+        };
         let sidebar_drawn = |output: &egui::FullOutput| {
             let mut text = Vec::new();
             for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
@@ -5476,7 +5487,8 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
 
         app.view_intent(intent);
         let _ = draw(&mut app, vec![]);
-        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        assert_header_fill(&output, promote, size.x - 2.0 * crate::design::DIALOG_OUTER_GAP);
         assert!(rect(reviewer).bottom() < transcript().top());
         let _ = draw(&mut app, click_events(rect(promote).center()));
         assert!(app.dialog.is_none());
@@ -5488,6 +5500,7 @@ fn opencode_tab_keeps_the_dialog_controls_and_switches_runs_in_tabs() {
         });
         let _ = draw(&mut app, vec![]);
         let output = draw(&mut app, vec![]);
+        assert_header_fill(&output, open_dialog, size.x);
         assert!(!sidebar_drawn(&output), "Promotion keeps the sidebar hidden");
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(close)).is_none());
         assert!(ctx.data(|data| data.get_temp::<egui::Rect>(promote)).is_none());

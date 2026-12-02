@@ -21,6 +21,7 @@ pub const HOVER_FILL: Color32 = Color32::from_rgb(54, 65, 81);
 pub const SELECTED_FILL: Color32 = Color32::from_rgb(30, 48, 69);
 /// Twice the main panel's RGB values: lighter, with the same blue-black hue.
 pub const SEPARATOR_COLOR: Color32 = Color32::from_rgb(44, 50, 62);
+pub const SESSION_HEADER_FILL: Color32 = Color32::from_rgb(34, 40, 50);
 pub const FLOW_CARD_SIZE: egui::Vec2 = egui::vec2(244.0, 124.0);
 pub const FLOW_MIN_CARD_WIDTH: f32 = 204.0;
 pub const FLOW_CARD_GAP: f32 = 14.0;

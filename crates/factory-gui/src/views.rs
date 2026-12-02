@@ -4,7 +4,7 @@ use crate::{
     dialogs::{json_read, Dialog},
     model::*,
 };
-use egui::{self, RichText};
+use egui::{self, Color32, RichText};
 use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
@@ -488,15 +488,24 @@ impl App {
                 });
         }
         let session_index = self.active_tab.checked_sub(1).filter(|&index| index < self.tabs.len());
+        let visible_session_header = session_index.filter(|&index| {
+            !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == self.tabs[index].root)
+        });
         egui::TopBottomPanel::top("breadcrumb")
             .show_separator_line(session_index.is_none())
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 12)))
+            .frame(
+                egui::Frame::new()
+                    .fill(if visible_session_header.is_some() {
+                        design::SESSION_HEADER_FILL
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .inner_margin(egui::Margin::symmetric(22, 12)),
+            )
             .show(ctx, |ui| {
-                if let Some(index) = session_index {
-                    if !matches!(self.dialog, Some(Dialog::IntentView(root)) if root == self.tabs[index].root) {
-                        self.session_header(ui, index, false);
-                    }
-                } else {
+                if let Some(index) = visible_session_header {
+                    self.session_header(ui, index, false);
+                } else if session_index.is_none() {
                     let project = (!self.page().global()).then(|| self.project()).flatten();
                     let name = project.map_or("Factory", |p| p.name.as_str());
                     ui.label(RichText::new(format!("{name}  ›  {}", self.page().title())).size(20.0));
@@ -2184,12 +2193,19 @@ impl App {
         let header_top = ui.cursor().top();
         let item_spacing = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
-        let header = egui::Frame::new().inner_margin(egui::Margin {
-            bottom: 12, ..egui::Margin::same(design::DIALOG_PADDING)
-        }).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = item_spacing;
-            self.session_header(ui, index, true)
-        });
+        let header = egui::Frame::new()
+            .fill(design::SESSION_HEADER_FILL)
+            .corner_radius(egui::CornerRadius {
+                sw: 0, se: 0, ..egui::Frame::window(ui.style()).corner_radius
+            })
+            .inner_margin(egui::Margin {
+                bottom: 12, ..egui::Margin::same(design::DIALOG_PADDING)
+            })
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = item_spacing;
+                self.session_header(ui, index, true)
+            });
         ui.spacing_mut().item_spacing.y = item_spacing;
         if header.inner {
             return true;
