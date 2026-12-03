@@ -1263,6 +1263,18 @@ impl FactoryClient {
         }
     }
 
+    pub async fn poll_session_prompt_steering(
+        &self, runner: RunnerId, registration: RegistrationId, id: CommandId,
+        body: &SessionPromptSteeringPoll,
+    ) -> Result<Option<RequestId>, ClientError> {
+        match Self::decode(self.http.post(format!(
+            "{}/v1/runners/{runner}/commands/{id}/prompt-steering", self.base))
+            .header(RUNNER_HEADER, registration.to_string()).json(body).send().await).await {
+            Err(ClientError::Http { status: StatusCode::NOT_FOUND, .. }) => Ok(None),
+            other => other,
+        }
+    }
+
     pub async fn runner_control(
         &self,
         runner: RunnerId,

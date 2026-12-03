@@ -1,4 +1,7 @@
 {
+  "Jetzt senden": ["Jetzt senden", "Send now"],
+  "Im laufenden Turn berücksichtigen, ohne ihn abzubrechen.": ["Im laufenden Turn berücksichtigen, ohne ihn abzubrechen.", "Steer the current turn without interrupting it."],
+  "Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert.": ["Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert.", "Could not send now. Normal delivery is unchanged."],
   "Synchronisierung": ["Synchronisierung", "Synchronization"],
   "Alle Runner sind bereits synchron.": ["Alle Runner sind bereits synchron.", "All runners are already in sync."],
   "Sync fehlgeschlagen": ["Sync fehlgeschlagen", "Sync failed"],

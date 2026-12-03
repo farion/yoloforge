@@ -726,6 +726,13 @@ impl OpenCodeClient {
         );
         Ok(())
     }
+    pub async fn steer_inbox_prompt(&self, session: &str, id: &str) -> Result<bool> {
+        safe_id(session)?;
+        safe_id(id)?;
+        Ok(self.request(Method::PATCH, &format!("/api/session/{session}/inbox/{id}"),
+            Some(serde_json::json!({"delivery":"steer"}))).await?.is_some())
+    }
+
     pub async fn message(&self, session: &str, id: &str) -> Result<Option<serde_json::Value>> {
         safe_id(session)?;
         safe_id(id)?;

@@ -977,6 +977,7 @@ async fn run(mut args: Args) -> Result<()> {
             input.capabilities.push(INTENT_RECOVERY_CAPABILITY.into());
             input.capabilities.push(REVIEWED_PUBLICATION_CAPABILITY.into());
             input.capabilities.push(factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY.into());
+            input.capabilities.push(factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY.into());
             if args.containment.is_none() {
                 input.capabilities.push(factory_protocol::releases::CAPABILITY.into());
             }
@@ -986,7 +987,8 @@ async fn run(mut args: Args) -> Result<()> {
             }
             let mut result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
-                input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY);
+                input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY
+                    && c != factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY);
                 result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {

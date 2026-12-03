@@ -690,6 +690,28 @@ impl App {
                     && runner.capabilities.iter().any(|cap| cap == SESSION_PROMPT_QUEUE_CAPABILITY))))
     }
 
+    pub(crate) fn prompt_steering_action(&self, root: CommandId, command: CommandId, prompt: RequestId)
+        -> Option<Option<&'static str>>
+    {
+        let s = self.snapshot.as_ref()?;
+        let active = s.commands.iter().find(|c| c.id == command && c.session_root() == root
+            && c.state == CommandState::Accepted
+            && c.agent_progress.as_ref().is_some_and(|p| matches!(p.phase, AgentPhase::Running | AgentPhase::WaitingInput)))?;
+        if !server_supports(s, SESSION_PROMPT_STEERING_CAPABILITY) || !s.runners.iter().any(|r|
+            r.id == active.runner_id && r.capabilities.iter().any(|cap| cap == SESSION_PROMPT_STEERING_CAPABILITY)) {
+            return None;
+        }
+        let path = format!("/v1/commands/{root}/steer-prompt");
+        Some(design::offline(self.online).or_else(|| design::pending(self.settings.pending.iter().any(|r|
+            r.server == self.server && r.path == path && r.body["prompt_request_id"] == serde_json::json!(prompt)))))
+    }
+
+    pub(crate) fn steer_prompt(&mut self, root: CommandId, command_id: CommandId, prompt_request_id: RequestId) {
+        if self.prompt_steering_action(root, command_id, prompt_request_id) != Some(None) { return; }
+        self.write(crate::tr!("Jetzt senden"), "POST", format!("/v1/commands/{root}/steer-prompt"),
+            serde_json::json!(SteerSessionPrompt { request_id: RequestId::new(), command_id, prompt_request_id }));
+    }
+
     pub(crate) fn session_chat_blocker(&self, root: CommandId) -> Option<&'static str> {
         design::pending(self.settings.pending.iter().any(|r| r.server == self.server
             && (r.path == format!("/v1/commands/{root}/manual") || r.path == format!("/v1/commands/{root}/manual-prompt")
@@ -2382,6 +2404,32 @@ impl App {
                         }
                     }
                     if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
+                        && r.server == self.server && r.path.starts_with("/v1/commands/") && r.path.ends_with("/steer-prompt")).cloned()
+                    {
+                        if let Ok(value) = &result {
+                            if *value == request.body {
+                                let target = serde_json::from_value::<SteerSessionPrompt>(request.body).ok()
+                                    .map(|r| (r.command_id, r.prompt_request_id));
+                                for (_, _, prompt) in self.queued_session_prompts.values_mut() {
+                                    if prompt.steering == target { prompt.steering = None; }
+                                }
+                            } else {
+                                result = Err(Failure { message: crate::tr!("Session-Prompt nicht eindeutig bestätigt.").into(), uncertain: true });
+                            }
+                        }
+                        if let Err(error) = &result {
+                            if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
+                                self.project_notice(ToastKind::Error, toast_project, if error.uncertain {
+                                    crate::tr!("Die App gleicht die Zustellung automatisch ab.")
+                                } else {
+                                    crate::tr!("Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert.")
+                                });
+                                self.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+                                if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            }
+                        }
+                    }
+                    if let Some(request) = self.settings.pending.iter().find(|r| r.id == id
                         && r.path.starts_with("/v1/commands/") && r.path.ends_with("/queued-prompt")).cloned()
                     {
                         if let Ok(value) = &result {
@@ -2391,6 +2439,7 @@ impl App {
                                     if request.server == self.server {
                                         if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
                                             prompt.native_message_id = Some(queued_prompt_message_id(receipt.request_id));
+                                            prompt.steering = Some((receipt.command_id, receipt.request_id));
                                             self.queued_session_prompts.insert((receipt.root, id), (None, Some(receipt.command_id), prompt));
                                         }
                                     }

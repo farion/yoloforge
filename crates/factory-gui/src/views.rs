@@ -2877,7 +2877,14 @@ impl App {
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
-                let response = prompt.show(ui, color);
+                let action = prompt.steering.filter(|_| color == conversation::PENDING_PROMPT_MARKER)
+                    .and_then(|(command, request)| self.prompt_steering_action(root, command, request));
+                let (response, clicked) = ui.push_id(("submitted-prompt", id), |ui| {
+                    prompt.show_with_steering(ui, color, action)
+                }).inner;
+                if clicked {
+                    if let Some((command, request)) = prompt.steering { self.steer_prompt(root, command, request); }
+                }
                 if Some(id) == new_prompt { response.scroll_to_me(Some(egui::Align::BOTTOM)); }
             }
             for (prompt, color) in restored {

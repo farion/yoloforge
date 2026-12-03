@@ -32,17 +32,19 @@ pub(crate) struct SubmittedPrompt {
     text: String,
     attachments: Vec<String>,
     pub native_message_id: Option<String>,
+    pub steering: Option<(CommandId, RequestId)>,
 }
 
 impl SubmittedPrompt {
     pub(crate) fn new<'a>(text: &str, names: impl Iterator<Item = &'a str>) -> Self {
-        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), native_message_id: None }
+        Self { text: text.into(), attachments: names.map(str::to_owned).collect(), native_message_id: None, steering: None }
     }
 
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
         Self {
             text: spec.user_prompt.as_ref().unwrap_or(&spec.prompt).clone(),
             native_message_id: None,
+            steering: None,
             attachments: spec.images.iter().map(|file| file.name.clone())
                 .chain(spec.files.iter().map(|file| file.name.clone())).collect(),
         }
@@ -52,6 +54,7 @@ impl SubmittedPrompt {
         Some(Self {
             text: body["prompt"].as_str()?.to_owned(),
             native_message_id: None,
+            steering: None,
             attachments: ["images", "files"].into_iter()
                 .flat_map(|key| body[key].as_array().into_iter().flatten())
                 .filter_map(|file| file["name"].as_str().map(str::to_owned))
@@ -60,9 +63,16 @@ impl SubmittedPrompt {
     }
 
     pub(crate) fn show(&self, ui: &mut egui::Ui, marker: Color32) -> egui::Response {
+        self.show_with_steering(ui, marker, None).0
+    }
+
+    pub(crate) fn show_with_steering(&self, ui: &mut egui::Ui, marker: Color32,
+        // The outer option controls visibility; the inner one explains a disabled link.
+        action: Option<Option<&str>>,
+    ) -> (egui::Response, bool) {
         let width = ui.available_width();
         let background = ui.painter().add(egui::epaint::Shape::Noop);
-        let response = egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
+        let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
             ui.set_min_width((width - 44.0).max(1.0));
             let height = line_height(ui);
             ui.add_space(height);
@@ -70,10 +80,22 @@ impl SubmittedPrompt {
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
             }
-            ui.add_space(height);
-        }).response;
-        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
-        response
+            if let Some(blocked) = action {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let link = design::action_widget(ui, egui::Link::new(crate::tr!("Jetzt senden")), blocked);
+                    #[cfg(test)]
+                    if let Some((_, request)) = self.steering {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-steer-link", request)), link.rect));
+                    }
+                    link.on_hover_text(crate::tr!("Im laufenden Turn berücksichtigen, ohne ihn abzubrechen.")).clicked()
+                }).inner
+            } else {
+                ui.add_space(height);
+                false
+            }
+        });
+        paint_marked_background(ui, background, frame.response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
+        (frame.response, frame.inner)
     }
 }
 

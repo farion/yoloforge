@@ -7,7 +7,7 @@ use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::client::FactoryClient;
-use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll};
+use factory_protocol::{queued_prompt_message_id, ObserveAgent, QueuedSessionPrompt, SessionPromptQueuePoll, SessionPromptSteeringPoll};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -94,6 +94,47 @@ async fn deliver_followup(client: &OpenCodeClient, session: &str, next: &QueuedS
         client.prompt_with_materialized_files(session, &id, prompt, &input.images, &input.files, true).await?;
     }
     Ok(())
+}
+
+async fn steer_followup(client: &OpenCodeClient, session: &str, request: RequestId) -> Result<()> {
+    let id = queued_prompt_message_id(request);
+    let inbox = client.session_items(session, "inbox").await?;
+    if let Some(item) = inbox.as_array().unwrap().iter().find(|item| item["id"] == id) {
+        ensure!(item["type"] == "user", "OpenCode inbox item is not a user prompt");
+        if item["delivery"] == "steer" {
+            return Ok(()); // A previous PATCH succeeded but its receipt was lost.
+        }
+        ensure!(item["delivery"] == "queue", "OpenCode inbox delivery differs");
+        if client.steer_inbox_prompt(session, &id).await? {
+            return Ok(());
+        }
+    }
+    // The queued item can be delivered normally just before the PATCH.
+    ensure!(client.message(session, &id).await?.is_some_and(|item| item["type"] == "user"),
+        "OpenCode steering not confirmed; the original prompt remains queued");
+    Ok(())
+}
+
+async fn process_steering(
+    factory: &FactoryClient, registration: RegistrationId, record: &Record,
+    client: &OpenCodeClient, session: &str,
+) {
+    let Some((after, _)) = record.agent.as_ref().and_then(|e| e.queued_prompt) else { return };
+    let command = &record.command;
+    let poll = |settled| async move {
+        factory.poll_session_prompt_steering(command.runner_id, registration, command.id,
+            &SessionPromptSteeringPoll { ownership_epoch: command.ownership_epoch, after, settled }).await
+    };
+    let result: Result<()> = async {
+        let Some(request) = poll(None).await? else { return Ok(()) };
+        steer_followup(client, session, request).await?;
+        poll(Some(request)).await?;
+        Ok(())
+    }.await;
+    if let Err(error) = result {
+        // A failed promotion must not stop normal queue delivery or the current turn.
+        eprintln!("Prompt steering for {} will be retried while running: {error:#}", command.id);
+    }
 }
 
 const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
@@ -850,8 +891,10 @@ async fn advance(
                 record.agent.as_mut().unwrap().queued_prompt = Some((next.sequence, next.input.request_id));
                 record_idle_observation(journal, record, false)?;
                 tokio::task::block_in_place(|| journal.save(record))?;
+                process_steering(factory, registration, record, client, &session_id).await;
                 return Ok(progress(&command, AgentPhase::Running, "Follow-up admitted to the OpenCode queue"));
             }
+            process_steering(factory, registration, record, client, &session_id).await;
         }
     }
     if waiting > 0 {
@@ -878,7 +921,10 @@ async fn advance(
         let id = queued_prompt_message_id(request);
         // Inbox first: OpenCode can deliver an item between these reads.
         let inbox = client.session_items(&session_id, "inbox").await?;
-        if inbox.as_array().unwrap().iter().any(|item| item["id"] == id) {
+        // A steered prompt can overtake older queued prompts. Keep the command
+        // alive until those prompts are also delivered, not just the last admission.
+        if inbox.as_array().unwrap().iter().any(|item| item["id"].as_str()
+            .is_some_and(|id| id.starts_with("msg_factory_queue_"))) {
             return Ok(progress(&command, AgentPhase::Running, "Follow-up queued in OpenCode"));
         }
         let latest = client.message(&session_id, &id).await?.context("Queued prompt no longer in OpenCode inbox or history")?;
@@ -1067,7 +1113,7 @@ mod tests {
 
     #[tokio::test]
     async fn queued_prompt_uses_native_delivery_and_reconciles_a_lost_receipt() {
-        use axum::{http::StatusCode, routing::{get, post}};
+        use axum::{extract::Path, http::StatusCode, routing::{get, patch, post}};
         let dir = tempfile::tempdir().unwrap();
         let input = factory_protocol::PromptSession {
             request_id: RequestId::new(), prompt: "Follow up".into(), images: vec![],
@@ -1077,13 +1123,25 @@ mod tests {
         let id = queued_prompt_message_id(input.request_id);
         let projected = Arc::new(std::sync::Mutex::new(None::<serde_json::Value>));
         let inbox = projected.clone();
+        let update_inbox = projected.clone();
+        let other_id = queued_prompt_message_id(RequestId::new());
         let expected = id.clone();
         let app = Router::new()
             .route("/api/session/ses_test/inbox", get(move || {
-                let data = inbox.lock().unwrap().iter().cloned().collect::<Vec<_>>();
+                let mut data = vec![json!({"type":"user", "id":other_id, "delivery":"queue"})];
+                data.extend(inbox.lock().unwrap().iter().cloned());
                 async move { Json(json!({"data":data})) }
             }))
             .route("/api/session/ses_test/message/{id}", get(|| async { StatusCode::NOT_FOUND }))
+            .route("/api/session/ses_test/inbox/{id}", patch(move |Path(id): Path<String>, Json(body): Json<serde_json::Value>| async move {
+                let mut guard = update_inbox.lock().unwrap();
+                let item = guard.as_mut().unwrap();
+                assert_eq!(item["id"], id);
+                assert_eq!(item["delivery"], "queue", "Do not repeat a confirmed promotion");
+                assert_eq!(body, json!({"delivery":"steer"}));
+                item["delivery"] = body["delivery"].clone();
+                StatusCode::SERVICE_UNAVAILABLE // Native state changed, but the reply was lost.
+            }))
             .route("/api/session/ses_test/prompt", post(move |Json(body): Json<serde_json::Value>| async move {
                 assert_eq!(body["id"], expected);
                 assert_eq!(body["delivery"], "queue");
@@ -1107,6 +1165,11 @@ mod tests {
         let prompt = crate::input_files::prepare(dir.path(), command, &next.input.prompt, &next.input.files).unwrap();
         assert!(deliver_followup(&client, "ses_test", &next, &prompt).await.is_err());
         deliver_followup(&client, "ses_test", &next, &prompt).await.unwrap();
+        assert!(steer_followup(&client, "ses_test", next.input.request_id).await.is_err());
+        steer_followup(&client, "ses_test", next.input.request_id).await.unwrap();
+        let inbox = client.session_items("ses_test", "inbox").await.unwrap();
+        assert_eq!(inbox[0]["delivery"], "queue", "The other prompt retains its normal delivery");
+        assert_eq!(inbox[1]["delivery"], "steer");
         server.abort();
     }
 

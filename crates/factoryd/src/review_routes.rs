@@ -49,6 +49,19 @@ pub(super) async fn queue_session_prompt(
         .map(|(id, _)| *id).collect();
     db_call(body.request_id, move || app.store.queue_session_prompt(root, body, &runners)).await
 }
+
+pub(super) async fn steer_session_prompt(
+    State(app): State<App>, Path(root): Path<CommandId>,
+    body: Result<Json<SteerSessionPrompt>, JsonRejection>,
+) -> Response {
+    let Ok(Json(body)) = body else {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "Invalid prompt steering request");
+    };
+    let runners: Vec<_> = app.registry.read().await.entries.iter()
+        .filter(|(_, runner)| runner.input.capabilities.iter().any(|c| c == SESSION_PROMPT_STEERING_CAPABILITY))
+        .map(|(id, _)| *id).collect();
+    db_call(body.request_id, move || app.store.steer_session_prompt(root, body, &runners)).await
+}
 pub(super) async fn prompt_session(
     State(app): State<App>, Path(root): Path<CommandId>,
     body: Result<Json<PromptSession>, JsonRejection>,

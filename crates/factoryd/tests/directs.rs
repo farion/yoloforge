@@ -81,10 +81,16 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     assert_eq!(receipt.command_id, agent.id);
     assert_eq!(store.queue_session_prompt(agent.id, one.clone(), &[runner]).unwrap().request_id, one.request_id);
     store.queue_session_prompt(agent.id, two.clone(), &[runner]).unwrap();
+    let steer = SteerSessionPrompt { request_id: RequestId::new(), command_id: agent.id, prompt_request_id: two.request_id };
+    assert!(store.steer_session_prompt(CommandId::new(), steer.clone(), &[runner]).is_err());
+    assert!(store.steer_session_prompt(agent.id, steer.clone(), &[]).is_err());
+    assert_eq!(store.steer_session_prompt(agent.id, steer.clone(), &[runner]).unwrap().prompt_request_id, two.request_id);
+    assert!(store.steer_session_prompt(agent.id, steer.clone(), &[runner]).is_ok(), "A lost Factory receipt can be retried");
     assert_eq!(store.pending(runner).unwrap().len(), 1, "Follow-ups use the running command");
     drop(store);
     let store = Store::open_test(&path).unwrap();
     let poll = |after, seal| SessionPromptQueuePoll { ownership_epoch: agent.ownership_epoch, after, seal };
+    let steering = |after, settled| SessionPromptSteeringPoll { ownership_epoch: agent.ownership_epoch, after, settled };
     let complete = || CommandResult {
         request_id: RequestId::new(), ownership_epoch: agent.ownership_epoch,
         result: CommandOutput::Agent { agent: AgentProgress {
@@ -96,8 +102,13 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     assert!(store.poll_session_prompt_queue(runner, agent.id, poll(1000, true)).is_err());
     let first = store.poll_session_prompt_queue(runner, agent.id, poll(0, false)).unwrap().unwrap();
     assert_eq!(first.input.request_id, one.request_id);
+    assert_eq!(store.poll_session_prompt_steering(runner, agent.id, steering(first.sequence, None)).unwrap(), None,
+        "Only change the delivery of a prompt after it has reached OpenCode");
     let second = store.poll_session_prompt_queue(runner, agent.id, poll(first.sequence, true)).unwrap().unwrap();
     assert_eq!(second.input.request_id, two.request_id, "A seal cannot overtake pending delivery");
+    assert!(store.poll_session_prompt_steering(RunnerId::new(), agent.id, steering(second.sequence, None)).is_err());
+    assert_eq!(store.poll_session_prompt_steering(runner, agent.id, steering(second.sequence, None)).unwrap(), Some(two.request_id));
+    assert_eq!(store.poll_session_prompt_steering(runner, agent.id, steering(second.sequence, Some(two.request_id))).unwrap(), None);
     let third = followup("Arrived just before finalization");
     store.queue_session_prompt(agent.id, third.clone(), &[runner]).unwrap();
     let third_in_queue = store.poll_session_prompt_queue(runner, agent.id, poll(second.sequence, true)).unwrap().unwrap();
@@ -105,6 +116,9 @@ fn direct_turn_is_durable_and_archiving_waits_for_the_answer() {
     assert!(store.poll_session_prompt_queue(RunnerId::new(), agent.id, poll(third_in_queue.sequence, true)).is_err());
     assert!(store.poll_session_prompt_queue(runner, agent.id, poll(third_in_queue.sequence, true)).unwrap().is_none());
     assert!(store.queue_session_prompt(agent.id, followup("Too late"), &[runner]).is_err());
+    assert!(store.steer_session_prompt(agent.id, SteerSessionPrompt {
+        request_id: RequestId::new(), prompt_request_id: third.request_id, ..steer
+    }, &[runner]).is_err());
     assert_eq!(store.set_direct_archived(direct.id, archive(true)).unwrap().state, DirectState::Archiving);
     let proposal = |id: &str, enqueue| ExternalQuestion {
         kind: QuestionKind::Permission,

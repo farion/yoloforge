@@ -602,6 +602,10 @@ Vorrang. Details und festgelegte Quellversion: `vendor/sdl3-sys/YOLOFORGE-PATCH.
   derselben Session. Der linke Balken bleibt grau, bis die Nachricht im
   OpenCode-Verlauf auftaucht. Dann wird er blau. Scheitert die Zustellung,
   bleibt der Prompt mit rotem Balken sichtbar. Separate Statusmeldungen entfallen.
+- Während einer laufenden Antwort reiht **Senden** einen Folgeprompt normalerweise
+  ein. Der Link **Jetzt senden** unten rechts am eingereihten Prompt stellt ihn
+  auf OpenCode-Steering um: OpenCode kann ihn im laufenden Turn berücksichtigen,
+  ohne den Turn abzubrechen. Andere Prompts bleiben normal eingereiht.
 - Automatische Verteilung oder eine konkrete bestehende Arbeitssession auswählen.
 - Bilder und Dateien über Dateiauswahl oder Drag-and-drop hinzufügen; Bilder auch
   aus der Zwischenablage. Anhänge können vor dem Senden entfernt werden.

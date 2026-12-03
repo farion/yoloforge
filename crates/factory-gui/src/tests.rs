@@ -1739,8 +1739,8 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
     command.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
     snapshot.questions.clear();
     snapshot.manual_sessions.push(root);
-    snapshot.server_capabilities.extend([SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into()]);
-    snapshot.runners[0].capabilities.push(SESSION_PROMPT_QUEUE_CAPABILITY.into());
+    snapshot.server_capabilities.extend([SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into()]);
+    snapshot.runners[0].capabilities.extend([SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into()]);
     let project = app.settings.project.unwrap();
     app.open_session(project, root);
     let ctx = app.backend.context().clone();
@@ -1749,6 +1749,7 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
         events, ..Default::default()
     }, |ctx| app.draw_shell(ctx));
     let mut messages = Vec::new();
+    let mut requests = Vec::new();
     let tab = app.active_tab - 1;
     for text in ["First follow-up", "Second follow-up"] {
         let _ = draw(&mut app, vec![]);
@@ -1761,6 +1762,7 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
         assert_eq!(pending.body["prompt"], text);
         let request_id = serde_json::from_value(pending.body["request_id"].clone()).unwrap();
         messages.push(queued_prompt_message_id(request_id));
+        requests.push(request_id);
         let receipt = QueuedPromptReceipt { request_id, root, command_id: root };
         app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(json!(receipt))));
         app.receive();
@@ -1768,6 +1770,21 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
         let _ = draw(&mut app, vec![]);
     }
     assert_eq!(app.submitted_session_prompts(tab).len(), 2);
+    let _ = draw(&mut app, vec![]);
+    let link: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-session-steer-link", requests[1])))).unwrap();
+    let _ = draw(&mut app, click_events(link.center()));
+    let pending = app.settings.pending.last().unwrap().clone();
+    assert_eq!(pending.path, format!("/v1/commands/{root}/steer-prompt"));
+    assert_eq!(pending.body["prompt_request_id"], json!(requests[1]));
+    assert_eq!(pending.body["command_id"], json!(root));
+    assert!(matches!(app.prompt_steering_action(root, root, requests[1]), Some(Some(_))));
+    let _ = draw(&mut app, click_events(link.center()));
+    assert_eq!(app.settings.pending.len(), 1, "A second click must not send a duplicate request");
+    app.backend.emit_for_test(crate::backend::Event::Request(pending.id, Ok(pending.body)));
+    app.receive();
+    let submitted = app.submitted_session_prompts(tab);
+    assert_eq!(submitted.values().filter(|(p, _)| p.steering == Some((root, requests[0]))).count(), 1);
+    assert_eq!(submitted.values().filter(|(p, _)| p.steering.is_none()).count(), 1);
     app.tabs[tab].message_positions.insert(messages[0].clone(), 1);
     let remaining = app.submitted_session_prompts(tab);
     assert_eq!(remaining.len(), 1);

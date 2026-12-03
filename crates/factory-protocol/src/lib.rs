@@ -469,6 +469,23 @@ pub struct PromptSession {
 }
 
 pub const SESSION_PROMPT_QUEUE_CAPABILITY: &str = "session-prompt-queue-v1";
+pub const SESSION_PROMPT_STEERING_CAPABILITY: &str = "session-prompt-steering-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteerSessionPrompt {
+    pub request_id: RequestId,
+    pub command_id: CommandId,
+    pub prompt_request_id: RequestId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionPromptSteeringPoll {
+    pub ownership_epoch: u64,
+    /// Only promote items already admitted to the native inbox.
+    pub after: u64,
+    pub settled: Option<RequestId>,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct QueuedPromptReceipt {
