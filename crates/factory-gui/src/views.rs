@@ -2404,8 +2404,10 @@ impl App {
         let sidebar_visible = tab.sidebar_visible && tab.direct_id.is_none() && tab.intent.is_some();
         let session_bounds = if sidebar_visible {
             let sidebar_width = (width * 0.34).min(360.0);
-            let (left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
-            let sidebar_rect = left.shrink2(egui::vec2(12.0, 0.0));
+            let (mut left, right) = bounds.split_left_right_at_x(bounds.left() + sidebar_width);
+            let inset = design::SESSION_INTENT_SIDEBAR_INSET;
+            left.min.y = (left.top() + inset).min(left.bottom());
+            let sidebar_rect = left.shrink2(egui::vec2(inset, 0.0));
             let mut sidebar = ui.new_child(egui::UiBuilder::new().id_salt("session-intent-list")
                 .max_rect(sidebar_rect));
             sidebar.shrink_clip_rect(left);

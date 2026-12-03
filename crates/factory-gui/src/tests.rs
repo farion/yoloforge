@@ -5421,7 +5421,8 @@ fn opencode_tab_starts_full_width_and_resizes_when_the_sidebar_opens() {
         let sidebar_row = ctx.data(|data| data.get_temp::<egui::Rect>(
             egui::Id::new(("test-session-intent-sidebar-row", ticket)),
         )).unwrap();
-        assert!((surface.top() - sidebar_row.top()).abs() <= 1.0);
+        let top_gap = sidebar_row.top() - surface.top();
+        assert!((top_gap - 12.0).abs() <= 1.0, "Sidebar top gap: {top_gap} pt at {size:?}");
         assert!(sidebar_row.right() <= surface.left());
 
         let output = draw(&mut app, click_events(toggle.center()));
