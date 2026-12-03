@@ -34,6 +34,8 @@ pub enum Event {
     LocalRunners(crate::local_runners::Report),
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
+    IntentArchivePage(u64, Result<IntentArchivePage, String>),
+    OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
 }
 
@@ -142,6 +144,7 @@ pub struct Backend {
     client: Option<FactoryClient>,
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
+    intent_archive_read: Option<AbortTask>,
     pub generation: u64,
     storage_tx: tokio::sync::mpsc::UnboundedSender<StorageWrite>,
     #[cfg(test)]
@@ -182,6 +185,7 @@ impl Backend {
             client: None,
             desktop_id: None,
             connection: None,
+            intent_archive_read: None,
             generation: 0,
             storage_tx,
             #[cfg(test)]
@@ -266,7 +270,7 @@ impl Backend {
                 if !online {
                     sender.send(Event::ConnectionAttemptStarted);
                 }
-                match client.desktop_snapshot_with_peer().await {
+                match client.paged_desktop_snapshot().await {
                     Ok((snapshot, peer)) => {
                         snapshots.succeeded();
                         online = true;
@@ -358,6 +362,7 @@ impl Backend {
         self.client.is_some()
     }
     pub fn disconnect(&mut self) {
+        self.cancel_intent_archive_read();
         if let Some(task) = self.connection.take() {
             task.abort();
         }
@@ -529,6 +534,27 @@ impl Backend {
                 client.task_payload(id).await.map_err(|e| e.to_string()),
             ));
         });
+    }
+    pub fn cancel_intent_archive_read(&mut self) {
+        self.intent_archive_read = None;
+    }
+    pub fn intent_archive_page(&mut self, project: ProjectId, query: IntentArchiveQuery, request: u64) -> bool {
+        let Some(client) = self.client.clone() else { return false; };
+        let sender = self.sender();
+        self.intent_archive_read = Some(AbortTask(self.runtime.spawn(async move {
+            sender.send(Event::IntentArchivePage(request,
+                client.intent_archive(project, &query).await.map_err(|error| error.to_string())));
+        })));
+        true
+    }
+    pub fn open_archived_intent(&self, id: TicketId, request: u64) -> bool {
+        let Some(client) = self.client.clone() else { return false; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            sender.send(Event::OpenArchivedIntent(request,
+                client.task_payload(id).await.map_err(|error| error.to_string())));
+        });
+        true
     }
     pub fn task_history(&self, dialog: RequestId, ticket: TicketId, before: Option<u64>) {
         let Some(client) = self.client.clone() else { return };

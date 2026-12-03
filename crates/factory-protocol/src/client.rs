@@ -193,11 +193,17 @@ impl FactoryClient {
     pub async fn desktop_snapshot_with_peer(
         &self,
     ) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
-        let response = self.http
-            .get(format!("{}/v1/desktop/snapshot", self.base))
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await;
+        self.read_desktop_snapshot(false).await
+    }
+
+    pub async fn paged_desktop_snapshot(&self) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
+        self.read_desktop_snapshot(true).await
+    }
+
+    async fn read_desktop_snapshot(&self, paged_intents: bool) -> Result<(Snapshot, Option<std::net::IpAddr>), ClientError> {
+        let request = self.http.get(format!("{}/v1/desktop/snapshot", self.base));
+        let request = if paged_intents { request.query(&[("paged_intents", true)]) } else { request };
+        let response = request.timeout(Duration::from_secs(15)).send().await;
         if response.as_ref().is_err_and(reqwest::Error::is_timeout) {
             return Err(ClientError::DesktopSnapshotTimeout);
         }
@@ -217,6 +223,10 @@ impl FactoryClient {
             other => Self::decode(other).await?,
         };
         Ok((snapshot, peer))
+    }
+    pub async fn intent_archive(&self, project: ProjectId, query: &IntentArchiveQuery) -> Result<IntentArchivePage, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/desktop/projects/{project}/intent-archive", self.base))
+            .query(query).timeout(Duration::from_secs(15)).send().await).await
     }
     pub async fn task_payload(&self, id: TicketId) -> Result<Ticket, ClientError> {
         Self::decode(

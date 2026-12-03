@@ -2,7 +2,7 @@ use super::*;
 
 /// A controller's workspace may serve many intents, so use the exact command
 /// assigned to the ticket, not the latest activity in the workspace/session.
-pub(super) fn intent_activity(tx: &Transaction<'_>) -> Result<std::collections::BTreeMap<TicketId, String>> {
+pub(super) fn intent_activity(tx: &Transaction<'_>, ticket_ids: Option<&[TicketId]>) -> Result<std::collections::BTreeMap<TicketId, String>> {
     let mut stmt = tx.prepare(
         "SELECT t.id, COALESCE(((e.data)::jsonb #>> ARRAY['activity']),'') FROM tickets t
          LEFT JOIN task_routing r ON r.ticket_id=t.id
@@ -18,9 +18,10 @@ pub(super) fn intent_activity(tx: &Transaction<'_>) -> Result<std::collections::
              ((t.data)::jsonb #>> ARRAY['execution_command']))
          WHERE COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0
             AND ((t.data)::jsonb #>> ARRAY['status'])<>'cancelled'
+            AND ($1::jsonb IS NULL OR t.id IN (SELECT jsonb_array_elements_text($1::jsonb)))
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"
     )?;
-    let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
+    let rows = stmt.query_map([ticket_ids.map(serde_json::to_string).transpose()?], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
     rows.map(|row| {
         let (id, activity) = row?;
         Ok((id.parse().map_err(|_| StoreError::Internal)?, activity))

@@ -96,15 +96,15 @@ mod tests {
         let health = crate::access::health(axum::extract::State(app.clone())).await;
         assert_eq!(health.status(), axum::http::StatusCode::OK);
         let (full, desktop) = tokio::join!(
-            crate::snapshot_response(app.clone(), false),
-            crate::snapshot_response(app.clone(), true),
+            crate::snapshot_response(app.clone(), false, false),
+            crate::snapshot_response(app.clone(), true, false),
         );
         for response in [full, desktop] {
             assert_eq!(response.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(response.headers()["retry-after"], "2");
         }
         drop(permit);
-        assert_eq!(crate::snapshot_response(app.clone(), true).await.status(), axum::http::StatusCode::OK);
-        assert_eq!(crate::snapshot_response(app, false).await.status(), axum::http::StatusCode::OK);
+        assert_eq!(crate::snapshot_response(app.clone(), true, true).await.status(), axum::http::StatusCode::OK);
+        assert_eq!(crate::snapshot_response(app, false, false).await.status(), axum::http::StatusCode::OK);
     }
 }

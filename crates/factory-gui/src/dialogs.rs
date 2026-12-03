@@ -1182,7 +1182,7 @@ impl TaskDialog {
             if let Some(ticket) = app
                 .snapshot
                 .as_ref()
-                .and_then(|s| s.tickets.iter().find(|t| Some(t.id) == self.draft.ticket))
+                .and_then(|s| app.ticket_for_view(s, self.draft.ticket?))
                 .cloned()
             {
                 let data = app.task_data(&ticket);

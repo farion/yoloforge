@@ -139,6 +139,7 @@ pub fn router_with_shutdown(
         .route("/v1/instances", get(desktop::instances))
         .route("/v1/me", get(desktop::me))
         .route("/v1/desktop/snapshot", get(desktop_snapshot))
+        .route("/v1/desktop/projects/{id}/intent-archive", get(desktop::intent_archive))
         .route("/v1/desktop/presence", get(desktop::presence))
         .route("/v1/desktop/clients", get(desktop::clients))
         .route("/v1/desktop/events", get(desktop::desktop_events))
@@ -941,7 +942,7 @@ async fn heartbeat(
     registration(&app, body.registration_id).into_response()
 }
 async fn snapshot(State(app): State<App>) -> Response {
-    snapshot_response(app, false).await
+    snapshot_response(app, false, false).await
 }
 
 async fn runner_snapshot(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
@@ -956,13 +957,18 @@ async fn runner_snapshot(State(app): State<App>, Path(id): Path<RunnerId>) -> Re
         }))
     }).await
 }
-async fn desktop_snapshot(State(app): State<App>) -> Response {
-    snapshot_response(app, true).await
+#[derive(serde::Deserialize)]
+struct DesktopSnapshotQuery {
+    #[serde(default)]
+    paged_intents: bool,
 }
-async fn snapshot_response(app: App, compact: bool) -> Response {
+async fn desktop_snapshot(State(app): State<App>, Query(query): Query<DesktopSnapshotQuery>) -> Response {
+    snapshot_response(app, true, query.paged_intents).await
+}
+async fn snapshot_response(app: App, compact: bool, paged_intents: bool) -> Response {
     let gate = app.snapshot_work.clone();
     let queued = Instant::now();
-    match gate.run(move || build_snapshot(app, compact, queued)).await {
+    match gate.run(move || build_snapshot(app, compact, paged_intents, queued)).await {
         Ok(response) => response,
         Err(snapshot_work::Error::Busy) => {
             let mut response = error(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Internal,
@@ -974,12 +980,14 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
     }
 }
 
-fn build_snapshot(app: App, compact: bool, queued: Instant) -> Response {
+fn build_snapshot(app: App, compact: bool, paged_intents: bool, queued: Instant) -> Response {
     let queue_ms = queued.elapsed().as_millis();
     if queue_ms >= 500 {
         eprintln!("factory_db_timing operation=snapshot compact={compact} blocking_queue_ms={queue_ms}");
     }
-    let durable = if compact {
+    let durable = if paged_intents {
+        app.store.desktop_snapshot_with_intent_archive()
+    } else if compact {
         app.store.desktop_snapshot()
     } else {
         app.store.snapshot()
@@ -996,6 +1004,8 @@ fn build_snapshot(app: App, compact: bool, queued: Instant) -> Response {
             .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview))).collect())
     };
     Json(Snapshot {
+        intent_archive: durable.intent_archive,
+        intent_archive_context: durable.intent_archive_context,
         project_sync: durable.project_sync,
         release_failures: durable.release_failures,
         intent_routing_commands: durable.intent_routing_commands,

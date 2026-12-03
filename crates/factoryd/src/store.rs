@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 67;
+pub const SCHEMA_VERSION: u32 = 68;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -36,6 +36,8 @@ impl From<serde_json::Error> for StoreError {
 pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Arc<std::path::PathBuf>);
 
 pub struct DurableSnapshot {
+    pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
+    pub intent_archive_context: Vec<Ticket>,
     pub project_sync: std::collections::BTreeMap<ProjectId, factory_protocol::project_sync::State>,
     pub(crate) project_sync_overview: project_sync::Overview,
     pub release_failures: Vec<factory_protocol::releases::FailureNotice>,
@@ -121,6 +123,10 @@ impl Store {
         if version == 66 {
             tx.execute_batch(include_str!("../postgres/067_intent_titles.sql"))?;
             version = 67;
+        }
+        if version == 67 {
+            tx.execute_batch(include_str!("../postgres/068_intent_archive.sql"))?;
+            version = 68;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         releases::fail_active(&tx, None)
@@ -478,11 +484,15 @@ impl Store {
     }
 
     pub fn snapshot(&self) -> Result<DurableSnapshot> {
-        self.snapshot_with_usage(false)
+        self.snapshot_with_usage(false, false)
     }
 
     pub fn desktop_snapshot(&self) -> Result<DurableSnapshot> {
-        self.snapshot_with_usage(true)
+        self.snapshot_with_usage(true, false)
+    }
+
+    pub fn desktop_snapshot_with_intent_archive(&self) -> Result<DurableSnapshot> {
+        self.snapshot_with_usage(true, true)
     }
 
     pub fn runner_snapshot(&self, runner: RunnerId) -> Result<(Vec<Project>, Vec<Workstream>, Vec<RunnerCommand>)> {
@@ -502,7 +512,7 @@ impl Store {
         Ok((projects, streams, commands))
     }
 
-    fn snapshot_with_usage(&self, include_usage: bool) -> Result<DurableSnapshot> {
+    fn snapshot_with_usage(&self, include_usage: bool, paged_intents: bool) -> Result<DurableSnapshot> {
         let mut timing = DbTiming::new(if include_usage { "desktop_snapshot" } else { "snapshot" });
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         timing.acquired();
@@ -511,9 +521,14 @@ impl Store {
             r.get(0)
         })?;
         let projects = records(&tx, "SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
-        let tickets: Vec<Ticket> = records(&tx, if include_usage { snapshots::TICKETS } else {
-            "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST"
-        })?;
+        let (tickets, intent_archive_context, intent_archive) = if paged_intents {
+            let (tickets, context, summary) = snapshots::paged_intent_tickets(&tx)?;
+            (tickets, context, Some(summary))
+        } else {
+            (records(&tx, if include_usage { snapshots::TICKETS } else {
+                "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST"
+            })?, Vec::new(), None)
+        };
         let intent_problems = desktop::intent_problems(&tx)?;
         let draft_resets = records(&tx, "SELECT data FROM draft_resets WHERE completed=0 ORDER BY rowid NULLS FIRST")?;
         let mut editable_tasks = std::collections::BTreeMap::new();
@@ -601,7 +616,8 @@ impl Store {
             ObservedTokenTotals::default()
         };
         let intent_session_activity = if include_usage {
-            excerpts::intent_activity(&tx)?
+            let current = paged_intents.then(|| tickets.iter().map(|t| t.id).collect::<Vec<_>>());
+            excerpts::intent_activity(&tx, current.as_deref())?
         } else {
             Default::default()
         };
@@ -627,6 +643,8 @@ impl Store {
         let project_sync_overview = project_sync::Overview::load(&tx, project_sync.clone(), crate::unix_ms())?;
         tx.commit()?;
         Ok(DurableSnapshot {
+            intent_archive,
+            intent_archive_context,
             project_sync,
             project_sync_overview,
             release_failures,

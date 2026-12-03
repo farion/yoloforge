@@ -135,7 +135,14 @@ impl FlowState {
     }
 
     /// Called on every shell frame, not just while Overview is selected.
+    #[cfg(test)]
     pub fn observe(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64) {
+        self.observe_paged(server, s, online, wall, &BTreeSet::new());
+    }
+
+    pub fn observe_paged(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64,
+        archived: &BTreeSet<TicketId>,
+    ) {
         let source = (server.to_owned(), s.boot_id);
         if self.source.as_ref() != Some(&source) {
             let project_only = self.project_only;
@@ -157,7 +164,7 @@ impl FlowState {
         self.positions.retain(|id, _| present.contains(id));
         for ticket in &s.tickets {
             let success = ticket.status != TicketState::Cancelled
-                && task_bucket(s, ticket) == TaskBucket::Archive;
+                && (archived.contains(&ticket.id) || task_bucket(s, ticket) == TaskBucket::Archive);
             if success {
                 self.deadlines.entry(ticket.id).or_insert_with(|| {
                     ticket.updated_unix_ms.min(wall).saturating_add(design::FLOW_SUCCESS_MS)

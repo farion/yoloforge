@@ -129,7 +129,7 @@ impl App {
             }
         }
         if let Some(snapshot) = &self.snapshot {
-            self.factory_flow.observe(&self.server, snapshot, self.online, crate::overview::now_ms());
+            self.factory_flow.observe_paged(&self.server, snapshot, self.online, crate::overview::now_ms(), &self.intent_archive_refs);
             if let Some(delay) = self.factory_flow.next_expiry_in() {
                 ctx.request_repaint_after(delay);
             }
@@ -255,7 +255,7 @@ impl App {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
                                          |(s, project)| project_navigation_badges_with_archive(
-                                             s, project, page, &self.settings.archived_orchestrator_failures),
+                                             s, project, page, &self.settings.archived_orchestrator_failures, &self.intent_archive_refs),
                                      )
                                  };
                                       let blocked = design::offline(self.online || page.available_offline());
@@ -905,7 +905,8 @@ impl App {
         let all = s
             .tickets
             .iter()
-            .filter(|t| t.project_id == project && !(t.draft && queuing == Some(t.id)))
+            .filter(|t| t.project_id == project && !(t.draft && queuing == Some(t.id))
+                && !self.intent_archive_refs.contains(&t.id))
             .collect::<Vec<_>>();
         if self.task_filter > 2 {
             self.task_filter = 0;
@@ -919,6 +920,8 @@ impl App {
                 (ticket.id, bucket)
             })
             .collect::<std::collections::BTreeMap<_, _>>();
+        let archive = s.intent_archive.as_ref().map(|projects| projects.get(&project).copied().unwrap_or_default());
+        if let Some(summary) = archive { counts[TaskBucket::Archive.index()] = summary.count; }
         let tabs = TaskBucket::ALL.map(|bucket| (bucket.title(), counts[bucket.index()]));
         design::section_toolbar(
             ui,
@@ -928,6 +931,10 @@ impl App {
             &tabs,
             &mut self.task_filter,
         );
+        if let Some(summary) = archive.filter(|_| self.task_filter == TaskBucket::Archive.index()) {
+            self.paged_intent_archive(ui, &s, project, summary);
+            return;
+        }
         let needle = self.query.to_lowercase();
         let mut tasks = all
             .into_iter()
@@ -1141,6 +1148,117 @@ impl App {
             });
         self.put_list(list_key, list);
     }
+
+    fn paged_intent_archive(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, project: ProjectId, summary: IntentArchiveSummary) {
+        let now = std::time::Instant::now();
+        if self.intent_archive.select(project, &self.query, self.online, summary, now) {
+            self.backend.cancel_intent_archive_read();
+            self.opening_archived_intent = None;
+        }
+        if let Some(delay) = self.intent_archive.debounce_remaining(now) {
+            ui.ctx().request_repaint_after(delay);
+        }
+        let mut visible_end = 0;
+        if self.intent_archive.failed && ui.button(crate::tr!("Erneut versuchen")).clicked() {
+            self.intent_archive.failed = false;
+        }
+        if !self.intent_archive.rows.is_empty() {
+            let len = self.intent_archive.rows.len();
+            egui::ScrollArea::vertical()
+                .id_salt(("intent-archive", self.intent_archive.generation))
+                .auto_shrink([false, false])
+                .show_rows(ui, 112.0, len, |ui, range| {
+                    visible_end = range.end;
+                    for index in range {
+                        let row = self.intent_archive.rows[index].clone();
+                        self.intent_archive_row(ui, snapshot, project, &row);
+                    }
+                });
+        }
+        if let Some((project, query)) = self.intent_archive.request(visible_end, now) {
+            let request = self.next_request;
+            self.next_request += 1;
+            if self.backend.intent_archive_page(project, query, request) {
+                self.intent_archive.pending = Some(request);
+            }
+        }
+        if self.intent_archive.rows.is_empty() {
+            if self.intent_archive.pending.is_some() || self.intent_archive.debounce_remaining(now).is_some() {
+                ui.vertical_centered(|ui| { ui.spinner(); });
+            } else if !self.intent_archive.failed {
+                let message = if !self.online {
+                    crate::tr!("Keine Treffer im lokalen Archiv-Cache")
+                } else if self.query.is_empty() {
+                    crate::tr!("Keine archivierten Aufgaben")
+                } else {
+                    crate::tr!("Keine passenden Aufgaben")
+                };
+                design::list_empty_state(ui, Page::Tasks.icon(), message);
+            }
+        }
+    }
+
+    fn intent_archive_row(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, project: ProjectId, row: &IntentArchiveRow) {
+        let (_, bounds) = ui.allocate_space(egui::vec2(ui.available_width(), 112.0));
+        #[cfg(test)]
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("test-archive-row", row.id)), bounds));
+        let mut inner = ui.new_child(egui::UiBuilder::new().id_salt(row.id).max_rect(bounds));
+        inner.shrink_clip_rect(bounds);
+        let title = row.intent_title.clone().unwrap_or_else(|| {
+            if row.has_prompt { crate::tr!("Intent wird bearbeitet...").into() }
+            else if row.title.trim().is_empty() { design::elide_first_line(&row.preview, 80) }
+            else { row.title.clone() }
+        });
+        let status = match row.status {
+            TicketState::Cancelled => crate::tr!("Abgebrochen"),
+            TicketState::Done => crate::tr!("Abgeschlossen"),
+            _ => snapshot.tickets.iter().find(|ticket| ticket.id == row.id)
+                .map_or_else(|| crate::tr!("Abgeschlossen"), |ticket| task_display_status(snapshot, ticket)),
+        };
+        let tokens = row.execution_command.and_then(|id| snapshot.token_totals.by_execution.get(&id).copied());
+        design::task_row_frame().show(&mut inner, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(84.0);
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.horizontal_top(|ui| {
+                let reserved = design::badge_width(ui, status) + design::badge_width(ui, &design::token_label(tokens));
+                design::ticket_title(ui, design::ListEntryKind::Intent, &row.key, &title,
+                    egui::FontId::proportional(18.0), (ui.available_width() - reserved.max(155.0)).max(1.0));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    badge(ui, status, intent_pill_color(status));
+                    design::token_pill(ui, tokens);
+                });
+            });
+            let preview = design::elided_text_job(row.preview.clone(), egui::FontId::proportional(14.0),
+                ui.visuals().text_color(), ui.available_width(), 1);
+            ui.label(ui.painter().layout_job(preview)).on_hover_text(&row.preview);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let pending = self.opening_archived_intent.is_some_and(|open| open.1 == row.id);
+                let blocked = design::pending(pending).or(design::offline(self.online));
+                if design::button(ui, egui::Button::new(crate::tr!("Anzeigen")), blocked).clicked() {
+                    self.open_intent_archive_row(project, row.id);
+                }
+                if server_supports(snapshot, DELETE_TASK_CAPABILITY) {
+                    let path = format!("/v1/tasks/{}/intent", row.id);
+                    let busy = self.settings.pending.iter().any(|r| r.server == self.server && r.method == "DELETE" && r.path == path);
+                    if design::icon_button(ui, egui_phosphor::regular::TRASH, crate::tr!("Intent löschen"),
+                        design::offline(self.online).or(design::pending(busy))).clicked()
+                    {
+                        self.dialog = Some(Dialog::form(crate::tr!("Intent löschen"),
+                            &crate::tr!("Intent „{}“ löschen? Die Factory fordert bei einem laufenden Intent einen Stopp an. Geteilte Arbeit, OpenCode-Verlauf und Dateien bleiben erhalten.", title),
+                            "DELETE", path, json!(DeleteTask { request_id: RequestId::new() })));
+                    }
+                }
+                let attachments = row.attachment_count;
+                let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
+                let text = format!("{attachments} {unit} · {}", timestamp(row.created_unix_ms));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(text).color(MUTED)).truncate());
+                });
+            });
+        });
+    }
+
     fn task_details(&mut self, ui: &mut egui::Ui, id: TicketId) {
         if ui.button(crate::tr!("‹ Zur Aufgabenliste")).clicked() {
             self.detail = None;
@@ -2222,9 +2340,12 @@ impl App {
     fn session_header(&mut self, ui: &mut egui::Ui, index: usize, title_only_padding: i8) {
         let tab = &self.tabs[index];
         let snapshot = self.snapshot.clone();
+        let full_intent = tab.intent.and_then(|id| self.task_payloads.get(&id)).cloned();
         let intent = snapshot.as_deref().and_then(|s| {
             let id = tab.intent?;
-            Some((s, s.tickets.iter().find(|ticket| ticket.id == id)?))
+            let current = s.tickets.iter().find(|ticket| ticket.id == id);
+            let ticket = full_intent.as_deref().filter(|full| current.is_none_or(|t| t.revision == full.revision)).or(current)?;
+            Some((s, ticket))
         });
         let status = intent.map(|(s, ticket)| (
             crate::overview::intent_status_label(s, ticket), intent_pill_color(task_display_status(s, ticket)),
@@ -2426,7 +2547,11 @@ impl App {
         let selected = tab.intent;
         let root = tab.root;
         let Some(snapshot) = self.snapshot.clone() else { return };
-        let tickets = session_intents(&snapshot, root, selected);
+        let selected_detail = selected.and_then(|id| self.task_payloads.get(&id)).cloned();
+        let mut tickets = session_intents(&snapshot, root, selected);
+        if let Some(ticket) = selected_detail.as_deref().filter(|ticket| !tickets.iter().any(|t| t.id == ticket.id)) {
+            tickets.push(ticket);
+        }
         let active = session_active_intent(&snapshot, root);
         egui::ScrollArea::vertical().id_salt(("intent-view-list", root)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -2655,7 +2780,7 @@ impl App {
         let awaiting_session = self.tabs[index].awaiting_session;
         let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session).and_then(|id| {
             let s = self.snapshot.as_deref()?;
-            Some((s, s.tickets.iter().find(|t| t.id == id)?))
+            Some((s, self.ticket_for_view(s, id)?))
         });
         let starting = self.online && waiting_intent.is_some_and(|(s, ticket)| {
             // After a discussion handoff, task_status can still see the completed
@@ -3256,12 +3381,13 @@ impl App {
 pub(crate) fn project_navigation_badges(
     s: &Snapshot, project: ProjectId, page: Page,
 ) -> (Vec<(usize, egui::Color32)>, String) {
-    project_navigation_badges_with_archive(s, project, page, &Default::default())
+    project_navigation_badges_with_archive(s, project, page, &Default::default(), &Default::default())
 }
 
 fn project_navigation_badges_with_archive(
     s: &Snapshot, project: ProjectId, page: Page,
     manually_archived: &std::collections::BTreeSet<CommandId>,
+    archived_intents: &std::collections::BTreeSet<TicketId>,
 ) -> (Vec<(usize, egui::Color32)>, String) {
     let now = crate::overview::now_ms();
     let mut badges = [GREEN, BLUE, AMBER, RED, MUTED].map(|color| (0, color));
@@ -3274,7 +3400,7 @@ fn project_navigation_badges_with_archive(
     };
     match page {
         Page::Tasks => s.tickets.iter()
-            .filter(|t| t.project_id == project)
+            .filter(|t| t.project_id == project && !archived_intents.contains(&t.id))
             .filter_map(|t| match task_bucket(s, t) {
                 bucket @ TaskBucket::Current => Some((bucket.title(), BLUE)),
                 bucket @ TaskBucket::Draft => Some((bucket.title(), MUTED)),
@@ -3442,5 +3568,46 @@ mod tests {
     fn excerpts_do_not_split_unicode_and_are_marked() {
         assert_eq!(design::elide("Grüße界", 5), "Grüße…");
         assert_eq!(design::elide("abc", 3), "abc");
+    }
+
+    #[test]
+    fn archive_rows_stay_virtualized_and_append_without_moving_the_viewport() {
+        use crate::intent_archive::tests::row;
+        for size in [egui::vec2(760.0, 460.0), egui::vec2(1440.0, 900.0)] {
+            let mut app = crate::tests::fixture();
+            let project = app.settings.project.unwrap();
+            let ctx = app.backend.context().clone();
+            let snapshot = app.snapshot.clone().unwrap();
+            let summary = IntentArchiveSummary { count: 100, version: 1 };
+            app.intent_archive.select(project, "", true, summary, std::time::Instant::now());
+            let rows: Vec<_> = (51..=100).rev().map(row).collect();
+            let first = rows[0].id;
+            let second = rows[1].id;
+            let last = rows.last().unwrap().id;
+            let cursor = IntentArchiveCursor { created_unix_ms: 51, id: last };
+            app.intent_archive.pending = Some(1);
+            app.intent_archive.receive(1, Ok(IntentArchivePage { rows, next_before: Some(cursor) }), &Default::default());
+            let draw = |app: &mut App, events| {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)), events, ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.paged_intent_archive(ui, &snapshot, project, summary));
+                });
+            };
+            let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-archive-row", id))));
+            draw(&mut app, vec![]);
+            assert!(rect(first).is_some());
+            assert!(rect(last).is_none());
+            assert_eq!(rect(first).unwrap().width(), rect(second).unwrap().width());
+            let position = size.to_pos2() * 0.5;
+            draw(&mut app, vec![egui::Event::PointerMoved(position), egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -9000.0), modifiers: egui::Modifiers::NONE,
+            }]);
+            for _ in 0..3 { draw(&mut app, vec![]); }
+            let before = rect(last).expect("oldest loaded row should now be visible");
+            app.intent_archive.pending = Some(2);
+            app.intent_archive.receive(2, Ok(IntentArchivePage { rows: (1..=50).rev().map(row).collect(), next_before: None }), &Default::default());
+            draw(&mut app, vec![]);
+            let after = rect(last).unwrap();
+            assert!((before.top() - after.top()).abs() <= 1.0, "{before:?} -> {after:?}");
+        }
     }
 }

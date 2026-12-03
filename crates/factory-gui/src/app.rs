@@ -175,6 +175,9 @@ pub struct App {
     pub factory_flow: crate::overview::FlowState,
     pub markdown_cache: egui_commonmark::CommonMarkCache,
     pub task_payloads: BTreeMap<TicketId, std::sync::Arc<Ticket>>,
+    pub(crate) intent_archive: crate::intent_archive::Archive,
+    pub(crate) intent_archive_refs: BTreeSet<TicketId>,
+    pub(crate) opening_archived_intent: Option<(u64, TicketId, ProjectId, u64)>,
     pub task_loading: BTreeMap<TicketId, u64>,
     pub task_errors: BTreeMap<TicketId, (Revision, String)>,
     lists: BTreeMap<String, CachedList>,
@@ -306,6 +309,9 @@ impl App {
             restore_local_runners: true,
             markdown_cache: egui_commonmark::CommonMarkCache::default(),
             task_payloads: BTreeMap::new(),
+            intent_archive: Default::default(),
+            intent_archive_refs: BTreeSet::new(),
+            opening_archived_intent: None,
             task_loading: BTreeMap::new(),
             task_errors: BTreeMap::new(),
             lists: BTreeMap::new(),
@@ -470,6 +476,9 @@ impl App {
         self.client_error = None;
         self.previews.clear();
         self.task_payloads.clear();
+        self.intent_archive = Default::default();
+        self.intent_archive_refs.clear();
+        self.opening_archived_intent = None;
         self.confirmed_intent_deletions.clear();
         self.task_loading.clear();
         self.task_errors.clear();
@@ -541,6 +550,8 @@ impl App {
     pub fn disconnect(&mut self) {
         egui::Popup::close_all(self.backend.context());
         self.backend.disconnect();
+        self.intent_archive.invalidate();
+        self.opening_archived_intent = None;
         self.factory_flow.cancel_activity_requests();
         self.pending_credential = None;
         self.server_peer = None;
@@ -1103,17 +1114,18 @@ impl App {
         self.connection_log.push_back((crate::overview::now_ms(), message));
     }
     pub fn task_data(&mut self, ticket: &Ticket) -> Option<std::sync::Arc<Ticket>> {
-        if self.snapshot.as_ref().is_none_or(|s| !s.payloads_deferred)
-            || (ticket.images.is_empty() && ticket.files.is_empty())
-        {
-            return Some(std::sync::Arc::new(ticket.clone()));
-        }
         if let Some(data) = self
             .task_payloads
             .get(&ticket.id)
             .filter(|data| data.revision == ticket.revision)
         {
             return Some(data.clone());
+        }
+        if self.snapshot.as_ref().is_none_or(|s| !s.payloads_deferred)
+            || (ticket.images.is_empty() && ticket.files.is_empty()
+                && !self.intent_archive_refs.contains(&ticket.id))
+        {
+            return Some(std::sync::Arc::new(ticket.clone()));
         }
         if self
             .task_errors
@@ -1133,6 +1145,36 @@ impl App {
                 .task_payload(ticket.id, ticket.revision, request);
         }
         None
+    }
+
+    fn remember_task_payload(&mut self, ticket: Ticket) {
+        if self.task_payloads.len() >= 24 {
+            if let Some(old) = self.task_payloads.keys().find(|key| **key != ticket.id
+                && !self.tabs.iter().any(|tab| tab.intent == Some(**key))).copied()
+                .or_else(|| self.task_payloads.keys().find(|key| **key != ticket.id).copied())
+            {
+                self.task_payloads.remove(&old);
+            }
+        }
+        self.task_payloads.insert(ticket.id, std::sync::Arc::new(ticket));
+    }
+
+    pub(crate) fn ticket_for_view<'a>(&'a self, snapshot: &'a Snapshot, id: TicketId) -> Option<&'a Ticket> {
+        let current = snapshot.tickets.iter().find(|ticket| ticket.id == id);
+        if current.is_some() && !self.intent_archive_refs.contains(&id) { return current; }
+        self.task_payloads.get(&id).filter(|full| current.is_none_or(|ticket| full.revision.0 >= ticket.revision.0))
+            .map(|ticket| ticket.as_ref()).or(current)
+    }
+
+    pub(crate) fn open_intent_archive_row(&mut self, project: ProjectId, id: TicketId) {
+        if !self.online {
+            return;
+        }
+        let request = self.next_request;
+        self.next_request += 1;
+        if self.backend.open_archived_intent(id, request) {
+            self.opening_archived_intent = Some((request, id, project, self.intent_archive.generation));
+        }
     }
     pub fn edit_task(&mut self, id: TicketId) {
         let queued = self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == id && !t.draft));
@@ -1278,7 +1320,7 @@ impl App {
         let Some(ticket) = self
             .snapshot
             .as_ref()
-            .and_then(|s| s.tickets.iter().find(|t| t.id == id))
+            .and_then(|s| self.ticket_for_view(s, id))
             .cloned()
         else {
             self.notice(crate::tr!("Aufgabe nicht mehr vorhanden."));
@@ -1321,7 +1363,7 @@ impl App {
 
     fn select_intent_tab(&mut self, id: TicketId, execution: Option<CommandId>) -> bool {
         let Some((project, title, session)) = self.snapshot.as_ref().and_then(|snapshot| {
-            let ticket = snapshot.tickets.iter().find(|ticket| ticket.id == id)?;
+            let ticket = self.ticket_for_view(snapshot, id)?;
             let command = match execution {
                 Some(id) => snapshot.commands.iter().find(|command| command.id == id
                     && command.kind == CommandKind::RunAgent
@@ -1454,7 +1496,7 @@ impl App {
     }
 
     pub(crate) fn view_intent_history(&mut self, id: TicketId) {
-        let Some(ticket) = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id)) else { return; };
+        let Some(ticket) = self.snapshot.as_ref().and_then(|s| self.ticket_for_view(s, id)) else { return; };
         let Dialog::Task(task) = Dialog::task_read_only(self.server.clone(), ticket.project_id, ticket, false) else { unreachable!() };
         self.dialog = Some(Dialog::IntentHistory { task });
     }
@@ -1781,6 +1823,9 @@ impl App {
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    s.intent_archive_context.retain(|ticket| !self.confirmed_intent_deletions.contains(&ticket.id));
+                    self.intent_archive_refs = s.intent_archive_context.iter().map(|ticket| ticket.id).collect();
+                    s.tickets.append(&mut s.intent_archive_context);
                     if let Some(old) = &self.snapshot {
                         let previous = old.event_cursor;
                         for failure in s.release_failures.iter().filter(|f| f.sequence > previous) {
@@ -1822,6 +1867,9 @@ impl App {
                         .as_ref()
                         .is_some_and(|old| old.event_cursor > s.event_cursor)
                     {
+                        self.intent_archive = Default::default();
+                        self.opening_archived_intent = None;
+                        self.task_payloads.clear();
                         self.events.clear();
                         self.event_cursor = 0;
                         self.event_before = None;
@@ -1924,6 +1972,11 @@ impl App {
                     }
                 }
                 Event::Snapshot(Err(e)) => {
+                    if self.online {
+                        self.intent_archive.invalidate();
+                        self.opening_archived_intent = None;
+                        self.backend.cancel_intent_archive_read();
+                    }
                     self.server_peer = None;
                     if self.pending_credential.take().is_some() && !self.online {
                         self.backend.disconnect();
@@ -2634,6 +2687,7 @@ impl App {
                             value["id"] == serde_json::json!(ticket_id) && value["status"] == "cancelled")
                         {
                             self.confirmed_intent_deletions.insert(ticket_id);
+                            self.intent_archive.remove(ticket_id);
                             self.task_payloads.remove(&ticket_id);
                             if let Some(snapshot) = &mut self.snapshot {
                                 std::sync::Arc::make_mut(snapshot).tickets.retain(|t| t.id != ticket_id);
@@ -2957,20 +3011,38 @@ impl App {
                                 }) =>
                         {
                             self.task_errors.remove(&id);
-                            if self.task_payloads.len() >= 24 {
-                                if let Some(old) =
-                                    self.task_payloads.keys().find(|key| **key != id).copied()
-                                {
-                                    self.task_payloads.remove(&old);
-                                }
-                            }
-                            self.task_payloads.insert(id, std::sync::Arc::new(ticket));
+                            self.remember_task_payload(ticket);
                         }
                         Ok(_) => {
                             self.task_errors.insert(id, (revision, crate::tr!("Aufgabe während des Ladens geändert. Aktuellen Stand prüfen und erneut laden.").into()));
                         }
                         Err(error) => {
                             self.task_errors.insert(id, (revision, error));
+                        }
+                    }
+                }
+                Event::IntentArchivePage(request, result) => {
+                    if let Some(error) = self.intent_archive.receive(request, result, &self.confirmed_intent_deletions) {
+                        self.record_connection_log(format!("Intent archive: {error}"));
+                        self.notice_error(crate::tr!("Intent-Archiv konnte nicht geladen werden."));
+                    }
+                }
+                Event::OpenArchivedIntent(request, result) => {
+                    let Some((_, id, project, generation)) = self.opening_archived_intent.filter(|open| open.0 == request) else { continue; };
+                    self.opening_archived_intent = None;
+                    if self.confirmed_intent_deletions.contains(&id) { continue; }
+                    match result {
+                        Ok(ticket) if ticket.id == id && ticket.project_id == project => {
+                            self.remember_task_payload(ticket);
+                            if self.active_tab == 0 && self.page() == Page::Tasks && self.task_filter == 2
+                                && self.settings.project == Some(project) && self.intent_archive.generation == generation
+                            {
+                                self.view_intent(id);
+                            }
+                        }
+                        result => {
+                            if let Err(error) = result { self.record_connection_log(format!("Archived intent {id}: {error}")); }
+                            self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }
                 }

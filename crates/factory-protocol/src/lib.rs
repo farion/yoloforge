@@ -306,6 +306,12 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// Present only on the opt-in desktop projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
+    /// Bounded captions and associations, not archive list rows or details.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub intent_archive_context: Vec<Ticket>,
     #[serde(default)]
     pub project_sync: std::collections::BTreeMap<ProjectId, project_sync::State>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -376,6 +382,51 @@ pub struct Snapshot {
     pub questions: Vec<Question>,
     #[serde(default)]
     pub controls: Vec<StreamControl>,
+}
+
+pub const INTENT_ARCHIVE_PAGE_SIZE: usize = 50;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentArchiveSummary {
+    pub count: usize,
+    /// Opaque fingerprint of archive membership and ticket revisions.
+    pub version: i64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct IntentArchiveCursor {
+    pub created_unix_ms: u64,
+    pub id: TicketId,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct IntentArchiveQuery {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub q: String,
+    // Both fields are required for an older page; keep the HTTP query flat.
+    pub before_time: Option<u64>,
+    pub before_id: Option<TicketId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct IntentArchiveRow {
+    pub id: TicketId,
+    #[serde(default)]
+    pub key: String,
+    pub title: String,
+    pub intent_title: Option<String>,
+    pub has_prompt: bool,
+    pub preview: String,
+    pub status: TicketState,
+    pub execution_command: Option<CommandId>,
+    pub created_unix_ms: u64,
+    pub attachment_count: usize,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct IntentArchivePage {
+    pub rows: Vec<IntentArchiveRow>,
+    pub next_before: Option<IntentArchiveCursor>,
 }
 
 /// Explicitly retry the current failed execution without creating another intent.

@@ -79,6 +79,39 @@ async fn desktop_versions_and_server_features_are_reported_without_inventing_leg
 }
 
 #[tokio::test]
+async fn desktop_intent_archive_is_opt_in_authenticated_and_searchable_over_http() {
+    use factory_protocol::client::FactoryClient;
+    let server = server().await;
+    let client = FactoryClient::new(&server.url, TOKEN).unwrap();
+    let project: Project = serde_json::from_value(client.management_request("POST", "/v1/projects", &serde_json::json!({
+        "request_id": RequestId::new(), "name": "Archive HTTP", "repository": "factory:managed", "base_branch": "main"
+    })).await.unwrap()).unwrap();
+    let ticket = client.create_ticket(&CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Archive & search?".into(),
+        description: "Historical confirmation".into(), acceptance_criteria: String::new(), priority: 1,
+    }).await.unwrap();
+    client.update_ticket(ticket.id, &UpdateTicket {
+        request_id: RequestId::new(), expected_revision: ticket.revision,
+        title: None, description: None, acceptance_criteria: None, priority: None, status: Some(TicketState::Cancelled),
+    }).await.unwrap();
+
+    let legacy = client.desktop_snapshot().await.unwrap();
+    assert!(legacy.intent_archive.is_none());
+    assert_eq!(legacy.tickets[0].id, ticket.id);
+    let (compact, _) = client.paged_desktop_snapshot().await.unwrap();
+    assert!(compact.tickets.is_empty());
+    assert_eq!(compact.intent_archive.unwrap()[&project.id].count, 1);
+    let query = IntentArchiveQuery { q: "& SEARCH?".into(), ..Default::default() };
+    let page = client.intent_archive(project.id, &query).await.unwrap();
+    assert_eq!(page.rows[0].id, ticket.id);
+    assert!(page.next_before.is_none());
+    assert_eq!(client.task_payload(ticket.id).await.unwrap().description, "Historical confirmation");
+    let unauthenticated = Client::new().get(format!("{}/v1/desktop/projects/{}/intent-archive", server.url, project.id))
+        .header(VERSION_HEADER, "1").send().await.unwrap();
+    assert_eq!(unauthenticated.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release() {
     use factory_protocol::client::FactoryClient;
     let server = server().await;

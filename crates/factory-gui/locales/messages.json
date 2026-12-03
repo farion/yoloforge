@@ -1,4 +1,7 @@
 {
+  "Intent-Archiv konnte nicht geladen werden.": ["Intent-Archiv konnte nicht geladen werden.", "Could not load the Intent archive."],
+  "Archivierter Intent konnte nicht geöffnet werden.": ["Archivierter Intent konnte nicht geöffnet werden.", "Could not open the archived Intent."],
+  "Keine Treffer im lokalen Archiv-Cache": ["Keine Treffer im lokalen Archiv-Cache", "No matches in the local archive cache"],
   "Jetzt senden": ["Jetzt senden", "Send now"],
   "Im laufenden Turn berücksichtigen, ohne ihn abzubrechen.": ["Im laufenden Turn berücksichtigen, ohne ihn abzubrechen.", "Steer the current turn without interrupting it."],
   "Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert.": ["Jetzt senden war nicht möglich. Die normale Zustellung bleibt unverändert.", "Could not send now. Normal delivery is unchanged."],

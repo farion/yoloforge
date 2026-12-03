@@ -169,6 +169,21 @@ Store-Tests verwenden getrennte Testschemas. Prozess-Smoke-Skripte können ohne
 verwenden. Ergebnisse der PostgreSQL-Verifikation und der vorbereitete
 `rs9tm`-Rollout stehen in [postgres-verification.md](postgres-verification.md).
 
+### Desktop: Intent-Archiv
+
+Die Desktop-GUI fordert `GET /v1/desktop/snapshot?paged_intents=true` an.
+Ältere Clients ohne Opt-in erhalten weiter den bisherigen Snapshot. In der
+schlanken Variante fehlen die vollständigen archivierten Tickets. Kleine
+Verweise bleiben für Sessions, Inbox und kürzlich abgeschlossene Intents in
+der Übersicht erhalten. Commands und die OpenCode-Historie ändern sich nicht.
+
+`GET /v1/desktop/projects/{id}/intent-archive` liefert bis zu 50 Zeilen, neueste
+zuerst, mit Cursor (`before_time`, `before_id`). `q` sucht unabhängig von den
+geladenen Seiten in Titel, Intent-Titel, Nummer, Beschreibung und Prompt. Die
+GUI lädt beim Scrollen nach und ruft `/v1/tasks/{id}` erst zum Öffnen auf.
+Offline durchsucht sie nur die während dieser GUI-Verbindung geladenen,
+lokal vorgehaltenen Zeilen. Es gibt keine automatische Löschung.
+
 Optional gegen das bereits angemeldete OpenCode-Labor:
 
 ```sh
