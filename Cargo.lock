@@ -1086,6 +1086,7 @@ name = "factory-opencode"
 version = "0.2.13"
 dependencies = [
  "anyhow",
+ "axum",
  "factory-core",
  "factory-platform",
  "flate2",

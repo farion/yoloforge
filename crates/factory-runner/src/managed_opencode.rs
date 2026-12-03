@@ -781,7 +781,7 @@ mod tests {
     async fn private_runtime_fetches_the_factory_catalog_and_uses_separate_state() {
         let binary = std::env::var("FACTORY_TEST_OPENCODE")
             .expect("Pass the absolute OpenCode 2.4.1 binary");
-        let root = tempfile::tempdir_in("/tmp/opencode").unwrap();
+        let root = tempfile::tempdir().unwrap();
         let settings = root.path().join("settings.json");
         let registration = root.path().join("runtime/registration.json");
         let factory = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -876,6 +876,23 @@ mod tests {
                 assert_eq!(result["data"], serde_json::json!([]));
             }
         }
+        // Exercise the real 204 session.update contract without a model call,
+        // using only this test's private runtime and disposable session.
+        let native = factory_opencode::OpenCodeClient::from_registration(&registration).unwrap();
+        let legacy = factory_opencode::session_permissions(false, Some(&[]), &[], &[], true).unwrap();
+        let session = "ses_factory_permissions_probe";
+        native.create_session(session, root.path().to_str().unwrap(), &factory_core::CommandId::new().to_string(),
+            "factory-test", "sample", Some(legacy.clone()), false).await.unwrap();
+        let mut handoff = legacy;
+        handoff.as_array_mut().unwrap().push(serde_json::json!({
+            "action":factory_core::FACTORY_HANDOFF_ACTION, "resource":"*", "effect":"ask",
+        }));
+        for expected in [handoff.clone(), handoff, factory_opencode::discussion_permissions()] {
+            native.set_session_permissions(session, &expected).await.unwrap();
+            let observed = native.session(session).await.unwrap().unwrap();
+            assert_eq!(observed["permissions"], expected);
+        }
+        native.delete_session(session).await.unwrap();
         child.kill().await.unwrap();
         mock.abort();
     }
