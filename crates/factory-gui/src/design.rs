@@ -513,7 +513,7 @@ pub fn session_tab(ui: &mut egui::Ui, status: SessionTabStatus, text: &str,
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunTabStatus {
-    Working,
+    Working(Color32),
     Promptable,
     Idle,
 }
@@ -521,7 +521,7 @@ pub enum RunTabStatus {
 impl RunTabStatus {
     fn label(self) -> &'static str {
         match self {
-            Self::Working => crate::tr!("Ausführung läuft"),
+            Self::Working(_) => crate::tr!("Ausführung läuft"),
             Self::Promptable => crate::tr!("OpenCode: Prompt möglich"),
             Self::Idle => crate::tr!("Inaktiv · kein Prompt möglich"),
         }
@@ -661,7 +661,7 @@ fn tab_control(
         Some(TabIcon::Status(status, animate)) => {
             let center = egui::pos2(rect.left() + TAB_PADDING_X + 10.0, rect.center().y);
             match status {
-                RunTabStatus::Working => paint_gear(ui, center, 18.0, crate::app::GREEN, gear_angle(ui, animate)),
+                RunTabStatus::Working(color) => paint_gear(ui, center, 18.0, color, gear_angle(ui, animate)),
                 RunTabStatus::Promptable => paint_opencode_mark(ui, center),
                 RunTabStatus::Idle => { ui.painter().text(center, egui::Align2::CENTER_CENTER,
                     egui_phosphor::regular::MOON_STARS, egui::FontId::proportional(18.0), crate::app::MUTED); }

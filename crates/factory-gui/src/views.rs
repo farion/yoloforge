@@ -2279,7 +2279,7 @@ impl App {
             let shows_phases = runs.len() > 1 || runs.iter().any(|run|
                 matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger"));
             if shows_phases && !only_current_discussion {
-                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, tab.root, tab.selected_execution) {
+                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, index) {
                     self.switch_intent_run(index, s, ticket.id, run);
                 }
                 return;
@@ -2290,8 +2290,11 @@ impl App {
     }
 
     fn session_run_controls<'a>(&self, ui: &mut egui::Ui, snapshot: &Snapshot, ticket: &Ticket,
-        runs: &[&'a RunnerCommand], root: CommandId, selected: Option<CommandId>,
+        runs: &[&'a RunnerCommand], tab_index: usize,
     ) -> Option<&'a RunnerCommand> {
+        let tab = &self.tabs[tab_index];
+        let (root, selected) = (tab.root, tab.selected_execution);
+        let working_color = self.header_tab_status(tab_index).color;
         let mut choice = None;
         ui.horizontal_wrapped(|ui| {
             for role in ["Orchestrator", "Discussion", "Implementer", "Reviewer", "Git Merge", "Merger"] {
@@ -2332,7 +2335,7 @@ impl App {
                     "Implementer" | "Git Merge" | "Merger" => label(index),
                     _ => role.into(),
                 };
-                let status = self.run_tab_status(snapshot, ticket.project_id, run, &group);
+                let status = self.run_tab_status(snapshot, ticket.project_id, run, &group, working_color);
                 let id = ui.make_persistent_id(("intent-stage-tab", ticket.id, role));
                 let (tab, menu) = design::run_tab(ui, id, &title, active, status, attempts.len() > 1, self.factory_flow.motion);
                 #[cfg(test)]
@@ -2372,7 +2375,7 @@ impl App {
     }
 
     fn run_tab_status(&self, snapshot: &Snapshot, project: ProjectId, run: &RunnerCommand,
-        group: &[&RunnerCommand]) -> design::RunTabStatus {
+        group: &[&RunnerCommand], working_color: egui::Color32) -> design::RunTabStatus {
         use design::RunTabStatus::*;
         if !self.online { return Idle; }
         // A live attempt still belongs to this phase while an older attempt is being read.
@@ -2385,7 +2388,7 @@ impl App {
                     tab.statuses.get(&c.id).is_some_and(|status| status.final_scan_complete)
                         || tab.archives.get(&c.id).is_some_and(|entries| conversation::current_turn_ended(entries)))))
         {
-            return Working;
+            return Working(working_color);
         }
         let root = run.session_root();
         let prompt_blocked = snapshot.questions.iter().any(|q| question_blocks_prompt(q)

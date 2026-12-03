@@ -5554,9 +5554,9 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
             events, ..Default::default()
         }, |ctx| app.draw_shell(ctx));
         let rect = |role| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-role", role)))).unwrap();
-        let gear = |output: &egui::FullOutput, role| output.shapes.iter().find_map(|s| match &s.shape {
+        let gear = |output: &egui::FullOutput, bounds: egui::Rect| output.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Text(t) if t.galley.job.text == egui_phosphor::regular::GEAR_SIX
-                && rect(role).contains(t.pos) => Some(t.angle),
+                && bounds.contains(t.pos) => Some((t.angle, t.galley.job.sections[0].format.color)),
             _ => None,
         });
         let moon = |output: &egui::FullOutput, role| output.shapes.iter().any(|s| matches!(&s.shape,
@@ -5573,7 +5573,7 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         assert!(moon(&second, "Reviewer"));
         assert!(logo(&second, "Discussion"));
         for role in ["Implementer", "Git Merge"] {
-            assert!(gear(&second, role).unwrap() > gear(&first, role).unwrap());
+            assert!(gear(&second, rect(role)).unwrap().0 > gear(&first, rect(role)).unwrap().0);
             assert!(!selected(&second, role));
         }
         let roles = ["Discussion", "Implementer", "Reviewer", "Git Merge"];
@@ -5583,7 +5583,14 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
             for other in &roles[..i] { assert!(!rect(*role).intersects(rect(*other))); }
         }
 
-        let _ = draw(&mut app, 0.4, click_events(rect("Discussion").center()));
+        let _ = draw(&mut app, 0.35, click_events(rect("Implementer").center()));
+        let running = draw(&mut app, 0.4, vec![]);
+        let (header, _) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new(("test-header-tab", app.active_tab)))).unwrap();
+        let (_, header_color) = gear(&running, header).expect("running session gear");
+        assert_eq!(header_color, crate::app::BLUE);
+        assert_eq!(gear(&running, rect("Implementer")).unwrap().1, header_color);
+
+        let _ = draw(&mut app, 0.45, click_events(rect("Discussion").center()));
         assert_eq!(app.tabs[app.active_tab - 1].selected_execution, Some(discussion_id));
         let _ = draw(&mut app, 0.5, vec![]);
         let output = draw(&mut app, 0.6, vec![]);
@@ -5597,7 +5604,7 @@ fn intent_phase_tabs_show_live_agent_script_prompt_and_idle_states() {
         let blocked = draw(&mut app, 0.8, vec![]);
         for role in ["Discussion", "Implementer", "Git Merge"] {
             assert!(moon(&blocked, role));
-            assert!(gear(&blocked, role).is_none());
+            assert!(gear(&blocked, rect(role)).is_none());
             assert!(!logo(&blocked, role));
         }
     }
