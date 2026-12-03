@@ -695,6 +695,9 @@ pub struct ContextTokenCount {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentSpec {
+    /// Pinned by a Factory that supports durable agent-requested review handoff.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub factory_handoff: bool,
     /// Original user input when Factory adds instructions to `prompt`.
     /// An empty string means that no user text was supplied for this turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -731,6 +734,13 @@ pub struct AgentSpec {
     pub continuation: Option<SessionContinuation>,
     pub prompt: String,
     pub profile: ExecutionProfile,
+}
+
+pub const FACTORY_HANDOFF_ACTION: &str = "factory_handoff";
+
+pub fn agent_can_handoff(command: &RunnerCommand) -> bool {
+    implementer_needs_review_snapshot(command)
+        && command.agent_spec.as_ref().is_some_and(|s| s.factory_handoff && !s.discussion)
 }
 
 pub const DISCUSSION_INSTRUCTIONS: &str = embedded_prompt!("discussion/opening.md");

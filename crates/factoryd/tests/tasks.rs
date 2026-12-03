@@ -2,6 +2,195 @@ use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
 
+fn handoff_fixture() -> (tempfile::TempDir, Store, Ticket, RunnerCommand) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_test(&dir.path().join("db")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Tool handoff".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let ticket = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Implement, then hand over".into(),
+        description: "Preserve roles".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let command = s.pending(runner).unwrap().pop().unwrap();
+    assert!(agent_can_handoff(&command));
+    (dir, s, ticket, command)
+}
+
+fn handoff_start(s: &Store, command: &RunnerCommand) {
+    s.acknowledge(command.runner_id, command.id, AckCommand {
+        request_id: RequestId::new(), ownership_epoch: command.ownership_epoch,
+    }).unwrap();
+    s.observe_agent(command.runner_id, command.id, ObserveAgent {
+        ownership_epoch: command.ownership_epoch, progress: AgentProgress {
+            session_id: command.session_id(), message_id: agent_message_id(command.id),
+            phase: AgentPhase::Running, summary: "Working".into(),
+        },
+    }).unwrap();
+}
+
+fn handoff_question(command: &RunnerCommand, id: &str) -> QuestionSnapshot {
+    let tool = format!("call_{id}");
+    QuestionSnapshot { ownership_epoch: command.ownership_epoch, questions: vec![ExternalQuestion {
+        kind: QuestionKind::Permission, external_id: id.into(), payload: serde_json::json!({
+            "id":id,"sessionID":command.session_id(),"action":FACTORY_HANDOFF_ACTION,
+            "source":{"type":"tool","id":tool,"messageID":agent_message_id(command.id)},
+            "resources":[tool],"metadata":{"factory_handoff":{}}
+        }),
+    }] }
+}
+
+fn handoff_ack(s: &Store, command: &RunnerCommand, question: &Question) {
+    assert_eq!(question.answer.as_ref().unwrap()["decision"], "once");
+    s.answer_delivery(command.runner_id, question.id, AnswerDelivery {
+        request_id: RequestId::new(), ownership_epoch: command.ownership_epoch,
+        answer_request: question.answer_request.unwrap(), state: QuestionState::Answered,
+    }).unwrap();
+}
+
+#[test]
+fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archived_snapshot() {
+    for manual in [false, true] {
+        let (dir, s, ticket, first) = handoff_fixture();
+        let command = if manual {
+            s.set_session_manual(first.id, SetSessionManual { request_id: RequestId::new(), manual:true }).unwrap();
+            agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nInitial work"));
+            final_archive(&s, &first);
+            s.prompt_manual_session(first.id, PromptSession { request_id: RequestId::new(),
+                prompt:"Commit, then hand over to the Factory".into(), images:vec![], files:vec![] }).unwrap()
+        } else { first.clone() };
+        assert!(agent_can_handoff(&command));
+        handoff_start(&s, &command);
+        let input = handoff_question(&command, "handoff_one");
+        let question = s.sync_questions(command.runner_id, command.id, input.clone()).unwrap().pop().unwrap();
+        let replay = s.sync_questions(command.runner_id, command.id, input.clone()).unwrap().pop().unwrap();
+        assert_eq!(replay.id, question.id);
+        assert_eq!(s.events(0,500).unwrap().events.iter().filter(|e| e.kind=="session.handoff_requested").count(), 1);
+        assert!(s.sync_questions(RunnerId::new(), command.id, input.clone()).is_err());
+        let mut stale = input.clone(); stale.ownership_epoch += 1;
+        assert!(s.sync_questions(command.runner_id, command.id, stale).is_err());
+        s.scheduler_tick().unwrap();
+        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::InProgress);
+        handoff_ack(&s, &command, &question);
+        drop(s);
+        let s = Store::open_test(&dir.path().join("db")).unwrap();
+        assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
+        agent_reply(&s, &command, &format!("{PUBLICATION_PREPARED_PREFIX}\nCommitted and tested"));
+        s.scheduler_tick().unwrap();
+        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::InProgress, "Archive must finish first");
+        final_archive(&s, &command);
+        s.scheduler_tick().unwrap();
+        assert!(s.snapshot().unwrap().manual_sessions.is_empty());
+        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::Validating);
+        for prep in s.pending(command.runner_id).unwrap().iter().filter(|c| c.kind==CommandKind::PrepareWorkspace) { prepare(&s, prep); }
+        s.scheduler_tick().unwrap();
+        let pending = s.pending(command.runner_id).unwrap();
+        let reviews: Vec<_> = pending.iter().filter(|c| c.agent_spec.as_ref()
+            .is_some_and(|spec| spec.role=="reviewer" && spec.review_source==Some(command.id))).collect();
+        assert_eq!(reviews.len(), 1);
+        assert!(pending.iter().all(|c| c.agent_spec.as_ref().is_none_or(|spec| spec.role!=MERGER_ROLE)));
+        assert!(s.sync_questions(command.runner_id, command.id, input).is_err(), "Completed calls cannot replay a handoff");
+    }
+}
+
+#[test]
+fn newer_input_supersedes_a_handoff_and_missing_snapshot_or_receipt_is_actionable() {
+    for outcome in ["new_input","missing_snapshot","missing_receipt","failed_turn"] {
+        let (_dir, s, ticket, command) = handoff_fixture();
+        handoff_start(&s, &command);
+        let question = s.sync_questions(command.runner_id, command.id, handoff_question(&command,"handoff_one")).unwrap().pop().unwrap();
+        if outcome != "missing_receipt" { handoff_ack(&s, &command, &question); }
+        if outcome == "new_input" {
+            s.queue_session_prompt(command.id, PromptSession { request_id:RequestId::new(),
+                prompt:"Wait, first change the implementation".into(), images:vec![], files:vec![] }, &[command.runner_id]).unwrap();
+            let queued = s.poll_session_prompt_queue(command.runner_id, command.id, SessionPromptQueuePoll {
+                ownership_epoch:command.ownership_epoch, after:0, seal:false,
+            }).unwrap().unwrap();
+            s.poll_session_prompt_queue(command.runner_id, command.id, SessionPromptQueuePoll {
+                ownership_epoch:command.ownership_epoch, after:queued.sequence, seal:true,
+            }).unwrap();
+        }
+        if outcome == "failed_turn" {
+            complete(&s, &command, CommandOutput::Agent { agent: AgentProgress {
+                session_id:command.session_id(), message_id:agent_message_id(command.id),
+                phase:AgentPhase::Failed, summary:"Tests failed".into(),
+            }});
+        } else {
+            let report = if outcome=="missing_snapshot" { "No review snapshot" }
+                else { PUBLICATION_PREPARED_PREFIX };
+            agent_reply(&s, &command, report);
+        }
+        final_archive(&s, &command);
+        s.scheduler_tick().unwrap();
+        let current = s.task_payload(ticket.id).unwrap();
+        if outcome=="new_input" {
+            assert_eq!(current.status, TicketState::InProgress);
+            assert!(!current.routing_note.contains("Übergabe angefordert"));
+        } else {
+            assert_eq!(current.status, TicketState::Blocked);
+            assert!(current.routing_note.contains(if outcome=="failed_turn" { "Jetzt implementieren" }
+                else { "Session fortsetzen" }), "{}",current.routing_note);
+            assert!(s.desktop_snapshot().unwrap().intent_problems.iter().any(|p| p.ticket_id==ticket.id));
+        }
+        assert!(!s.snapshot().unwrap().manual_sessions.is_empty());
+        assert!(s.pending(command.runner_id).unwrap().iter().all(|c| c.agent_spec.as_ref().is_none_or(|spec|spec.role!="reviewer")));
+        if outcome=="failed_turn" {
+            let retry = s.run_intent_action(ticket.id, RunIntentAction { request_id:RequestId::new(),
+                expected_revision:current.revision, action:IntentAction::Implement }, None).unwrap();
+            assert_eq!(retry.status, TicketState::Backlog, "The suggested recovery action must actually work");
+        }
+    }
+}
+
+#[test]
+fn agent_handoff_rejects_foreign_targets_and_cannot_be_overridden_as_a_permission_grant() {
+    let (_dir, s, _ticket, command) = handoff_fixture();
+    handoff_start(&s, &command);
+    let mut input = handoff_question(&command, "forged_handoff");
+    input.questions[0].payload["metadata"]["factory_handoff"] = serde_json::json!({"intent_id":TicketId::new()});
+    let q = s.sync_questions(command.runner_id, command.id, input).unwrap().pop().unwrap();
+    assert_eq!(q.answer.as_ref().unwrap()["decision"], "reject");
+    assert!(s.snapshot().unwrap().manual_sessions.is_empty());
+    s.answer_delivery(command.runner_id, q.id, AnswerDelivery { request_id:RequestId::new(),
+        ownership_epoch:command.ownership_epoch, answer_request:q.answer_request.unwrap(), state:QuestionState::Rejected }).unwrap();
+    assert!(s.answer_question(q.id, AnswerQuestion { request_id:RequestId::new(), legacy_revision:None,
+        answer:serde_json::json!({"decision":"always"}) }).is_err());
+}
+
+#[test]
+fn agent_handoff_is_not_available_to_other_roles_read_only_or_legacy_commands() {
+    for mode in ["legacy","reviewer","merger","direct","discussion","read_only"] {
+        let (dir, s, _ticket, mut command) = handoff_fixture();
+        let spec = command.agent_spec.as_mut().unwrap();
+        match mode {
+            "legacy" => { spec.factory_handoff=false; }
+            "discussion" => { spec.discussion=true; }
+            "read_only" => { spec.read_only=true; }
+            role => { spec.role=role.into(); }
+        }
+        if mode=="legacy" {
+            let wire = serde_json::to_value(&command).unwrap();
+            assert!(wire["agent_spec"].get("factory_handoff").is_none());
+            command = serde_json::from_value(wire).unwrap();
+            assert!(!command.agent_spec.as_ref().unwrap().factory_handoff);
+        }
+        let db = factoryd::database::Connection::open_test(&dir.path().join("db")).unwrap();
+        db.execute("UPDATE commands SET data=$1 WHERE id=$2",
+            factoryd::database::params![serde_json::to_string(&command).unwrap(),command.id.to_string()]).unwrap();
+        handoff_start(&s,&command);
+        let q = s.sync_questions(command.runner_id,command.id,handoff_question(&command,"wrong_role")).unwrap().pop().unwrap();
+        assert_eq!(q.answer.as_ref().unwrap()["decision"],"reject","{mode}");
+        assert!(s.snapshot().unwrap().manual_sessions.is_empty(),"{mode}");
+    }
+}
+
 async fn post_prompt(store: &Store, path: &str, body: &impl serde::Serialize) -> Ticket {
     const TOKEN: &str = "test-only-credential-0123456789abcdef";
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

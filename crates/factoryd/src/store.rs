@@ -760,6 +760,7 @@ mod validation;
 mod sessions;
 mod directs;
 mod manual_sessions;
+mod agent_handoff;
 mod session_prompt_queue;
 mod merger;
 mod setup;

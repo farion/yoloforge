@@ -275,8 +275,10 @@ fn direct_intent_plugin() -> String {
     // JSON string literals keep prompt edits from changing the JavaScript code.
     let description = serde_json::json!(factory_core::embedded_prompt!("shared/save-intent-tool.md"));
     let brief = serde_json::json!(factory_core::embedded_prompt!("shared/intent-brief-field.md"));
+    let handoff = serde_json::json!(factory_core::embedded_prompt!("shared/factory-handoff-tool.md"));
+    let handoff_action = serde_json::json!(factory_core::FACTORY_HANDOFF_ACTION);
     let source = include_str!("direct_intent_tool.js");
-    format!("const FACTORY_SAVE_INTENT_DESCRIPTION = {description}\nconst FACTORY_INTENT_BRIEF_DESCRIPTION = {brief}\n\n{source}")
+    format!("const FACTORY_SAVE_INTENT_DESCRIPTION = {description}\nconst FACTORY_INTENT_BRIEF_DESCRIPTION = {brief}\nconst FACTORY_HANDOFF_DESCRIPTION = {handoff}\nconst FACTORY_HANDOFF_ACTION = {handoff_action}\n\n{source}")
 }
 
 async fn add_gateway_config(factory_url: &str, key_file: &Path, config: &mut Value) -> Result<()> {
