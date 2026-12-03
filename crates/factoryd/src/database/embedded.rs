@@ -4,10 +4,10 @@ use super::{Connection, Error, Result};
 use fs2::FileExt;
 use std::{
     fs::{self, File, OpenOptions},
-    io::Write,
+    io::{Read, Seek, SeekFrom, Write},
     net::TcpListener,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -28,7 +28,7 @@ pub(super) struct Server {
     install: PathBuf,
     data: PathBuf,
     log: PathBuf,
-    child: Child,
+    control_log: PathBuf,
     // Held until the owned server is stopped, including on startup errors.
     _lock: File,
 }
@@ -59,6 +59,7 @@ impl Server {
         )))?;
         let install = install(&root)?;
         let log = root.join("postgres.log");
+        let control_log = root.join("control.log");
         let data = root.join("data");
         let password_path = root.join("password");
         let password = if password_path.exists() {
@@ -117,9 +118,9 @@ impl Server {
         // tool to stop that cluster, never delete PID files or signal guessed PIDs.
         let mut status = command(&install, "pg_ctl")?;
         status.arg("status").arg("-D").arg(&data);
-        let status = run_status(&mut status, &log, Duration::from_secs(10))?;
+        let status = run_status(&mut status, &control_log, Duration::from_secs(10))?;
         match status.code() {
-            Some(0) => stop(&install, &data, &log)?,
+            Some(0) => stop(&install, &data, &control_log)?,
             Some(3) => {}
             _ => {
                 return Err(fail(format!(
@@ -131,41 +132,34 @@ impl Server {
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(io)?;
         let port = listener.local_addr().map_err(io)?.port();
-        let mut postgres = command(&install, "postgres")?;
-        postgres
-            .arg("-D")
-            .arg(&data)
-            .arg("-p")
-            .arg(port.to_string())
-            .arg("-h")
-            .arg("127.0.0.1")
-            .arg("-c")
-            .arg("unix_socket_directories=")
-            .arg("-c")
-            .arg("fsync=on")
-            .arg("-c")
-            .arg("full_page_writes=on")
-            .arg("-c")
-            .arg("synchronous_commit=on");
-        redirect(&mut postgres, &log)?;
-        drop(listener);
-        let child = postgres.spawn().map_err(io)?;
-        let mut server = Self {
+        let server = Self {
             install,
             data,
             log,
-            child,
+            control_log,
             _lock: lock,
         };
+        // pg_ctl is not just a convenience wrapper: on Windows it removes
+        // administrator privileges before launching postgres. A direct spawn
+        // is rejected by postgres on elevated desktops and GitHub's runners.
+        // Use the same lifecycle on every platform so local tests cover it.
+        let mut start = command(&server.install, "pg_ctl")?;
+        start.arg("start").arg("-D").arg(&server.data)
+            .arg("-l").arg(&server.log).arg("-w")
+            .arg("-t").arg(START_TIMEOUT.as_secs().to_string())
+            .arg("-o").arg(format!(
+                "-p {port} -h 127.0.0.1 -c unix_socket_directories= -c fsync=on -c full_page_writes=on -c synchronous_commit=on"
+            ));
+        // Keep ownership through startup failures too: Drop stops only this
+        // locked cluster, even if pg_ctl times out after spawning the server.
+        drop(listener);
+        // Keep pg_ctl output separate: cmd.exe owns the server log handle on
+        // Windows, so reopening it for controller output can hit sharing locks.
+        run(&mut start, &server.control_log, START_TIMEOUT + Duration::from_secs(5))
+            .map_err(|error| log_error(error, &server.log))?;
         let url = format!("postgresql://postgres:{password}@127.0.0.1:{port}/postgres?sslmode=disable&connect_timeout=2");
         let deadline = Instant::now() + START_TIMEOUT;
         loop {
-            if server.child.try_wait().map_err(io)?.is_some() {
-                return Err(fail(format!(
-                    "Local PostgreSQL exited during startup; see {}",
-                    server.log.display()
-                )));
-            }
             if let Ok(connection) = Connection::connect(url.clone()) {
                 let exists: bool = connection.query_row(
                     "SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname='factory')",
@@ -179,10 +173,7 @@ impl Server {
                 return Ok((url, Arc::new(server)));
             }
             if Instant::now() >= deadline {
-                return Err(fail(format!(
-                    "Local PostgreSQL did not become ready; see {}",
-                    server.log.display()
-                )));
+                return Err(log_error("Local PostgreSQL did not become ready", &server.log));
             }
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -203,13 +194,11 @@ fn postgres_windows_directory(path: &Path) -> Result<PathBuf> {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_some() {
-            return;
+        if stop(&self.install, &self.data, &self.control_log).is_err() {
+            // PostgreSQL resolves the PID from this exact owned cluster.
+            // Never signal a guessed PID or another Factory's database.
+            let _ = stop_mode(&self.install, &self.data, &self.control_log, "immediate");
         }
-        if stop(&self.install, &self.data, &self.log).is_err() {
-            let _ = self.child.kill();
-        }
-        let _ = self.child.wait();
     }
 }
 
@@ -297,6 +286,20 @@ fn redirect(command: &mut Command, log: &Path) -> Result<()> {
     Ok(())
 }
 
+fn log_error(message: impl std::fmt::Display, log: &Path) -> Error {
+    // Test tempdirs disappear during unwinding. Include a bounded log tail in
+    // the diagnostic before that happens, rather than a now-useless path.
+    let tail = (|| -> std::io::Result<String> {
+        let mut file = File::open(log)?;
+        let length = file.metadata()?.len();
+        file.seek(SeekFrom::Start(length.saturating_sub(8192)))?;
+        let mut bytes = Vec::new();
+        file.take(8192).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    })().unwrap_or_else(|error| format!("Cannot read PostgreSQL log: {error}"));
+    fail(format!("{message}; see {}\nPostgreSQL log (last 8192 bytes):\n{tail}", log.display()))
+}
+
 fn run_status(
     command: &mut Command,
     log: &Path,
@@ -312,33 +315,32 @@ fn run_status(
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(fail(format!(
-                "PostgreSQL command timed out; see {}",
-                log.display()
-            )));
+            return Err(log_error("PostgreSQL command timed out", log));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
 }
 
 fn run(command: &mut Command, log: &Path, timeout: Duration) -> Result<()> {
-    if !run_status(command, log, timeout)?.success() {
-        return Err(fail(format!(
-            "PostgreSQL command failed; see {}",
-            log.display()
-        )));
+    let status = run_status(command, log, timeout)?;
+    if !status.success() {
+        return Err(log_error(format!("PostgreSQL command failed ({status})"), log));
     }
     Ok(())
 }
 
 fn stop(install: &Path, data: &Path, log: &Path) -> Result<()> {
+    stop_mode(install, data, log, "fast")
+}
+
+fn stop_mode(install: &Path, data: &Path, log: &Path, mode: &str) -> Result<()> {
     let mut command = command(install, "pg_ctl")?;
     command
         .arg("stop")
         .arg("-D")
         .arg(data)
         .arg("-m")
-        .arg("fast")
+        .arg(mode)
         .arg("-w")
         .arg("-t")
         .arg("30");
@@ -373,7 +375,7 @@ mod tests {
 
     #[test]
     fn bundled_cluster_keeps_data_and_rejects_a_second_owner() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::Builder::new().prefix("yf postgres with spaces-").tempdir().unwrap();
         let prefix = directory.path().join("factory");
         let (url, server) = Server::start(&prefix).unwrap();
         assert!(Server::start(&prefix).is_err());
@@ -391,5 +393,39 @@ mod tests {
         assert_eq!(value, 42);
         drop(connection);
         drop(server);
+    }
+
+    #[test]
+    fn startup_failure_reports_postgres_log_and_releases_ownership() {
+        let directory = tempfile::tempdir().unwrap();
+        let prefix = directory.path().join("factory");
+        let (_, server) = Server::start(&prefix).unwrap();
+        let config = server.data.join("postgresql.conf");
+        drop(server);
+        let original = fs::read(&config).unwrap();
+        let mut file = OpenOptions::new().append(true).open(&config).unwrap();
+        writeln!(file, "\nyoloforge_invalid_setting = on").unwrap();
+        drop(file);
+        let error = match Server::start(&prefix) {
+            Ok(_) => panic!("invalid configuration must prevent startup"),
+            Err(error) => error.to_string(),
+        };
+        assert!(error.contains("yoloforge_invalid_setting"), "{error}");
+        assert!(error.contains("PostgreSQL log"), "{error}");
+        fs::write(config, original).unwrap();
+        // A failed launch must not leak the owner lock or a server process.
+        let (_, server) = Server::start(&prefix).unwrap();
+        drop(server);
+    }
+
+    #[test]
+    fn log_diagnostics_are_bounded_and_survive_deleted_tempdirs() {
+        let directory = tempfile::tempdir().unwrap();
+        let log = directory.path().join("postgres.log");
+        fs::write(&log, format!("{}fatal startup detail", "x".repeat(20000))).unwrap();
+        let error = log_error("startup failed", &log).to_string();
+        drop(directory);
+        assert!(error.ends_with("fatal startup detail"));
+        assert!(error.len() < 9000);
     }
 }
