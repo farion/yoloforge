@@ -2648,6 +2648,27 @@ impl App {
         let discussion_start = self.snapshot.as_ref().filter(|s| s.manual_sessions.contains(&root))
             .and_then(|_| self.discussion_ticket(root))
             .filter(|_| !prompt_blocked && self.discussion_ready(root));
+        let awaiting_session = self.tabs[index].awaiting_session;
+        let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session).and_then(|id| {
+            let s = self.snapshot.as_deref()?;
+            Some((s, s.tickets.iter().find(|t| t.id == id)?))
+        });
+        let starting = self.online && waiting_intent.is_some_and(|(s, ticket)| {
+            // After a discussion handoff, task_status can still see the completed
+            // discussion as the most recent command until a new one is assigned.
+            let implementation_queued = self.tabs[index].implementation_after.is_some()
+                && ticket.routing_note == IMPLEMENT_DISCUSSION && ticket.execution_command.is_none()
+                && !s.scheduler_policies.iter().any(|p| p.project_id == project && !p.enabled)
+                && s.runners.iter().any(|r| r.connection == ConnectionState::Online);
+            matches!(ticket.status, TicketState::Backlog | TicketState::Ready | TicketState::InProgress | TicketState::ReworkQueued)
+                && !ticket.draft && !s.projects.iter().any(|p| p.id == project && p.paused)
+                && task_command(s, ticket).is_none_or(|c| !runner_offline_for_command(s, c))
+                && (implementation_queued || [crate::tr!("Eingereiht"), crate::tr!("Wird vorbereitet"), crate::tr!("Wartet auf Start"),
+                        crate::tr!("Orchestrator prüft"), crate::tr!("Wird gestartet")].contains(&task_status(s, ticket)))
+        });
+        let initial_prompt = waiting_intent.map(|(_, ticket)| conversation::SubmittedPrompt::new(
+            task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
+                .chain(ticket.files.iter().map(|f| f.name.as_str()))));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
         if finishing_factory_turn && radio_answer.is_none() {
@@ -2678,11 +2699,16 @@ impl App {
                 self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
-        footer.details = self.session_execution_details(execution, direct.as_ref().and_then(|d| d.selection.as_ref()), project);
+        let starting_execution = waiting_intent.and_then(|(s, ticket)| {
+            let id = ticket.execution_command?;
+            s.commands.iter().find(|c| c.id == id)
+        });
+        footer.details = self.session_execution_details(execution.or(starting_execution), direct.as_ref().and_then(|d| d.selection.as_ref()), project);
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
-        let panel_id = ui.make_persistent_id(("session-prompt", root, show_composer || radio_answer.is_some()));
+        let has_prompt_bar = awaiting_session || show_composer || radio_answer.is_some();
+        let panel_id = ui.make_persistent_id(("session-prompt", root, has_prompt_bar));
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());
@@ -2693,9 +2719,13 @@ impl App {
                 .show_inside(ui, |ui| {
                     let direct_prompt = direct.as_ref().and_then(|direct|
                         crate::directs::tab_controls(ui, self, index, direct, prompt_blocked, &mut footer));
-                    if let Some((question, schema)) = radio_answer {
-                        ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema, &mut footer));
-                    } else if show_composer && direct.is_none() {
+                     if let Some((question, schema)) = radio_answer {
+                         ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema, &mut footer));
+                     } else if awaiting_session && !show_composer {
+                         let blocked = design::offline(self.online)
+                             .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));
+                         ui.push_id(root, |ui| crate::dialogs::waiting_session_prompt(ui, root, &mut footer, blocked));
+                     } else if show_composer && direct.is_none() {
                         let mut composer = self.session_prompts.remove(&root)
                             .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
                         let submitted = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked, &mut footer)).inner;
@@ -2711,28 +2741,10 @@ impl App {
             if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
         }
         #[cfg(test)]
-        if show_composer || radio_answer.is_some() {
+        if has_prompt_bar {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
         }
-        let working = self.session_working(index, &active_questions);
-        if self.tabs[index].awaiting_session && !show_composer {
-            let message = if self.tabs[index].implementation_after.is_some() {
-                crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.")
-            } else {
-                crate::tr!("Für diesen Intent gibt es noch keine OpenCode-Session.")
-            };
-            egui::ScrollArea::vertical()
-                .id_salt(("session-waiting", root))
-                .auto_shrink([false, false])
-                .show_viewport(ui, |ui, viewport| {
-                    let visible = viewport.translate(ui.max_rect().min.to_vec2());
-                    conversation::transcript_surface(ui, visible, |ui| {
-                        ui.colored_label(MUTED, message);
-                    });
-                });
-            footer.paint(working);
-            return;
-        }
+        let working = starting || self.session_working(index, &active_questions);
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
@@ -2758,7 +2770,7 @@ impl App {
                         .chain(ticket.files.iter().map(|f| f.name.as_str()))));
             }
         }
-        let follow = tab.follow;
+        let follow = tab.follow && !awaiting_session;
         let show_versions = tab.show_versions;
         let archive_loading = tab.loading.values().any(|(_, mode)| *mode == crate::backend::ArchiveRead::Latest);
         let archive_failed = !tab.archive_errors.is_empty();
@@ -2787,7 +2799,7 @@ impl App {
                 submitted.insert(request, (prompt.clone(), RED));
             }
         }
-        let empty = self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none()
+        let empty = !awaiting_session && self.online && !prompt_blocked && rows.is_empty() && !working && direct.is_none()
             && outcome.is_none() && submitted.is_empty() && restored.is_empty();
         let list_key = format!("archive/{root}");
         let mut list = self.take_list(
@@ -2832,6 +2844,11 @@ impl App {
             }
             if let Some(anchor) = prior_anchor {
                 conversation::restore_history_anchor(ui, self, &display_rows, show_versions, visible.top(), anchor);
+            }
+            if let Some(prompt) = &initial_prompt {
+                prompt.show(ui, conversation::PENDING_PROMPT_MARKER);
+                let height = conversation::line_height(ui);
+                ui.add_space(height);
             }
             list.list.ui_custom_layout(ui, display_rows.len(), |ui, index| {
                 let top = ui.next_widget_position().y;
@@ -2910,7 +2927,7 @@ impl App {
             });
             viewport.top()
         });
-        footer.paint(self.session_working(index, &active_questions));
+        footer.paint(starting || self.session_working(index, &active_questions));
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial
@@ -2939,7 +2956,7 @@ impl App {
         }
         let wheel = ui.input(|input| input.raw_scroll_delta.y);
         let over_transcript = ui.ctx().pointer_hover_pos().is_some_and(|pos| scroll.inner_rect.contains(pos));
-        if !toggled_activity && over_transcript && wheel != 0.0 {
+        if !awaiting_session && !toggled_activity && over_transcript && wheel != 0.0 {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
                 >= scroll.content_size.y - 4.0;
         }

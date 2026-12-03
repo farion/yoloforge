@@ -1482,6 +1482,8 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         discussion.agent_spec.as_mut().unwrap().discussion = true;
         snapshot.manual_sessions.push(discussion_root);
         snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        let intent_prompt = "Prompt der Umsetzung ".repeat(5).trim_end().to_owned();
+        snapshot.tickets[0].prompt = Some(intent_prompt.clone());
         let stale = snapshot.clone();
         let mut receipt = stale.tickets[0].clone();
         let ticket = receipt.id;
@@ -1527,19 +1529,29 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         app.view_intent(ticket);
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(displayed_root(&app), waiting_root);
-        let waiting_text = crate::tr!("Sobald der Implementer-Lauf verfügbar ist, wird der OpenCode-Verlauf hier automatisch angezeigt.");
         let waiting = render(&mut app, vec![]);
-        let (notice, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.job.text == waiting_text => Some((text, shape.clip_rect)),
+        let (prompt, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == intent_prompt => Some((text, shape.clip_rect)),
             _ => None,
-        }).expect("The waiting notice must be visible");
+        }).expect("The original prompt must be visible while waiting");
         let inset = crate::conversation::SURFACE_INSET;
-        assert!((notice.pos.x - viewport.left() - f32::from(inset.left)).abs() <= 1.0);
-        assert!((notice.pos.y - viewport.top() - f32::from(inset.top)).abs() <= 1.0);
-        assert!(notice.galley.job.sections.iter().all(|section|
+        assert!(prompt.pos.x >= viewport.left() + f32::from(inset.left));
+        assert!(prompt.pos.y >= viewport.top() + f32::from(inset.top));
+        assert!(prompt.galley.job.sections.iter().all(|section|
             section.format.font_id == egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)));
-        assert!(notice.pos.x + notice.galley.size().x <= viewport.right() - f32::from(inset.right) + 1.0);
-        assert_eq!(notice.galley.rows.len() > 1, wraps, "Unexpected wrapping in the waiting transcript");
+        assert!(prompt.pos.x + prompt.galley.size().x <= viewport.right() - f32::from(inset.right) + 1.0);
+        assert_eq!(prompt.galley.rows.len() > 1, wraps, "Unexpected wrapping in the waiting transcript");
+        assert!(waiting.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Vec(shapes)
+            if matches!(shapes.as_slice(), [egui::Shape::Rect(_), egui::Shape::Rect(marker)]
+                if marker.fill == crate::conversation::PENDING_PROMPT_MARKER && marker.rect.width() == 6.0))));
+        let (indicator, active) = opencode_indicator(&ctx);
+        assert!(active && indicator.top() >= viewport.bottom());
+        let submit_id = egui::Id::new(("test-session-prompt-submit", waiting_root));
+        let submit = ctx.data(|d| d.get_temp::<egui::Rect>(submit_id)).unwrap();
+        assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", waiting_root)))), Some(false));
+        let _ = draw(&mut app, click_events(submit.center()));
+        assert!(app.settings.pending.is_empty());
+        assert!(!app.session_prompts.contains_key(&waiting_root));
 
         app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
         let _ = draw(&mut app, vec![]);
@@ -1593,14 +1605,18 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let history = "Implementer prüft die vorhandene Projektstruktur.";
         app.backend.emit_for_test(Event::Archive(implementation_root, archive_request, mode, Ok(Box::new(ArchiveWindow {
             status: None,
-            entries: vec![ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 10,
-                message: json!({"id":"first-reply", "type":"assistant", "text":history, "finish":"stop"}) }],
-            next_after: 1, next_before: None, latest_sequence: 1, more_newer: false, positions: Default::default(),
+            entries: vec![
+                ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 9,
+                    message: json!({"id":"first-prompt", "type":"user", "text":intent_prompt}) },
+                ArchivedMessage { sequence: 2, sample_revision: 1, captured_unix_ms: 10,
+                    message: json!({"id":"first-reply", "type":"assistant", "text":history, "finish":"stop"}) },
+            ],
+            next_after: 2, next_before: None, latest_sequence: 2, more_newer: false, positions: Default::default(),
         }))));
         let _ = draw(&mut app, vec![]);
         let text = draw(&mut app, vec![]);
         assert!(text.iter().any(|text| text == history), "{text:?}");
-        assert!(!text.iter().any(|text| text == waiting_text));
+        assert_eq!(text.iter().filter(|text| *text == &intent_prompt).count(), 1, "Show only the archived prompt after assignment");
         assert!(app.settings.pending.is_empty(), "Switching views must not submit another write");
     }
 }
@@ -5185,8 +5201,16 @@ fn waiting_intent_tab_reuses_the_assigned_session_without_closing_a_dialog() {
     let intent = snapshot.tickets[0].id;
     snapshot.tickets[0].status = TicketState::Backlog;
     snapshot.tickets[0].execution_command = None;
+    snapshot.streams[0].ticket_ids.clear();
     app.view_intent(intent);
     assert!(app.tabs[app.active_tab - 1].awaiting_session);
+    let ctx = app.backend.context().clone();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+    assert!(opencode_indicator(&ctx).1);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].paused = true;
+    let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx));
+    assert!(!opencode_indicator(&ctx).1);
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).projects[0].paused = false;
 
     // The session is opened separately while assignment to the Intent is still pending.
     app.open_session(project, root);

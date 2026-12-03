@@ -2058,6 +2058,16 @@ impl SessionPromptFooter {
     }
 }
 
+pub(crate) fn waiting_session_prompt(ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, blocked: &'static str) {
+    session_prompt_bar(ui, root, footer, Some(blocked), |ui| {
+        ui.add_enabled_ui(false, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            design::task_prompt_with_history(ui, &mut String::new(), 3, &[]);
+        });
+        false
+    });
+}
+
 fn session_prompt_bar(
     ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, blocked: Option<&'static str>,
     editor: impl FnOnce(&mut egui::Ui) -> bool,
