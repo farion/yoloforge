@@ -1485,9 +1485,16 @@ fn run_discussion_handoff(from_chat: bool) {
     assert_ne!(queued.routing_note, DISCUSSION_OPEN_NOTE);
     assert!(store.snapshot().unwrap().manual_sessions.is_empty());
     store.scheduler_tick().unwrap();
-    prepare(&store, &store.pending(runner).unwrap()[0]);
+    let preparation = store.task_payload(ticket.id).unwrap().execution_command.unwrap();
+    let preparation = store.pending(runner).unwrap().into_iter()
+        .find(|command| command.id == preparation).unwrap();
+    prepare(&store, &preparation);
     store.scheduler_tick().unwrap();
-    let implementer = store.pending(runner).unwrap().pop().unwrap();
+    // Background work (e.g. memory extraction) can also be pending. Its timing
+    // must not decide which agent this handoff regression inspects.
+    let implementation = store.task_payload(ticket.id).unwrap().execution_command.unwrap();
+    let implementer = store.pending(runner).unwrap().into_iter()
+        .find(|command| command.id == implementation).unwrap();
     assert_ne!(implementer.stream_id, first.stream_id);
     let spec = implementer.agent_spec.as_ref().unwrap();
     assert!(!spec.discussion && !spec.read_only);
