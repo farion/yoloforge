@@ -661,7 +661,9 @@ impl Store {
         } else {
             None
         };
-        if reviewed_workspace.is_none() && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
+        // The Release Agent validates the live target checkout on every turn.
+        // Copying a historical preparation here would silently undo a corrected binding.
+        if !release_agent && reviewed_workspace.is_none() && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
             let prepared:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",params![id.to_string(),owner.ownership_epoch],|r|r.get(0)).optional()?;
             if let Some(data) = prepared {
                 let c: RunnerCommand = serde_json::from_str(&data)?;

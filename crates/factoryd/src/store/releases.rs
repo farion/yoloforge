@@ -501,6 +501,15 @@ mod tests {
 
     #[test]
     fn release_agent_reuses_its_session_and_rotates_only_after_missing_receipt() {
+        release_agent_reopens_after(AGENT_SESSION_MISSING);
+    }
+
+    #[test]
+    fn release_agent_uses_corrected_checkout_and_reopens_a_moved_session() {
+        release_agent_reopens_after(AGENT_LOCATION_CHANGED);
+    }
+
+    fn release_agent_reopens_after(reopen_reason: &str) {
         use factory_protocol::directs::{DirectSelection, PromptDirect};
         let dir = tempfile::tempdir().unwrap();
         let repository = dir.path().join("repo").to_str().unwrap().to_owned();
@@ -656,7 +665,7 @@ mod tests {
             )
             .unwrap();
         complete(&first, agent_result(&first, AgentPhase::Succeeded, "Done"));
-        for failure in [CONTINUATION_NOT_SENT, WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE] {
+        for failure in [CONTINUATION_NOT_SENT, WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE, AGENT_CHECKOUT_UNAVAILABLE] {
             prompt(None, "Refine the script");
             let continuation = next();
             assert_eq!(continuation.session_id(), first.session_id());
@@ -667,17 +676,35 @@ mod tests {
             // Deliberately no archive: these turns never reached OpenCode.
             complete(&continuation, agent_result(&continuation, AgentPhase::Failed, failure));
         }
+        let corrected_path = dir.path().join("corrected").to_str().unwrap().to_owned();
+        if reopen_reason == AGENT_LOCATION_CHANGED {
+            // Simulate a corrected runner binding after preparation while retaining
+            // the old workspace receipt and native session history.
+            store.mutate(RequestId::new(), "fixture.correct_binding", &project.id, |tx| {
+                let mut current = super::project(tx, project.id)?;
+                current.runner_bindings.get_mut(&runner).unwrap().repository_path = corrected_path.clone();
+                tx.execute("UPDATE projects SET data=$1 WHERE id=$2",
+                    params![serde_json::to_string(&current)?, project.id.to_string()])?;
+                Ok(())
+            }).unwrap();
+        }
         prompt(None, "Refine the script");
         let continuation = next();
         assert_eq!(continuation.session_id(), first.session_id());
         assert_eq!(continuation.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
+        let path = |c: &RunnerCommand| c.workspace_spec.as_ref().unwrap().setup.as_ref().unwrap().repository_path.clone();
+        if reopen_reason == AGENT_LOCATION_CHANGED {
+            assert_ne!(path(&first), corrected_path);
+            assert_eq!(path(&continuation), corrected_path);
+        }
         ack(&continuation);
         complete(
             &continuation,
-            agent_result(&continuation, AgentPhase::Failed, AGENT_SESSION_MISSING),
+            agent_result(&continuation, AgentPhase::Failed, reopen_reason),
         );
         let replacement = next();
         assert_ne!(replacement.session_id(), first.session_id());
+        assert_eq!(path(&replacement), path(&continuation));
         let spec = replacement.agent_spec.as_ref().unwrap();
         assert_eq!(spec.prompt, format!("{AGENT_INSTRUCTIONS}\n\nRefine the script"));
         assert_eq!(spec.user_prompt.as_deref(), Some("Refine the script"));

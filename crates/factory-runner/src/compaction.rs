@@ -141,7 +141,7 @@ async fn advance(
     ensure!(
         session["id"] == receipt.request.session_id
             && session["metadata"]["factory_command"] == record.command.session_root().to_string()
-            && session["location"]["directory"] == execution.workspace.path,
+            && execution.matches_session_directory(&record.command, &session),
         "Compaction session identity changed"
     );
     let observed = client

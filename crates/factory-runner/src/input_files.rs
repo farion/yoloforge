@@ -145,7 +145,7 @@ pub async fn collect(
     let id = record.command.session_id();
     if let Some(session) = client.session(&id).await? {
         ensure!(session["metadata"]["factory_command"] == record.command.session_root().to_string()
-            && session["location"]["directory"] == execution.workspace.path,
+            && execution.matches_session_directory(&record.command, &session),
             "Input cleanup session identity changed");
         if client.active(&id).await? { return Ok(()); }
         for kind in ["inbox", "form", "permission"] {

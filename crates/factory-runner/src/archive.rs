@@ -115,7 +115,7 @@ pub async fn archive_decision(journal: &Journal, record: &mut Record, args: &Arg
         ensure!(
             session["id"] == id
                 && session["metadata"]["factory_command"] == record.command.session_root().to_string()
-                && session["location"]["directory"] == execution.workspace.path,
+                && execution.matches_session_directory(&record.command, &session),
             "Decision session identity changed"
         );
         ensure!(!client.active(&id).await?, "Decision session still active");
@@ -238,7 +238,7 @@ pub async fn step(
     ensure!(
         session["id"] == session_id
             && session["metadata"]["factory_command"] == record.command.session_root().to_string()
-            && session["location"]["directory"] == execution.workspace.path,
+            && execution.matches_session_directory(&record.command, &session),
         "Archive session identity changed"
     );
     let (mut messages, next) = client

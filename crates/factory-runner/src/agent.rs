@@ -45,6 +45,34 @@ pub struct Execution {
     pub(crate) input_cleanup_after_ms: u64,
 }
 
+impl Execution {
+    pub(crate) fn matches_session_directory(&self, command: &RunnerCommand, session: &serde_json::Value) -> bool {
+        let Some(directory) = session["location"]["directory"].as_str() else { return false; };
+        if directory == self.workspace.path { return true; }
+        command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE)
+            && same_checkout_path(directory, &self.workspace.path)
+    }
+}
+
+fn same_checkout_path(a: &str, b: &str) -> bool {
+    use std::path::Path;
+    let (a, b) = (Path::new(a), Path::new(b));
+    a.is_absolute() && b.is_absolute()
+        && a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b)
+}
+
+#[test]
+fn release_session_directory_accepts_equivalent_absolute_paths_only() {
+    let checkout = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let path = checkout.path().to_str().unwrap();
+    let alias = checkout.path().join(".");
+    assert!(same_checkout_path(path, alias.to_str().unwrap()));
+    assert!(!same_checkout_path(path, other.path().to_str().unwrap()));
+    assert!(!same_checkout_path(path, "."));
+    assert!(!same_checkout_path(path, checkout.path().join("missing").to_str().unwrap()));
+}
+
 fn queues_followups(command: &RunnerCommand) -> bool {
     implementer_needs_review_snapshot(command) || command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn || spec.discussion
         || factory_protocol::directs::is_manual_role(&spec.role))
@@ -211,7 +239,10 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
                     AgentPhase::Failed,
                     if error.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>())
                         .any(|cause| matches!(cause.kind(), std::io::ErrorKind::QuotaExceeded | std::io::ErrorKind::StorageFull))
-                    { WORKSPACE_SCRATCH_WRITE_FAILURE } else { WORKSPACE_IDENTITY_FAILURE },
+                    { WORKSPACE_SCRATCH_WRITE_FAILURE }
+                    else if command.agent_spec.as_ref().is_some_and(|spec| spec.role == factory_protocol::releases::AGENT_ROLE)
+                    { factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE }
+                    else { WORKSPACE_IDENTITY_FAILURE },
                 ))
             }
         };
@@ -337,7 +368,7 @@ pub async fn capture(record: &mut Record, args: &Args) -> Result<()> {
     ensure!(
         session["id"] == id
             && session["metadata"]["factory_command"] == record.command.session_root().to_string()
-            && session["location"]["directory"] == execution.workspace.path,
+            && execution.matches_session_directory(&record.command, &session),
         "Session identity changed"
     );
     let (messages, older_omitted, activity) = client.excerpt(&id, &agent_message_id(record.command.id)).await?;
@@ -415,7 +446,7 @@ pub async fn pause(
             .as_ref()
             .is_some_and(|s| s["metadata"]["factory_command"]
                 == record.command.session_root().to_string()
-                && s["location"]["directory"] == execution.workspace.path),
+                && execution.matches_session_directory(&record.command, s)),
         "Session identity changed"
     );
     if !record.agent.as_ref().unwrap().interrupt_attempted {
@@ -437,7 +468,7 @@ pub async fn pause(
         s["outcome"] == "interrupted"
             && s["id"] == id
             && s["metadata"]["factory_command"] == record.command.session_root().to_string()
-            && s["location"]["directory"] == execution.workspace.path
+            && execution.matches_session_directory(&record.command, &s)
             && s["model"]["providerID"] == spec.profile.provider_id
             && s["model"]["id"] == spec.profile.model_id
     }) && client
@@ -585,9 +616,15 @@ async fn advance(
             && session["model"]["id"] == *model,
         "Session identity changed"
     );
-    if session["location"]["directory"] != execution.workspace.path {
+    if !execution.matches_session_directory(&command, &session) {
         if spec.continuation.is_some() && !execution.prompt_attempted {
             eprintln!("OpenCode continuation {}: session directory no longer matches the pinned worktree", command.id);
+            if spec.role == factory_protocol::releases::AGENT_ROLE
+                && session["location"]["directory"].as_str().is_some_and(|path| std::path::Path::new(path).is_absolute())
+                && !client.active(&session_id).await?
+            {
+                return Ok(progress(&command, AgentPhase::Failed, factory_protocol::releases::AGENT_LOCATION_CHANGED));
+            }
             return Ok(progress(&command, AgentPhase::Failed, WORKSPACE_IDENTITY_FAILURE));
         }
         anyhow::bail!("OpenCode session directory no longer matches the pinned worktree");
@@ -759,11 +796,21 @@ async fn advance(
                 "Supervisor tool permissions changed"
             );
         }
-        let current = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, false))?;
-        ensure!(
-            current == execution.workspace,
-            "Workspace identity changed before prompt"
-        );
+        let current = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, false));
+        let current = match current {
+            Ok(current) => current,
+            Err(error) if spec.role == factory_protocol::releases::AGENT_ROLE => {
+                eprintln!("Release Agent checkout verification for {} failed: {error:#}", command.id);
+                return Ok(progress(&command, AgentPhase::Failed, factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE));
+            }
+            Err(error) => return Err(error),
+        };
+        if !same_continuation_workspace(&spec.role, &execution.workspace, &current) {
+            if spec.role == factory_protocol::releases::AGENT_ROLE {
+                return Ok(progress(&command, AgentPhase::Failed, factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE));
+            }
+            anyhow::bail!("Workspace identity changed before prompt");
+        }
         // Mark cache ownership before filesystem writes, including partial preparation failures.
         let input_prompt = if agent_can_handoff(&command) {
             format!("{}\n{}", spec.prompt, embedded_prompt!("implementer/factory-handoff.md"))
