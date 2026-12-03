@@ -1,7 +1,7 @@
 use factory_core::*;
 use factory_protocol::{IntentProblem, IntentSolution, Snapshot, TaskHistoryEntry, TaskHistoryLevel, DISCARDED_SESSION_REASON};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum InboxFilter {
@@ -1363,6 +1363,85 @@ pub fn session_title(s: &Snapshot, c: &RunnerCommand) -> String {
         .to_string()
 }
 
+/// Build once per session-list frame, never from a sort comparator or a row.
+/// Snapshot-wide joins are linear; row metadata is then a constant-time lookup.
+pub(crate) struct SessionListIndex<'a> {
+    commands: HashMap<CommandId, &'a RunnerCommand>,
+    created: HashMap<CommandId, u64>,
+    changed: HashMap<CommandId, u64>,
+    tickets: HashMap<TicketId, (usize, &'a Ticket)>,
+    assigned: HashMap<CommandId, (&'a Ticket, (u64, u64, usize))>,
+    unassigned: HashMap<StreamId, (&'a Ticket, usize)>,
+}
+
+impl<'a> SessionListIndex<'a> {
+    pub(crate) fn new(s: &'a Snapshot) -> Self {
+        let mut index = Self {
+            commands: HashMap::with_capacity(s.commands.len()),
+            created: HashMap::new(), changed: HashMap::new(),
+            tickets: HashMap::with_capacity(s.tickets.len()),
+            assigned: HashMap::new(), unassigned: HashMap::new(),
+        };
+        for command in &s.commands {
+            index.commands.entry(command.id).or_insert(command);
+            let root = command.session_root();
+            let created = index.created.entry(root).or_default();
+            *created = (*created).max(command.created_unix_ms);
+            if let Some(activity) = s.session_activity_unix_ms.get(&command.session_id()) {
+                let changed = index.changed.entry(root).or_default();
+                *changed = (*changed).max(*activity);
+            }
+        }
+        for closure in &s.session_closures {
+            let changed = index.changed.entry(closure.root_command_id).or_default();
+            *changed = (*changed).max(closure.closed_unix_ms);
+        }
+        for (position, ticket) in s.tickets.iter().enumerate() {
+            index.tickets.entry(ticket.id).or_insert((position, ticket));
+            if let Some(command) = ticket.execution_command.and_then(|id| index.commands.get(&id)) {
+                let root = command.session_root();
+                let changed = index.changed.entry(root).or_default();
+                *changed = (*changed).max(ticket.updated_unix_ms);
+                let key = (command.created_unix_ms, ticket.created_unix_ms, position);
+                let latest = index.assigned.entry(root).or_insert((ticket, key));
+                if key > latest.1 { *latest = (ticket, key); }
+            }
+        }
+        for stream in &s.streams {
+            for id in &stream.ticket_ids {
+                if let Some(&(position, ticket)) = index.tickets.get(id).filter(|(_, ticket)| ticket.execution_command.is_none()) {
+                    let latest = index.unassigned.entry(stream.id).or_insert((ticket, position));
+                    if (ticket.created_unix_ms, position) > (latest.0.created_unix_ms, latest.1) {
+                        *latest = (ticket, position);
+                    }
+                }
+            }
+        }
+        index
+    }
+
+    pub(crate) fn activity(&self, command: &RunnerCommand) -> u64 {
+        let root = command.session_root();
+        self.created.get(&root).copied().unwrap_or(command.created_unix_ms)
+            .max(self.changed.get(&root).copied().unwrap_or(0))
+    }
+
+    pub(crate) fn direct_activity(&self, direct: &factory_protocol::directs::Direct) -> u64 {
+        direct.root_command_id.and_then(|id| self.commands.get(&id))
+            .map(|command| self.activity(command)).unwrap_or(direct.created_unix_ms)
+    }
+
+    pub(crate) fn last_task(&self, command: &RunnerCommand) -> Option<&'a Ticket> {
+        if let Some(id) = command.agent_spec.as_ref().and_then(|spec| spec.review_of) {
+            return self.tickets.get(&id).map(|(_, ticket)| *ticket);
+        }
+        let assigned = self.assigned.get(&command.session_root()).copied();
+        let unassigned = self.unassigned.get(&command.stream_id).map(|&(ticket, position)|
+            (ticket, (command.created_unix_ms, ticket.created_unix_ms, position)));
+        assigned.into_iter().chain(unassigned).max_by_key(|(_, key)| *key).map(|(ticket, _)| ticket)
+    }
+}
+
 pub fn session_last_task<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'a Ticket> {
     if let Some(id) = c.agent_spec.as_ref().and_then(|a| a.review_of) {
         return s.tickets.iter().find(|t| t.id == id);
@@ -1389,6 +1468,7 @@ pub fn session_last_task<'a>(s: &'a Snapshot, c: &RunnerCommand) -> Option<&'a T
         .map(|(ticket, _)| ticket)
 }
 
+#[cfg(test)]
 pub fn session_last_activity(s: &Snapshot, c: &RunnerCommand) -> u64 {
     let commands = s
         .commands

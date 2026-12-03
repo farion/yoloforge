@@ -34,11 +34,6 @@ pub(crate) fn title(s: &Snapshot, direct: &Direct) -> String {
     }).unwrap_or(crate::tr!("Manuelle Session")).into()
 }
 
-pub(crate) fn last_activity(s: &Snapshot, direct: &Direct) -> u64 {
-    direct.root_command_id.and_then(|id| s.commands.iter().find(|c| c.id == id))
-        .map(|c| session_last_activity(s, c)).unwrap_or(direct.created_unix_ms)
-}
-
 pub(crate) fn status(s: &Snapshot, direct: &Direct) -> (&'static str, egui::Color32) {
     match direct.state {
         DirectState::Archived => (crate::tr!("Archiviert"), MUTED),

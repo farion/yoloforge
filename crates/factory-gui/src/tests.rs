@@ -6960,6 +6960,159 @@ fn session_rows_use_the_latest_assigned_task_and_real_activity_across_continuati
 }
 
 #[test]
+fn session_list_index_preserves_activity_and_last_task_semantics() {
+    let app = fixture();
+    let mut s = (**app.snapshot.as_ref().unwrap()).clone();
+    s.questions.clear();
+    let template = s.commands[0].clone();
+    let ticket = s.tickets[0].clone();
+    for i in 0..32 {
+        let root = CommandId::new();
+        for turn in 0..4 {
+            let mut command = template.clone();
+            command.id = if turn == 0 { root } else { CommandId::new() };
+            command.created_unix_ms = i * 10 + turn;
+            command.agent_spec.as_mut().unwrap().continuation = (turn != 0).then_some(SessionContinuation {
+                root_command_id: root, previous_command_id: root,
+            });
+            let mut assigned = ticket.clone();
+            assigned.id = TicketId::new();
+            assigned.execution_command = Some(command.id);
+            assigned.created_unix_ms = (turn % 2) * 10; // Exercise ties and creation vs assignment order.
+            assigned.updated_unix_ms = i * 20 + turn;
+            s.tickets.push(assigned);
+            s.commands.push(command);
+        }
+        s.session_activity_unix_ms.insert(agent_session_id(root), i * 30);
+        s.session_closures.push(SessionClosure {
+            request_id: RequestId::new(), root_command_id: root, last_command_id: root,
+            session_id: agent_session_id(root), reason: String::new(), closed_unix_ms: i * 40,
+        });
+    }
+    let mut unassigned = ticket.clone();
+    unassigned.id = TicketId::new();
+    unassigned.execution_command = None;
+    unassigned.created_unix_ms = 9_999;
+    unassigned.updated_unix_ms = 99_999; // Unassigned tickets must not become session activity.
+    s.streams[0].ticket_ids.push(unassigned.id);
+    s.tickets.push(unassigned.clone());
+    let mut missing = unassigned;
+    missing.id = TicketId::new();
+    missing.execution_command = Some(CommandId::new());
+    s.tickets.push(missing);
+    let mut reviewer = template.clone();
+    reviewer.id = CommandId::new();
+    reviewer.agent_spec.as_mut().unwrap().review_of = Some(ticket.id);
+    s.commands.push(reviewer);
+    let index = SessionListIndex::new(&s);
+    for command in &s.commands {
+        assert_eq!(index.activity(command), session_last_activity(&s, command));
+        assert_eq!(index.last_task(command).map(|t| t.id), session_last_task(&s, command).map(|t| t.id));
+    }
+    let mut missing_review = template.clone();
+    missing_review.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
+    assert!(index.last_task(&missing_review).is_none());
+    let mut direct = factory_protocol::directs::Direct {
+        id: CommandId::new(), project_id: s.projects[0].id, release_agent: false,
+        state: factory_protocol::directs::DirectState::Open, created_unix_ms: 42,
+        stream_id: None, selection: None, root_command_id: None, current_command_id: None, preparation_failed: false,
+    };
+    assert_eq!(index.direct_activity(&direct), 42);
+    direct.root_command_id = Some(CommandId::new());
+    assert_eq!(index.direct_activity(&direct), 42);
+    direct.root_command_id = Some(template.id);
+    assert_eq!(index.direct_activity(&direct), session_last_activity(&s, &template));
+}
+
+fn large_session_list_snapshot(sessions: usize) -> Snapshot {
+    let app = fixture();
+    let mut s = (**app.snapshot.as_ref().unwrap()).clone();
+    let template = s.commands[0].clone();
+    let ticket = s.tickets[0].clone();
+    let stream = s.streams[0].clone();
+    s.commands.clear();
+    s.tickets.clear();
+    s.streams.clear();
+    s.questions.clear();
+    s.directs.clear();
+    for i in 0..sessions {
+        let root = CommandId::new();
+        let mut owner = stream.clone();
+        owner.id = StreamId::new();
+        let mut assigned = ticket.clone();
+        assigned.id = TicketId::new();
+        assigned.title = format!("Session {i}");
+        assigned.created_unix_ms = i as u64;
+        assigned.updated_unix_ms = i as u64 + 100_000;
+        owner.ticket_ids = vec![assigned.id];
+        for turn in 0..4 {
+            let mut command = template.clone();
+            command.id = if turn == 0 { root } else { CommandId::new() };
+            command.stream_id = owner.id;
+            command.created_unix_ms = (i * 4 + turn) as u64;
+            command.state = CommandState::Succeeded;
+            command.agent_progress = None;
+            command.result = None;
+            command.agent_spec.as_mut().unwrap().continuation = (turn != 0).then_some(SessionContinuation {
+                root_command_id: root, previous_command_id: root,
+            });
+            assigned.execution_command = Some(command.id);
+            s.commands.push(command);
+        }
+        s.streams.push(owner);
+        s.tickets.push(assigned);
+    }
+    s
+}
+
+#[test]
+fn session_list_index_scales_to_ten_thousand_sessions() {
+    let s = large_session_list_snapshot(10_000);
+    let started = std::time::Instant::now();
+    let index = SessionListIndex::new(&s);
+    let mut rows: Vec<_> = s.commands.iter().step_by(4).collect();
+    rows.sort_by_cached_key(|command| std::cmp::Reverse(index.activity(command)));
+    for (position, command) in rows.iter().enumerate() {
+        let expected = 9_999 - position;
+        assert_eq!(index.activity(command), expected as u64 + 100_000);
+        assert_eq!(index.last_task(command).unwrap().title, format!("Session {expected}"));
+    }
+    let elapsed = started.elapsed();
+    eprintln!("Indexing, sorting and metadata for 10,000 sessions / 40,000 commands: {elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_secs(3), "Snapshot joins must not become nested row scans: {elapsed:?}");
+}
+
+#[test]
+fn session_list_large_snapshot_renders_without_blocking_the_ui() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        app.snapshot = Some(Arc::new(large_session_list_snapshot(300)));
+        app.settings.project = Some(app.snapshot.as_ref().unwrap().projects[0].id);
+        app.settings.page = Page::Sessions;
+        let oldest = app.snapshot.as_ref().unwrap().commands[0].session_root();
+        let newest = app.snapshot.as_ref().unwrap().commands.last().unwrap().session_root();
+        let ctx = app.backend.context().clone();
+        let started = std::time::Instant::now();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let elapsed = started.elapsed();
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(!text.is_empty());
+        let row = |root| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-row", root))));
+        assert!(row(newest).is_some(), "Latest activity remains first");
+        assert!(row(oldest).is_none(), "Offscreen rows must not be rendered");
+        let range = ctx.data(|data| data.get_temp::<std::ops::Range<usize>>(
+            egui::Id::new("test-session-list-range"))).unwrap();
+        assert!(range.len() < 30, "Only the viewport and a small overscan should be rendered: {range:?}");
+        eprintln!("Session list frame at {size:?}, 300 sessions / 1,200 commands: {elapsed:?}");
+        assert!(elapsed < std::time::Duration::from_secs(3), "Session list must return control to the event loop: {elapsed:?}");
+    }
+}
+
+#[test]
 fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() {
     let mut app = fixture();
     app.settings.page = Page::Sessions;
