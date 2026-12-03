@@ -473,6 +473,9 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if routing_waits_for_session(&t.routing_note) {
         return crate::tr!("Warten auf Session");
     }
+    if routing.into_iter().chain(command).any(|c| waits_for_opencode(s, c)) {
+        return crate::tr!("Initialisiere OpenCode");
+    }
     if let Some(command) = command {
         if t.routing_note == factory_protocol::IMPLEMENT_DISCUSSION {
             if command.kind == CommandKind::PrepareWorkspace
@@ -500,6 +503,25 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
         return crate::tr!("Runner offline");
     }
     crate::tr!("Eingereiht")
+}
+
+fn waits_for_opencode(s: &Snapshot, c: &RunnerCommand) -> bool {
+    if c.kind != CommandKind::RunAgent {
+        return false;
+    }
+    let status = session_status(s, c);
+    // Use the runner's readiness while there is no progress report; once
+    // available, the session status is more specific than the runner heartbeat.
+    match c.state {
+        CommandState::Accepted if status == crate::tr!("Wartet auf OpenCode") => true,
+        CommandState::Accepted | CommandState::Pending if c.agent_progress.is_none()
+            && status == command_status(c) =>
+        {
+            s.runners.iter().any(|r| r.id == c.runner_id && r.connection == ConnectionState::Online
+                && matches!(r.opencode, OpenCodeStatus::Unavailable))
+        }
+        _ => false,
+    }
 }
 
 pub fn task_runner_blocker(s: &Snapshot, t: &Ticket) -> Option<&'static str> {

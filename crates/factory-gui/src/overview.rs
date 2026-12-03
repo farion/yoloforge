@@ -539,6 +539,9 @@ impl Card<'_> {
 
     fn base_status_label(&self, s: &Snapshot) -> Cow<'static, str> {
         let status = self.status(s);
+        if status == crate::tr!("Initialisiere OpenCode") {
+            return status.into();
+        }
         if let Some(run) = current_intent_run(s, self.ticket).filter(|run|
             matches!(run.state, CommandState::Pending | CommandState::Accepted)
                 && matches!(intent_run_role(run), "Reviewer" | "Orchestrator")) {
@@ -1856,6 +1859,57 @@ mod tests {
             assert_eq!(tile.status(&s), crate::tr!("Warten auf Session"));
             assert!(!tile.active);
         }
+    }
+
+    #[test]
+    fn opencode_initialization_replaces_implementation_pill_in_orchestrator() {
+        let mut app = crate::tests::fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.commands[0].state = CommandState::Pending;
+        s.commands[0].agent_progress = None;
+        s.tickets[0].status = TicketState::Ready;
+        s.runners[0].opencode = OpenCodeStatus::Unavailable;
+        let tile = card(s, &s.tickets[0]);
+        assert_eq!(tile.stage, Stage::Routing);
+        assert_eq!(tile.color(s), BLUE);
+
+        app.set_page(Page::Overview);
+        let output = frame(&mut app, egui::vec2(1800.0, 1000.0), vec![]);
+        let mut text = Vec::new();
+        for shape in &output.shapes {
+            crate::tests::shape_text(&shape.shape, &mut text);
+        }
+        assert!(text.iter().any(|text| text == crate::tr!("Initialisiere OpenCode")));
+        assert!(!text.iter().any(|text| text == crate::tr!("Implementieren")));
+
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.runners[0].opencode = OpenCodeStatus::Ready { version: "test".into() };
+        assert_eq!(card(s, &s.tickets[0]).status_label(s), crate::tr!("Implementieren"));
+        s.runners[0].opencode = OpenCodeStatus::Unavailable;
+        s.runners[0].connection = ConnectionState::Unreachable;
+        assert_eq!(card(s, &s.tickets[0]).status_label(s), crate::tr!("Runner offline"));
+    }
+
+    #[test]
+    fn opencode_initialization_uses_the_linked_orchestrator_run() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        s.tickets[0].status = TicketState::Ready;
+        s.tickets[0].execution_command = None;
+        s.streams[0].ticket_ids.clear();
+        s.intent_routing_commands.insert(s.tickets[0].id, s.commands[0].id);
+        s.commands[0].agent_spec.as_mut().unwrap().role = "orchestrator".into();
+        let progress = s.commands[0].agent_progress.as_mut().unwrap();
+        progress.phase = AgentPhase::Unknown;
+        progress.summary = "Supported OpenCode service unavailable; no external write attempted".into();
+        let tile = card(&s, &s.tickets[0]);
+        assert_eq!(tile.stage, Stage::Routing);
+        assert_eq!(tile.status_label(&s), crate::tr!("Initialisiere OpenCode"));
+
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        s.runners[0].opencode = OpenCodeStatus::Unavailable;
+        assert_eq!(card(&s, &s.tickets[0]).status_label(&s), "Orchestrator · In Bearbeitung");
     }
 
     #[test]

@@ -3096,6 +3096,7 @@
   "Git prüft die Lösung erneut": ["Git prüft die Lösung erneut", "Git is rechecking the resolution"],
   "Dispatching": ["Dispatching", "Dispatching"],
   "Implementieren": ["Implementieren", "Implementing"],
+  "Initialisiere OpenCode": ["Initialisiere OpenCode", "Initializing OpenCode"],
   "Review": ["Review", "Review"],
   "Mergen": ["Mergen", "Merging"],
   "Warten auf Merger": ["Warten auf Merger", "Waiting for merger"],
