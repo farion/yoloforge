@@ -182,6 +182,7 @@ mod tests {
         assert_eq!(queued.head, Some(root.clone()), "The confirmed base wins, not an arbitrary conflict tip");
         assert!(queued.conflict.is_empty());
         assert_eq!(queued.repairs.len(), 2);
+        assert!(queued.blocked.is_empty(), "Old checkout failures are superseded by the pending repair");
         assert_eq!(store.repair_sync(project.id, repair()).unwrap(), queued, "UI retries must be idempotent");
         for tip in [&left, &right] { checked(&repo, &["cat-file", "-e", tip]).unwrap(); }
         drop(store);
@@ -191,6 +192,10 @@ mod tests {
         let receipt = |request_id, oid: &str| wire::RepairReceipt { request_id, oid: oid.into() };
         assert!(store.complete_sync_repair(runners[0], project.id, receipt(RequestId::new(), &root)).is_err());
         assert!(store.complete_sync_repair(runners[0], project.id, receipt(request, &left)).is_err());
+        store.sync_report(runners[0], project.id, &root, Some("Repair attempt failed")).unwrap();
+        let failed = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
+        assert!(failed.blocked.contains_key(&runners[0].to_string()) && failed.repairs.len() == 2,
+            "A new blocker stays visible while the durable repair can retry");
         // Even a concurrent ordinary ACK must not bypass the pending repair.
         store.sync_ack(runners[0], project.id, &root).unwrap();
         assert!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap().is_empty());
@@ -575,9 +580,13 @@ impl Store {
             s.head = Some(head);
             s.conflict.clear();
             for runner in &input.runners {
-                s.repairs.insert(runner.to_string(), input.request_id);
+                let key = runner.to_string();
+                // This job supersedes the earlier checkout attempt. Keep the queue
+                // as the readiness blocker and surface any newly reported failure.
+                s.blocked.remove(&key);
+                s.repairs.insert(key.clone(), input.request_id);
                 db.execute("DELETE FROM project_sync_ready WHERE project_id=$1 AND runner_id=$2",
-                    params![id.to_string(), runner.to_string()])?;
+                    params![id.to_string(), key])?;
             }
             s.revision += 1;
             save(db, id, &s)?;

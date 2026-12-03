@@ -1,5 +1,5 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
-use crate::{app::{App, BLUE, GREEN, MUTED, RED}, design, model::{Page, server_supports}};
+use crate::{app::{App, ToastKind, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
@@ -40,6 +40,7 @@ struct Row {
     error: Option<String>,
     supported: bool,
     pending: bool,
+    connected: bool,
 }
 
 fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
@@ -49,11 +50,15 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
         let evidence = runner.project_sync_status.get(&project);
         let error = state.and_then(|s| s.blocked.get(&runner.id.to_string())).cloned();
         let pending = state.is_some_and(|s| s.repairs.contains_key(&runner.id.to_string()));
-        let status = if error.is_some() || state.is_some_and(|s| !s.conflict.is_empty()) {
+        let connected = app.online && runner.connection == ConnectionState::Online;
+        let syncing = connected && evidence.is_some_and(|s| s.syncing);
+        let status = if pending && syncing {
+            Status::Syncing
+        } else if error.is_some() || state.is_some_and(|s| !s.conflict.is_empty()) {
             Status::Failed
-        } else if !app.online || runner.connection != ConnectionState::Online {
+        } else if !connected {
             Status::Offline
-        } else if evidence.is_some_and(|s| s.syncing) {
+        } else if syncing {
             Status::Syncing
         } else if pending {
             Status::Queued
@@ -63,7 +68,7 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
         } else { Status::Unknown };
         result.insert(runner.id, Row {
             id: runner.id, name: runner.name.clone(), status,
-            applied: evidence.and_then(|s| s.applied.clone()), error, pending,
+            applied: evidence.and_then(|s| s.applied.clone()), error, pending, connected,
             supported: runner.capabilities.iter().any(|c| c == wire::REPAIR_CAPABILITY),
         });
     }
@@ -79,7 +84,7 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
                     Status::Failed
                 } else { Status::Offline },
                 applied: None, error: state.blocked.get(raw).cloned(),
-                supported: true, pending: state.repairs.contains_key(raw),
+                supported: true, pending: state.repairs.contains_key(raw), connected: false,
             });
         }
     }
@@ -88,14 +93,51 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
     result
 }
 
+fn repair_path(project: ProjectId) -> String {
+    format!("/v1/projects/{project}/sync-repair")
+}
+
+fn pending_write(app: &App, project: ProjectId) -> Option<&PendingWrite> {
+    let path = repair_path(project);
+    app.settings.pending.iter().find(|r| r.path == path && r.server == app.server)
+}
+
+#[derive(Clone, Copy)]
+enum Progress {
+    Submitting,
+    Reconciling,
+    Runners { running: usize, waiting: usize },
+}
+
+impl Progress {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Submitting => crate::tr!("Die Factory reiht die Sync-Reparatur ein."),
+            Self::Reconciling => crate::tr!("Die Bestätigung fehlt. Die Anfrage wird automatisch erneut geprüft."),
+            Self::Runners { .. } => crate::tr!("Die Sync-Reparatur läuft."),
+        }
+    }
+}
+
+fn progress(app: &App, project: ProjectId, rows: &[Row]) -> Option<Progress> {
+    if let Some(write) = pending_write(app, project) {
+        return Some(if app.in_flight.contains(&write.id) { Progress::Submitting } else { Progress::Reconciling });
+    }
+    let running = rows.iter().filter(|row| row.pending && row.status == Status::Syncing).count();
+    let waiting = rows.iter().filter(|row| row.pending && row.status == Status::Queued).count();
+    (running + waiting > 0).then_some(Progress::Runners { running, waiting })
+}
+
 fn summary(app: &App) -> Status {
     let Some((snapshot, project)) = app.snapshot.as_deref().zip(app.settings.project) else { return Status::Unknown; };
     let rows = rows(app, snapshot, project);
+    if app.online && progress(app, project, &rows).is_some() { return Status::Syncing; }
     if snapshot.project_sync.get(&project).is_some_and(|s| !s.conflict.is_empty() || !s.blocked.is_empty())
         || rows.iter().any(|r| r.status == Status::Failed) { return Status::Failed; }
     if !app.online { return Status::Offline; }
     if rows.iter().any(|r| r.status == Status::Syncing) { return Status::Syncing; }
     if !rows.is_empty() && rows.iter().all(|r| r.status == Status::Current) { return Status::Current; }
+    if rows.iter().any(|r| r.pending) { return Status::Queued; }
     Status::Unknown
 }
 
@@ -117,8 +159,43 @@ fn short_commit(oid: Option<&str>) -> String {
 }
 
 fn request(app: &mut App, project: ProjectId, revision: u64, runners: Vec<RunnerId>) {
-    app.write(crate::tr!("Sync-Reparatur einreihen"), "POST", format!("/v1/projects/{project}/sync-repair"),
-        serde_json::json!(wire::Repair { request_id: RequestId::new(), revision, runners }));
+    if pending_write(app, project).is_none() {
+        app.write(crate::tr!("Sync-Reparatur einreihen"), "POST", repair_path(project),
+            serde_json::json!(wire::Repair { request_id: RequestId::new(), revision, runners }));
+        let ctx = app.backend.context();
+        ctx.request_discard("show sync repair progress in the click frame");
+        ctx.request_repaint();
+    }
+}
+
+pub(crate) fn write_response(app: &mut App, id: u64, project: Option<ProjectId>, result: &Result<serde_json::Value, Failure>) {
+    let Some(project) = project.filter(|project| pending_write(app, *project).is_some_and(|write| write.id == id)) else { return; };
+    match result {
+        Ok(value) => {
+            // The admission receipt can arrive before the polling snapshot.
+            if let (Ok(state), Some(snapshot)) = (serde_json::from_value::<wire::State>(value.clone()), &mut app.snapshot) {
+                if snapshot.project_sync.get(&project).is_none_or(|old| old.revision < state.revision) {
+                    std::sync::Arc::make_mut(snapshot).project_sync.insert(project, state);
+                }
+            }
+        }
+        Err(error) if !error.uncertain => {
+            app.action_errors.push((crate::overview::now_ms(), error.message.clone()));
+            app.project_notice(ToastKind::Error, Some(project), crate::tr!("Sync-Reparatur konnte nicht eingereiht werden. Details stehen im Log."));
+        }
+        Err(_) => {} // The durable request remains queued for automatic reconciliation.
+    }
+}
+
+fn show_progress(ui: &mut egui::Ui, progress: Progress) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add(egui::Spinner::new().size(18.0).color(BLUE));
+        ui.label(RichText::new(progress.reason()).strong());
+    });
+    if let Progress::Runners { running, waiting } = progress {
+        ui.label(crate::tr!("Runner: {running} in Arbeit · {waiting} warten auf Start", running = running, waiting = waiting));
+    }
+    ui.add_space(12.0);
 }
 
 pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
@@ -131,15 +208,22 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
         return;
     };
     let rows = rows(app, &snapshot, project);
+    let progress = progress(app, project, &rows);
+    if let Some(progress) = progress {
+        show_progress(ui, progress);
+    }
+    design::action_scope(ui, progress.map(Progress::reason), |ui| {
+        show_details(ui, app, &snapshot, project, state, rows);
+    });
+}
+
+fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State, rows: Vec<Row>) {
     let target = short_commit(state.head.as_deref());
     ui.label(RichText::new(crate::tr!("Factory-Stand: {commit}", commit = target)).strong())
         .on_hover_text(state.head.as_deref().unwrap_or_default());
     ui.label(crate::tr!("Die Factory ist maßgeblich. Lokale Abweichungen werden vor dem Überschreiben automatisch wiederherstellbar gesichert."));
-    let path = format!("/v1/projects/{project}/sync-repair");
-    let writing = app.settings.pending.iter().any(|r| r.path == path && r.server == app.server);
     let common_blocker = design::offline(app.online)
-        .or((!server_supports(&snapshot, wire::REPAIR_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))
-        .or(design::pending(writing))
+        .or((!server_supports(snapshot, wire::REPAIR_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))
         .or((state.head.is_none() && state.conflict.is_empty()).then_some(crate::tr!("Noch kein gespeicherter Projektstand vorhanden.")));
     let targets: Vec<_> = rows.iter().filter(|r| r.status != Status::Current && !r.pending && r.supported).map(|r| r.id).collect();
     let all_blocker = common_blocker
@@ -147,8 +231,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
             .then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
         .or((!rows.is_empty() && rows.iter().all(|r| r.status == Status::Current))
             .then_some(crate::tr!("Alle Runner sind bereits synchron.")))
-        .or((targets.is_empty() && state.conflict.is_empty()).then_some(
-            crate::tr!("Keine weiteren Syncprobleme behebbar. Ausstehende Reparaturen werden bei Verbindung zum Runner ausgeführt.")));
+        .or((targets.is_empty() && state.conflict.is_empty()).then_some(crate::tr!("Keine weiteren Syncprobleme behebbar.")));
     let all = design::button(ui, egui::Button::new(crate::tr!("Alle Syncprobleme beheben")), all_blocker);
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
@@ -182,8 +265,14 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut App) {
                 });
                 ui.colored_label(row.status.color(), row.status.label());
                 if let Some(error) = &row.error { ui.label(error); }
-                if row.pending {
-                    ui.label(crate::tr!("Reparatur gespeichert. Offline-Runner führen sie nach der Wiederverbindung aus."));
+                if row.pending && row.status != Status::Syncing {
+                    ui.label(if !row.connected {
+                        crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")
+                    } else if row.error.is_some() {
+                        crate::tr!("Reparatur bleibt eingereiht und wird automatisch erneut versucht.")
+                    } else {
+                        crate::tr!("Reparatur gespeichert. Der Runner hat noch nicht begonnen.")
+                    });
                 }
                 ui.colored_label(MUTED, crate::tr!("Bestätigter Stand: {commit}", commit = short_commit(row.applied.as_deref())))
                     .on_hover_text(row.applied.as_deref().unwrap_or_default());
@@ -232,6 +321,22 @@ mod tests {
         }, |ctx| app.draw_shell(ctx))
     }
 
+    fn occurrences(output: &egui::FullOutput, label: &str) -> usize {
+        let mut text = vec![];
+        for shape in &output.shapes {
+            crate::tests::shape_text(&shape.shape, &mut text);
+        }
+        text.iter().filter(|line| *line == label).count()
+    }
+
+    fn shows(output: &egui::FullOutput, label: &str) -> bool {
+        occurrences(output, label) > 0
+    }
+
+    fn all_button(app: &App) -> (egui::Rect, bool) {
+        app.backend.context().data(|d| d.get_temp(egui::Id::new("test-sync-repair-all"))).unwrap()
+    }
+
     #[test]
     fn project_sync_status_requires_receipts_and_prioritizes_errors_over_activity() {
         let mut app = fixture();
@@ -276,13 +381,21 @@ mod tests {
             assert!((bounds(runner).width() - bounds(other_id).width()).abs() < 1.0);
             let (button, enabled) = ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-sync-repair-all"))).unwrap();
             assert!(enabled && egui::Rect::from_min_size(egui::Pos2::ZERO, size).contains_rect(button));
-            frame(&mut app, size, crate::tests::click_events(button.center()));
+            let loading = frame(&mut app, size, crate::tests::click_events(button.center()));
             let [write] = app.settings.pending.as_slice() else { panic!("Expected exactly one repair request"); };
             assert_eq!(write.path, format!("/v1/projects/{project}/sync-repair"));
             assert_eq!(write.body["revision"], 7);
             let ids: Vec<RunnerId> = serde_json::from_value(write.body["runners"].clone()).unwrap();
             assert!(ids.contains(&runner) && ids.contains(&other_id));
-            frame(&mut app, size, crate::tests::click_events(button.center()));
+            assert!(shows(&loading, Progress::Submitting.reason()));
+            let (blocked_button, enabled) = all_button(&app);
+            assert!(!enabled);
+            let ctx = app.backend.context().clone();
+            crate::tests::assert_hover_tooltip(&ctx, blocked_button.center(), Progress::Submitting.reason(),
+                |events| frame(&mut app, size, events));
+            assert_eq!(occurrences(&frame(&mut app, size, vec![]), Progress::Submitting.reason()), 2,
+                "Both the loading indicator and the disabled button tooltip explain the lock");
+            frame(&mut app, size, crate::tests::click_events(blocked_button.center()));
             assert_eq!(app.settings.pending.len(), 1, "Do not duplicate an in-flight bulk repair");
         }
     }
@@ -299,8 +412,12 @@ mod tests {
         let (button, enabled) = app.backend.context().data(|d| d.get_temp::<(egui::Rect, bool)>(
             egui::Id::new(("test-sync-repair-runner", runner)))).unwrap();
         assert!(enabled);
-        frame(&mut app, size, crate::tests::click_events(button.center()));
+        let loading = frame(&mut app, size, crate::tests::click_events(button.center()));
         assert_eq!(app.settings.pending[0].body["runners"], serde_json::json!([runner]));
+        assert!(shows(&loading, Progress::Submitting.reason()));
+        let (_, enabled) = app.backend.context().data(|d| d.get_temp::<(egui::Rect, bool)>(
+            egui::Id::new(("test-sync-repair-runner", runner)))).unwrap();
+        assert!(!enabled && !all_button(&app).1);
         app.backend.emit_for_test(crate::backend::Event::Snapshot(Err("network gone".into())));
         app.receive();
         assert!(!app.online);
@@ -314,6 +431,93 @@ mod tests {
             egui::Id::new(("test-project-navigation", Page::Synchronization)))).unwrap();
         frame(&mut app, size, crate::tests::click_events(nav.center()));
         assert_eq!(app.page(), Page::Synchronization);
+    }
+
+    #[test]
+    fn loading_follows_the_receipt_and_runner_activity_without_waiting_for_offline_runners() {
+        use crate::backend::Event;
+        let size = egui::vec2(1100.0, 760.0);
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let runner = snapshot.runners[0].id;
+        let mut other = snapshot.runners[0].clone();
+        other.id = RunnerId::new();
+        other.connection = ConnectionState::Unreachable;
+        let offline = other.id;
+        snapshot.runners.push(other);
+        let stale = snapshot.clone();
+
+        request(&mut app, project, 7, vec![runner, offline]);
+        let write = &app.settings.pending[0];
+        let id = write.id;
+        let job: RequestId = serde_json::from_value(write.body["request_id"].clone()).unwrap();
+        let mut queued = stale.project_sync[&project].clone();
+        queued.revision += 1;
+        queued.repairs = [(runner.to_string(), job), (offline.to_string(), job)].into();
+        app.backend.emit_for_test(Event::Request(id, Ok(serde_json::json!(&queued))));
+        app.backend.emit_for_test(Event::Snapshot(Ok(stale)));
+        app.receive();
+        assert!(app.settings.pending.is_empty());
+        let output = frame(&mut app, size, vec![]);
+        assert!(shows(&output, &crate::tr!("Runner: {running} in Arbeit · {waiting} warten auf Start", running = 0, waiting = 1)));
+        assert!(!all_button(&app).1);
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.runners[0].project_sync_status.get_mut(&project).unwrap().syncing = true;
+        let output = frame(&mut app, size, vec![]);
+        assert!(shows(&output, &crate::tr!("Runner: {running} in Arbeit · {waiting} warten auf Start", running = 1, waiting = 0)));
+        assert!(!all_button(&app).1);
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.runners[0].project_sync_status.get_mut(&project).unwrap().syncing = false;
+        let state = snapshot.project_sync.get_mut(&project).unwrap();
+        state.revision += 1;
+        state.blocked.insert(runner.to_string(), "Check the runner's file permissions".into());
+        let output = frame(&mut app, size, vec![]);
+        assert!(!shows(&output, Progress::Runners { running: 1, waiting: 0 }.reason()));
+        assert!(shows(&output, crate::tr!("Reparatur bleibt eingereiht und wird automatisch erneut versucht.")));
+
+        let state = Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
+        state.revision += 1;
+        state.repairs.remove(&runner.to_string());
+        state.blocked.clear();
+        let output = frame(&mut app, size, vec![]);
+        assert_eq!(summary(&app), Status::Queued);
+        assert!(shows(&output, crate::tr!("Reparatur gespeichert. Der Runner führt sie nach der Wiederverbindung aus.")));
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut unrelated = snapshot.runners[0].clone();
+        unrelated.id = RunnerId::new();
+        unrelated.project_sync_status.clear();
+        snapshot.runners.push(unrelated);
+        frame(&mut app, size, vec![]);
+        assert!(all_button(&app).1, "A repair queued for an offline runner must not lock other repairs");
+    }
+
+    #[test]
+    fn uncertain_delivery_keeps_loading_but_a_definitive_error_unlocks_the_view() {
+        use crate::backend::Event;
+        let size = egui::vec2(1100.0, 760.0);
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let runner = snapshot.runners[0].id;
+        snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "Conflict".into());
+        request(&mut app, project, 7, vec![runner]);
+        let id = app.settings.pending[0].id;
+        app.backend.emit_for_test(Event::Request(id, Err(Failure { message: "timeout".into(), uncertain: true })));
+        app.receive();
+        let output = frame(&mut app, size, vec![]);
+        assert!(shows(&output, Progress::Reconciling.reason()));
+        assert!(!all_button(&app).1);
+
+        app.backend.emit_for_test(Event::Request(id, Err(Failure { message: "HTTP 409".into(), uncertain: false })));
+        app.receive();
+        assert!(app.notices.iter().any(|toast| toast.2 == ToastKind::Error));
+        let output = frame(&mut app, size, vec![]);
+        assert!(!shows(&output, "HTTP 409"));
+        assert!(all_button(&app).1);
     }
 
     #[test]

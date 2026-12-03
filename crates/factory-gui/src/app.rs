@@ -1855,6 +1855,12 @@ impl App {
                     if let Some(old) = self.snapshot.as_ref().filter(|old|
                         old.boot_id == s.boot_id && old.event_cursor <= s.event_cursor)
                     {
+                        // A poll started before a repair receipt can still carry the old queue.
+                        for (project, state) in &mut s.project_sync {
+                            if let Some(newer) = old.project_sync.get(project).filter(|old| old.revision > state.revision) {
+                                *state = newer.clone();
+                            }
+                        }
                         // A snapshot in flight can predate the answer's write receipt.
                         let previous: std::collections::HashMap<_, _> =
                             old.questions.iter().map(|q| (q.id, q)).collect();
@@ -2052,6 +2058,7 @@ impl App {
                         crate::model_settings::observe_completion(self, id, &result);
                     }
                     crate::releases::write_response(self, id, &mut result);
+                    crate::project_sync_view::write_response(self, id, toast_project, &result);
                     if let Ok(value) = &result {
                         if self.settings.pending.iter().any(|request| request.id == id
                             && request.server == self.server && request.method == "POST"
