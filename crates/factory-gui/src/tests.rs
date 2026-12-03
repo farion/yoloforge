@@ -1140,17 +1140,15 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    let handoff = crate::tr!("Diskussion: Umsetzung einreihen");
-    assert_status(s, handoff);
+    assert_status(s, input);
     assert!(!command_waits_for_answer(s, &s.commands[0]));
     assert!(inbox_discussions(s, s.tickets[0].project_id).iter().any(|entry| entry.open));
-    assert_eq!(crate::views::status_color(handoff), crate::views::status_color(input));
 
-    // Answered questions must not keep the completed discussion in "reply needed".
+    // Answering an earlier Form does not approve the current proposal.
     let mut previous_question = s.questions.pop().unwrap();
     previous_question.state = QuestionState::Answered;
     s.questions.push(previous_question.clone());
-    assert_status(s, handoff);
+    assert_status(s, input);
     s.questions.clear();
 
     previous_question.state = QuestionState::Pending;
@@ -1368,7 +1366,7 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
 }
 
 #[test]
-fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
+fn completed_discussion_waits_for_a_reply_and_keeps_explicit_menu_actions() {
     for (main, action, size) in [
         (true, "implement", egui::vec2(1360.0, 900.0)),
         (false, "close", egui::vec2(820.0, 560.0)),
@@ -1415,9 +1413,9 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         for _ in 0..2 { let _ = draw(&mut app, vec![]); }
         let completed_turn = draw(&mut app, vec![]);
         let text = texts(&completed_turn);
-        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Umsetzung starten")).count(), 1);
-        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-        assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
@@ -1464,6 +1462,59 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
+    }
+}
+
+#[test]
+fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into()]);
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        let command = &mut snapshot.commands[0];
+        command.state = CommandState::Succeeded;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.discussion = true;
+        spec.read_only = true;
+        spec.prompt = "Was für Möglichkeiten siehst du?".into();
+        spec.user_prompt = Some(spec.prompt.clone());
+        snapshot.manual_sessions.push(root);
+        snapshot.tickets[0].execution_command = Some(root);
+        snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        snapshot.tickets[0].status = TicketState::InProgress;
+        let ticket = snapshot.tickets[0].id;
+        app.view_intent(ticket);
+        app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"msg_options","type":"assistant","finish":"stop",
+                "text":"Drei Möglichkeiten: beim Scrollen nachladen, serverseitig suchen oder nach Datum filtern. Welche Variante möchtest du?"}),
+        })]);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")
+            || label == crate::tr!("Diskussion: Umsetzung einreihen")));
+        assert!(app.settings.pending.is_empty(), "A proposal must not trigger implementation");
+        let reply = "Bitte die Vor- und Nachteile der drei Varianten zuerst erklären.";
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = reply.into();
+        let _ = draw(&mut app, vec![]);
+        let send = ctx.data(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let _ = draw(&mut app, click_events(send.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected exactly one discussion reply"); };
+        assert_eq!(request.path, format!("/v1/commands/{root}/manual-prompt"));
+        assert_eq!(request.body["prompt"], reply);
+        assert!(request.body.get("action").is_none());
     }
 }
 
@@ -1786,6 +1837,12 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
     assert_eq!(submitted.values().filter(|(p, _)| p.steering == Some((root, requests[0]))).count(), 1);
     assert_eq!(submitted.values().filter(|(p, _)| p.steering.is_none()).count(), 1);
     app.tabs[tab].message_positions.insert(messages[0].clone(), 1);
+    assert_eq!(app.submitted_session_prompts(tab).len(), 2,
+        "Knowing a native message's position is not the same as loading its archive row");
+    app.tabs[tab].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":messages[0],"type":"user","text":"First follow-up"}),
+    })]);
     let remaining = app.submitted_session_prompts(tab);
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining.values().next().unwrap().0.native_message_id.as_ref(), Some(&messages[1]));
@@ -1875,7 +1932,12 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let (text, markers) = render(&mut app, vec![]);
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 1);
+    app.backend.emit_for_test(Event::Request(request, Err(crate::backend::Failure {
+        message: "Network timeout again".into(), uncertain: true,
+    })));
+    app.receive();
+    assert_eq!(app.notices.len(), notices + 1, "Delivery retries must not repeat the toast");
     assert_eq!(app.settings.pending.len(), 1);
     app.backend.emit_for_test(Event::Request(request, Ok(json!(turn))));
     app.receive();
@@ -1883,7 +1945,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
     assert!(app.session_prompts[&root].draft.prompt.is_empty());
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 1);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
@@ -1914,9 +1976,130 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [BLUE, RED]);
     assert!(text.iter().any(|line| line == "Nicht angenommener Prompt"), "{text:?}");
     assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 2);
+    assert!(app.notices.last().unwrap().0.contains(crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")));
     assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
+}
+
+#[test]
+fn settled_manual_prompts_remain_in_history_after_later_turns_and_gui_restart() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let root = s.commands[0].id;
+        s.commands[0].state = CommandState::Succeeded;
+        let mut failed = manual_command_receipt(&s.commands[0], "los");
+        failed.created_unix_ms = 20;
+        failed.state = CommandState::Failed;
+        let mut completed = manual_command_receipt(&failed, "los");
+        completed.created_unix_ms = 30;
+        completed.state = CommandState::Succeeded;
+        completed.agent_progress = None;
+        completed.agent_spec.as_mut().unwrap().factory_handoff = true;
+        s.tickets[0].execution_command = Some(completed.id);
+        s.commands.extend([failed.clone(), completed.clone()]);
+        let answer = Arc::new(ArchivedMessage {
+            sequence: 20, sample_revision: 1, captured_unix_ms: 40,
+            message: json!({"id":"msg_answer","type":"assistant","text":"Erledigt","finish":"stop","time":{"created":40}}),
+        });
+        // A newly opened GUI has no optimistic submission map. The latest
+        // archive window can contain only the answer, not the older user row.
+        let mut entries = vec![(completed.id, answer.clone())];
+        crate::conversation::restore_manual_prompt_history(&mut entries, s, root);
+        assert_eq!(entries.iter().map(|(command, _)| *command).collect::<Vec<_>>(),
+            [failed.id, completed.id, completed.id]);
+        assert_eq!(entries.iter().filter(|(_, row)| row.message["text"] == "los").count(), 2);
+        assert_eq!(entries[0].1.message["factory_prompt_state"], "failed");
+        crate::conversation::restore_manual_prompt_history(&mut entries, s, root);
+        assert_eq!(entries.len(), 3, "Restoration must be idempotent");
+
+        let native = Arc::new(ArchivedMessage {
+            sequence: 10, sample_revision: 1, captured_unix_ms: 30,
+            message: json!({"id":agent_message_id(completed.id),"type":"user",
+                "text":format!("los\n{}", embedded_prompt!("implementer/factory-handoff.md")),"time":{"created":30}}),
+        });
+        entries.retain(|(_, row)| row.message["id"] != agent_message_id(completed.id));
+        entries.push((completed.id, native.clone()));
+        crate::conversation::restore_manual_prompt_history(&mut entries, s, root);
+        let loaded: Vec<_> = entries.iter().filter(|(_, row)|
+            row.message["id"] == agent_message_id(completed.id)).collect();
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].1.message["factory_prompt_fallback"].is_null(),
+            "The actual native message must replace, not duplicate, the saved request");
+
+        let snapshot = app.snapshot.clone();
+        for native_loaded in [false, true] {
+            let mut reopened = fixture();
+            reopened.snapshot = snapshot.clone();
+            let project = reopened.snapshot.as_ref().unwrap().projects[0].id;
+            reopened.settings.project = Some(project);
+            reopened.open_session(project, root);
+            let mut archive = vec![answer.clone()];
+            if native_loaded { archive.push(native.clone()); }
+            reopened.tabs[0].archives.insert(completed.id, archive);
+            let ctx = reopened.backend.context().clone();
+            let mut text = vec![];
+            for _ in 0..3 {
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| reopened.draw_shell(ctx));
+                text.clear();
+                for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            }
+            assert_eq!(text.iter().filter(|line| line.as_str() == "los").count(), 2,
+                "Both actual requests remain visible, including the unsent failure: {text:?}");
+            assert!(reopened.queued_session_prompts.is_empty());
+        }
+    }
+}
+
+#[test]
+fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
+    use crate::backend::Event;
+    for (summary, expected) in [
+        (factory_protocol::releases::CONTINUATION_NOT_SENT, crate::tr!(
+            "Session konnte nicht fortgesetzt werden. Der Prompt wurde nicht gesendet. Intent erneut einreihen; der Worktree bleibt erhalten.")),
+        (WORKSPACE_IDENTITY_FAILURE, crate::tr!(
+            "Worktree konnte nicht verifiziert werden. Der Prompt wurde nicht gesendet. Runner-Zuordnung und Worktree prüfen.")),
+        ("Technical error with HTTP details", crate::tr!("Session-Prompt fehlgeschlagen. Details stehen im Log.")),
+    ] {
+        let mut app = fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        snapshot.questions.clear();
+        let mut turn = manual_command_receipt(&snapshot.commands[0], "los");
+        turn.state = CommandState::Accepted;
+        let id = turn.id;
+        snapshot.commands.push(turn);
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        let notices = app.notices.len();
+        let turn = snapshot.commands.iter_mut().find(|c| c.id == id).unwrap();
+        turn.state = CommandState::Failed;
+        let progress = AgentProgress {
+            phase: AgentPhase::Failed, summary: summary.into(),
+            session_id: String::new(), message_id: String::new(),
+        };
+        turn.agent_progress = Some(progress.clone());
+        turn.result = Some(CommandOutput::Agent { agent: progress });
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert_eq!(app.notices.len(), notices + 1);
+        assert_eq!(app.notices.last().unwrap().0, expected);
+        assert!(app.action_errors.last().unwrap().1.contains(summary));
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert_eq!(app.notices.len(), notices + 1, "Repeated snapshots must not repeat the toast");
+
+        let mut historical = fixture();
+        historical.snapshot = None;
+        let before = historical.notices.len();
+        historical.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+        historical.receive();
+        assert_eq!(historical.notices.len(), before, "Connecting must not replay old failures");
+    }
 }
 
 #[test]
@@ -1970,7 +2153,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     app.backend.emit_for_test(Event::Snapshot(Ok(failed)));
     app.receive();
     assert_eq!(app.submitted_session_prompts(0).values().next().unwrap().1, crate::app::RED);
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 1);
 
     direct.preparation_failed = false;
     direct.root_command_id = Some(command.id);
@@ -2811,8 +2994,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
-    // A finished discussion without an open question needs an explicit
-    // handoff, rather than claiming that another answer is missing.
+    // A finished proposal still awaits the user's reply, even without a native Form.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
@@ -2828,8 +3010,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut labels);
     }
-    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
     assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
@@ -6711,9 +6893,9 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     let output = draw(&mut app, vec![]);
     let mut text = Vec::new();
     for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
-    assert!(text.iter().any(|label| label == crate::tr!("Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort.")));
+    assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(text.iter().any(|label| label == crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe.")));
     let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-discussion-inbox-open", root)))).unwrap();
     let _ = draw(&mut app, click_events(button.center()));
     assert!(app.dialog.is_none());
@@ -7038,6 +7220,159 @@ fn session_rows_use_the_latest_assigned_task_and_real_activity_across_continuati
     });
     assert_eq!(session_row_status(&s, &next), "Geschlossen");
     assert_eq!(session_last_activity(&s, &next), 300);
+}
+
+#[test]
+fn session_list_index_preserves_activity_and_last_task_semantics() {
+    let app = fixture();
+    let mut s = (**app.snapshot.as_ref().unwrap()).clone();
+    s.questions.clear();
+    let template = s.commands[0].clone();
+    let ticket = s.tickets[0].clone();
+    for i in 0..32 {
+        let root = CommandId::new();
+        for turn in 0..4 {
+            let mut command = template.clone();
+            command.id = if turn == 0 { root } else { CommandId::new() };
+            command.created_unix_ms = i * 10 + turn;
+            command.agent_spec.as_mut().unwrap().continuation = (turn != 0).then_some(SessionContinuation {
+                root_command_id: root, previous_command_id: root,
+            });
+            let mut assigned = ticket.clone();
+            assigned.id = TicketId::new();
+            assigned.execution_command = Some(command.id);
+            assigned.created_unix_ms = (turn % 2) * 10; // Exercise ties and creation vs assignment order.
+            assigned.updated_unix_ms = i * 20 + turn;
+            s.tickets.push(assigned);
+            s.commands.push(command);
+        }
+        s.session_activity_unix_ms.insert(agent_session_id(root), i * 30);
+        s.session_closures.push(SessionClosure {
+            request_id: RequestId::new(), root_command_id: root, last_command_id: root,
+            session_id: agent_session_id(root), reason: String::new(), closed_unix_ms: i * 40,
+        });
+    }
+    let mut unassigned = ticket.clone();
+    unassigned.id = TicketId::new();
+    unassigned.execution_command = None;
+    unassigned.created_unix_ms = 9_999;
+    unassigned.updated_unix_ms = 99_999; // Unassigned tickets must not become session activity.
+    s.streams[0].ticket_ids.push(unassigned.id);
+    s.tickets.push(unassigned.clone());
+    let mut missing = unassigned;
+    missing.id = TicketId::new();
+    missing.execution_command = Some(CommandId::new());
+    s.tickets.push(missing);
+    let mut reviewer = template.clone();
+    reviewer.id = CommandId::new();
+    reviewer.agent_spec.as_mut().unwrap().review_of = Some(ticket.id);
+    s.commands.push(reviewer);
+    let index = SessionListIndex::new(&s);
+    for command in &s.commands {
+        assert_eq!(index.activity(command), session_last_activity(&s, command));
+        assert_eq!(index.last_task(command).map(|t| t.id), session_last_task(&s, command).map(|t| t.id));
+    }
+    let mut missing_review = template.clone();
+    missing_review.agent_spec.as_mut().unwrap().review_of = Some(TicketId::new());
+    assert!(index.last_task(&missing_review).is_none());
+    let mut direct = factory_protocol::directs::Direct {
+        id: CommandId::new(), project_id: s.projects[0].id, release_agent: false,
+        state: factory_protocol::directs::DirectState::Open, created_unix_ms: 42,
+        stream_id: None, selection: None, root_command_id: None, current_command_id: None, preparation_failed: false,
+    };
+    assert_eq!(index.direct_activity(&direct), 42);
+    direct.root_command_id = Some(CommandId::new());
+    assert_eq!(index.direct_activity(&direct), 42);
+    direct.root_command_id = Some(template.id);
+    assert_eq!(index.direct_activity(&direct), session_last_activity(&s, &template));
+}
+
+fn large_session_list_snapshot(sessions: usize) -> Snapshot {
+    let app = fixture();
+    let mut s = (**app.snapshot.as_ref().unwrap()).clone();
+    let template = s.commands[0].clone();
+    let ticket = s.tickets[0].clone();
+    let stream = s.streams[0].clone();
+    s.commands.clear();
+    s.tickets.clear();
+    s.streams.clear();
+    s.questions.clear();
+    s.directs.clear();
+    for i in 0..sessions {
+        let root = CommandId::new();
+        let mut owner = stream.clone();
+        owner.id = StreamId::new();
+        let mut assigned = ticket.clone();
+        assigned.id = TicketId::new();
+        assigned.title = format!("Session {i}");
+        assigned.created_unix_ms = i as u64;
+        assigned.updated_unix_ms = i as u64 + 100_000;
+        owner.ticket_ids = vec![assigned.id];
+        for turn in 0..4 {
+            let mut command = template.clone();
+            command.id = if turn == 0 { root } else { CommandId::new() };
+            command.stream_id = owner.id;
+            command.created_unix_ms = (i * 4 + turn) as u64;
+            command.state = CommandState::Succeeded;
+            command.agent_progress = None;
+            command.result = None;
+            command.agent_spec.as_mut().unwrap().continuation = (turn != 0).then_some(SessionContinuation {
+                root_command_id: root, previous_command_id: root,
+            });
+            assigned.execution_command = Some(command.id);
+            s.commands.push(command);
+        }
+        s.streams.push(owner);
+        s.tickets.push(assigned);
+    }
+    s
+}
+
+#[test]
+fn session_list_index_scales_to_ten_thousand_sessions() {
+    let s = large_session_list_snapshot(10_000);
+    let started = std::time::Instant::now();
+    let index = SessionListIndex::new(&s);
+    let mut rows: Vec<_> = s.commands.iter().step_by(4).collect();
+    rows.sort_by_cached_key(|command| std::cmp::Reverse(index.activity(command)));
+    for (position, command) in rows.iter().enumerate() {
+        let expected = 9_999 - position;
+        assert_eq!(index.activity(command), expected as u64 + 100_000);
+        assert_eq!(index.last_task(command).unwrap().title, format!("Session {expected}"));
+    }
+    let elapsed = started.elapsed();
+    eprintln!("Indexing, sorting and metadata for 10,000 sessions / 40,000 commands: {elapsed:?}");
+    assert!(elapsed < std::time::Duration::from_secs(3), "Snapshot joins must not become nested row scans: {elapsed:?}");
+}
+
+#[test]
+fn session_list_large_snapshot_renders_without_blocking_the_ui() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        app.snapshot = Some(Arc::new(large_session_list_snapshot(300)));
+        app.settings.project = Some(app.snapshot.as_ref().unwrap().projects[0].id);
+        app.settings.page = Page::Sessions;
+        let oldest = app.snapshot.as_ref().unwrap().commands[0].session_root();
+        let newest = app.snapshot.as_ref().unwrap().commands.last().unwrap().session_root();
+        let ctx = app.backend.context().clone();
+        let started = std::time::Instant::now();
+        let output = ctx.run(egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let elapsed = started.elapsed();
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(!text.is_empty());
+        let row = |root| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-row", root))));
+        assert!(row(newest).is_some(), "Latest activity remains first");
+        assert!(row(oldest).is_none(), "Offscreen rows must not be rendered");
+        let range = ctx.data(|data| data.get_temp::<std::ops::Range<usize>>(
+            egui::Id::new("test-session-list-range"))).unwrap();
+        assert!(range.len() < 30, "Only the viewport and a small overscan should be rendered: {range:?}");
+        eprintln!("Session list frame at {size:?}, 300 sessions / 1,200 commands: {elapsed:?}");
+        assert!(elapsed < std::time::Duration::from_secs(3), "Session list must return control to the event loop: {elapsed:?}");
+    }
 }
 
 #[test]

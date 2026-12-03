@@ -549,9 +549,14 @@ impl OpenCodeClient {
 
     pub async fn set_session_permissions(&self, id: &str, permissions: &serde_json::Value) -> Result<()> {
         safe_id(id)?;
-        let updated = self.request(Method::PATCH, &format!("/api/session/{id}"),
-            Some(serde_json::json!({"permissions":permissions}))).await?;
-        ensure!(updated.as_ref().and_then(|r| r.pointer("/data/permissions")) == Some(permissions),
+        // Native V2 session.update acknowledges with 204 No Content. Confirm
+        // the persisted rules with a separate read, not a nonexistent PATCH body.
+        self.request(Method::PATCH, &format!("/api/session/{id}"),
+            Some(serde_json::json!({"permissions":permissions}))).await?
+            .context("OpenCode session missing while updating permissions")?;
+        let updated = self.session(id).await?;
+        ensure!(updated.as_ref().is_some_and(|session|
+            session["id"] == id && session.get("permissions") == Some(permissions)),
             "OpenCode did not confirm the session permissions");
         Ok(())
     }

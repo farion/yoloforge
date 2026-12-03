@@ -10,6 +10,10 @@ on:
         required: true
         default: main
         type: string
+      windows_only:
+        description: Verify and package Windows only before tagging a release
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       ref:
@@ -18,6 +22,9 @@ on:
       release_tag:
         type: string
         default: ''
+      windows_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,23 +34,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-24.04
-            os: linux
-            arch: x86_64
-            target: x86_64-unknown-linux-gnu
-          - runner: ubuntu-24.04-arm
-            os: linux
-            arch: aarch64
-            target: aarch64-unknown-linux-gnu
-          - runner: macos-15
-            os: macos
-            arch: aarch64
-            target: aarch64-apple-darwin
-          - runner: windows-2025
-            os: windows
-            arch: x86_64
-            target: x86_64-pc-windows-msvc
+        include: ${{ fromJSON(inputs.windows_only && '[
+          {"runner":"windows-2025","os":"windows","arch":"x86_64","target":"x86_64-pc-windows-msvc"}
+          ]' || '[
+          {"runner":"ubuntu-24.04","os":"linux","arch":"x86_64","target":"x86_64-unknown-linux-gnu"},
+          {"runner":"ubuntu-24.04-arm","os":"linux","arch":"aarch64","target":"aarch64-unknown-linux-gnu"},
+          {"runner":"macos-15","os":"macos","arch":"aarch64","target":"aarch64-apple-darwin"},
+          {"runner":"windows-2025","os":"windows","arch":"x86_64","target":"x86_64-pc-windows-msvc"}
+          ]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     defaults:
@@ -84,8 +82,11 @@ jobs:
         run: |
           python scripts/test-package-release.py
           python scripts/test-ci-postgres.py
+      - name: Windows embedded PostgreSQL lifecycle preflight
+        if: runner.os == 'Windows'
+        run: cargo +stable test --locked --target "$BUILD_TARGET" -p factoryd --lib database::embedded::tests -- --nocapture
       - name: Native, server and headless GUI tests with isolated PostgreSQL 16
-        run: python scripts/with-test-postgres.py --target "$BUILD_TARGET" -- cargo +stable test --locked --target "$BUILD_TARGET" -p factory-platform -p factory-core -p factory-protocol -p factory-opencode -p factory-runner -p factory-gui -p factory-cli -p factory-client-core -p factoryd --all-targets
+        run: python scripts/with-test-postgres.py --target "$BUILD_TARGET" -- cargo +stable test --locked --no-fail-fast --target "$BUILD_TARGET" -p factory-platform -p factory-core -p factory-protocol -p factory-opencode -p factory-runner -p factory-gui -p factory-cli -p factory-client-core -p factoryd --all-targets
       - name: Factory agent tool binding regressions
         if: runner.os == 'Linux'
         run: node --test crates/factory-runner/tests/factory_handoff_tool.test.mjs

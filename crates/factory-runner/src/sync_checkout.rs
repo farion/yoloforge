@@ -38,8 +38,12 @@ fn copy_entry(source: &Path, target: &Path) -> Result<()> {
         factory_platform::sync_dir(target)?;
     } else {
         ensure!(metadata.is_file(), "Lokale Spezialdatei konnte nicht gesichert werden: {}", source.display());
-        fs::copy(source, target)?;
-        fs::File::open(target)?.sync_all()?;
+        // FlushFileBuffers requires a writable handle on Windows. Flush before
+        // restoring permissions so read-only drafts can be backed up as well.
+        let mut output = fs::File::create(target)?;
+        std::io::copy(&mut fs::File::open(source)?, &mut output)?;
+        output.sync_all()?;
+        fs::set_permissions(target, metadata.permissions())?;
     }
     Ok(())
 }
@@ -202,8 +206,9 @@ fn update_inner(path: &Path, branch: &str, before: &str, incoming: &str,
         }
     }
     let manifest = backup.join("backup.json");
-    fs::write(&manifest, serde_json::to_vec_pretty(&Backup { branch, before, incoming, paths: paths.clone() })?)?;
-    fs::File::open(&manifest)?.sync_all()?;
+    let manifest_file = fs::File::create(&manifest)?;
+    serde_json::to_writer_pretty(&manifest_file, &Backup { branch, before, incoming, paths: paths.clone() })?;
+    manifest_file.sync_all()?;
     sync_tree(backup)?;
     // Pin the original commit too, so garbage collection cannot invalidate the
     // saved index's base. No shared stash stack or user branch is repurposed.
@@ -260,6 +265,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn backup_copy_flushes_files_and_preserves_readonly_permissions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("source");
+        let target = tmp.path().join("backup");
+        fs::create_dir(&source).unwrap();
+        let file = source.join("draft");
+        fs::write(&file, "private draft\n").unwrap();
+        let original = fs::metadata(&file).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&file, readonly).unwrap();
+        let result = copy_entry(&source, &target);
+        // Restore permissions even on failure so Windows can clean up fixtures.
+        fs::set_permissions(&file, original.clone()).unwrap();
+        result.unwrap();
+        let copied = target.join("draft");
+        let permissions = fs::metadata(&copied).unwrap().permissions();
+        fs::set_permissions(&copied, original).unwrap();
+        assert!(permissions.readonly());
+        assert_eq!(fs::read_to_string(&copied).unwrap(), "private draft\n");
+    }
+
+    #[test]
     fn interrupted_backup_and_concurrent_edits_keep_the_draft_and_retry_safely() {
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path();
@@ -279,7 +307,8 @@ mod tests {
             saved = backup.to_owned();
             anyhow::bail!("simulate termination after durable backup")
         });
-        assert!(interrupted.is_err());
+        assert!(interrupted.as_ref().unwrap_err().to_string().contains("simulate termination"),
+            "{interrupted:?}");
         assert_eq!(git(path, &["rev-parse", "HEAD"]).unwrap(), before);
         assert_eq!(fs::read_to_string(path.join("file")).unwrap(), "private\n");
         assert_eq!(fs::read_to_string(saved.join("files/file")).unwrap(), "private\n");

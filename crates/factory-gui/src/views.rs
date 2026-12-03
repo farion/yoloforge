@@ -31,6 +31,12 @@ struct HeaderConnection<'a> {
     width: f32,
 }
 
+#[derive(Default)]
+struct SessionListLayout {
+    rows: Vec<CommandId>,
+    list: egui_virtual_list::VirtualList,
+}
+
 pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
     match action {
         IntentAction::Requeue => crate::tr!("Neu einreihen"),
@@ -1535,8 +1541,8 @@ impl App {
                                 let status = entry.ticket.map(|t| task_display_status(&s, t))
                                     .unwrap_or(crate::tr!("Diskussion: Antwort benötigt"));
                                 badge(ui, status, AMBER);
-                                if status == crate::tr!("Diskussion: Umsetzung einreihen") {
-                                    ui.label(crate::tr!("Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort."));
+                                if status == crate::tr!("Diskussion: Antwort benötigt") {
+                                    ui.label(crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe."));
                                 }
                             } else {
                                 ui.colored_label(MUTED, crate::tr!("Diskussion"));
@@ -1907,13 +1913,28 @@ impl App {
             Work(&'a RunnerCommand),
             Manual(&'a factory_protocol::directs::Direct),
         }
+        let session_index = SessionListIndex::new(&s);
         let mut rows: Vec<_> = sessions.iter().map(Row::Work).chain(manual.into_iter().map(Row::Manual)).collect();
         if page == Page::Sessions {
-            rows.sort_by_key(|row| std::cmp::Reverse(match row {
-                Row::Work(c) => session_last_activity(&s, c),
-                Row::Manual(d) => crate::directs::last_activity(&s, d),
+            rows.sort_by_cached_key(|row| std::cmp::Reverse(match row {
+                Row::Work(c) => session_index.activity(c),
+                Row::Manual(d) => session_index.direct_activity(d),
             }));
         }
+        let layout_id = ui.make_persistent_id(("session-list-layout", &self.server, project, page, self.sessions_closed));
+        let layout = ui.data_mut(|data| data.get_temp_mut_or_default::<
+            std::sync::Arc<std::sync::Mutex<SessionListLayout>>
+        >(layout_id).clone());
+        let mut layout = layout.lock().unwrap_or_else(|error| error.into_inner());
+        let row_ids: Vec<_> = rows.iter().map(|row| match row {
+            Row::Work(command) => command.session_root(),
+            Row::Manual(direct) => direct.id,
+        }).collect();
+        if layout.rows != row_ids {
+            layout.rows = row_ids;
+            layout.list.reset();
+        }
+        layout.list.hide_on_resize(None);
         egui::ScrollArea::vertical()
             .id_salt((
                 "sessions",
@@ -1940,12 +1961,12 @@ impl App {
                         });
                     });
                 }
-                 for row in rows {
-                     let c = match row {
-                         Row::Work(c) => c,
-                         Row::Manual(d) => {
-                             self.manual_session_row(ui, &s, d);
-                             continue;
+                  let visible_rows = layout.list.ui_custom_layout(ui, rows.len(), |ui, row| {
+                      let c = match &rows[row] {
+                          Row::Work(c) => c,
+                          Row::Manual(d) => {
+                              self.manual_session_row(ui, &s, d, &session_index);
+                              return 1;
                          }
                      };
                     ui.push_id(c.session_root(), |ui| {
@@ -1953,7 +1974,7 @@ impl App {
                             ui.set_width(ui.available_width());
                             ui.spacing_mut().item_spacing.y=4.0;
                             ui.horizontal_top(|ui| {
-                                let (status, color) = session_list_pill(&s, page, &c);
+                                let (status, color) = session_list_pill(&s, page, &c, session_index.last_task(c));
                                 let color = if self.sessions_closed { MUTED } else { color };
                                 let tokens=s.token_totals.by_session.get(&c.session_root()).copied();
                                  let role = (page == Page::Sessions).then(|| intent_run_role(c));
@@ -1975,9 +1996,9 @@ impl App {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min),|ui| {
                                      ui.scope(|ui|badge(ui,status,color)).response.on_hover_text(session_status(&s,&c));
                                      design::token_pill(ui, tokens);
-                                     if let Some(role) = role {
-                                         badge(ui, role, MUTED);
-                                     }
+                                      if let Some(role) = role {
+                                          badge(ui, role, MUTED);
+                                      }
                                 });
                             });
                             ui.horizontal_top(|ui| {
@@ -1989,14 +2010,14 @@ impl App {
                                      } else if page == Page::ProjectActivity {
                                          ui.colored_label(MUTED, intent_run_role(&c));
                                      } else {
-                                         let ticket = session_last_task(&s, &c);
+                                          let ticket = session_index.last_task(c);
                                          let task = ticket.map(|t| task_summary(&s, t)).unwrap_or_else(||crate::tr!("Keine zugeordnete Aufgabe").into());
                                          let label = ui.add(egui::Label::new(egui::RichText::new(crate::tr!("Letzte Aufgabe: {task}", task = task)).color(MUTED)).wrap());
                                          if let Some(ticket) = ticket {
                                              label.on_hover_text(task_preview_source(&s, ticket));
                                          }
                                     }
-                                    let _activity=ui.colored_label(MUTED,crate::tr!("Zuletzt aktiv {}", timestamp(session_last_activity(&s,&c)))).on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
+                                     let _activity=ui.colored_label(MUTED,crate::tr!("Zuletzt aktiv {}", timestamp(session_index.activity(c)))).on_hover_text(crate::tr!("Letzte bekannte Änderung an Ausführung, Fragen oder zugeordneter Aufgabe; kein Verbindungs-Heartbeat."));
                                     #[cfg(test)]
                                     ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row-activity",c.session_root())),_activity.rect));
                                 }).response;
@@ -2036,12 +2057,18 @@ impl App {
                             });
                         });
                         #[cfg(test)]
-                        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row",c.session_root())),_row.response.rect));
-                    });
-                }
-            });
+                         ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row",c.session_root())),_row.response.rect));
+                     });
+                     1
+                 });
+                 #[cfg(test)]
+                 ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-session-list-range"), visible_rows.item_range));
+                 #[cfg(not(test))]
+                 let _ = visible_rows;
+             });
     }
-    fn manual_session_row(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct) {
+    fn manual_session_row(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct,
+        session_index: &SessionListIndex<'_>) {
         ui.push_id(("manual-session", direct.id), |ui| design::task_row_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 4.0;
@@ -2067,7 +2094,7 @@ impl App {
                 let width = (ui.available_width() - 230.0).max(100.0);
                 let details = ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                     ui.spacing_mut().item_spacing.y = design::TASK_METADATA_LINE_GAP;
-                    ui.colored_label(MUTED, crate::tr!("Zuletzt aktiv {}", timestamp(crate::directs::last_activity(s, direct))));
+                    ui.colored_label(MUTED, crate::tr!("Zuletzt aktiv {}", timestamp(session_index.direct_activity(direct))));
                 });
                 ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), details.response.rect.height()),
                     egui::Layout::right_to_left(egui::Align::Max), |ui| {
@@ -2779,7 +2806,6 @@ impl App {
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
-        let action_padding = ui.spacing().button_padding;
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
         let direct = self.tabs[index].direct_id.and_then(|id|
@@ -2793,9 +2819,6 @@ impl App {
             .filter_map(|q| crate::dialogs::session_radio_schema(q).map(|schema| (q, schema)))
             .min_by_key(|(q, _)| (!needs_answer(q), q.id));
         let prompt_blocked = !active_questions.is_empty();
-        let discussion_start = self.snapshot.as_ref().filter(|s| s.manual_sessions.contains(&root))
-            .and_then(|_| self.discussion_ticket(root))
-            .filter(|_| !prompt_blocked && self.discussion_ready(root));
         let awaiting_session = self.tabs[index].awaiting_session;
         let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session).and_then(|id| {
             let s = self.snapshot.as_deref()?;
@@ -2827,9 +2850,6 @@ impl App {
             let execution = viewed_execution(s, root, selected);
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
-        let failed_followup = execution.filter(|c| c.state == CommandState::Failed)
-            .and_then(|c| c.agent_spec.as_ref().filter(|spec| spec.continuation.is_some())
-                .map(|spec| (agent_message_id(c.id), conversation::SubmittedPrompt::from_agent(spec))));
         let outcome = execution.and_then(|command| {
             let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
                 .filter_map(|t| t.execution_command)
@@ -2901,6 +2921,9 @@ impl App {
             tab.show_versions, Some(&tab.message_positions));
         if !tab.show_versions {
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
+            if let Some(snapshot) = self.snapshot.as_deref() {
+                conversation::restore_manual_prompt_history(&mut entries, snapshot, root);
+            }
         }
         if let Some((command, ticket)) = self.snapshot.as_ref().and_then(|s| {
             let command = viewed_execution(s, root, tab.selected_execution)?;
@@ -2934,13 +2957,6 @@ impl App {
         } else {
             vec![]
         };
-        if submitted.is_empty() && restored.is_empty() {
-            if let Some((id, prompt)) = failed_followup {
-                if !self.tabs[index].archives.values().flatten().any(|entry| entry.message["id"] == id) {
-                    submitted.insert(u64::MAX, (prompt, RED));
-                }
-            }
-        }
         let tab = &self.tabs[index];
         for id in std::iter::once(tab.root).chain(tab.direct_id.filter(|id| *id != tab.root)) {
             for (&(_, request), prompt) in self.rejected_session_prompts.range((id, 0)..=(id, u64::MAX)) {
@@ -3016,8 +3032,7 @@ impl App {
                 }
                 1
             });
-            let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty()
-                || discussion_start.is_some();
+            let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
@@ -3053,22 +3068,6 @@ impl App {
                         conversation::question_with_choice_blocker(ui, question, Some(self), choice_blocked);
                     }
                 });
-            }
-            if let Some(ticket) = discussion_start.filter(|_| !working) {
-                if empty {
-                    ui.add_space(36.0); // Keep the action below the empty transcript status.
-                }
-                let label = crate::tr!("Umsetzung starten");
-                let blocked = self.discussion_blocker(root, ticket);
-                let response = egui::Frame::new()
-                    .inner_margin(egui::Margin { left: conversation::REPLY_INSET, ..egui::Margin::ZERO })
-                    .show(ui, |ui| {
-                        ui.spacing_mut().button_padding = action_padding;
-                        design::button(ui, egui::Button::new(label), blocked)
-                    }).inner;
-                if response.clicked() {
-                    self.set_discussion_exit(root, ticket, label, DiscussionAction::Implement);
-                }
             }
             // Virtual rows already end with a blank line. The content after them
             // needs the same clearance, inside the scroll area so it follows the end.
@@ -3460,7 +3459,7 @@ fn project_navigation_badges_with_archive(
         Page::ProjectActivity | Page::Orchestrator | Page::Supervisor | Page::Reviewer | Page::Memorizer | Page::Merger => {
             sessions_for_page(s, project, page).iter()
                 .filter(|c| !session_archived_for_page(s, c, page, now, manually_archived))
-                .map(|c| session_list_pill(s, page, c))
+                .map(|c| session_list_pill(s, page, c, None))
                 .for_each(&mut count);
         }
         _ => {}
@@ -3483,10 +3482,10 @@ fn question_group_pill(total: usize, answered: usize) -> (&'static str, egui::Co
     else { (crate::tr!("Unbeantwortet"), AMBER) }
 }
 
-fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand) -> (&'static str, egui::Color32) {
+fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Option<&Ticket>) -> (&'static str, egui::Color32) {
     let page = if page == Page::Sessions { session_role_page(c) } else { page };
     if page == Page::Sessions && !session_closed(s, c) {
-        if let Some(ticket) = session_last_task(s, c) {
+        if let Some(ticket) = last_task {
             let status = task_display_status(s, ticket);
             return (status, intent_pill_color(status));
         }

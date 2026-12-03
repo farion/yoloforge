@@ -39,8 +39,34 @@ Kein Paket enthält Laufzeitdaten, Tokens oder Journale.
   müssen erfolgreich sein, die zehn nativen Pakete, beide Android-Dateien und ihre SHA-256-Prüfsummen müssen
   vorliegen. Erst dann wird das Draft-Release veröffentlicht.
 
-Beispiel bei Workspace-Version `1.2.3`: Nach dem Commit mit der neuen Version
-den Tag direkt pushen, ohne auf einen separaten CI-Lauf zu warten:
+Bei Plattformfehlern zuerst den betroffenen Commit nativ prüfen, **bevor**
+ein neuer Release-Tag gesetzt wird. Für Windows:
+
+```sh
+gh workflow run build.yml --ref <branch> -f ref=<commit> -f windows_only=true
+gh run list --workflow build.yml --branch <branch>
+gh run watch <run-id> --exit-status
+```
+
+`--ref` wählt die Workflow-Version; `ref` pinnt den zu prüfenden Quellstand.
+Der Windows-Lauf muss inklusive Release-Kompilierung, Entpackprüfung und
+Artefakt-Upload grün sein. Erfolgreiche Linux-Tests, ein grüner Einzeltest
+oder der bloße Start eines Workflows sind kein Windows-Buildnachweis.
+Das Artefakt `packages-windows-x86_64` kann schon vor dem Release zum Testen
+heruntergeladen werden. Keine Tests überspringen, um ein Paket zu erzeugen.
+
+Die Windows-Matrix prüft den eingebetteten PostgreSQL-Lebenszyklus vorab.
+Der produktive Start läuft über `pg_ctl`: PostgreSQL lehnt unter Windows
+einen direkten Start mit Administratorrechten ab; `pg_ctl` erzeugt dafür
+einen eingeschränkten Token. Die Regression prüft Start und Neustart aus
+einem Pfad mit Leerzeichen, Datenerhalt, die Sperre gegen einen zweiten
+Besitzer sowie Diagnose und Wiederanlauf nach einem Startfehler.
+Fehler enthalten einen begrenzten Log-Auszug, bevor temporäre Testordner
+gelöscht werden. Die komplette Testsuite nutzt `--no-fail-fast`, damit
+Fehler in weiteren Test-Binaries im selben Lauf sichtbar werden.
+
+Beispiel bei Workspace-Version `1.2.3`: Nach erfolgreicher nativer Prüfung
+genau den geprüften Release-Commit taggen:
 
 ```sh
 git tag -a v1.2.3 <release-commit> -m "Release v1.2.3"
