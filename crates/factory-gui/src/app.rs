@@ -752,6 +752,8 @@ impl App {
     pub(crate) fn submitted_session_prompts(&mut self, index: usize) -> BTreeMap<u64, (crate::conversation::SubmittedPrompt, Color32)> {
         let tab = &self.tabs[index];
         let mut prompts = BTreeMap::new();
+        let archived_messages: BTreeSet<_> = tab.archives.values().flatten()
+            .filter_map(|entry| entry.message["id"].as_str()).collect();
 
         for request in self.settings.pending.iter().filter(|r| r.server == self.server && prompt_targets_tab(r, tab)) {
             if let Some(mut prompt) = crate::conversation::SubmittedPrompt::from_request(&request.body) {
@@ -759,7 +761,7 @@ impl App {
                     prompt.native_message_id = serde_json::from_value(request.body["request_id"].clone())
                         .ok().map(queued_prompt_message_id);
                 }
-                if !prompt.native_message_id.as_ref().is_some_and(|id| tab.message_positions.contains_key(id)) {
+                if !prompt.native_message_id.as_ref().is_some_and(|id| archived_messages.contains(id.as_str())) {
                     prompts.insert(request.id, (prompt, crate::conversation::PENDING_PROMPT_MARKER));
                 }
             }
@@ -773,8 +775,13 @@ impl App {
             let preparing_direct = direct.filter(|d| key.0 == d.id && execution.is_none());
             let command = ticket.and_then(|t| t.execution_command).or(*execution)
                 .or_else(|| preparing_direct.and_then(|d| d.root_command_id));
-            if prompt.native_message_id.as_ref().is_some_and(|id| tab.message_positions.contains_key(id))
-                || (prompt.native_message_id.is_none() && command.is_some_and(|id| tab.message_positions.contains_key(&agent_message_id(id)))) {
+            let durable_history = prompt.native_message_id.is_none() && command.is_some_and(|id|
+                self.snapshot.as_ref().is_some_and(|snapshot| snapshot.commands.iter().any(|command|
+                    command.id == id && matches!(command.state, CommandState::Succeeded | CommandState::Failed)
+                        && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn))));
+            if prompt.native_message_id.as_ref().is_some_and(|id| archived_messages.contains(id.as_str()))
+                || (prompt.native_message_id.is_none() && command.is_some_and(|id| archived_messages.contains(agent_message_id(id).as_str())))
+                || durable_history {
                 archived.push(key);
                 continue;
             }

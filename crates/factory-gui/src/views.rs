@@ -2711,9 +2711,6 @@ impl App {
             let execution = viewed_execution(s, root, selected);
             (execution, selected.is_none() && execution.is_some_and(|c| execution_was_published(s, c)))
         });
-        let failed_followup = execution.filter(|c| c.state == CommandState::Failed)
-            .and_then(|c| c.agent_spec.as_ref().filter(|spec| spec.continuation.is_some())
-                .map(|spec| (agent_message_id(c.id), conversation::SubmittedPrompt::from_agent(spec))));
         let outcome = execution.and_then(|command| {
             let delivery = self.snapshot.as_deref().and_then(|s| s.tickets.iter()
                 .filter_map(|t| t.execution_command)
@@ -2785,6 +2782,9 @@ impl App {
             tab.show_versions, Some(&tab.message_positions));
         if !tab.show_versions {
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
+            if let Some(snapshot) = self.snapshot.as_deref() {
+                conversation::restore_manual_prompt_history(&mut entries, snapshot, root);
+            }
         }
         if let Some((command, ticket)) = self.snapshot.as_ref().and_then(|s| {
             let command = viewed_execution(s, root, tab.selected_execution)?;
@@ -2818,13 +2818,6 @@ impl App {
         } else {
             vec![]
         };
-        if submitted.is_empty() && restored.is_empty() {
-            if let Some((id, prompt)) = failed_followup {
-                if !self.tabs[index].archives.values().flatten().any(|entry| entry.message["id"] == id) {
-                    submitted.insert(u64::MAX, (prompt, RED));
-                }
-            }
-        }
         let tab = &self.tabs[index];
         for id in std::iter::once(tab.root).chain(tab.direct_id.filter(|id| *id != tab.root)) {
             for (&(_, request), prompt) in self.rejected_session_prompts.range((id, 0)..=(id, u64::MAX)) {

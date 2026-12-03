@@ -175,6 +175,41 @@ pub fn ordered_messages(
     entries
 }
 
+/// A durable manual request must not disappear when its turn settles before
+/// the archive page arrives, or when an unsent failure has an empty archive.
+/// Native message identity, not text equality, replaces these fallback rows.
+pub(crate) fn restore_manual_prompt_history(
+    entries: &mut Vec<(CommandId, Arc<ArchivedMessage>)>,
+    snapshot: &factory_protocol::Snapshot,
+    root: CommandId,
+) {
+    let mut present: BTreeSet<_> = entries.iter()
+        .filter_map(|(_, entry)| entry.message["id"].as_str().map(str::to_owned)).collect();
+    for command in snapshot.commands.iter().filter(|command| command.session_root() == root
+        && matches!(command.state, CommandState::Succeeded | CommandState::Failed)) {
+        let Some(spec) = command.agent_spec.as_ref().filter(|spec| spec.manual_turn) else { continue; };
+        let id = agent_message_id(command.id);
+        if !present.insert(id.clone()) { continue; }
+        let attachments: Vec<_> = spec.images.iter().map(|file| file.name.as_str())
+            .chain(spec.files.iter().map(|file| file.name.as_str()))
+            .map(|name| serde_json::json!({"type":"file","name":name})).collect();
+        entries.push((command.id, Arc::new(ArchivedMessage {
+            sequence: 0, sample_revision: 0, captured_unix_ms: command.created_unix_ms,
+            message: serde_json::json!({
+                "id":id, "type":"user",
+                "text":spec.user_prompt.as_ref().unwrap_or(&spec.prompt),
+                "parts":attachments,
+                "factory_prompt_fallback":true,
+                "factory_prompt_state":command.state,
+                "time":{"created":command.created_unix_ms},
+            }),
+        })));
+    }
+    entries.sort_by_key(|(_, entry)| (
+        entry.message["time"]["created"].as_u64().unwrap_or(entry.captured_unix_ms), entry.sequence,
+    ));
+}
+
 #[derive(Clone, Copy)]
 enum ActivityKind {
     Read,
@@ -1227,6 +1262,16 @@ fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 fn prompt_layers<'a>(text: &'a str, spec: &'a factory_core::AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
+    if spec.factory_handoff && text != spec.prompt {
+        const HANDOFF: &str = embedded_prompt!("implementer/factory-handoff.md");
+        if let Some(original) = text.strip_suffix(HANDOFF).and_then(|text| text.strip_suffix('\n'))
+            .filter(|text| *text == spec.prompt)
+        {
+            let (mut factory, user) = prompt_layers(original, spec);
+            factory.push(HANDOFF.trim());
+            return (factory, user);
+        }
+    }
     if text != spec.prompt {
         return (vec![], Some(text));
     }
@@ -1643,7 +1688,10 @@ fn message_content(
         })
         .response;
     if let Some(background) = background {
-        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, BLUE, USER_MARKER_WIDTH);
+        let marker = if value["factory_prompt_fallback"] == true && value["factory_prompt_state"] == "failed" {
+            RED
+        } else { BLUE };
+        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
     }
     response
 }

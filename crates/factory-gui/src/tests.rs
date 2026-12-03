@@ -1786,6 +1786,12 @@ fn running_session_accepts_multiple_native_followups_without_creating_intents() 
     assert_eq!(submitted.values().filter(|(p, _)| p.steering == Some((root, requests[0]))).count(), 1);
     assert_eq!(submitted.values().filter(|(p, _)| p.steering.is_none()).count(), 1);
     app.tabs[tab].message_positions.insert(messages[0].clone(), 1);
+    assert_eq!(app.submitted_session_prompts(tab).len(), 2,
+        "Knowing a native message's position is not the same as loading its archive row");
+    app.tabs[tab].archives.insert(root, vec![Arc::new(ArchivedMessage {
+        sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+        message: json!({"id":messages[0],"type":"user","text":"First follow-up"}),
+    })]);
     let remaining = app.submitted_session_prompts(tab);
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining.values().next().unwrap().0.native_message_id.as_ref(), Some(&messages[1]));
@@ -1923,6 +1929,80 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert!(app.notices.last().unwrap().0.contains(crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")));
     assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
+}
+
+#[test]
+fn settled_manual_prompts_remain_in_history_after_later_turns_and_gui_restart() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        let root = s.commands[0].id;
+        s.commands[0].state = CommandState::Succeeded;
+        let mut failed = manual_command_receipt(&s.commands[0], "los");
+        failed.created_unix_ms = 20;
+        failed.state = CommandState::Failed;
+        let mut completed = manual_command_receipt(&failed, "los");
+        completed.created_unix_ms = 30;
+        completed.state = CommandState::Succeeded;
+        completed.agent_progress = None;
+        completed.agent_spec.as_mut().unwrap().factory_handoff = true;
+        s.tickets[0].execution_command = Some(completed.id);
+        s.commands.extend([failed.clone(), completed.clone()]);
+        let answer = Arc::new(ArchivedMessage {
+            sequence: 20, sample_revision: 1, captured_unix_ms: 40,
+            message: json!({"id":"msg_answer","type":"assistant","text":"Erledigt","finish":"stop","time":{"created":40}}),
+        });
+        // A newly opened GUI has no optimistic submission map. The latest
+        // archive window can contain only the answer, not the older user row.
+        let mut entries = vec![(completed.id, answer.clone())];
+        crate::conversation::restore_manual_prompt_history(&mut entries, s, root);
+        assert_eq!(entries.iter().map(|(command, _)| *command).collect::<Vec<_>>(),
+            [failed.id, completed.id, completed.id]);
+        assert_eq!(entries.iter().filter(|(_, row)| row.message["text"] == "los").count(), 2);
+        assert_eq!(entries[0].1.message["factory_prompt_state"], "failed");
+        crate::conversation::restore_manual_prompt_history(&mut entries, s, root);
+        assert_eq!(entries.len(), 3, "Restoration must be idempotent");
+
+        let native = Arc::new(ArchivedMessage {
+            sequence: 10, sample_revision: 1, captured_unix_ms: 30,
+            message: json!({"id":agent_message_id(completed.id),"type":"user",
+                "text":format!("los\n{}", embedded_prompt!("implementer/factory-handoff.md")),"time":{"created":30}}),
+        });
+        entries.retain(|(_, row)| row.message["id"] != agent_message_id(completed.id));
+        entries.push((completed.id, native.clone()));
+        crate::conversation::restore_manual_prompt_history(&mut entries, s, root);
+        let loaded: Vec<_> = entries.iter().filter(|(_, row)|
+            row.message["id"] == agent_message_id(completed.id)).collect();
+        assert_eq!(loaded.len(), 1);
+        assert!(loaded[0].1.message["factory_prompt_fallback"].is_null(),
+            "The actual native message must replace, not duplicate, the saved request");
+
+        let snapshot = app.snapshot.clone();
+        for native_loaded in [false, true] {
+            let mut reopened = fixture();
+            reopened.snapshot = snapshot.clone();
+            let project = reopened.snapshot.as_ref().unwrap().projects[0].id;
+            reopened.settings.project = Some(project);
+            reopened.open_session(project, root);
+            let mut archive = vec![answer.clone()];
+            if native_loaded { archive.push(native.clone()); }
+            reopened.tabs[0].archives.insert(completed.id, archive);
+            let ctx = reopened.backend.context().clone();
+            let mut text = vec![];
+            for _ in 0..3 {
+                let output = ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| reopened.draw_shell(ctx));
+                text.clear();
+                for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            }
+            assert_eq!(text.iter().filter(|line| line.as_str() == "los").count(), 2,
+                "Both actual requests remain visible, including the unsent failure: {text:?}");
+            assert!(reopened.queued_session_prompts.is_empty());
+        }
+    }
 }
 
 #[test]
