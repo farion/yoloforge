@@ -362,6 +362,14 @@ Für die Anzeige GUI, Factory und Runner aktualisieren; neue Runner senden
 Ressourcenwerte nur, wenn der Server die Unterstützung bei der Registrierung
 bestätigt.
 
+Desktop-Snapshots übertragen lange technische Ausführungs-Prompts nur als
+Vorschau mit „…“. Die ursprüngliche Nutzereingabe bleibt vollständig. Vollständige
+Ausführungsprofile sind weiterhin über die Laufdetails abrufbar; Archiv, Runner
+und gespeicherte Originale werden nicht gekürzt. Die Anhangbereinigung läuft
+separat in wiederaufnehmbaren, begrenzten Schritten. Blockierte Löschaufträge
+werden höchstens einmal pro Minute neu geprüft; eine explizite Zuordnungsfreigabe
+wird beim nächsten Hintergrundlauf berücksichtigt.
+
 Client-Präsenz benötigt aktualisierte Clients und Server: Sie basiert auf
 authentifizierten HTTP-Kontakten, ist nach 30 Sekunden veraltet und wird nach
 fünf Minuten ausgeblendet. Sie wird nicht über einen Serverneustart hinweg als

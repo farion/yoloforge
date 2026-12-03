@@ -155,6 +155,11 @@ fn migration_seeds_existing_deleted_intents_without_restoring_their_bytes() {
     drop(store);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute_batch("DROP TABLE input_purge_jobs; DROP TABLE input_purge_commands; DROP TABLE input_purges;
+        DROP VIEW archived_intents;
+        DROP INDEX tickets_archive_order; DROP INDEX streams_archive_ticket_ids;
+        ALTER TABLE tickets DROP COLUMN archive_metadata;
+        DROP FUNCTION factory_archive_metadata(jsonb);
+        DROP FUNCTION factory_archive_lower(text); DROP FUNCTION factory_archive_excerpt(text);
         DROP TABLE intent_input_commands; UPDATE factory_schema SET version=65;").unwrap();
     let store = Store::open_test(&path).unwrap();
     assert!(!store.input_purge_status(ticket.id).unwrap().complete);
@@ -213,4 +218,48 @@ fn shared_session_is_retained_and_explains_how_to_release_the_reference() {
     assert!(store.pending_input_purges(command.runner_id).unwrap().is_empty());
     let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
     assert!(raw.contains(&ticket.files[0].data));
+    let checked: u64 = db.query_row("SELECT checked_ms FROM input_purges WHERE ticket_id=$1",
+        [ticket.id.to_string()], |row| row.get(0)).unwrap();
+    store.advance_input_purges().unwrap();
+    let again: u64 = db.query_row("SELECT checked_ms FROM input_purges WHERE ticket_id=$1",
+        [ticket.id.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(again, checked, "Blocked jobs must not rescan unchanged history on every tick");
+}
+
+#[test]
+fn large_history_cleanup_is_batched_restart_safe_and_preserves_receipt_fencing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("batch-purge");
+    let store = Store::open_test(&path).unwrap();
+    let p = project(&store);
+    let (ticket, body) = task(&store, p.id, true);
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    for i in 0..400 {
+        db.execute("INSERT INTO events(kind,aggregate_id,created_unix_ms,payload)
+            VALUES('ticket.updated',$1,$2,$3)", factoryd::database::params![
+                ticket.id.to_string(), i, serde_json::to_string(&ticket).unwrap()]).unwrap();
+    }
+    delete(&store, &ticket);
+    store.advance_input_purges().unwrap();
+    let status = store.input_purge_status(ticket.id).unwrap();
+    assert!(!status.complete, "Do not hold the writer for an entire large history");
+    assert!(status.blocker.unwrap().contains("begrenzten Schritten"));
+    let cursor: Option<String> = db.query_row("SELECT cleanup_cursor FROM input_purges WHERE ticket_id=$1",
+        [ticket.id.to_string()], |row| row.get(0)).unwrap();
+    assert!(cursor.is_some());
+    // An unrelated user action can commit between batches.
+    let other = project(&store);
+    assert_ne!(other.id, p.id);
+    drop(store);
+    let store = Store::open_test(&path).unwrap();
+    for _ in 0..10 {
+        if store.input_purge_status(ticket.id).unwrap().complete { break; }
+        store.advance_input_purges().unwrap();
+    }
+    assert!(store.input_purge_status(ticket.id).unwrap().complete);
+    assert!(store.submit_task(body).unwrap().files.is_empty());
+    let remaining: u64 = db.query_row("SELECT count(*) FROM events
+        WHERE aggregate_id=$1 AND jsonb_array_length(snapshot_metadata->'_input_hashes')>0",
+        [ticket.id.to_string()], |row| row.get(0)).unwrap();
+    assert_eq!(remaining, 0);
 }

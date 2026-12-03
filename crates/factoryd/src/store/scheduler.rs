@@ -1396,7 +1396,6 @@ impl Store {
         )
     }
     pub fn scheduler_tick(&self) -> Result<()> {
-        self.advance_input_purges()?;
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;

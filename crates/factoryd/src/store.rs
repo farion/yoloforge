@@ -20,7 +20,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 69;
+pub const SCHEMA_VERSION: u32 = 70;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -131,6 +131,10 @@ impl Store {
         if version == 68 {
             tx.execute_batch(include_str!("../postgres/069_archive_unicode.sql"))?;
             version = 69;
+        }
+        if version == 69 {
+            tx.execute_batch(include_str!("../postgres/070_hot_path_metadata.sql"))?;
+            version = 70;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         releases::fail_active(&tx, None)
@@ -556,7 +560,7 @@ impl Store {
         let runtime_terminations =
             records(&tx, "SELECT data FROM runtime_terminations ORDER BY rowid NULLS FIRST")?;
         let session_titles = {
-            let mut stmt=tx.prepare("SELECT e.snapshot_metadata->>'session_id',e.snapshot_metadata->>'session_title' FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE jsonb_typeof(e.snapshot_metadata->'session_title')='string' ORDER BY (c.data::jsonb->>'created_unix_ms')::bigint NULLS FIRST,(e.snapshot_metadata->>'captured_unix_ms')::bigint NULLS FIRST")?;
+            let mut stmt=tx.prepare("SELECT e.snapshot_metadata->>'session_id',e.snapshot_metadata->>'session_title' FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE jsonb_typeof(e.snapshot_metadata->'session_title')='string' ORDER BY (c.desktop_metadata->>'created_unix_ms')::bigint NULLS FIRST,(e.snapshot_metadata->>'captured_unix_ms')::bigint NULLS FIRST")?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
@@ -603,7 +607,7 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT c.id,MIN(e.created_unix_ms) FROM commands c
                  JOIN events e ON e.aggregate_id=c.id AND e.kind='command.updated'
-                 WHERE c.state='failed' AND ((e.payload)::jsonb #>> ARRAY['state'])='failed'
+                  WHERE c.state='failed' AND e.snapshot_metadata->>'state'='failed'
                  GROUP BY c.id",
             )?;
             let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
@@ -683,8 +687,12 @@ impl Store {
         self.read_events(after, limit, false)
     }
 
-    pub(crate) fn health_probe(&self) -> Result<EventPage> {
-        self.read_events(0, 1, true)
+    pub(crate) fn health_probe(&self) -> Result<()> {
+        let mut timing = DbTiming::new("health");
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        timing.acquired();
+        let _: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
+        Ok(())
     }
 
     fn read_events(&self, after: u64, limit: u32, health: bool) -> Result<EventPage> {

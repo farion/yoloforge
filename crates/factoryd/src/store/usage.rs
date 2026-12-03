@@ -24,7 +24,7 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
                 COALESCE(NULLIF(j.data #>> ARRAY['agent_spec','role'],''),'work') AS role,
                 COALESCE(j.data #>> ARRAY['agent_spec','continuation','root_command_id'],c.id) AS root
             FROM commands c JOIN streams s ON s.id=c.stream_id
-            CROSS JOIN LATERAL (SELECT c.data::jsonb AS data OFFSET 0) j
+             CROSS JOIN LATERAL (SELECT c.desktop_metadata AS data OFFSET 0) j
             WHERE s.project_id=$1
         ), samples AS (
             SELECT c.role,
@@ -118,7 +118,7 @@ pub(super) fn observed_token_totals(
             SELECT MAX(sequence) AS sequence FROM archive_messages GROUP BY command_id,message_id
          ), command_roots AS MATERIALIZED (
             SELECT id,rowid,
-                COALESCE(data::jsonb #>> ARRAY['agent_spec','continuation','root_command_id'],id) AS root
+                 COALESCE(desktop_metadata #>> ARRAY['agent_spec','continuation','root_command_id'],id) AS root
             FROM commands
          ), messages AS (
             SELECT c.root,

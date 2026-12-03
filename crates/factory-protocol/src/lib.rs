@@ -383,7 +383,8 @@ pub struct Snapshot {
     /// means that a session was observed but has not reported displayable activity.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub intent_session_activity: std::collections::BTreeMap<TicketId, String>,
-    /// Desktop metadata transport; binary prompt inputs are fetched on demand.
+    /// Desktop metadata transport: binary inputs and full execution prompts are
+    /// fetched on demand. Long execution prompt previews end with an ellipsis.
     #[serde(default)]
     pub payloads_deferred: bool,
     #[serde(default)]

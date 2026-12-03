@@ -45,16 +45,24 @@ pub(super) fn request(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
     Ok(())
 }
 
-fn ticket_history(tx: &Transaction<'_>, ticket: TicketId) -> Result<Vec<Ticket>> {
+#[derive(serde::Deserialize)]
+struct TicketLinks {
+    id: TicketId,
+    project_id: ProjectId,
+    #[serde(default)]
+    key: Option<String>,
+    execution_command: Option<CommandId>,
+}
+
+fn ticket_history(tx: &Transaction<'_>, ticket: TicketId) -> Result<Vec<TicketLinks>> {
     let mut result = Vec::new();
-    let raw: String = tx.query_row("SELECT (((data)::jsonb - 'files') - 'images')::text FROM tickets WHERE id=$1",
+    let raw: String = tx.query_row("SELECT archive_metadata::text FROM tickets WHERE id=$1",
         [ticket.to_string()], |row| row.get(0))?;
     result.push(serde_json::from_str(&raw)?);
-    let mut stmt = tx.prepare("SELECT CASE WHEN jsonb_typeof((payload)::jsonb)='object'
-        THEN (((payload)::jsonb - 'files') - 'images')::text ELSE '{}' END
-        FROM events WHERE aggregate_id=$1 ORDER BY sequence")?;
+    let mut stmt = tx.prepare("SELECT snapshot_metadata::text FROM events
+        WHERE aggregate_id=$1 AND snapshot_metadata->>'project_id' IS NOT NULL ORDER BY sequence")?;
     for raw in stmt.query_map([ticket.to_string()], |row| row.get::<_, String>(0))? {
-        if let Ok(value) = serde_json::from_str::<Ticket>(&raw?) {
+        if let Ok(value) = serde_json::from_str::<TicketLinks>(&raw?) {
             if value.id == ticket { result.push(value); }
         }
     }
@@ -80,11 +88,11 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     for value in &history {
         if let Some(command) = value.execution_command { link(tx, ticket, &command.to_string())?; }
     }
-    let keys = history.iter().map(|value| value.key.as_str()).filter(|key| !key.is_empty()).collect::<BTreeSet<_>>();
+    let keys = history.iter().filter_map(|value| value.key.as_deref()).filter(|key| !key.is_empty()).collect::<BTreeSet<_>>();
     // Provenance checks need metadata, not every historical 64-MiB original in RAM.
-    let mut statement = tx.prepare("SELECT (((c.data)::jsonb #- ARRAY['agent_spec','files']) #- ARRAY['agent_spec','images'])::text,
-        (COALESCE(jsonb_array_length((c.data)::jsonb #> ARRAY['agent_spec','files']),0)>0
-         OR COALESCE(jsonb_array_length((c.data)::jsonb #> ARRAY['agent_spec','images']),0)>0)
+    let mut statement = tx.prepare("SELECT c.desktop_metadata::text,
+        (COALESCE(jsonb_array_length(c.desktop_metadata #> ARRAY['agent_spec','files']),0)>0
+         OR COALESCE(jsonb_array_length(c.desktop_metadata #> ARRAY['agent_spec','images']),0)>0)
         FROM commands c JOIN streams s ON s.id=c.stream_id
         WHERE s.project_id=$1 ORDER BY c.rowid")?;
     let rows = statement.query_map([current.project_id.to_string()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?;
@@ -122,21 +130,11 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         .map(RunnerCommand::session_root).collect::<BTreeSet<_>>();
     // Older routing retries could drop their ownership link. An exact payload match
     // identifies a possible surviving copy, never permission to delete somebody else's session.
-    let mut statement = tx.prepare("WITH originals AS (
-          SELECT (data)::jsonb AS value FROM tickets WHERE id=$1
-          UNION ALL SELECT (payload)::jsonb FROM events WHERE aggregate_id=$1
-        ), hashes AS (
-          SELECT DISTINCT encode(sha256(convert_to(file->>'data','UTF8')),'hex') AS digest
-          FROM originals CROSS JOIN LATERAL jsonb_array_elements(
-            COALESCE(value->'files','[]'::jsonb) || COALESCE(value->'images','[]'::jsonb)) file
-          WHERE jsonb_typeof(file->'data')='string'
-        )
+    let mut statement = tx.prepare("WITH hashes AS (
+          SELECT jsonb_array_elements_text(input_hashes) AS digest FROM tickets WHERE id=$1
+          UNION SELECT jsonb_array_elements_text(snapshot_metadata->'_input_hashes') FROM events WHERE aggregate_id=$1)
         SELECT DISTINCT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
-        CROSS JOIN LATERAL jsonb_array_elements(
-            COALESCE((c.data)::jsonb #> ARRAY['agent_spec','files'],'[]'::jsonb)
-            || COALESCE((c.data)::jsonb #> ARRAY['agent_spec','images'],'[]'::jsonb)) file
-        WHERE s.project_id=$2 AND jsonb_typeof(file->'data')='string'
-          AND encode(sha256(convert_to(file->>'data','UTF8')),'hex') IN (SELECT digest FROM hashes)
+        WHERE s.project_id=$2 AND c.input_hashes ?| ARRAY(SELECT digest FROM hashes)
           AND NOT EXISTS(SELECT 1 FROM intent_input_commands known WHERE known.command_id=c.id)")?;
     for raw in statement.query_map(params![ticket.to_string(), current.project_id.to_string()], |row| row.get::<_, String>(0))? {
         let id = raw?;
@@ -155,16 +153,23 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
         }
     }
     // An undeleted Intent owns its historical session references too, even when it is done.
-    let mut stmt = tx.prepare("SELECT id FROM tickets t WHERE project_id=$1 AND NOT EXISTS(
-        SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
-    for raw in stmt.query_map([current.project_id.to_string()], |row| row.get::<_, String>(0))? {
-        let id: TicketId = raw?.parse().map_err(|_| StoreError::Internal)?;
-        let shared = ticket_history(tx, id)?;
-        if shared.iter().any(|value| value.execution_command.is_some_and(|id| selected.contains(&id.to_string()))
-            || value.requested_session.is_some_and(|id| roots.contains(&id) || selected.contains(&id.to_string()))) {
-            return blocker(tx, ticket, &format!("Die Session wird noch von einem anderen Intent ({}) verwendet.", shared[0].key),
+    let selected_json = serde_json::to_string(&selected)?;
+    let session_ids = roots.iter().map(ToString::to_string).chain(selected.iter().cloned()).collect::<BTreeSet<_>>();
+    let mut stmt = tx.prepare("WITH retained AS MATERIALIZED (
+        SELECT t.id,t.archive_metadata FROM tickets t WHERE project_id=$1 AND NOT EXISTS(
+            SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+        ), links AS (
+          SELECT id,archive_metadata AS doc FROM retained
+          UNION ALL SELECT t.id,e.snapshot_metadata FROM retained t JOIN events e ON e.aggregate_id=t.id
+              WHERE e.snapshot_metadata->>'id'=t.id)
+        SELECT COALESCE(t.archive_metadata->>'key',t.id) FROM links l JOIN retained t ON t.id=l.id
+        WHERE ($2::jsonb ? COALESCE(l.doc->>'execution_command',''))
+           OR ($3::jsonb ? COALESCE(l.doc->>'requested_session','')) LIMIT 1")?;
+    let shared: Option<String> = stmt.query_row(params![current.project_id.to_string(), selected_json,
+        serde_json::to_string(&session_ids)?], |row| row.get(0)).optional()?;
+    if let Some(key) = shared {
+            return blocker(tx, ticket, &format!("Die Session wird noch von einem anderen Intent ({key}) verwendet."),
                 "Den anderen Intent in einer unabhängigen Session weiterführen und seine alte Referenz löschen; alternativ die gemeinsam nutzenden Intents ebenfalls löschen.");
-        }
     }
     let mut stmt = tx.prepare("SELECT data FROM directs WHERE project_id=$1")?;
     for raw in stmt.query_map([current.project_id.to_string()], |row| row.get::<_, String>(0))? {
@@ -204,7 +209,7 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             runners.entry(command.runner_id).or_default().push(InputPurgeCommand {
                 id: command.id, root: command.session_root(), ownership_epoch: command.ownership_epoch,
                 may_have_session: tx.query_row("SELECT
-                    EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND ((payload)::jsonb #>> ARRAY['state'])='accepted')
+                    EXISTS(SELECT 1 FROM events WHERE aggregate_id=$1 AND snapshot_metadata->>'state'='accepted')
                     OR EXISTS(SELECT 1 FROM runtime_bindings WHERE command_id=$1)
                     OR EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1)",
                     [command.id.to_string()], |row| row.get(0))?,
@@ -248,71 +253,97 @@ fn redact_scoped(value: &mut serde_json::Value, ids: &BTreeSet<String>) -> usize
     }
 }
 
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct CleanupCursor { phase: usize, item: usize, after: u64 }
+
+const CLEANUP_TABLES: &[(&str, &str, &str)] = &[
+    ("tickets", "data", "id"), ("commands", "data", "id"), ("questions", "data", "command_id"),
+    ("events", "payload", "aggregate_id"), ("archive_messages", "data", "command_id"),
+    ("excerpts", "data", "command_id"), ("session_prompt_queue", "data", "command_id"),
+    ("deferred_manual_turns", "data", "root_id"), ("task_routing", "data", "ticket_id"),
+    ("archive_status", "data", "command_id"), ("supervisor_evaluations", "data", "command_id"),
+    ("question_evaluations", "data", "question_id"), ("memory_evaluations", "data", "source_command_id"),
+    ("runtime_terminations", "data", "command_id"), ("knowledge", "data", "ticket_id"),
+];
+
 fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_jobs WHERE ticket_id=$1 AND complete=0)",
         [ticket.to_string()], |row| row.get::<_, bool>(0))? { return Ok(()); }
     let mut ids = BTreeSet::from([ticket.to_string()]);
-    let mut stmt = tx.prepare("SELECT command_id FROM input_purge_commands WHERE ticket_id=$1")?;
+    let mut stmt = tx.prepare("SELECT command_id FROM input_purge_commands WHERE ticket_id=$1 ORDER BY command_id")?;
     let commands = stmt.query_map([ticket.to_string()], |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     ids.extend(commands.iter().cloned());
     for command in &commands {
         let mut stmt = tx.prepare("SELECT id FROM questions WHERE command_id=$1")?;
         for id in stmt.query_map([command], |row| row.get::<_, String>(0))? { ids.insert(id?); }
     }
-    // These are attachment-bearing records. Never rewrite arbitrary user text, source code,
-    // project logos, credentials or independent task/session payloads.
-    for (table, column, scope) in [
-        ("tickets", "data", "id"), ("commands", "data", "id"), ("questions", "data", "command_id"),
-        ("events", "payload", "aggregate_id"), ("archive_messages", "data", "command_id"),
-        ("excerpts", "data", "command_id"), ("session_prompt_queue", "data", "command_id"),
-        ("deferred_manual_turns", "data", "root_id"), ("task_routing", "data", "ticket_id"),
-        ("archive_status", "data", "command_id"), ("supervisor_evaluations", "data", "command_id"),
-        ("question_evaluations", "data", "question_id"), ("memory_evaluations", "data", "source_command_id"),
-        ("runtime_terminations", "data", "command_id"), ("knowledge", "data", "ticket_id"),
-    ] {
-        for id in &ids {
-            let mut after = 0u64;
-            loop {
-                let row: Option<(u64, String)> = tx.query_row(
-                    &format!("SELECT rowid,{column} FROM {table} WHERE {scope}=$1 AND rowid>$2 ORDER BY rowid LIMIT 1"),
-                    params![id, after], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-                let Some((rowid, raw)) = row else { break; };
-                after = rowid;
-                let mut value: serde_json::Value = serde_json::from_str(&raw)?;
-                if redact_input_attachments(&mut value) == 0 { continue; }
-                let serialized = serde_json::to_string(&value)?;
-                if table == "archive_messages" {
-                    let hash = format!("{:x}", Sha256::digest(serialized.as_bytes()));
-                    tx.execute("UPDATE archive_messages SET data=$1,fingerprint=$2 WHERE rowid=$3",
-                        params![serialized, hash, rowid])?;
-                } else {
-                    tx.execute(&format!("UPDATE {table} SET {column}=$1 WHERE rowid=$2"), params![serialized, rowid])?;
-                }
-            }
-        }
-    }
-    // Receipts can embed tickets/commands at arbitrary nesting. Keep request fingerprints:
-    // retrying a pre-delete request must return the redacted receipt, not recreate bytes.
+    let raw: Option<String> = tx.query_row("SELECT cleanup_cursor FROM input_purges WHERE ticket_id=$1",
+        [ticket.to_string()], |row| row.get(0))?;
+    let mut cursor: CleanupCursor = raw.map(|raw| serde_json::from_str(&raw)).transpose()?.unwrap_or_default();
+    let ordered_ids = ids.iter().collect::<Vec<_>>();
     let selectors = serde_json::to_string(&ids)?;
-    let mut after = 0u64;
-    loop {
-        let row: Option<(u64, String, String)> = tx.query_row(
-            "SELECT rowid,id,response FROM requests WHERE rowid>$2 AND EXISTS(
-              SELECT 1 FROM jsonb_array_elements_text(($1)::jsonb) selected(id) WHERE strpos(response,selected.id)>0)
-             ORDER BY rowid LIMIT 1", params![selectors, after], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
-        let Some((rowid, id, raw)) = row else { break; };
-        after = rowid;
-        let mut value = serde_json::from_str(&raw)?;
-        if redact_scoped(&mut value, &ids) > 0 {
-            tx.execute("UPDATE requests SET response=$1 WHERE id=$2", params![serde_json::to_string(&value)?, id])?;
+    let mut bytes = 0usize;
+    // At most 256 records/lookups and 4 MiB per transaction (one larger record
+    // must still fit). Resume durably instead of holding the writer lease for
+    // an entire historical session. Unrelated requests can run between batches.
+    for _ in 0..256 {
+        if bytes >= 4 * 1024 * 1024 { break; }
+        if let Some(&(table, column, scope)) = CLEANUP_TABLES.get(cursor.phase) {
+            let Some(id) = ordered_ids.get(cursor.item) else {
+                cursor.phase += 1; cursor.item = 0; cursor.after = 0; continue;
+            };
+            let row: Option<(u64, String)> = tx.query_row(
+                &format!("SELECT rowid,{column} FROM {table} WHERE {scope}=$1 AND rowid>$2 ORDER BY rowid LIMIT 1"),
+                params![id.as_str(), cursor.after], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+            if let Some((rowid, raw)) = row {
+                cursor.after = rowid;
+                bytes = bytes.saturating_add(raw.len());
+                let mut value = serde_json::from_str(&raw)?;
+                if redact_input_attachments(&mut value) > 0 {
+                    let serialized = serde_json::to_string(&value)?;
+                    if table == "archive_messages" {
+                        let hash = format!("{:x}", Sha256::digest(serialized.as_bytes()));
+                        tx.execute("UPDATE archive_messages SET data=$1,fingerprint=$2 WHERE rowid=$3",
+                            params![serialized, hash, rowid])?;
+                    } else {
+                        tx.execute(&format!("UPDATE {table} SET {column}=$1 WHERE rowid=$2"),
+                            params![serialized, rowid])?;
+                    }
+                }
+            } else { cursor.item += 1; cursor.after = 0; }
+        } else if cursor.phase == CLEANUP_TABLES.len() {
+            // Use indexed structural references, not substring scans of every
+            // historical receipt. Keep fingerprints so replay cannot resurrect bytes.
+            let row: Option<(u64, String, String)> = tx.query_row(
+                "SELECT rowid,id,response FROM requests WHERE rowid>$2
+                 AND scope_ids ?| ARRAY(SELECT jsonb_array_elements_text($1::jsonb))
+                 ORDER BY rowid LIMIT 1", params![selectors, cursor.after],
+                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).optional()?;
+            if let Some((rowid, id, raw)) = row {
+                cursor.after = rowid; bytes = bytes.saturating_add(raw.len());
+                let mut value = serde_json::from_str(&raw)?;
+                if redact_scoped(&mut value, &ids) > 0 {
+                    tx.execute("UPDATE requests SET response=$1 WHERE id=$2",
+                        params![serde_json::to_string(&value)?, id])?;
+                }
+            } else { cursor.phase += 1; cursor.item = 0; cursor.after = 0; }
+        } else if let Some(command) = commands.get(cursor.item) {
+            let removed = tx.execute("DELETE FROM archive_blob_chunks WHERE rowid IN
+                (SELECT rowid FROM archive_blob_chunks WHERE command_id=$1 ORDER BY rowid LIMIT 1)", [command])?;
+            if removed > 0 { bytes = bytes.saturating_add(ARCHIVE_CHUNK_LIMIT); }
+            if removed == 0 {
+                tx.execute("UPDATE archive_blobs SET received=0,complete=0 WHERE command_id=$1", [command])?;
+                cursor.item += 1;
+            }
+        } else {
+            tx.execute("UPDATE input_purges SET complete=1,cleanup_cursor=NULL,blocker=NULL,solution=NULL WHERE ticket_id=$1",
+                [ticket.to_string()])?;
+            event(tx, "attachments.purged", ticket.to_string(), &serde_json::json!({"ticket_id":ticket}))?;
+            return Ok(());
         }
     }
-    for command in &commands {
-        tx.execute("DELETE FROM archive_blob_chunks WHERE command_id=$1", [command])?;
-        tx.execute("UPDATE archive_blobs SET received=0,complete=0 WHERE command_id=$1", [command])?;
-    }
-    tx.execute("UPDATE input_purges SET complete=1,blocker=NULL,solution=NULL WHERE ticket_id=$1", [ticket.to_string()])?;
-    event(tx, "attachments.purged", ticket.to_string(), &serde_json::json!({"ticket_id":ticket}))?;
+    tx.execute("UPDATE input_purges SET cleanup_cursor=$2 WHERE ticket_id=$1",
+        params![ticket.to_string(), serde_json::to_string(&cursor)?])?;
     Ok(())
 }
 
@@ -342,11 +373,19 @@ impl Store {
     }
 
     pub fn advance_input_purges(&self) -> Result<()> {
+        let mut timing = DbTiming::new("input_purge_step");
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        timing.acquired();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let next: Option<String> = tx.query_row("SELECT ticket_id FROM input_purges WHERE complete=0 AND prepared=0
-            ORDER BY checked_ms,rowid LIMIT 1", [], |row| row.get(0)).optional()?;
-        if let Some(id) = next { prepare(&tx, id.parse().map_err(|_| StoreError::Internal)?)?; }
+        let next: Option<(String, bool)> = tx.query_row("SELECT ticket_id,prepared FROM input_purges p WHERE complete=0
+            AND ((prepared=0 AND checked_ms<=$1) OR (prepared=1
+                AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)))
+            ORDER BY checked_ms,rowid LIMIT 1", [super::super::unix_ms().saturating_sub(60_000)],
+            |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+        if let Some((id, prepared)) = next {
+            let ticket = id.parse().map_err(|_| StoreError::Internal)?;
+            if prepared { finish(&tx, ticket)?; } else { prepare(&tx, ticket)?; }
+        }
         tx.commit()?;
         Ok(())
     }
@@ -359,9 +398,14 @@ impl Store {
         let (complete, blocker, solution) = row.ok_or(StoreError::NotFound)?;
         let pending: Option<String> = db.query_row("SELECT blocker FROM input_purge_jobs WHERE ticket_id=$1 AND complete=0
             ORDER BY rowid LIMIT 1", [ticket.to_string()], |row| row.get::<_, Option<String>>(0)).optional()?.flatten();
+        let cleaning: bool = db.query_row("SELECT prepared=1 AND NOT EXISTS(
+            SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND complete=0)
+            FROM input_purges p WHERE ticket_id=$1", [ticket.to_string()], |row| row.get(0))?;
         Ok(InputPurgeStatus { ticket_id: ticket, complete,
-            blocker: if complete { None } else { blocker.or(pending).or(Some("Runner-Löschbestätigung fehlt.".into())) },
-            solution: if complete { None } else { solution.or(Some("Die betroffenen Runner verbinden bzw. aktualisieren; sie setzen den gespeicherten Löschauftrag automatisch fort.".into())) },
+            blocker: if complete { None } else if cleaning { Some("Serverseitige Anhangbereinigung läuft in begrenzten Schritten.".into()) }
+                else { blocker.or(pending).or(Some("Runner-Löschbestätigung fehlt.".into())) },
+            solution: if complete { None } else if cleaning { Some("Die Hintergrundverarbeitung setzt den gespeicherten Löschauftrag automatisch fort; kein erneutes Löschen nötig.".into()) }
+                else { solution.or(Some("Die betroffenen Runner verbinden bzw. aktualisieren; sie setzen den gespeicherten Löschauftrag automatisch fort.".into())) },
         })
     }
 

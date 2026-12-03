@@ -1,31 +1,23 @@
 //! Defer attachment bytes before they cross the DB connection, not after
 //! allocating and deserializing every historical input in the HTTP worker.
-//! Keep array order, metadata and all other record fields unchanged.
+//! Keep array order and routing metadata. Long execution prompts are explicit
+//! previews; originals stay available through the command-payload endpoint.
 use super::*;
-
-macro_rules! ticket_without_input_bytes {
-    () => { "jsonb_set(jsonb_set(j.value, '{images}',
-        COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-            FROM jsonb_array_elements(j.value->'images') WITH ORDINALITY a(item,pos)), '[]'::jsonb)),
-        '{files}', COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-            FROM jsonb_array_elements(j.value->'files') WITH ORDINALITY a(item,pos)), '[]'::jsonb))" };
-}
 
 type ArchiveSummaries = std::collections::BTreeMap<ProjectId, IntentArchiveSummary>;
 
 pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>, Vec<Ticket>, ArchiveSummaries)> {
-    let mut statement = tx.prepare(concat!("
+    let mut statement = tx.prepare("
         WITH archived AS MATERIALIZED (SELECT * FROM archived_intents)
-        SELECT (CASE WHEN a.id IS NOT NULL THEN t.archive_metadata ELSE ", ticket_without_input_bytes!(), " END)::text,
+        SELECT (CASE WHEN a.id IS NOT NULL THEN t.archive_metadata ELSE t.desktop_metadata END)::text,
             NULL::text, NULL::bigint, NULL::bigint, t.rowid, a.id IS NOT NULL
         FROM tickets t LEFT JOIN archived a ON a.id=t.id
-        CROSS JOIN LATERAL (SELECT CASE WHEN a.id IS NULL THEN t.data::jsonb END AS value OFFSET 0) j
         WHERE (a.id IS NULL OR a.has_context OR (t.archive_metadata->>'status'<>'cancelled'
                 AND (t.archive_metadata->>'updated_unix_ms')::bigint >= $1::bigint))
           AND NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
         UNION ALL
         SELECT NULL::text, project_id, count(*), bit_xor(hashtextextended(id,revision)), NULL::bigint, false
-        FROM archived GROUP BY project_id ORDER BY 5 NULLS FIRST"))?;
+        FROM archived GROUP BY project_id ORDER BY 5 NULLS FIRST")?;
     // The Overview keeps recent successes visible for two minutes without
     // reintroducing older standalone archive records to the snapshot.
     let rows = statement.query_map([crate::unix_ms().saturating_sub(120_000)], |row| Ok((row.get::<_, Option<String>>(0)?,
@@ -102,21 +94,12 @@ impl Store {
     }
 }
 
-pub(super) const TICKETS: &str = concat!("SELECT ", ticket_without_input_bytes!(), "::text
-    FROM tickets t CROSS JOIN LATERAL (SELECT t.data::jsonb AS value OFFSET 0) j
+pub(super) const TICKETS: &str = "SELECT desktop_metadata::text
+    FROM tickets t
     WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-    ORDER BY t.rowid NULLS FIRST");
+    ORDER BY t.rowid NULLS FIRST";
 
-pub(super) const COMMANDS: &str = "
-    SELECT (CASE WHEN jsonb_typeof(j.value->'agent_spec')='object' THEN
-        jsonb_set(j.value, '{agent_spec}', jsonb_set(jsonb_set(j.value->'agent_spec', '{images}',
-            COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-                FROM jsonb_array_elements(j.value->'agent_spec'->'images') WITH ORDINALITY a(item,pos)), '[]'::jsonb)),
-            '{files}', COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-                FROM jsonb_array_elements(j.value->'agent_spec'->'files') WITH ORDINALITY a(item,pos)), '[]'::jsonb)))
-        ELSE j.value END)::text
-    FROM commands c CROSS JOIN LATERAL (SELECT c.data::jsonb AS value OFFSET 0) j
-    ORDER BY c.rowid NULLS FIRST";
+pub(super) const COMMANDS: &str = "SELECT desktop_metadata::text FROM commands ORDER BY rowid";
 
 #[cfg(test)]
 mod tests {
@@ -280,10 +263,12 @@ mod tests {
 
     #[test]
     fn database_projection_defers_only_bytes_preserving_order_metadata_and_full_records() {
-        let mut db = Connection::open_test(":memory:").unwrap();
-        db.execute_batch("CREATE TABLE tickets(id TEXT,data TEXT,rowid BIGINT);
-            CREATE TABLE deleted_intents(ticket_id TEXT);
-            CREATE TABLE commands(data TEXT,rowid BIGINT);").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projection");
+        let _store = Store::open_test(&path).unwrap();
+        let mut db = Connection::open_test(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
         let inputs = json!({
             "images":[{"name":"second","data":"x".repeat(1_000_000),"hash":"two"},
                 {"name":"first","data":"y".repeat(1_000_000),"hash":"one"}],
@@ -293,13 +278,13 @@ mod tests {
         let command = json!({"id":"agent","agent_spec":{
             "prompt":"unchanged","images":inputs["images"],"files":inputs["files"]},
             "result":{"summary":"kept"}});
-        db.execute("INSERT INTO tickets VALUES($1,$2,1)", crate::pg_params!["visible", ticket.to_string()]).unwrap();
-        db.execute("INSERT INTO tickets VALUES($1,$2,2)", crate::pg_params!["deleted", ticket.to_string()]).unwrap();
-        db.execute("INSERT INTO deleted_intents VALUES($1)", ["deleted"]).unwrap();
+        tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,'project',1,$2)", crate::pg_params!["visible", ticket.to_string()]).unwrap();
+        tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,'project',1,$2)", crate::pg_params!["deleted", ticket.to_string()]).unwrap();
+        tx.execute("INSERT INTO deleted_intents(ticket_id) VALUES($1)", ["deleted"]).unwrap();
         for (i, value) in [json!({"id":"missing-spec"}), json!({"id":"null-spec","agent_spec":null}), command.clone()].iter().enumerate() {
-            db.execute("INSERT INTO commands VALUES($1,$2)", crate::pg_params![value.to_string(), i]).unwrap();
+            tx.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,'stream','runner','succeeded',$2)",
+                crate::pg_params![format!("command-{i}"), value.to_string()]).unwrap();
         }
-        let tx = db.read_transaction().unwrap();
         let projected: Vec<Value> = records(&tx, TICKETS).unwrap();
         let commands: Vec<Value> = records(&tx, COMMANDS).unwrap();
         let mut expected = ticket.clone();
@@ -319,5 +304,40 @@ mod tests {
         assert_eq!(originals[2], command, "Lazy input loading must still receive the original bytes");
         let originals: Vec<Value> = records(&tx, "SELECT data FROM tickets ORDER BY rowid").unwrap();
         assert_eq!(originals, vec![ticket.clone(), ticket]);
+    }
+
+    #[test]
+    fn long_execution_context_is_a_bounded_preview_but_original_input_and_full_record_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long-context");
+        let _store = Store::open_test(&path).unwrap();
+        let mut db = Connection::open_test(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+        let full = json!({"id":"command","agent_spec":{
+            "prompt":"分析🔧 context ".repeat(100_000),
+            "user_prompt":"Die ursprüngliche Eingabe bleibt unverändert.",
+            "continuation":{"root_command_id":"root"},
+            "files":[{"name":"test.txt","mime":"text/plain","data":"eA=="}]},
+            "result":{"agent":{"summary":"[yoloforge:publication-prepared]\nOriginal evidence"}}});
+        tx.execute("INSERT INTO commands(id,stream_id,runner_id,state,data)
+            VALUES('command','stream','runner','succeeded',$1)", [full.to_string()]).unwrap();
+        let projected: Vec<Value> = records(&tx, COMMANDS).unwrap();
+        let preview = projected[0]["agent_spec"]["prompt"].as_str().unwrap();
+        assert_eq!(preview.chars().count(), 480);
+        assert!(preview.ends_with('…'));
+        assert_eq!(projected[0]["agent_spec"]["user_prompt"], full["agent_spec"]["user_prompt"]);
+        assert_eq!(projected[0]["agent_spec"]["continuation"], full["agent_spec"]["continuation"]);
+        assert_eq!(projected[0]["result"], full["result"]);
+        assert!(projected[0].to_string().len() < 2048);
+        let original: Vec<Value> = records(&tx, "SELECT data FROM commands").unwrap();
+        assert_eq!(original, vec![full]);
+        tx.execute_batch("SAVEPOINT change;
+            UPDATE commands SET data=jsonb_set(data::jsonb,'{agent_spec,prompt}','\"new context\"')::text
+            WHERE id='command';").unwrap();
+        let updated: Vec<Value> = records(&tx, COMMANDS).unwrap();
+        assert_eq!(updated[0]["agent_spec"]["prompt"], "new context");
+        tx.execute_batch("ROLLBACK TO change").unwrap();
+        assert_eq!(records::<Value>(&tx, COMMANDS).unwrap(), projected);
     }
 }
