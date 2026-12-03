@@ -60,7 +60,10 @@ pub async fn prepare(
                 workspace.branch = spec.branch.clone(); // receipt identifies the preparation mode
                 CommandOutput::Workspace { workspace }
             }
-            Err(_) => CommandOutput::WorkspaceError { workspace_error: "Release Agent requires an existing target-branch checkout".into() },
+            Err(error) => {
+                eprintln!("Release Agent checkout preparation for {} failed: {error:#}", record.command.id);
+                CommandOutput::WorkspaceError { workspace_error: factory_protocol::releases::AGENT_CHECKOUT_UNAVAILABLE.into() }
+            }
         };
     }
     if let Some(spec) = record.command.workspace_spec.as_ref().filter(|spec| spec.setup.as_ref()

@@ -296,7 +296,10 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
         }
     }
     if direct.release_agent && matches!(&command.result, Some(CommandOutput::Agent { agent })
-        if agent.summary == release_protocol::AGENT_SESSION_MISSING) {
+        if agent.phase == AgentPhase::Failed
+            && matches!(agent.summary.as_str(), release_protocol::AGENT_SESSION_MISSING | release_protocol::AGENT_LOCATION_CHANGED))
+        && command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
+    {
         let spec = command.agent_spec.as_ref().ok_or(StoreError::Internal)?;
         // Older first turns stored the composed prompt without its original input.
         let prompt = spec.user_prompt.as_deref().unwrap_or_else(|| {
