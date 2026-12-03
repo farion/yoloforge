@@ -1875,7 +1875,12 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     let (text, markers) = render(&mut app, vec![]);
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(!text.iter().any(|line| line == crate::tr!("Die App gleicht die Zustellung automatisch ab.")));
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 1);
+    app.backend.emit_for_test(Event::Request(request, Err(crate::backend::Failure {
+        message: "Network timeout again".into(), uncertain: true,
+    })));
+    app.receive();
+    assert_eq!(app.notices.len(), notices + 1, "Delivery retries must not repeat the toast");
     assert_eq!(app.settings.pending.len(), 1);
     app.backend.emit_for_test(Event::Request(request, Ok(json!(turn))));
     app.receive();
@@ -1883,7 +1888,7 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [crate::conversation::PENDING_PROMPT_MARKER]);
     assert!(text.iter().any(|line| line == prompt), "{text:?}");
     assert!(app.session_prompts[&root].draft.prompt.is_empty());
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 1);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands.iter_mut()
         .find(|cmd| cmd.id == command).unwrap().state = CommandState::Succeeded;
@@ -1914,9 +1919,56 @@ fn session_prompt_appears_on_submit_and_is_replaced_by_its_archived_message() {
     assert_eq!(markers, [BLUE, RED]);
     assert!(text.iter().any(|line| line == "Nicht angenommener Prompt"), "{text:?}");
     assert!(!text.iter().any(|line| line == crate::tr!("Fehlgeschlagen")));
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 2);
+    assert!(app.notices.last().unwrap().0.contains(crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")));
     assert!(app.action_errors.last().unwrap().1.contains("Request rejected"));
     assert_eq!(app.session_prompts[&root].draft.prompt, "Nicht angenommener Prompt");
+}
+
+#[test]
+fn session_prompt_runner_failure_shows_one_toast_without_replaying_history() {
+    use crate::backend::Event;
+    for (summary, expected) in [
+        (factory_protocol::releases::CONTINUATION_NOT_SENT, crate::tr!(
+            "Session konnte nicht fortgesetzt werden. Der Prompt wurde nicht gesendet. Intent erneut einreihen; der Worktree bleibt erhalten.")),
+        (WORKSPACE_IDENTITY_FAILURE, crate::tr!(
+            "Worktree konnte nicht verifiziert werden. Der Prompt wurde nicht gesendet. Runner-Zuordnung und Worktree prüfen.")),
+        ("Technical error with HTTP details", crate::tr!("Session-Prompt fehlgeschlagen. Details stehen im Log.")),
+    ] {
+        let mut app = fixture();
+        let mut snapshot = app.snapshot.as_deref().unwrap().clone();
+        snapshot.questions.clear();
+        let mut turn = manual_command_receipt(&snapshot.commands[0], "los");
+        turn.state = CommandState::Accepted;
+        let id = turn.id;
+        snapshot.commands.push(turn);
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        let notices = app.notices.len();
+        let turn = snapshot.commands.iter_mut().find(|c| c.id == id).unwrap();
+        turn.state = CommandState::Failed;
+        let progress = AgentProgress {
+            phase: AgentPhase::Failed, summary: summary.into(),
+            session_id: String::new(), message_id: String::new(),
+        };
+        turn.agent_progress = Some(progress.clone());
+        turn.result = Some(CommandOutput::Agent { agent: progress });
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert_eq!(app.notices.len(), notices + 1);
+        assert_eq!(app.notices.last().unwrap().0, expected);
+        assert!(app.action_errors.last().unwrap().1.contains(summary));
+        app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.clone())));
+        app.receive();
+        assert_eq!(app.notices.len(), notices + 1, "Repeated snapshots must not repeat the toast");
+
+        let mut historical = fixture();
+        historical.snapshot = None;
+        let before = historical.notices.len();
+        historical.backend.emit_for_test(Event::Snapshot(Ok(snapshot)));
+        historical.receive();
+        assert_eq!(historical.notices.len(), before, "Connecting must not replay old failures");
+    }
 }
 
 #[test]
@@ -1970,7 +2022,7 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     app.backend.emit_for_test(Event::Snapshot(Ok(failed)));
     app.receive();
     assert_eq!(app.submitted_session_prompts(0).values().next().unwrap().1, crate::app::RED);
-    assert_eq!(app.notices.len(), notices);
+    assert_eq!(app.notices.len(), notices + 1);
 
     direct.preparation_failed = false;
     direct.root_command_id = Some(command.id);

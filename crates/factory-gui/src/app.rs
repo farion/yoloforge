@@ -166,6 +166,7 @@ pub struct App {
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
     pub(crate) rejected_session_prompts: BTreeMap<(CommandId, u64), crate::conversation::SubmittedPrompt>,
+    reported_session_failures: BTreeSet<CommandId>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub local_runners_busy: bool,
@@ -299,6 +300,7 @@ impl App {
             session_prompts: BTreeMap::new(),
             queued_session_prompts: BTreeMap::new(),
             rejected_session_prompts: BTreeMap::new(),
+            reported_session_failures: BTreeSet::new(),
             confirmed_session_prompts: BTreeMap::new(),
             local_runners_busy: false,
             restarting_runner: None,
@@ -485,6 +487,7 @@ impl App {
         self.tabs.clear();
         self.queued_session_prompts.clear();
         self.rejected_session_prompts.clear();
+        self.reported_session_failures.clear();
         for (_, composer) in std::mem::take(&mut self.session_prompts) { composer.persist(self); }
         self.active_tab = 0;
         self.detail = None;
@@ -1813,10 +1816,44 @@ impl App {
                     let reconnected = !self.online && (self.updated.is_some() || self.error.is_some());
                     let direct_preparation_failed = self.snapshot.as_ref().is_some_and(|old|
                         s.directs.iter().any(|direct| direct.preparation_failed
-                            && !self.queued_session_prompts.range((direct.id, 0)..=(direct.id, u64::MAX)).any(|(_, (_, execution, _))| execution.is_none())
                             && old.directs.iter().any(|previous|
                             previous.id == direct.id && !previous.preparation_failed))
                     );
+                    // Acceptance of a prompt is not confirmation that OpenCode received it.
+                    // Report later Runner failures too, once, without replaying historical errors.
+                    let failed_prompts: Vec<_> = s.commands.iter().chain(&s.deferred_manual_turns)
+                        .filter(|command| command.state == CommandState::Failed
+                            && command.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn)
+                            && !self.reported_session_failures.contains(&command.id)
+                            && (self.queued_session_prompts.values().any(|(_, execution, _)|
+                                *execution == Some(command.id))
+                                || self.snapshot.as_ref().is_some_and(|old|
+                                    old.boot_id == s.boot_id && old.commands.iter().chain(&old.deferred_manual_turns)
+                                        .any(|previous| previous.id == command.id && previous.state != CommandState::Failed))))
+                        .map(|command| {
+                            let project = s.streams.iter().find(|stream| stream.id == command.stream_id).map(|stream| stream.project_id);
+                            let progress = match &command.result {
+                                Some(CommandOutput::Agent { agent }) => Some(agent),
+                                _ => command.agent_progress.as_ref(),
+                            };
+                            let summary = progress.map_or("", |progress| progress.summary.as_str());
+                            let message = match summary {
+                                factory_protocol::releases::CONTINUATION_NOT_SENT => crate::tr!(
+                                    "Session konnte nicht fortgesetzt werden. Der Prompt wurde nicht gesendet. Intent erneut einreihen; der Worktree bleibt erhalten."),
+                                WORKSPACE_IDENTITY_FAILURE => crate::tr!(
+                                    "Worktree konnte nicht verifiziert werden. Der Prompt wurde nicht gesendet. Runner-Zuordnung und Worktree prüfen."),
+                                WORKSPACE_SCRATCH_WRITE_FAILURE => crate::tr!(
+                                    "Workspace-Prüfung konnte nicht schreiben. Der Prompt wurde nicht gesendet. Speicherplatz und Schreiblimit des Runners prüfen."),
+                                _ => crate::tr!("Session-Prompt fehlgeschlagen. Details stehen im Log."),
+                            };
+                            (command.id, project, message, summary.to_owned())
+                        }).collect();
+                    for (id, project, message, summary) in failed_prompts {
+                        self.reported_session_failures.insert(id);
+                        self.project_notice(ToastKind::Error, project, message);
+                        self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({id}): {summary}")));
+                        if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                    }
                     if self
                         .snapshot
                         .as_ref()
@@ -1893,7 +1930,7 @@ impl App {
                     self.settings_dirty |= self.settings.question_drafts.len() != before;
                     self.snapshot = Some(std::sync::Arc::new(s));
                     if direct_preparation_failed {
-                        self.notice(crate::tr!("Manuelle Session konnte nicht gestartet werden. Details stehen im Log."));
+                        self.notice_error(crate::tr!("Manuelle Session konnte nicht gestartet werden. Details stehen im Log."));
                     }
                     self.updated = Some(Instant::now());
                     self.online = true;
@@ -2624,6 +2661,14 @@ impl App {
                             }
                             self.action_errors.push((crate::overview::now_ms(), format!("Session-Prompt ({} · {}): {}", request.server, request.path, error.message)));
                             if self.action_errors.len() > 50 { self.action_errors.remove(0); }
+                            if !error.uncertain || !self.delivery_retry_after.contains_key(&id) {
+                                self.project_notice(if error.uncertain { ToastKind::Warning } else { ToastKind::Error }, toast_project,
+                                    if error.uncertain {
+                                        crate::tr!("Bestätigung fehlt. Die Anfrage wird erneut geprüft; bitte nicht nochmals absenden.")
+                                    } else {
+                                        crate::tr!("Session-Prompt konnte nicht gesendet werden. Dein Entwurf bleibt erhalten. Details stehen im Log.")
+                                    });
+                            }
                         }
                     }
                     if let Some(ticket_id) = self.settings.pending.iter().find(|r| r.id == id && r.method == "DELETE" && r.server == self.server)
