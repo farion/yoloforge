@@ -316,9 +316,9 @@ fn discussion_status(s: &Snapshot, t: &Ticket) -> &'static str {
             return question_status(QuestionState::AnswerQueued);
         }
         match c.state {
-            // A completed turn without an open question needs an explicit
-            // handoff, not another answer. Chat prompts only continue discussion.
-            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Diskussion: Umsetzung einreihen"),
+            // A completed proposal is not an implementation approval. Natural
+            // language questions and choices need a reply too, without a Form.
+            CommandState::Succeeded if c.kind == CommandKind::RunAgent => return crate::tr!("Diskussion: Antwort benötigt"),
             CommandState::Pending | CommandState::Accepted | CommandState::Succeeded
                 if c.kind == CommandKind::PrepareWorkspace => return crate::tr!("Wird vorbereitet"),
             _ => {

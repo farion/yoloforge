@@ -1140,17 +1140,15 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    let handoff = crate::tr!("Diskussion: Umsetzung einreihen");
-    assert_status(s, handoff);
+    assert_status(s, input);
     assert!(!command_waits_for_answer(s, &s.commands[0]));
     assert!(inbox_discussions(s, s.tickets[0].project_id).iter().any(|entry| entry.open));
-    assert_eq!(crate::views::status_color(handoff), crate::views::status_color(input));
 
-    // Answered questions must not keep the completed discussion in "reply needed".
+    // Answering an earlier Form does not approve the current proposal.
     let mut previous_question = s.questions.pop().unwrap();
     previous_question.state = QuestionState::Answered;
     s.questions.push(previous_question.clone());
-    assert_status(s, handoff);
+    assert_status(s, input);
     s.questions.clear();
 
     previous_question.state = QuestionState::Pending;
@@ -1368,7 +1366,7 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
 }
 
 #[test]
-fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
+fn completed_discussion_waits_for_a_reply_and_keeps_explicit_menu_actions() {
     for (main, action, size) in [
         (true, "implement", egui::vec2(1360.0, 900.0)),
         (false, "close", egui::vec2(820.0, 560.0)),
@@ -1415,9 +1413,9 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         for _ in 0..2 { let _ = draw(&mut app, vec![]); }
         let completed_turn = draw(&mut app, vec![]);
         let text = texts(&completed_turn);
-        assert_eq!(text.iter().filter(|label| *label == crate::tr!("Umsetzung starten")).count(), 1);
-        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-        assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
@@ -1464,6 +1462,59 @@ fn discussion_shows_start_button_when_ready_and_keeps_both_menu_actions() {
         let _ = draw(&mut app, click_events(more.center()));
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
+    }
+}
+
+#[test]
+fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.extend([DISCUSSION_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into()]);
+        snapshot.questions.clear();
+        let root = snapshot.commands[0].id;
+        let command = &mut snapshot.commands[0];
+        command.state = CommandState::Succeeded;
+        command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        let spec = command.agent_spec.as_mut().unwrap();
+        spec.discussion = true;
+        spec.read_only = true;
+        spec.prompt = "Was für Möglichkeiten siehst du?".into();
+        spec.user_prompt = Some(spec.prompt.clone());
+        snapshot.manual_sessions.push(root);
+        snapshot.tickets[0].execution_command = Some(root);
+        snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        snapshot.tickets[0].status = TicketState::InProgress;
+        let ticket = snapshot.tickets[0].id;
+        app.view_intent(ticket);
+        app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
+            sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+            message: json!({"id":"msg_options","type":"assistant","finish":"stop",
+                "text":"Drei Möglichkeiten: beim Scrollen nachladen, serverseitig suchen oder nach Datum filtern. Welche Variante möchtest du?"}),
+        })]);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            ..Default::default()
+        }, |ctx| app.draw_shell(ctx));
+        let _ = draw(&mut app, vec![]);
+        let output = draw(&mut app, vec![]);
+        let mut text = vec![];
+        for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")
+            || label == crate::tr!("Diskussion: Umsetzung einreihen")));
+        assert!(app.settings.pending.is_empty(), "A proposal must not trigger implementation");
+        let reply = "Bitte die Vor- und Nachteile der drei Varianten zuerst erklären.";
+        app.session_prompts.get_mut(&root).unwrap().draft.prompt = reply.into();
+        let _ = draw(&mut app, vec![]);
+        let send = ctx.data(|data| data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        let _ = draw(&mut app, click_events(send.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected exactly one discussion reply"); };
+        assert_eq!(request.path, format!("/v1/commands/{root}/manual-prompt"));
+        assert_eq!(request.body["prompt"], reply);
+        assert!(request.body.get("action").is_none());
     }
 }
 
@@ -2943,8 +2994,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
-    // A finished discussion without an open question needs an explicit
-    // handoff, rather than claiming that another answer is missing.
+    // A finished proposal still awaits the user's reply, even without a native Form.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
@@ -2960,8 +3010,8 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     for shape in &output.shapes {
         shape_text(&shape.shape, &mut labels);
     }
-    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
     assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
@@ -6710,9 +6760,9 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     let output = draw(&mut app, vec![]);
     let mut text = Vec::new();
     for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
-    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
-    assert!(text.iter().any(|label| label == crate::tr!("Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort.")));
+    assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
+    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(text.iter().any(|label| label == crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe.")));
     let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-discussion-inbox-open", root)))).unwrap();
     let _ = draw(&mut app, click_events(button.center()));
     assert!(app.dialog.is_none());

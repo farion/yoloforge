@@ -1405,8 +1405,8 @@ impl App {
                                 let status = entry.ticket.map(|t| task_display_status(&s, t))
                                     .unwrap_or(crate::tr!("Diskussion: Antwort benötigt"));
                                 badge(ui, status, AMBER);
-                                if status == crate::tr!("Diskussion: Umsetzung einreihen") {
-                                    ui.label(crate::tr!("Keine offene Frage. Im Session-Menü „Umsetzung einreihen“ oder „Ohne Umsetzung abschließen“ wählen. Weitere Prompts setzen nur die Diskussion fort."));
+                                if status == crate::tr!("Diskussion: Antwort benötigt") {
+                                    ui.label(crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe."));
                                 }
                             } else {
                                 ui.colored_label(MUTED, crate::tr!("Diskussion"));
@@ -2663,7 +2663,6 @@ impl App {
     }
 
     fn session_content(&mut self, ui: &mut egui::Ui, index: usize) {
-        let action_padding = ui.spacing().button_padding;
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
         let direct = self.tabs[index].direct_id.and_then(|id|
@@ -2677,9 +2676,6 @@ impl App {
             .filter_map(|q| crate::dialogs::session_radio_schema(q).map(|schema| (q, schema)))
             .min_by_key(|(q, _)| (!needs_answer(q), q.id));
         let prompt_blocked = !active_questions.is_empty();
-        let discussion_start = self.snapshot.as_ref().filter(|s| s.manual_sessions.contains(&root))
-            .and_then(|_| self.discussion_ticket(root))
-            .filter(|_| !prompt_blocked && self.discussion_ready(root));
         let awaiting_session = self.tabs[index].awaiting_session;
         let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session).and_then(|id| {
             let s = self.snapshot.as_deref()?;
@@ -2893,8 +2889,7 @@ impl App {
                 }
                 1
             });
-            let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty()
-                || discussion_start.is_some();
+            let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
@@ -2930,22 +2925,6 @@ impl App {
                         conversation::question_with_choice_blocker(ui, question, Some(self), choice_blocked);
                     }
                 });
-            }
-            if let Some(ticket) = discussion_start.filter(|_| !working) {
-                if empty {
-                    ui.add_space(36.0); // Keep the action below the empty transcript status.
-                }
-                let label = crate::tr!("Umsetzung starten");
-                let blocked = self.discussion_blocker(root, ticket);
-                let response = egui::Frame::new()
-                    .inner_margin(egui::Margin { left: conversation::REPLY_INSET, ..egui::Margin::ZERO })
-                    .show(ui, |ui| {
-                        ui.spacing_mut().button_padding = action_padding;
-                        design::button(ui, egui::Button::new(label), blocked)
-                    }).inner;
-                if response.clicked() {
-                    self.set_discussion_exit(root, ticket, label, DiscussionAction::Implement);
-                }
             }
             // Virtual rows already end with a blank line. The content after them
             // needs the same clearance, inside the scroll area so it follows the end.
