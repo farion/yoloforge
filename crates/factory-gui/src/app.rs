@@ -480,6 +480,8 @@ impl App {
         self.notification_states_updated = None;
         self.events.clear();
         self.event_cursor = 0;
+        self.event_before = None;
+        self.events_loading = false;
         self.tabs.clear();
         self.queued_session_prompts.clear();
         self.rejected_session_prompts.clear();
@@ -558,7 +560,10 @@ impl App {
         self.settings.page
     }
     pub fn navigate(&mut self, target: Target) {
-        if !self.online { self.enter_offline_mode(); return; }
+        if !self.online && !matches!(target, Target::Diagnose(_)) {
+            self.enter_offline_mode();
+            return;
+        }
         match target {
             Target::Task(_, task) => self.view_task(task),
             Target::Questions(project, session) => {
@@ -595,7 +600,7 @@ impl App {
         self.settings_dirty = true;
     }
     pub fn set_page(&mut self, page: Page) {
-        if !self.online && page != Page::Tasks { return; }
+        if !self.online && !page.available_offline() { return; }
         if page == Page::Settings {
             self.dialog = Some(Dialog::FactorySettings);
             return;
@@ -611,7 +616,7 @@ impl App {
         self.active_tab = 0;
         self.restore_view();
         self.settings_dirty = true;
-        if page == Page::Diagnostics && self.events.is_empty() && !self.events_loading {
+        if page == Page::Diagnostics && self.online && self.events.is_empty() && !self.events_loading {
             self.events_loading = true;
             self.backend.history(None);
         }

@@ -615,7 +615,6 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
         ("test-project-navigation", Page::Releases),
         ("test-project-navigation", Page::Synchronization),
         ("test-factory-navigation", Page::Infrastructure),
-        ("test-factory-navigation", Page::Diagnostics),
         ("test-factory-navigation", Page::Overview),
     ] {
         let rect: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new((navigation, page)))).unwrap();
@@ -640,6 +639,56 @@ fn offline_shell_redirects_disables_navigation_and_shows_status_in_header() {
     app.new_task();
     assert!(matches!(&app.dialog, Some(Dialog::Task(task)) if !task.read_only));
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn log_is_reachable_without_a_connection_and_stays_open_on_connection_loss() {
+    use crate::backend::Event;
+
+    let mut app = fixture();
+    let snapshot = app.snapshot.take().unwrap();
+    app.online = false;
+    app.settings.project = None;
+    let error = "Factory connection refused";
+    app.backend.emit_for_test(Event::Snapshot(Err(error.into())));
+    app.receive();
+
+    let ctx = app.backend.context().clone();
+    let render = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let assert_log = |app: &mut App, messages: &[&str]| {
+        for _ in 0..3 { let _ = render(app, vec![]); }
+        let output = render(app, vec![]);
+        let mut text = vec![];
+        for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
+        assert_eq!(app.page(), Page::Diagnostics);
+        for message in messages {
+            assert!(text.iter().any(|line| line.contains(message)), "{text:?}");
+        }
+    };
+
+    for _ in 0..3 { let _ = render(&mut app, vec![]); }
+    let log: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-factory-navigation", Page::Diagnostics)))).unwrap();
+    let _ = render(&mut app, click_events(log.center()));
+    assert_log(&mut app, &[error]);
+    assert!(!app.events_loading, "Opening the log offline must not start a history request");
+
+    app.backend.emit_for_test(Event::Snapshot(Ok(snapshot.as_ref().clone())));
+    app.receive();
+    assert!(app.online);
+    app.events.push(FactoryEvent { sequence: 1, kind: "command.created".into(),
+        aggregate_id: "cached-event".into(), created_unix_ms: 1, payload: json!({}) });
+    let lost = "Factory connection lost";
+    app.backend.emit_for_test(Event::Snapshot(Err(lost.into())));
+    app.receive();
+    assert!(!app.online);
+    assert_log(&mut app, &[lost, "cached-event"]);
+
+    app.set_page(Page::Tasks);
+    app.navigate(Target::Diagnose(None));
+    assert_log(&mut app, &[lost]);
 }
 
 #[test]

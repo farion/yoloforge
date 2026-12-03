@@ -60,6 +60,10 @@ pub enum Page {
     Overview,
 }
 impl Page {
+    pub fn available_offline(self) -> bool {
+        matches!(self, Self::Tasks | Self::Diagnostics)
+    }
+
     pub fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {

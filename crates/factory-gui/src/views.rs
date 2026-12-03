@@ -258,7 +258,7 @@ impl App {
                                              s, project, page, &self.settings.archived_orchestrator_failures),
                                      )
                                  };
-                                     let blocked = if page == Page::Tasks { None } else { design::offline(self.online) };
+                                      let blocked = design::offline(self.online || page.available_offline());
                                     let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                        let selected = self.page() == page;
                                         if page == Page::Synchronization && blocked.is_none() {
@@ -295,7 +295,8 @@ impl App {
                                 Page::Infrastructure,
                                 Page::Diagnostics,
                             ] {
-                                 let row = ui.add_enabled_ui(self.online, |ui| {
+                                  let blocked = design::offline(self.online || page.available_offline());
+                                  let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                      let selected = self.page() == page;
                                       if page == Page::Overview && working {
                                            design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
@@ -338,7 +339,7 @@ impl App {
                                          design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, unread)
                                      }
                                  }).inner;
-                                let row = design::disabled_tooltip(row, design::offline(self.online));
+                                 let row = design::disabled_tooltip(row, blocked);
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| {
                                     d.insert_temp(
@@ -422,7 +423,7 @@ impl App {
                     crate::project_sync_view::show(ui, self);
                     return;
                 }
-                if !self.online {
+                if !self.online && self.page() != Page::Diagnostics {
                     crate::offline::show(ui, self);
                     return;
                 }
