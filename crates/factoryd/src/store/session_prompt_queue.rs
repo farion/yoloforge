@@ -58,6 +58,7 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Use the discussion handoff after OpenCode finishes the current answer"));
             }
+            super::agent_handoff::supersede(tx, root)?;
             tx.execute("INSERT INTO session_prompt_queue(command_id,data) VALUES($1,$2)",
                 params![command.id.to_string(), serde_json::to_string(&body)?])?;
             Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root })

@@ -1401,6 +1401,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
         super::manual_sessions::advance_deferred(&tx)?;
+        super::agent_handoff::advance(&tx)?;
         let mut stmt = tx.prepare("SELECT data FROM scheduler_policies ORDER BY rowid NULLS FIRST")?;
         let rows = stmt
             .query_map([], |r| r.get::<_, String>(0))?

@@ -58,6 +58,48 @@ Implementer-, Orchestrator-, Supervisor- und Memorizer-Sessions laufen auf den
 Runnern. Das zentrale OpenCode im Server verwaltet Zugangsdaten für die
 Modell-Anbieter, führt aber keine Aufgaben aus.
 
+## Workflow-Tool für Implementer
+
+Das verwaltete Runner-OpenCode bindet `factory_handoff` ein. Es hat keine
+Zielparameter und gilt ausschließlich für den aktuellen Intent in der
+zugehörigen Top-Level-Implementer-Session. Reviewer, Merger, Directs,
+Discussion-/Read-only-Sessions und Subsessions erhalten dieses Tool nicht.
+Es ist keine Merge-, Tag- oder Deployment-Berechtigung.
+
+Der Server pinnt die Unterstützung über `AgentSpec.factory_handoff` am Auftrag.
+Alte Aufträge ohne dieses Feld bleiben kompatibel und erhalten kein vermeintlich
+funktionierendes Tool. Ein neuer geeigneter Turn von einem aktualisierten Server
+und ein aktualisierter verwalteter Runner sind erforderlich; nicht verwaltete
+OpenCode-Instanzen verwenden weiterhin die manuelle Rückgabe im Kopfmenü.
+
+Der Tool-Aufruf läuft als eigene Permission-Aktion durch den authentifizierten
+Runner-Kanal. Die Factory prüft Session, Rolle, Runner, Ownership-Epoch und
+aktuelle Ausführung. Sie speichert den Wunsch und bestätigt ihn ohne zusätzliche
+Git-Rechte oder pauschale Tool-Freigaben. Ablehnungen liefern dem Modell eine
+konkrete Fehlermeldung. Der Agent soll nach bestätigter Übergabe seinen Bericht
+abschließen, nicht behaupten, dass Review, Merge oder Deployment bereits erfolgt
+seien. In manuell geführten Sessions wartet er auf die entsprechende
+Nutzerrichtung, statt jede fertige Antwort automatisch zurückzugeben.
+
+Nach Turn-Ende muss der Runner einen erfolgreichen Review-Snapshot und das
+vollständige Archiv melden. Erst dann gibt die Factory die Session frei und
+startet Review; Merger folgt nur nach der bestehenden Freigabe. Der Wunsch
+überlebt Neustarts. Wiederholte Anfragen erzeugen keine zweite Übergabe.
+Neuere manuelle oder eingereihte Nutzereingaben überholen ihn ausdrücklich:
+zuerst deren Inhalt bearbeiten, danach gegebenenfalls erneut übergeben.
+Ein fehlgeschlagener Turn, fehlender Snapshot oder unbestätigter Tool-Empfang
+führt zu einem konkreten Inbox-Blocker mit Wiederaufnahmeaktion.
+
+Die bestehende Kopfmenü-Aktion „An Factory übergeben“ bleibt erhalten.
+`factory_save_intent` in Directs bleibt separat und erhält dadurch keine
+Übergaberechte.
+
+Zusätzlicher zustandsloser Plugin-Test (Node.js ≥ 18):
+
+```sh
+node --test crates/factory-runner/tests/factory_handoff_tool.test.mjs
+```
+
 ## Schnittstelle für die Oberfläche
 
 Beim Verbinden mit einer Factory ohne Standardmodell zeigt der Desktop einen

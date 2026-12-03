@@ -485,6 +485,11 @@ async fn advance(
     if spec.discussion {
         permissions = Some(factory_opencode::discussion_permissions());
     }
+    if args.managed_opencode.is_some() && agent_can_handoff(&command) {
+        let rules = permissions.get_or_insert_with(|| serde_json::json!([]));
+        rules.as_array_mut().context("Session permissions must be an array")?
+            .push(serde_json::json!({"action":FACTORY_HANDOFF_ACTION,"resource":"*","effect":"ask"}));
+    }
     if spec.role == factory_protocol::directs::ROLE || reviewed_merger(&command) {
         if permissions.is_none() {
             permissions = Some(serde_json::json!([]));
@@ -760,11 +765,14 @@ async fn advance(
             "Workspace identity changed before prompt"
         );
         // Mark cache ownership before filesystem writes, including partial preparation failures.
-        record.agent.as_mut().unwrap().input_prompt = Some(spec.prompt.clone());
+        let input_prompt = if agent_can_handoff(&command) {
+            format!("{}\n{}", spec.prompt, embedded_prompt!("implementer/factory-handoff.md"))
+        } else { spec.prompt.clone() };
+        record.agent.as_mut().unwrap().input_prompt = Some(input_prompt.clone());
         tokio::task::block_in_place(|| journal.save(record))?;
         let prompt = match tokio::task::block_in_place(|| {
             crate::input_files::restore(journal, std::path::Path::new(&current.path))?;
-            crate::input_files::prepare(std::path::Path::new(&current.path), command.id, &spec.prompt, &spec.files)
+            crate::input_files::prepare(std::path::Path::new(&current.path), command.id, &input_prompt, &spec.files)
         }) {
             Ok(prompt) => prompt,
             Err(error) => {
@@ -1081,6 +1089,14 @@ fn continuation_permission_upgrade(
         expected.as_ref() == observed
             || (expected.is_none() && observed.is_some_and(|v| v.as_array().is_some_and(Vec::is_empty)))
     };
+    // Only add the scoped handoff action to an exactly known existing ruleset;
+    // never replace arbitrary user permissions or upgrade another agent role.
+    if spec.factory_handoff && !spec.discussion && matches!(spec.role.as_str(), "" | "implementer")
+        && matches(factory_opencode::session_permissions(
+        false, spec.repo_skills.as_deref(), skills, mcps, true,
+    )) {
+        return true;
+    }
     if skills.is_empty() && matches(factory_opencode::session_permissions(
         false, spec.repo_skills.as_deref(), &[], mcps, false,
     )) {
@@ -1187,6 +1203,7 @@ mod tests {
     #[test]
     fn archived_continuation_can_narrow_known_legacy_skill_permissions_only() {
         let mut spec = AgentSpec {
+            factory_handoff: false,
             user_prompt: None,
             discussion: false,
             defer_publication: false,
@@ -1203,6 +1220,12 @@ mod tests {
         assert!(continuation_permission_upgrade(&spec, &[], &[], None));
         let unrelated = json!([{"action":"shell","resource":"*","effect":"allow"}]);
         assert!(!continuation_permission_upgrade(&spec, &[], &[], Some(&unrelated)));
+        let current = factory_opencode::session_permissions(false, Some(&[]), &[], &[], true);
+        assert!(!continuation_permission_upgrade(&spec, &[], &[], current.as_ref()));
+        spec.factory_handoff = true;
+        assert!(continuation_permission_upgrade(&spec, &[], &[], current.as_ref()));
+        assert!(!continuation_permission_upgrade(&spec, &[], &[], Some(&unrelated)));
+        spec.factory_handoff = false;
         spec.repo_skills = Some(vec!["new-skill".into()]);
         assert!(!continuation_permission_upgrade(&spec, &[], &[], old.as_ref()));
         spec.continuation = None;
@@ -1295,6 +1318,7 @@ mod tests {
                 base_branch: "main".into(),
             }),
             agent_spec: Some(AgentSpec {
+                factory_handoff: false,
                 user_prompt: None,
                 discussion: false,
                 defer_publication: false,

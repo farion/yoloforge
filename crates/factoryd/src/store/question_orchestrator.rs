@@ -186,6 +186,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     drop(stmt);
     for (raw, previous) in rows {
         let q: Question = serde_json::from_str(&raw)?;
+        if super::agent_handoff::is_request(&q.external) { continue; }
         if q.orchestration_note == "human: automatic question evaluation timed out" {
             continue;
         }

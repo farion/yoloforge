@@ -201,14 +201,15 @@ impl Store {
                     save(&tx, value)?;
                 }
             } else {
-                let try_automatic = match can_check {
+                let handoff = super::agent_handoff::is_request(external);
+                let try_automatic = if handoff { false } else { match can_check {
                     Some(enabled) => enabled,
                     None => {
                         let enabled = super::question_orchestrator::can_check(&tx, &command)?;
                         can_check = Some(enabled);
                         enabled
                     }
-                };
+                }};
                 let mut value = Question {
                     orchestration_note: if try_automatic && (external.kind == QuestionKind::Permission
                         || super::question_orchestrator::can_check_form(&command, &external.payload)) {
@@ -225,6 +226,24 @@ impl Store {
                 };
                 tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,$3,$4,$5)",params![value.id.to_string(),id.to_string(),kind,external.external_id,serde_json::to_string(&value)?])?;
                 let sequence = append_event(&tx, "question.created", &value.id.to_string(), &value)?;
+                if handoff {
+                    let (decision, note) = match super::agent_handoff::request(&tx, &command, external) {
+                        Ok(()) => ("once", "Übergabewunsch gespeichert; Runner sichert nach Turn-Ende den Review-Snapshot."),
+                        Err(StoreError::Invalid(note)) => ("reject", note),
+                        Err(StoreError::WorkConflict | StoreError::NotFound) =>
+                            ("reject", "Session ist nicht mehr aktuell. Aktuelle Implementierung öffnen und dort erneut übergeben."),
+                        Err(error) => return Err(error),
+                    };
+                    value.answer = Some(if decision=="reject" {
+                        serde_json::json!({"decision":decision,"message":note})
+                    } else { serde_json::json!({"decision":decision}) });
+                    value.answer_request = Some(RequestId::new());
+                    value.state = QuestionState::AnswerQueued;
+                    value.orchestration_note = note.into();
+                    save(&tx, &mut value)?;
+                    existing.push(value);
+                    continue;
+                }
                 if try_automatic && external.kind == QuestionKind::Form {
                     super::question_orchestrator::try_documented_form(&tx, &value)?;
                     value = load(&tx, value.id)?;
@@ -299,6 +318,9 @@ impl Store {
             |r| r.get(0),
         )?;
         let command: RunnerCommand = serde_json::from_str(&data)?;
+        if super::agent_handoff::is_request(&value.external) {
+            return Err(StoreError::Invalid("Die Factory prüft diese Übergabe selbst. Blocker beheben und das Übergabe-Tool erneut ausführen."));
+        }
         if super::tasks::deletion_stop_requested(tx, command.id)? || super::controls::load(tx, command.stream_id)?
             .is_some_and(|c| c.state != PauseState::Released)
         {

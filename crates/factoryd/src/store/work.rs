@@ -875,7 +875,10 @@ impl Store {
             }
             validate_images(&images).map_err(StoreError::Invalid)?;
             validate_files(&files).map_err(StoreError::Invalid)?;
+            let factory_handoff = !supervised && !direct && !publication && role.is_empty()
+                && workspace_spec.as_ref().is_some_and(|w| w.target_git.is_none());
             Some(AgentSpec {
+                factory_handoff,
                 user_prompt: if intent_recovery && !manual_turn { Some(String::new()) }
                     else { (role.is_empty() && &prompt != original_prompt).then(|| original_prompt.clone()) },
                 discussion: false,

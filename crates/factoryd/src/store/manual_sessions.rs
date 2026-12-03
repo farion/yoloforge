@@ -107,7 +107,7 @@ pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCo
     Ok((latest, owner, serde_json::from_str(&ticket)?))
 }
 
-fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
+pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
     Ok(
         !matches!(cmd.state, CommandState::Pending | CommandState::Accepted)
             && tx.query_row(
@@ -399,6 +399,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         validate_prompt(body)?;
+        super::agent_handoff::supersede(tx, root)?;
         if !held(tx, owner.id)? {
             take_over(tx, &previous, &owner, &mut ticket)?;
         }

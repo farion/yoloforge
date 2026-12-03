@@ -256,6 +256,7 @@ mod tests {
             agent_progress: None,
             created_unix_ms: 0,
             agent_spec: Some(AgentSpec {
+                factory_handoff: false,
                 user_prompt: None,
                 discussion: false,
                 defer_publication: false,

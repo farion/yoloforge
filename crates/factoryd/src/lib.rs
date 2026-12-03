@@ -44,6 +44,7 @@ mod termination_routes;
 mod input_purge_routes;
 mod work_routes;
 mod project_sync_routes;
+mod snapshot_work;
 use access::*;
 use live::*;
 use work_routes::*;
@@ -106,6 +107,7 @@ struct App {
     stopping: Arc<std::sync::atomic::AtomicBool>,
     mcp_probes: Arc<tokio::sync::Mutex<mcp_probe::Probes>>,
     releases: Arc<tokio::sync::Mutex<releases::Runners>>,
+    snapshot_work: snapshot_work::Gate,
 }
 
 pub fn router(token: &str, store: Store) -> Router {
@@ -128,6 +130,7 @@ pub fn router_with_shutdown(
         stopping,
         mcp_probes: Default::default(),
         releases: Default::default(),
+        snapshot_work: Default::default(),
     };
     Router::new()
         .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
@@ -957,46 +960,41 @@ async fn desktop_snapshot(State(app): State<App>) -> Response {
     snapshot_response(app, true).await
 }
 async fn snapshot_response(app: App, compact: bool) -> Response {
-    let store = app.store.clone();
+    let gate = app.snapshot_work.clone();
     let queued = Instant::now();
-    let durable = match tokio::task::spawn_blocking(move || {
-        let queue_ms = queued.elapsed().as_millis();
-        if queue_ms >= 500 {
-            eprintln!("factory_db_timing operation=snapshot compact={compact} blocking_queue_ms={queue_ms}");
+    match gate.run(move || build_snapshot(app, compact, queued)).await {
+        Ok(response) => response,
+        Err(snapshot_work::Error::Busy) => {
+            let mut response = error(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Internal,
+                "Snapshot capacity busy; retry shortly");
+            response.headers_mut().insert("retry-after", axum::http::HeaderValue::from_static("2"));
+            response
         }
-        let mut snapshot = if compact {
-            store.desktop_snapshot()?
-        } else {
-            store.snapshot()?
-        };
-        if compact {
-            for ticket in &mut snapshot.tickets {
-                for image in &mut ticket.images {
-                    image.data = String::new();
-                }
-                for file in &mut ticket.files {
-                    file.data = String::new();
-                }
-            }
-            for command in &mut snapshot.commands {
-                if let Some(spec) = &mut command.agent_spec {
-                    for image in &mut spec.images {
-                        image.data = String::new();
-                    }
-                    for file in &mut spec.files {
-                        file.data = String::new();
-                    }
-                }
-            }
-        }
-        Ok::<_, StoreError>(snapshot)
-    })
-    .await
-    {
-        Ok(Ok(value)) => value,
-        _ => return db_error(StoreError::Internal, RequestId::new()),
+        Err(snapshot_work::Error::Worker) => db_error(StoreError::Internal, RequestId::new()),
+    }
+}
+
+fn build_snapshot(app: App, compact: bool, queued: Instant) -> Response {
+    let queue_ms = queued.elapsed().as_millis();
+    if queue_ms >= 500 {
+        eprintln!("factory_db_timing operation=snapshot compact={compact} blocking_queue_ms={queue_ms}");
+    }
+    let durable = if compact {
+        app.store.desktop_snapshot()
+    } else {
+        app.store.snapshot()
     };
-    let registry = app.registry.read().await;
+    let durable = match durable {
+        Ok(value) => value,
+        Err(error) => return db_error(error, RequestId::new()),
+    };
+    // Keep the registry lock only for the small transient projection, never
+    // while serializing the historical command list.
+    let (revision, runners) = {
+        let registry = app.registry.blocking_read();
+        (registry.revision, registry.entries.iter()
+            .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview))).collect())
+    };
     Json(Snapshot {
         project_sync: durable.project_sync,
         release_failures: durable.release_failures,
@@ -1022,12 +1020,8 @@ async fn snapshot_response(app: App, compact: bool) -> Response {
         protocol_version: PROTOCOL_VERSION,
         server_version: env!("CARGO_PKG_VERSION").into(),
         boot_id: app.boot_id,
-        revision: registry.revision,
-        runners: registry
-            .entries
-            .iter()
-            .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview)))
-            .collect(),
+        revision,
+        runners,
         projects: durable.projects,
         tickets: durable.tickets,
         event_cursor: durable.cursor,
