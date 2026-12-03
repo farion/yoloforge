@@ -73,7 +73,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private Runnable saveProjectDraft;
     private String screenTitle;
     private TextView screenHeading;
-    private enum Section { OVERVIEW, INTENTS, INBOX, SESSIONS, ACTIVITY, RELEASES, NOTIFICATIONS, INFRASTRUCTURE, LOG }
+    private enum Section { OVERVIEW, INTENTS, INBOX, SESSIONS, ACTIVITY, RELEASES, SYNC, NOTIFICATIONS, INFRASTRUCTURE, LOG }
     private Section section=Section.OVERVIEW;
     private boolean sessionArchive;
     private int activityRole;
@@ -254,7 +254,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         eventRefreshScheduled=false;
         if(!snapshotDirty||!foreground||!online)return;
         if(eventRefreshRunning||loading!=null||flyout!=null||composing||deliveryInFlight||archiveImageDialog!=null||(!inlineDrafts.isEmpty()&&liveConversation==null)||
-            !Arrays.asList("Overview","Sessions","Intents","Intent","Inbox","Projektaktivität","Infrastructure","Releases","Log","OpenCode").contains(screenTitle)){
+            !Arrays.asList("Overview","Sessions","Intents","Intent","Inbox","Projektaktivität","Infrastructure","Releases","Synchronisierung","Log","OpenCode").contains(screenTitle)){
             scheduleEventRefresh(1000);return;
         }
         snapshotDirty=false;
@@ -426,7 +426,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             ImageButton menu=iconButton(header,R.drawable.ic_dots_three,"Weitere Aktionen",null);
             menu.setOnClickListener(v->showNotificationActions(menu));
         }else if("Inbox".equals(title)) iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",()->{showQuestions=true;refresh();});
-        else if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Infrastructure").contains(title))
+        else if(Arrays.asList("Overview","Intents","Sessions","Projektaktivität","Releases","Synchronisierung","Infrastructure").contains(title))
             iconButton(header,R.drawable.ic_arrow_clockwise,"Aktualisieren",this::refresh);
         divider(surface);
         loading=null;
@@ -511,6 +511,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             releasesMenuRow=navigationRow(rows,R.drawable.ic_play,"Releases",section==Section.RELEASES,0,AMBER,this::releases);
             actionAvailability(releasesMenuRow,online?null:"Keine Verbindung zur Factory.","Releases");
         }
+        if(project!=null)navigationRow(rows,R.drawable.ic_arrow_clockwise,"Synchronisierung",section==Section.SYNC,0,this::projectSync);
         View space=new View(this);rows.addView(space,new LinearLayout.LayoutParams(-1,dp(12)));divider(rows);
         sectionLabel(rows,"FACTORY");
         navigationRow(rows,R.drawable.ic_squares_four,"Overview",section==Section.OVERVIEW,0,this::overview);
@@ -989,11 +990,69 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             case SESSIONS -> sessionList(false);
             case ACTIVITY -> sessionList(true);
             case RELEASES -> releases();
+            case SYNC -> projectSync();
             case NOTIFICATIONS -> factoryNotifications();
             case INFRASTRUCTURE -> infrastructure();
             case LOG -> showLog();
             case OVERVIEW -> overview();
         }
+    }
+    private static String syncPath(String project){return "/v1/projects/"+project+"/sync-repair";}
+    private String syncBlocker(ProjectSync sync){
+        if(!online)return "Keine Verbindung zur Factory.";
+        if(!new IntentFlow(snapshot).supports(ProjectSync.CAPABILITY))return "Factory für sichere Sync-Reparaturen aktualisieren.";
+        if(sync.revision()<0||sync.head.isEmpty()&&!sync.conflict)return "Noch kein gespeicherter Projektstand vorhanden.";
+        try{if(vault.get("pending")!=null)return "Der vorherige Auftrag wird noch abgeglichen.";}
+        catch(Exception failure){return "Der lokale Auftragsstatus ist nicht verfügbar.";}
+        return sync.repairInProgress()?"Eine Sync-Reparatur läuft bereits.":null;
+    }
+    private void projectSync(){
+        section=Section.SYNC;screen("Synchronisierung");
+        String project=projectId;
+        if(project==null){text("Wähle im Menü ein Projekt aus.");return;}
+        ProjectSync sync=new ProjectSync(snapshot,project,online);
+        text("Factory-Stand: "+(sync.head.isEmpty()?"Nicht bestätigt":sync.head));
+        if(sync.conflict)text("Widersprüchliche Projektstände. Eine Reparatur übernimmt den Factory-Stand.");
+        if(sync.repairInProgress())text("Sync-Reparatur läuft oder wartet auf einen Runner.");
+        String common=syncBlocker(sync);
+        List<ProjectSync.Row> targets=sync.targets();
+        Button all=FactoryStyle.button(this,"Alle Syncprobleme beheben",true);addControl(page,all,false);
+        actionAvailability(all,common!=null?common:sync.rows.stream().anyMatch(row->row.status()!=ProjectSync.Status.CURRENT&&!row.supported())
+            ?"Nicht alle betroffenen Runner unterstützen sichere Sync-Reparaturen. Bitte aktualisiere die betroffenen Runner."
+            :targets.isEmpty()&&!sync.conflict?"Keine weiteren Syncprobleme behebbar.":null,null);
+        all.setOnClickListener(v->confirmSyncRepair(project,sync,targets,true));
+        if(sync.rows.isEmpty())text("Noch kein Runner für dieses Projekt bekannt.");
+        for(ProjectSync.Row row:sync.rows){
+            sectionLabel(page,row.name());
+            int color=switch(row.status()){case FAILED->RED;case RUNNING->BLUE;case CURRENT->GREEN;default->MUTED;};
+            page.addView(pill(this,row.status().label,color),new LinearLayout.LayoutParams(-2,-2));
+            text("Bestätigter Stand: "+(row.applied().isEmpty()?"Nicht bestätigt":row.applied()));
+            if(row.pending()&&!row.connected())text("Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.");
+            if(row.status()==ProjectSync.Status.FAILED)text("Der Sync ist blockiert. Details stehen im Log.");
+            if(row.status()!=ProjectSync.Status.CURRENT){
+                Button repair=FactoryStyle.button(this,"Factory-Stand übernehmen",false);addControl(page,repair,false);
+                actionAvailability(repair,common!=null?common:!row.supported()?"Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."
+                    :row.pending()?"Für diesen Runner ist bereits eine Reparatur eingereiht.":null,null);
+                repair.setOnClickListener(v->confirmSyncRepair(project,sync,List.of(row),false));
+            }
+        }
+    }
+    private void confirmSyncRepair(String project,ProjectSync sync,List<ProjectSync.Row> targets,boolean all){
+        List<String> ids=targets.stream().map(ProjectSync.Row::id).collect(java.util.stream.Collectors.toList());
+        String names=android.text.TextUtils.join(", ",targets.stream().map(ProjectSync.Row::name).collect(java.util.stream.Collectors.toList()));
+        compactConfirmation(all?"Alle Syncprobleme beheben":"Factory-Stand übernehmen",
+            (names.isEmpty()?"Projektkonflikt beheben.":"Betroffene Runner: "+names+".")+
+            " Lokale Abweichungen können überschrieben werden. Die Runner sichern sie vorher zur Wiederherstellung.","Reparatur einreihen",()->{
+                ProjectSync latest=new ProjectSync(snapshot,project,online);
+                String blocker=syncBlocker(latest);
+                if(blocker!=null){toast(blocker);return;}
+                if(!project.equals(projectId)||sync.revision()!=latest.revision()||!latest.targets().stream().map(ProjectSync.Row::id)
+                    .collect(java.util.stream.Collectors.toList()).containsAll(ids)){
+                    toast("Der Sync-Status hat sich geändert. Prüfe ihn vor einer neuen Bestätigung.");return;
+                }
+                try{write(syncPath(project),newRequest().put("revision",sync.revision()).put("runners",new JSONArray(ids)));}
+                catch(Exception failure){android.util.Log.w("YoloForge","Sync repair could not be saved",failure);toast("Sync-Reparatur konnte nicht gespeichert werden.");}
+            });
     }
     private void connectionDetails(){
         String endpoint;

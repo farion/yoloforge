@@ -1,0 +1,71 @@
+package dev.yoloforge.mobile;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.UUID;
+
+import static dev.yoloforge.mobile.IntentFlow.child;
+import static dev.yoloforge.mobile.IntentFlow.field;
+
+/** Projects the Factory's verification receipts, not an inferred Git checkout state. */
+final class ProjectSync {
+    static final String CAPABILITY="project-sync-repair-v1";
+    enum Status {
+        FAILED("Sync fehlgeschlagen"), RUNNING("Sync läuft"), CURRENT("Synchron"),
+        OFFLINE("Offline · Sync nicht bestätigt"), QUEUED("Reparatur eingereiht"), UNKNOWN("Abgleich ausstehend");
+        final String label;
+        Status(String label){this.label=label;}
+    }
+    record Row(String id,String name,Status status,String applied,boolean supported,boolean pending,boolean connected){}
+    final JSONObject state;
+    final String head;
+    final boolean conflict;
+    final List<Row> rows;
+
+    ProjectSync(JSONObject snapshot,String project,boolean online){
+        IntentFlow flow=new IntentFlow(snapshot);
+        state=child(child(snapshot,"project_sync"),project);
+        head=field(state,"head");
+        conflict=state!=null&&state.optJSONArray("conflict")!=null&&state.optJSONArray("conflict").length()>0;
+        JSONObject blocked=child(state,"blocked"),repairs=child(state,"repairs"),observed=child(state,"observed");
+        var known=new LinkedHashMap<String,Row>();
+        for(JSONObject runner:flow.list("runners")){
+            String id=field(runner,"id");
+            if(id.isEmpty())continue;
+            JSONObject evidence=child(child(runner,"project_sync_status"),project);
+            String applied=field(evidence,"applied");
+            boolean connected=online&&"online".equals(field(runner,"connection"));
+            boolean syncing=connected&&evidence!=null&&evidence.optBoolean("syncing");
+            boolean pending=repairs!=null&&repairs.has(id);
+            boolean failed=conflict||blocked!=null&&blocked.has(id);
+            Status status=pending&&syncing?Status.RUNNING:failed?Status.FAILED:!connected?Status.OFFLINE:
+                syncing?Status.RUNNING:pending?Status.QUEUED:evidence!=null&&evidence.optBoolean("confirmed")
+                    &&!head.isEmpty()&&head.equals(applied)?Status.CURRENT:Status.UNKNOWN;
+            boolean supported=false;
+            var capabilities=runner.optJSONArray("capabilities");
+            if(capabilities!=null)for(int i=0;i<capabilities.length();i++)supported|=CAPABILITY.equals(capabilities.optString(i));
+            known.put(id,new Row(id,runner.optString("name","Runner"),status,applied,supported,pending,connected));
+        }
+        for(JSONObject map:new JSONObject[]{observed,blocked,repairs}){
+            if(map==null)continue;
+            map.keys().forEachRemaining(key->{
+                String id=key.split("/",2)[0];
+                try{UUID.fromString(id);}catch(IllegalArgumentException notRunner){return;}
+                known.putIfAbsent(id,new Row(id,"Runner "+id,
+                    conflict||blocked!=null&&blocked.has(id)?Status.FAILED:Status.OFFLINE,"",false,repairs!=null&&repairs.has(id),false));
+            });
+        }
+        var sorted=new ArrayList<>(known.values());
+        sorted.sort(Comparator.comparing(Row::name).thenComparing(Row::id));
+        rows=List.copyOf(sorted);
+    }
+
+    boolean repairInProgress(){return rows.stream().anyMatch(row->row.pending&&(row.status==Status.RUNNING||row.status==Status.QUEUED));}
+    List<Row> targets(){return rows.stream().filter(row->row.status!=Status.CURRENT&&!row.pending&&row.supported)
+        .collect(java.util.stream.Collectors.toList());}
+    long revision(){return state==null?-1:state.optLong("revision",-1);}
+}
