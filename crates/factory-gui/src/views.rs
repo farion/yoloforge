@@ -3395,7 +3395,8 @@ pub(crate) fn status_color(status: &str) -> egui::Color32 {
         crate::tr!("Eingereiht"), crate::tr!("Antwort gespeichert – wartet auf OpenCode"), crate::tr!("Merger eingereiht"), crate::tr!("Git Merge eingereiht"),
         crate::tr!("Wird vorbereitet"), crate::tr!("Orchestrator prüft"), crate::tr!("Wird abgeschlossen"),
         crate::tr!("Wird fortgesetzt"), crate::tr!("In Validierung"), crate::tr!("Review"),
-        crate::tr!("Dispatching"), crate::tr!("Implementieren"), crate::tr!("Mergen"), crate::tr!("Git Merge läuft"), crate::tr!("Warten auf Merger"),
+        crate::tr!("Dispatching"), crate::tr!("Initialisiere OpenCode"), crate::tr!("Implementieren"),
+        crate::tr!("Mergen"), crate::tr!("Git Merge läuft"), crate::tr!("Warten auf Merger"),
     ].contains(&status) { BLUE }
     else { MUTED }
 }
