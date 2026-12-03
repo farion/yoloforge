@@ -4012,12 +4012,16 @@ fn header_shows_connection_attempts_and_live_server_details() {
     runner.connection = ConnectionState::Unreachable;
     snapshot.runners.push(runner);
     let output = draw(&mut app);
-    assert!(has_status(&output, "Verbunden - Server v0.1.11 - Runner 1/2"));
+    assert!(has_status(&output, "Verbunden"));
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.job.text == "Factory v0.1.11")));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_version = "v0.1.12".into();
     snapshot.runners.pop();
     let output = draw(&mut app);
-    assert!(has_status(&output, "Verbunden - Server v0.1.12 - Runner 1/1"));
+    assert!(has_status(&output, "Verbunden"));
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.job.text == "Factory v0.1.12")));
     let snapshot = app.snapshot.as_deref().unwrap().clone();
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.receive();
@@ -4043,7 +4047,7 @@ fn header_shows_connection_attempts_and_live_server_details() {
     app.receive();
     let output = draw(&mut app);
     assert!(!app.connecting);
-    assert!(has_status(&output, "Verbunden - Server v0.1.12 - Runner 1/1"));
+    assert!(has_status(&output, "Verbunden"));
 
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.backend.emit_for_test(Event::ConnectionAttemptStarted);
@@ -4099,6 +4103,135 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
     }
     let _ = draw(&mut app, click_events(settings.center()));
     assert!(matches!(app.dialog, Some(Dialog::FactorySettings)));
+}
+
+#[test]
+fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
+    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, GEAR_SIX};
+    use crate::app::{BLUE, MUTED};
+
+    #[track_caller]
+    fn text(output: &egui::FullOutput, rect: egui::Rect, label: impl Fn(&str) -> bool) -> &egui::epaint::TextShape {
+        output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if rect.contains(t.pos) && label(&t.galley.job.text) => Some(t),
+            _ => None,
+        }).expect("missing text in the expected header slot")
+    }
+
+    let mut app = fixture();
+    let ctx = app.backend.context().clone();
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_version = "0.2.13".into();
+    let local_id = snapshot.runners[0].id;
+    let full_name = "Büro: sehr langer Runner-Name ohne Auslassungszeichen";
+    snapshot.runners[0].name = full_name.into();
+    snapshot.runners[0].version = "0.2.11".into();
+    snapshot.runners[0].project_sync = Some(project_sync::RunnerStatus {
+        projects: 1, behind: 1, blocked: 0, syncing: true,
+    });
+    let cloud_id = RunnerId::new();
+    snapshot.runners.push(RunnerView {
+        id: cloud_id, name: "Cloud Build".into(), location: RunnerLocation::Server,
+        version: "v0.2.12".into(), connection: ConnectionState::Unreachable,
+        ..snapshot.runners[0].clone()
+    });
+    let draw = |app: &mut App, width, time, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0))),
+        time: Some(time), events, ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let rect = |id| ctx.data(|d| d.get_temp::<egui::Rect>(id)).unwrap();
+    let wide = 820.0;
+    let output = draw(&mut app, wide, 0.1, vec![]);
+    let local = rect(egui::Id::new(("test-header-runner", local_id)));
+    let cloud = rect(egui::Id::new(("test-header-runner", cloud_id)));
+    let settings = rect(egui::Id::new("test-header-settings"));
+    let link = rect(egui::Id::new("test-header-connect"));
+    let top = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(wide, settings.bottom()));
+    let factory = text(&output, top, |s| s == "Factory v0.2.13");
+    assert!(link.right() < factory.pos.x && factory.pos.x + factory.galley.size().x < local.left());
+    assert!(local.right() < cloud.left() && cloud.right() < settings.left());
+    assert_eq!(output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if top.contains(t.pos) && t.galley.job.text == "·")).count(), 2);
+    assert_eq!(local.height(), crate::design::ICON_BUTTON_SIZE);
+    assert_eq!((cloud.top(), cloud.bottom()), (settings.top(), settings.bottom()));
+    let name = text(&output, local, |s| s.starts_with("Büro:"));
+    let version = text(&output, local, |s| s == "v0.2.11");
+    assert!(name.pos.y < version.pos.y && name.galley.size().x <= 120.0);
+    assert!(!name.galley.job.text.contains('…') && name.galley.job.text != full_name);
+    let alphas: Vec<_> = name.galley.job.sections.iter().map(|s| s.format.color.a()).collect();
+    assert_eq!(alphas.len(), 6);
+    assert!(alphas.windows(2).all(|a| a[0] > a[1]));
+    for (slot, glyph) in [(local, DESKTOP), (local, CLOCK), (cloud, CLOUD), (cloud, ARROWS_CLOCKWISE)] {
+        text(&output, slot, |s| s == glyph);
+    }
+    for label in ["Cloud Build", "v0.2.12", CLOUD, ARROWS_CLOCKWISE] {
+        assert_eq!(text(&output, cloud, |s| s == label).galley.job.sections[0].format.color, MUTED);
+    }
+    let mut time = 0.1;
+    assert_hover_tooltip(&ctx, local.center(), &format!(
+        "{full_name}\nv0.2.11 · Online\nSync: 1 Projekt hinterher · Sync läuft\nAktivität: 1 wartet auf Antwort"
+    ), |events| { time += 0.1; draw(&mut app, wide, time, events) });
+    for point in [factory.pos + factory.galley.size() / 2.0, local.center()] {
+        time += 0.1;
+        draw(&mut app, wide, time, click_events(point));
+        assert!(app.dialog.is_none());
+    }
+
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.questions.clear();
+    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    let gear = |output: &egui::FullOutput| {
+        let t = text(output, local, |s| s == GEAR_SIX);
+        (t.angle, t.galley.job.sections[0].format.color)
+    };
+    let first = gear(&draw(&mut app, wide, time + 0.2, vec![]));
+    let second = gear(&draw(&mut app, wide, time + 0.4, vec![]));
+    assert_ne!(first.0, second.0);
+    assert_eq!((first.1, second.1), (BLUE, BLUE));
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
+    for delta in [0.6, 0.8] {
+        assert_eq!(gear(&draw(&mut app, wide, time + delta, vec![])), (0.0, MUTED));
+        assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
+    }
+
+    let narrow = 530.0;
+    let output = draw(&mut app, narrow, time + 1.0, vec![]);
+    text(&output, top, |s| s == "Factory v0.2.13");
+    assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if top.contains(t.pos) && ["·", "v0.2.11", "v0.2.12"].contains(&t.galley.job.text.as_str()))));
+    let link = rect(egui::Id::new("test-header-connect"));
+    let logo = rect(egui::Id::new("test-header-logo"));
+    assert!(logo.right() < link.left());
+    draw(&mut app, narrow, time + 1.2, click_events(link.center()));
+    assert!(matches!(app.dialog, Some(Dialog::ConnectionInfo)));
+    for width in [narrow, wide] {
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 560.0));
+        for _ in 0..4 {
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(screen), ..Default::default()
+            }, |ctx| app.draw_dialog(ctx));
+        }
+        let modal = ctx.memory(|m| m.area_rect(egui::Id::new("factory-dialog"))).unwrap();
+        assert!(screen.shrink(30.0).contains_rect(modal), "{width}: {modal:?}");
+        let close = rect(egui::Id::new("test-dialog-close-rect"));
+        assert!(modal.contains_rect(close));
+        let _ = ctx.run(egui::RawInput {
+            screen_rect: Some(screen),
+            events: vec![egui::Event::PointerMoved(modal.center()), egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -600.0),
+                modifiers: egui::Modifiers::NONE,
+            }], ..Default::default()
+        }, |ctx| app.draw_dialog(ctx));
+        let redraw = || egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        for _ in 0..14 { let _ = ctx.run(redraw(), |ctx| app.draw_dialog(ctx)); }
+        let output = ctx.run(redraw(), |ctx| app.draw_dialog(ctx));
+        assert_eq!(rect(egui::Id::new("test-dialog-close-rect")), close);
+        let mut labels = Vec::new();
+        for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
+        for expected in ["Verbindungsübersicht", "Trennen", full_name, "Cloud Build", "v0.2.12"] {
+            assert!(labels.iter().any(|label| label.contains(expected)), "{width}: {expected}: {labels:?}");
+        }
+    }
 }
 
 #[test]

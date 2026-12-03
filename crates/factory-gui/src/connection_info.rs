@@ -1,8 +1,15 @@
 //! Connection overview using only already observed status, never credentials.
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED},
+    design,
     dialogs::Dialog,
+    infrastructure::{runner_sync, version_text, Activity},
 };
+use egui::{Color32, FontId, Galley};
+use egui_phosphor::regular as icons;
+use factory_core::{CommandState, ConnectionState, RunnerLocation};
+use factory_protocol::RunnerView;
+use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
 
 pub(crate) fn via_internet(app: &App) -> bool {
@@ -19,6 +26,120 @@ pub(crate) fn internet_tooltip() -> &'static str {
 
 pub(crate) fn connecting_label() -> &'static str {
     crate::tr!("Verbindung wird aufgebaut...")
+}
+
+fn runners(app: &App) -> impl Iterator<Item = RunnerDetails<'_>> {
+    app.snapshot.iter().flat_map(|snapshot| {
+        snapshot.runners.iter().filter(|runner| !app.runner_removed(runner.id)).map(|runner| {
+            RunnerDetails {
+                runner,
+                online: app.online && runner.connection == ConnectionState::Online,
+                activity: Activity::from_commands(snapshot, snapshot.commands.iter().filter(|c|
+                    c.runner_id == runner.id && matches!(c.state, CommandState::Pending | CommandState::Accepted))),
+            }
+        })
+    })
+}
+
+struct RunnerDetails<'a> {
+    runner: &'a RunnerView,
+    online: bool,
+    activity: Activity,
+}
+
+impl RunnerDetails<'_> {
+    fn icon(&self) -> &'static str {
+        match self.runner.location {
+            RunnerLocation::Local => icons::DESKTOP,
+            RunnerLocation::Server => icons::CLOUD,
+        }
+    }
+
+    fn tooltip(&self) -> String {
+        let version = version_text(Some(&self.runner.version), None);
+        let connection = if self.online { "Online" } else { crate::tr!("Offline") };
+        let sync = runner_sync(self.runner.project_sync, self.online).0;
+        let activity = self.activity.text();
+        let activity = if self.online { activity } else {
+            crate::tr!("{activity} (letzter Stand)", activity = activity)
+        };
+        let details = crate::tr!("Sync: {sync}\nAktivität: {activity}", sync = sync, activity = activity);
+        format!("{}\n{version} · {connection}\n{details}", self.runner.name)
+    }
+
+    fn sync_marker(&self) -> Option<(&'static str, Color32)> {
+        let sync = self.runner.project_sync?;
+        if sync.projects == 0 { return None; }
+        let (icon, color) = if sync.syncing {
+            (icons::ARROWS_CLOCKWISE, BLUE)
+        } else if sync.behind > 0 {
+            (icons::WARNING, AMBER)
+        } else {
+            return None;
+        };
+        Some((icon, if self.online { color } else { MUTED }))
+    }
+}
+
+pub(crate) struct HeaderRunner<'a> {
+    details: RunnerDetails<'a>,
+    name: Arc<Galley>,
+    version: Arc<Galley>,
+}
+
+pub(crate) fn header_runners<'a>(ui: &egui::Ui, app: &'a App) -> Vec<HeaderRunner<'a>> {
+    runners(app).map(|details| {
+        let color = if details.online { ui.visuals().text_color() } else { MUTED };
+        let name = design::faded_single_line(ui, design::single_line_title(&details.runner.name),
+            FontId::proportional(12.0), color, HeaderRunner::TEXT_MAX_WIDTH);
+        let version = ui.painter().layout_job(design::elided_text_job(
+            version_text(Some(&details.runner.version), None), FontId::proportional(11.0), MUTED,
+            HeaderRunner::TEXT_MAX_WIDTH, 1,
+        ));
+        HeaderRunner { details, name, version }
+    }).collect()
+}
+
+impl HeaderRunner<'_> {
+    const TEXT_MAX_WIDTH: f32 = 120.0;
+    const TEXT_INSET: f32 = 32.0;
+
+    pub(crate) fn width(&self) -> f32 {
+        Self::TEXT_INSET + self.name.size().x.max(self.version.size().x).min(Self::TEXT_MAX_WIDTH).ceil()
+    }
+
+    pub(crate) fn show(&self, ui: &mut egui::Ui) {
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(self.width(), design::ICON_BUTTON_SIZE), egui::Sense::hover(),
+        );
+        let color = if self.details.online { ui.visuals().text_color() } else { MUTED };
+        let glyph = |pos, text, size, color| {
+            ui.painter().text(pos, egui::Align2::CENTER_CENTER, text, FontId::proportional(size), color);
+        };
+        let center = rect.center().y;
+        glyph(egui::pos2(rect.left() + 10.0, center), self.details.icon(), 20.0, color);
+        if let Some((icon, color)) = self.details.sync_marker() {
+            glyph(egui::pos2(rect.left() + 23.0, center - 7.0), icon, 11.0, color);
+        }
+        let activity = &self.details.activity;
+        let activity_center = egui::pos2(rect.left() + 23.0, center + 7.0);
+        if activity.running > 0 {
+            design::paint_gear(ui, activity_center, 11.0, if self.details.online { BLUE } else { MUTED },
+                design::gear_angle(ui, self.details.online && ui.is_rect_visible(rect)));
+        } else if activity.waiting > 0 || activity.queued > 0 {
+            glyph(activity_center, icons::CLOCK, 11.0, MUTED);
+        }
+        let x = rect.left() + Self::TEXT_INSET;
+        let y = center - (self.name.size().y + self.version.size().y) / 2.0;
+        let text_painter = ui.painter().with_clip_rect(rect);
+        text_painter.galley(egui::pos2(x, y), self.name.clone(), color);
+        text_painter.galley(egui::pos2(x, y + self.name.size().y), self.version.clone(), MUTED);
+        let tooltip = self.details.tooltip();
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tooltip));
+        response.on_hover_text(tooltip);
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-header-runner", self.details.runner.id)), rect));
+    }
 }
 
 pub(crate) fn internet_link_badge(
@@ -83,6 +204,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 ui.end_row();
             }
         });
+    let mut runners = runners(app).peekable();
+    if runners.peek().is_some() {
+        ui.separator();
+        ui.label(egui::RichText::new("Runner").strong());
+        for runner in runners {
+            ui.add(egui::Label::new(runner.tooltip()).wrap());
+        }
+    }
 }
 
 pub fn actions(ui: &mut egui::Ui, app: &mut App) {

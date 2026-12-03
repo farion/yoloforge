@@ -51,9 +51,9 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   OpenCode-Sidebar und im OpenCode-Inhaltskopf sind einzeilig mit Ellipse.
   Volltexte bleiben per Tooltip bzw. Anzeige erreichbar; Dialoginhalte und
   OpenCode-Verlauf werden nicht auf eine Zeile beschränkt.
-  Ausnahme: Schmale OpenCode-Tabs in der oberen Tableiste blenden bei Kürzung
-  die letzten fünf sichtbaren Zeichen ohne Ellipse aus. Der vollständige Titel
-  bleibt im Tooltip; den Status zeigt ein farbiges Icon statt einer Pill.
+  Ausnahme: Schmale OpenCode-Tabs und Runner-Namen im globalen Header blenden
+  bei Kürzung die letzten fünf sichtbaren Zeichen ohne Ellipse aus. Der
+  vollständige Titel bzw. Name bleibt im Tooltip; den Status zeigen Icons.
 - **Dialoge:** ausreichend Abstand zum Fensterrand (32 pt Zielabstand) und
   umlaufender Innenabstand (24 pt). Gemeinsame Kopfzeile mit Titel und gut
   erreichbarem Schließen-X oben rechts: Die sichtbare Glyphe (nicht ihre

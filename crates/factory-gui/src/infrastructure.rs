@@ -21,8 +21,8 @@ impl Compatibility {
     }
 }
 
-fn version_text(version: Option<&str>, protocol: Option<u16>) -> String {
-    let version = version.filter(|v| !v.trim().is_empty()).map_or_else(
+pub(crate) fn version_text(version: Option<&str>, protocol: Option<u16>) -> String {
+    let version = version.map(str::trim).filter(|v| !v.is_empty()).map_or_else(
         || crate::tr!("Version unbekannt").into(),
         |v| if v.starts_with('v') { v.into() } else { format!("v{v}") });
     protocol.map_or_else(|| version.clone(), |protocol|
@@ -50,7 +50,7 @@ struct Node {
     color: Color32,
 }
 
-fn runner_sync(status: Option<factory_protocol::project_sync::RunnerStatus>, online: bool) -> (String, Color32) {
+pub(crate) fn runner_sync(status: Option<factory_protocol::project_sync::RunnerStatus>, online: bool) -> (String, Color32) {
     let Some(status) = status else { return (crate::tr!("Sync-Status unbekannt").into(), MUTED); };
     if status.projects == 0 { return (crate::tr!("Keine Sync-Projekte").into(), MUTED); }
     if status.behind == 0 {
@@ -69,53 +69,6 @@ fn runner_sync(status: Option<factory_protocol::project_sync::RunnerStatus>, onl
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum RunnerSyncIndicator { Idle, Current, Syncing }
-
-impl RunnerSyncIndicator {
-    pub(crate) const WIDTH: f32 = 14.0;
-
-    pub(crate) fn for_app(app: &App) -> Option<Self> {
-        let snapshot = app.snapshot.as_ref().filter(|_| app.online)?;
-        let mut current = true;
-        let mut has_projects = false;
-        for runner in snapshot.runners.iter().filter(|r| !app.runner_removed(r.id)) {
-            let online = runner.connection == ConnectionState::Online;
-            if let Some(sync) = runner.project_sync {
-                if online && sync.syncing { return Some(Self::Syncing); }
-                has_projects |= sync.projects > 0;
-                current &= online && sync.behind == 0;
-            } else {
-                current = false;
-            }
-        }
-        Some(if has_projects && current { Self::Current } else { Self::Idle })
-    }
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Idle => crate::tr!("Sync nicht bestätigt"),
-            Self::Current => crate::tr!("Sync aktuell"),
-            Self::Syncing => crate::tr!("Sync läuft"),
-        }
-    }
-
-    pub(crate) fn paint(self, ui: &egui::Ui, center: Pos2) {
-        use crate::design::{WORK_INDICATOR_COLORS, WORK_INDICATOR_DOT};
-        let (size, color) = match self {
-            Self::Idle => (3.0, WORK_INDICATOR_DOT),
-            Self::Current => (8.0, WORK_INDICATOR_COLORS[0]),
-            Self::Syncing => {
-                const STEP: f64 = 0.085;
-                let time = ui.input(|input| input.time);
-                let step = (time / STEP).floor() as usize;
-                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(STEP - time.rem_euclid(STEP)));
-                (8.0, WORK_INDICATOR_COLORS[step % WORK_INDICATOR_COLORS.len()])
-            }
-        };
-        ui.painter().rect_filled(Rect::from_center_size(center, Vec2::splat(size)), 0, color);
-    }
-}
 #[derive(Default)]
 struct Graph {
     columns: Vec<(&'static str, Vec<Node>)>,
@@ -134,10 +87,10 @@ fn now_ms() -> u64 {
 }
 
 #[derive(Default)]
-struct Activity {
-    running: usize,
-    waiting: usize,
-    queued: usize,
+pub(crate) struct Activity {
+    pub(crate) running: usize,
+    pub(crate) waiting: usize,
+    pub(crate) queued: usize,
 }
 impl Activity {
     fn current(snapshot: &Snapshot, command: &RunnerCommand) -> bool {
@@ -163,7 +116,7 @@ impl Activity {
             || snapshot.manual_sessions.contains(&command.session_root())
     }
 
-    fn from_commands<'a>(
+    pub(crate) fn from_commands<'a>(
         snapshot: &Snapshot,
         commands: impl Iterator<Item = &'a RunnerCommand>,
     ) -> Self {
@@ -190,7 +143,7 @@ impl Activity {
         }
         result
     }
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let mut parts = Vec::new();
         if self.running > 0 { parts.push(crate::tr!("{} aktiv", self.running)); }
         if self.waiting == 1 { parts.push(crate::tr!("1 wartet auf Antwort").into()); }
@@ -988,18 +941,19 @@ mod tests {
     }
 
     #[test]
-    fn runner_sync_labels_and_header_indicator_follow_confirmed_project_state() {
+    fn runner_sync_labels_and_header_markers_follow_confirmed_project_state() {
         use factory_protocol::project_sync::RunnerStatus;
         let mut app = live_fixture();
         app.settings.page = crate::model::Page::Infrastructure;
         let ctx = app.backend.context().clone();
         let mut slot = None;
-        for (frame, (behind, blocked, syncing, color, size, label)) in [
-            (3, 0, false, crate::design::WORK_INDICATOR_DOT, 3.0, "3 Projekte hinterher"),
-            (3, 1, false, crate::design::WORK_INDICATOR_DOT, 3.0, "3 Projekte hinterher · Sync blockiert"),
-            (3, 0, true, crate::design::WORK_INDICATOR_COLORS[2], 8.0, "3 Projekte hinterher · Sync läuft"),
-            (3, 0, true, crate::design::WORK_INDICATOR_COLORS[3], 8.0, "3 Projekte hinterher · Sync läuft"),
-            (0, 0, false, crate::design::WORK_INDICATOR_COLORS[0], 8.0, "Sync aktuell"),
+        use egui_phosphor::regular::{ARROWS_CLOCKWISE, WARNING};
+        let id = app.snapshot.as_ref().unwrap().runners[0].id;
+        for (frame, (behind, blocked, syncing, marker, label)) in [
+            (3, 0, false, Some((WARNING, AMBER)), "3 Projekte hinterher"),
+            (3, 1, false, Some((WARNING, AMBER)), "3 Projekte hinterher · Sync blockiert"),
+            (3, 0, true, Some((ARROWS_CLOCKWISE, BLUE)), "3 Projekte hinterher · Sync läuft"),
+            (0, 0, false, None, "Sync aktuell"),
         ].into_iter().enumerate() {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync = Some(RunnerStatus {
                 projects: 3, behind, blocked, syncing,
@@ -1009,17 +963,20 @@ mod tests {
                 time: Some((frame as f64 + 0.5) * 0.085),
                 ..Default::default()
             }, |ctx| app.draw_shell(ctx));
-            let link: Rect = ctx.data(|data| data.get_temp(egui::Id::new("test-header-connect"))).unwrap();
-            let center = Pos2::new(link.right() - 4.0, link.center().y);
-            assert_eq!(center, *slot.get_or_insert(center), "Indicator changes must not reflow the header");
-            assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Rect(rect)
-                if rect.rect == Rect::from_center_size(center, Vec2::splat(size)) && rect.fill == color)), "{label}");
+            let rect: Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-header-runner", id)))).unwrap();
+            assert_eq!(rect, *slot.get_or_insert(rect), "Sync changes must not reflow the header");
+            let painted = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if rect.contains(text.pos)
+                    && [WARNING, ARROWS_CLOCKWISE].contains(&text.galley.job.text.as_str()) =>
+                        Some((text.galley.job.text.as_str(), text.galley.job.sections[0].format.color)),
+                _ => None,
+            });
+            assert_eq!(painted, marker, "{label}");
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.job.text == label)), "{label}");
         }
         let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
         runner.connection = ConnectionState::Unreachable;
-        assert_eq!(RunnerSyncIndicator::for_app(&app), Some(RunnerSyncIndicator::Idle));
         assert_eq!(workers(&app, None, false, now_ms()).columns[0].1[0].sync.as_ref().unwrap().0,
             crate::tr!("Sync zuletzt aktuell"));
     }

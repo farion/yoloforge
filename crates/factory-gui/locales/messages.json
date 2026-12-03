@@ -923,10 +923,8 @@
     "Verbindung wird aufgebaut...",
     "Connecting..."
   ],
-  "Verbunden - Server {version} - Runner {online}/{total}": [
-    "Verbunden - Server {version} - Runner {online}/{total}",
-    "Connected - Server {version} - Runners {online}/{total}"
-  ],
+  "Sync: {sync}\nAktivität: {activity}": ["Sync: {sync}\nAktivität: {activity}", "Sync: {sync}\nActivity: {activity}"],
+  "{activity} (letzter Stand)": ["{activity} (letzter Stand)", "{activity} (last known)"],
   "Verbinde ... {host}": [
     "Verbinde ... {host}",
     "Connecting ... {host}"

@@ -632,7 +632,7 @@ fn tab_control(
     let text = if session_title { single_line_title(text) } else { text.to_owned() };
     let width = content_rect.width().max(0.0);
     let galley = if compact_session {
-        faded_tab_title(ui, text, font, color, width)
+        faded_single_line(ui, text, font, color, width)
     } else {
         ui.painter().layout_job(elided_text_job(text, font, color, width, 1))
     };
@@ -695,12 +695,12 @@ fn tab_control(
     )
 }
 
-fn faded_tab_title(ui: &egui::Ui, text: String, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+pub(crate) fn faded_single_line(ui: &egui::Ui, text: String, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
     let whole = ui.painter().layout_no_wrap(text, font.clone(), color);
     if whole.size().x <= width { return whole; }
 
     // Measure complete glyphs, then fade only the last five visible characters.
-    // Alpha blends against the real tab fill, including on hover and selection.
+    // Alpha blends against the actual background, including on hover and selection.
     let count = whole.rows.first().map_or(0, |row| row.glyphs.iter()
         .take_while(|glyph| glyph.max_x() <= width).count());
     let visible: String = whole.job.text.chars().take(count).collect();
@@ -1274,7 +1274,7 @@ pub fn navigation_row_with_activity(
         .on_hover_text(activity_label)
 }
 
-fn gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
+pub(crate) fn gear_angle(ui: &egui::Ui, animate: bool) -> f32 {
     if animate {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
         (ui.input(|i| i.time) % 2.4 / 2.4) as f32 * std::f32::consts::TAU
@@ -1676,7 +1676,7 @@ pub fn dialog_header(ui: &mut egui::Ui, title: &str) -> egui::Response {
 }
 
 // Let the available width, not a line break in an intent title, decide where to elide.
-fn single_line_title(title: &str) -> String {
+pub(crate) fn single_line_title(title: &str) -> String {
     if title.contains(['\n', '\r']) {
         title.split_whitespace().collect::<Vec<_>>().join(" ")
     } else {

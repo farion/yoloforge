@@ -4,7 +4,7 @@ use crate::{
     dialogs::{json_read, Dialog},
     model::*,
 };
-use egui::{self, emath::GuiRounding, Color32, RichText};
+use egui::{self, emath::GuiRounding, Color32, Galley, RichText};
 use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
@@ -20,6 +20,15 @@ struct SessionPromptState {
     show_composer: bool,
     send_blocked: Option<&'static str>,
     finishing_factory_turn: bool,
+}
+
+struct HeaderConnection<'a> {
+    status: &'a str,
+    color: Color32,
+    link: std::sync::Arc<Galley>,
+    factory: Option<std::sync::Arc<Galley>>,
+    runners: Vec<crate::connection_info::HeaderRunner<'a>>,
+    width: f32,
 }
 
 pub(crate) fn intent_action_label(action: IntentAction) -> &'static str {
@@ -519,26 +528,7 @@ impl App {
     }
     fn header_connection_status(&self) -> (String, Color32) {
         if self.online {
-            let Some(snapshot) = &self.snapshot else {
-                return (crate::tr!("Verbunden").into(), GREEN);
-            };
-            let version = snapshot.server_version.trim();
-            let version = if version.is_empty() {
-                crate::tr!("unbekannt").into()
-            } else if version.starts_with('v') {
-                version.into()
-            } else {
-                format!("v{version}")
-            };
-            let (mut online, mut total) = (0, 0);
-            for runner in &snapshot.runners {
-                if !self.runner_removed(runner.id) {
-                    total += 1;
-                    online += usize::from(runner.connection == ConnectionState::Online);
-                }
-            }
-            (crate::tr!("Verbunden - Server {version} - Runner {online}/{total}",
-                version = version, online = online, total = total), GREEN)
+            (crate::tr!("Verbunden").into(), GREEN)
         } else if self.connecting {
             let endpoint = url::Url::parse(&self.server).ok();
             let host = endpoint.as_ref().and_then(url::Url::host_str).unwrap_or(&self.server);
@@ -548,9 +538,8 @@ impl App {
         }
     }
 
-    fn header_actions(&mut self, ui: &mut egui::Ui, status: &str, color: Color32,
-        galley: std::sync::Arc<egui::Galley>, width: f32, sync: Option<crate::infrastructure::RunnerSyncIndicator>,
-    ) {
+    fn header_actions(&self, ui: &mut egui::Ui, header: HeaderConnection<'_>) -> Option<Dialog> {
+        let HeaderConnection { status, color, link, factory, runners, width } = header;
         let rect = ui.available_rect_before_wrap();
         let left = rect.right() - width;
         let mut actions = ui.new_child(egui::UiBuilder::new()
@@ -566,23 +555,26 @@ impl App {
             &mut actions, egui_phosphor::regular::GEAR,
             crate::tr!("Factory-Einstellungen"), design::offline(self.online),
         );
-        let sync_width = sync.map_or(0.0, |_| crate::infrastructure::RunnerSyncIndicator::WIDTH);
-        let (rect, connection) = actions.allocate_exact_size(galley.size() + egui::vec2(sync_width, 0.0), egui::Sense::click());
+        for runner in runners.iter().rev() {
+            runner.show(&mut actions);
+            actions.label(RichText::new("·").color(MUTED));
+        }
+        if let Some(factory) = factory {
+            let (rect, _) = actions.allocate_exact_size(factory.size(), egui::Sense::hover());
+            actions.painter().galley(rect.min, factory, MUTED);
+        }
+        let (rect, connection) = actions.allocate_exact_size(link.size(), egui::Sense::click());
         let title = crate::tr!("Verbindungsübersicht");
-        let status = sync.map_or_else(|| status.to_owned(), |indicator| format!("{status} · {}", indicator.label()));
         connection.widget_info(|| egui::WidgetInfo::labeled(
             egui::WidgetType::Link, true, format!("{title}: {status}"),
         ));
-        let mut text = egui::epaint::TextShape::new(rect.min, galley, color);
+        let mut text = egui::epaint::TextShape::new(rect.min, link, color);
         if connection.hovered() || connection.has_focus() {
             let link_color = actions.visuals().hyperlink_color;
             text = text.with_override_text_color(link_color)
                 .with_underline(egui::Stroke::new(1.0_f32, link_color));
         }
         actions.painter().add(text);
-        if let Some(sync) = sync {
-            sync.paint(&actions, egui::pos2(rect.right() - 4.0, rect.center().y));
-        }
         let connection = connection.on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(format!("{status}\n{title}"));
         #[cfg(test)]
@@ -592,11 +584,13 @@ impl App {
             d.insert_temp(egui::Id::new("test-header-connect"), connection.rect);
         });
         if about.clicked() {
-            self.dialog = Some(Dialog::About);
+            Some(Dialog::About)
         } else if settings.clicked() {
-            self.dialog = Some(Dialog::FactorySettings);
+            Some(Dialog::FactorySettings)
         } else if connection.clicked() {
-            self.dialog = Some(Dialog::ConnectionInfo);
+            Some(Dialog::ConnectionInfo)
+        } else {
+            None
         }
     }
 
@@ -608,15 +602,6 @@ impl App {
         let state_id = ui.id().with("session-tab-strip-state");
         let delta_id = state_id.with("pending-scroll");
         let logo_size = egui::vec2(HEADER_LOGO_HEIGHT * (1540.0 / 558.0), HEADER_LOGO_HEIGHT);
-        let (status, color) = self.header_connection_status();
-        let sync = crate::infrastructure::RunnerSyncIndicator::for_app(self);
-        let sync_width = sync.map_or(0.0, |_| crate::infrastructure::RunnerSyncIndicator::WIDTH);
-        let galley = ui.painter().layout_job(design::elided_text_job(
-            status.clone(), egui::TextStyle::Body.resolve(ui.style()), color,
-             HEADER_STATUS_MAX_WIDTH - sync_width, 1,
-        ));
-        let gap = ui.spacing().item_spacing.x;
-        let actions_width = galley.size().x + 2.0 * (design::ICON_BUTTON_SIZE + gap) + sync_width;
         let tab_count = self.tabs.len();
         // Keep the tab strip below the actions at every width, even when it is empty.
         let tab_row_height = design::SECTION_TAB_HEIGHT.max(design::ICON_BUTTON_SIZE);
@@ -627,7 +612,41 @@ impl App {
             egui::vec2(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
-            self.header_actions(ui, &status, color, galley, actions_width, sync);
+            let (status, color) = self.header_connection_status();
+            let gap = ui.spacing().item_spacing.x;
+            let budget = ui.available_width() - logo_size.x.ceil() - LOGO_GAP;
+            let buttons = 2.0 * (design::ICON_BUTTON_SIZE + gap);
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let link = ui.painter().layout_job(design::elided_text_job(
+                status.clone(), font.clone(), color,
+                (budget - buttons).clamp(0.0, HEADER_STATUS_MAX_WIDTH), 1,
+            ));
+            let mut width = buttons + link.size().x.ceil();
+            let factory = self.snapshot.as_ref().filter(|_| self.online).map(|snapshot| {
+                let version = crate::infrastructure::version_text(Some(&snapshot.server_version), None);
+                ui.painter().layout_job(design::elided_text_job(
+                    format!("Factory {version}"), font.clone(), MUTED, HEADER_STATUS_MAX_WIDTH, 1,
+                ))
+            }).filter(|factory| width + factory.size().x.ceil() + gap <= budget);
+            let runners = if let Some(factory) = &factory {
+                width += factory.size().x.ceil() + gap;
+                let runners = crate::connection_info::header_runners(ui, self);
+                let dot = ui.painter().layout_no_wrap("·".into(), font, MUTED).size().x.ceil();
+                let group_width = runners.iter().map(|runner| runner.width() + dot + 2.0 * gap).sum::<f32>();
+                if width + group_width <= budget {
+                    width += group_width;
+                    runners
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            if let Some(dialog) = self.header_actions(ui, HeaderConnection {
+                status: &status, color, link, factory, runners, width,
+            }) {
+                self.dialog = Some(dialog);
+            }
             let (logo_id, logo_slot) = ui.allocate_space(egui::vec2(logo_size.x, row_height));
             let logo_rect = egui::Rect::from_min_size(
                 egui::pos2(logo_slot.left(), logo_slot.center().y - (logo_size.y + HEADER_PADDING as f32) / 2.0),
