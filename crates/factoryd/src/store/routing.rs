@@ -244,18 +244,61 @@ fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerComm
 // Until the runner can attest a new binding, keep that session out of routing.
 fn session_location_changed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
     let root = command.session_root().to_string();
-    Ok(tx.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM commands c JOIN archive_messages a ON a.command_id=c.id
+    // Native tool output can contain JSON-escaped NULs. PostgreSQL jsonb rejects
+    // those even when extracting an unrelated field. Filter via the small,
+    // write-time usage projection, then parse only actual location events in Rust.
+    let mut statement = tx.prepare(
+        "SELECT a.data FROM commands c JOIN archive_messages a ON a.command_id=c.id
+            JOIN archive_message_usage m ON m.sequence=a.sequence
             WHERE c.stream_id=$1
               AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id)=$2
-              AND ((a.data)::jsonb #>> ARRAY['type'])='location-switched'
-              AND ((a.data)::jsonb #>> ARRAY['previous','location','directory']) IS NOT NULL
-              AND ((a.data)::jsonb #>> ARRAY['location','directory']) IS DISTINCT FROM
-                  ((a.data)::jsonb #>> ARRAY['previous','location','directory'])
-        )",
-        params![command.stream_id.to_string(), root], |row| row.get(0),
-    )?)
+              AND m.data->>'type'='location-switched'")?;
+    for raw in statement.query_map(params![command.stream_id.to_string(), root], |row| row.get::<_, String>(0))? {
+        let value: serde_json::Value = serde_json::from_str(&raw?)?;
+        let previous = value.pointer("/previous/location/directory").filter(|value| !value.is_null());
+        if previous.is_some() && value.pointer("/location/directory") != previous {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod native_archive_tests {
+    use super::*;
+
+    #[test]
+    fn location_routing_preserves_native_nuls_and_detects_real_location_changes() {
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let mut db = store.0.get().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+        let command = RunnerCommand {
+            id: CommandId::new(), stream_id: StreamId::new(), runner_id: RunnerId::new(),
+            intent_key: None, ownership_epoch: 1, kind: CommandKind::RunAgent,
+            state: CommandState::Succeeded, result: None, workspace_spec: None,
+            agent_spec: None, agent_progress: None, created_unix_ms: 1,
+        };
+        tx.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'succeeded',$4)",
+            params![command.id.to_string(), command.stream_id.to_string(), command.runner_id.to_string(),
+                serde_json::to_string(&command).unwrap()]).unwrap();
+        for (index, (message, changed)) in [
+            (serde_json::json!({"type":"assistant","content":[{"text":"U\u{0000}T\u{0000}F\u{0000}"}]}), false),
+            (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},
+                "location":{"directory":"C:\\work"},"note":"\u{0000}"}), false),
+            (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},
+                "location":{"directory":"C:\\other"},"note":"\u{0000}"}), true),
+        ].into_iter().enumerate() {
+            let raw = message.to_string();
+            let id = format!("message-{index}");
+            tx.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+                VALUES($1,$2,'test',1,1,$3)", params![command.id.to_string(), id, &raw]).unwrap();
+            assert_eq!(session_location_changed(&tx, &command).unwrap(), changed);
+            let retained: String = tx.query_row("SELECT data FROM archive_messages WHERE command_id=$1 AND message_id=$2",
+                params![command.id.to_string(), id], |row| row.get(0)).unwrap();
+            assert_eq!(retained, raw);
+        }
+    }
 }
 
 fn cannot_continue(command: &RunnerCommand) -> bool {

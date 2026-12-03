@@ -185,6 +185,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
     let registry = app.registry.read().await;
     let now = unix_ms();
     Json(DesktopPresence {
+        server_resources: factory_platform::resources::latest(),
         runners: registry.entries.iter().map(|(id, entry)| entry.view(*id, overview.as_ref())).collect(),
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000

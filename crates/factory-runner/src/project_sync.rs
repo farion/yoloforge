@@ -548,6 +548,7 @@ mod tests {
                     interval.tick().await;
                     for (id, registration_id) in registrations {
                         let _ = client.heartbeat(id, &Heartbeat {
+                            resources: None,
                             registration_id, opencode: OpenCodeStatus::Ready { version: "test".into() },
                         }).await;
                     }

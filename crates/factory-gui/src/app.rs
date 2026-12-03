@@ -2028,6 +2028,9 @@ impl App {
                     self.connection_lost(e);
                 }
                 Event::Presence(presence) => {
+                    if let Some(snapshot) = &mut self.snapshot {
+                        std::sync::Arc::make_mut(snapshot).server_resources = presence.server_resources;
+                    }
                     if let Some(snapshot) = self.snapshot.as_mut() {
                         std::sync::Arc::make_mut(snapshot).runners = presence.runners;
                     }
@@ -3614,6 +3617,77 @@ mod remembered_connection_tests {
         assert!(app.in_flight.contains(&41));
         assert_eq!(app.settings.pending[0].id, 41);
         assert_eq!(app.settings.pending[0].body, body);
+    }
+
+    #[test]
+    fn model_task_delivery_retries_the_original_nested_request_after_timeout_or_restart() {
+        for (restart, size) in [
+            (false, egui::vec2(820.0, 560.0)), (true, egui::vec2(820.0, 560.0)),
+            (false, egui::vec2(1360.0, 900.0)), (true, egui::vec2(1360.0, 900.0)),
+        ] {
+            let mut app = crate::tests::fixture();
+            let project = app.settings.project.unwrap();
+            let request_id = RequestId::new();
+            let body = serde_json::json!({
+                "submission": {
+                    "task": {
+                        "request_id": request_id,
+                        "project_id": project,
+                        "id": null,
+                        "expected_revision": 0,
+                        "prompt": "Entwurf nach Windows-Timeout erhalten",
+                        "images": []
+                    },
+                    "draft": false,
+                    "files": []
+                },
+                "implementer": null,
+                "local_mcps": []
+            });
+            let pending = PendingWrite { id: 41, server: app.server.clone(),
+                method: "POST".into(), path: "/v1/tasks/submit-with-model".into(),
+                body: body.clone(), label: "Intent".into() };
+            app.settings.pending.push(pending);
+            if restart {
+                // Reload just the durable state; no in-memory failure or timer survives.
+                app.settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
+            } else {
+                app.in_flight.insert(41);
+                app.backend.emit_for_test(Event::Request(41, Err(Failure {
+                    message: "timeout".into(), uncertain: true,
+                })));
+                app.receive();
+                assert!(!app.in_flight.contains(&41));
+                app.delivery_retry_after.insert(41, Instant::now());
+            }
+            let ctx = app.backend.context().clone();
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.update(ctx));
+            assert!(app.in_flight.contains(&41), "restart={restart}");
+            assert_eq!(app.settings.pending.len(), 1);
+            assert_eq!(app.settings.pending[0].id, 41);
+            assert_eq!(app.settings.pending[0].body, body);
+            assert_eq!(app.settings.pending[0].body["submission"]["task"]["request_id"],
+                serde_json::json!(request_id));
+            let mut dialog = crate::dialogs::Dialog::task(app.server.clone(), project, None);
+            let crate::dialogs::Dialog::Task(task) = &mut dialog else { unreachable!() };
+            task.draft.prompt = body["submission"]["task"]["prompt"].as_str().unwrap().into();
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| { assert!(!dialog.show(ctx, &mut app)); });
+            let crate::dialogs::Dialog::Task(task) = &dialog else { unreachable!() };
+            assert_eq!(task.request, Some(41), "Reopening must follow the original submission");
+            let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
+            ticket.id = TicketId::new();
+            app.backend.emit_for_test(Event::Request(41, Ok(serde_json::json!(ticket))));
+            app.receive();
+            assert!(app.settings.pending.is_empty(), "A receipt must release the form lock");
+            assert!(!app.in_flight.contains(&41));
+            let _ = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| { assert!(dialog.show(ctx, &mut app), "The confirmed dialog must close"); });
+        }
     }
 
     #[test]

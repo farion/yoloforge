@@ -1,0 +1,48 @@
+//! Lightweight, transient resource telemetry. Never part of durable task state.
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ResourceUsage {
+    pub captured_unix_ms: u64,
+    /// Host-wide usage, normalized across all logical CPUs (0..100).
+    pub host_cpu_percent: Option<f32>,
+    pub host_memory_used_bytes: u64,
+    pub host_memory_total_bytes: u64,
+    /// This process and its descendants; 100% corresponds to one logical CPU.
+    pub process_cpu_percent: Option<f32>,
+    pub process_memory_bytes: u64,
+}
+
+impl ResourceUsage {
+    pub fn valid(&self) -> bool {
+        self.host_cpu_percent.is_none_or(|v| v.is_finite() && (0.0..=100.0).contains(&v))
+            && self.process_cpu_percent.is_none_or(|v| v.is_finite() && v >= 0.0)
+            && self.host_memory_used_bytes <= self.host_memory_total_bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resource_samples_reject_invalid_numbers_but_allow_multiple_busy_cores() {
+        let mut usage = ResourceUsage {
+            captured_unix_ms: 1, host_cpu_percent: Some(50.0),
+            host_memory_used_bytes: 10, host_memory_total_bytes: 20,
+            process_cpu_percent: Some(250.0), process_memory_bytes: 5,
+        };
+        assert!(usage.valid());
+        usage.host_cpu_percent = Some(f32::NAN);
+        assert!(!usage.valid());
+        usage.host_cpu_percent = Some(101.0);
+        assert!(!usage.valid());
+        usage.host_cpu_percent = None;
+        usage.process_cpu_percent = Some(-1.0);
+        assert!(!usage.valid());
+        usage.process_cpu_percent = None;
+        assert!(usage.valid(), "The first sample has no CPU delta yet");
+        usage.host_memory_used_bytes = 21;
+        assert!(!usage.valid());
+    }
+}

@@ -57,6 +57,7 @@ impl Lease {
                     .heartbeat(
                         runner,
                         &Heartbeat {
+                            resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
                             registration_id: registration.registration_id,
                             opencode,
                         },
@@ -206,6 +207,7 @@ mod tests {
 
     fn registration() -> Registration {
         Registration {
+            resource_telemetry: false,
             registration_id: RegistrationId::new(),
             boot_id: BootId::new(),
             heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),

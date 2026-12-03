@@ -12,6 +12,13 @@ fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
     drop(store);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     for existing_online_index in [false, true] {
+        db.execute_batch("DROP VIEW archived_intents;
+            DROP INDEX tickets_archive_order;
+            DROP INDEX streams_archive_ticket_ids;
+            ALTER TABLE tickets DROP COLUMN archive_metadata;
+            DROP FUNCTION factory_archive_metadata(jsonb);
+            DROP FUNCTION factory_archive_lower(text);
+            DROP FUNCTION factory_archive_excerpt(text);").unwrap();
         db.execute_batch("ALTER TABLE excerpts DROP COLUMN snapshot_metadata;
             DROP FUNCTION factory_excerpt_metadata(jsonb);").unwrap();
         db.execute_batch("DROP TRIGGER archive_message_usage_update ON archive_messages;
@@ -36,6 +43,63 @@ fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
 }
 
 #[test]
+fn legacy_archive_backfill_preserves_json_escaped_nuls() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive-unicode-backfill");
+    drop(Store::open_test(&path).unwrap());
+    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
+    let db = connection.transaction().unwrap();
+    db.execute_batch("SET CONSTRAINTS ALL DEFERRED;
+        DROP TRIGGER archive_message_usage_update ON archive_messages;
+        DROP TABLE archive_message_usage;").unwrap();
+    let raw = serde_json::json!({
+        "type": "assistant", "tokens": {"input": 42},
+        "content": [{"text": "U\u{0000}T\u{0000}F\u{0000}"}],
+    }).to_string();
+    db.execute("INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+        VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw]).unwrap();
+    db.execute_batch("DROP FUNCTION factory_archive_usage(jsonb);
+        DROP FUNCTION factory_update_archive_usage();").unwrap();
+    db.execute_batch(include_str!("../postgres/063_snapshot_metadata.sql")).unwrap();
+    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
+    assert_eq!(retained, raw);
+    let usage: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&usage).unwrap()["tokens"]["input"], 42);
+    // Drop rolls back the synthetic row and the simulated migration.
+}
+
+#[test]
+fn schema_68_replaces_the_full_message_jsonb_archive_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("archive-unicode-upgrade");
+    drop(Store::open_test(&path).unwrap());
+    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
+    connection.execute_batch("CREATE OR REPLACE FUNCTION factory_update_archive_usage() RETURNS trigger
+        LANGUAGE plpgsql AS $$ BEGIN
+            INSERT INTO archive_message_usage(sequence,data)
+            VALUES(NEW.sequence,factory_archive_usage(NEW.data::jsonb))
+            ON CONFLICT(sequence) DO UPDATE SET data=excluded.data;
+            RETURN NEW;
+        END $$;
+        UPDATE factory_schema SET version=68;").unwrap();
+    drop(Store::open_test(&path).unwrap());
+    let version: u32 = connection.query_row("SELECT version FROM factory_schema", [], |r| r.get(0)).unwrap();
+    assert_eq!(version, factoryd::store::SCHEMA_VERSION);
+    let db = connection.transaction().unwrap();
+    db.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+    let raw = serde_json::json!({
+        "type": "assistant", "tokens": {"output": 7},
+        "content": [{"text": "\u{0000}"}],
+    }).to_string();
+    db.execute("INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+        VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw]).unwrap();
+    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
+    assert_eq!(retained, raw);
+    let usage: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&usage).unwrap()["tokens"]["output"], 7);
+}
+
+#[test]
 fn archive_usage_metadata_tracks_updates_rollbacks_and_deletion() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("archive-metadata");
@@ -46,7 +110,8 @@ fn archive_usage_metadata_tracks_updates_rollbacks_and_deletion() {
     let raw = serde_json::json!({
         "type": "assistant", "tokens": {"input": 42, "output": 7},
         "time": {"created": 123, "completed": 456}, "cost": "untrusted",
-        "model": {"providerID": "provider", "id": "model"},
+        "model": {"providerID": r"literal\u0000", "id": "\\\u{0000}"},
+        "content": [{"text": "U\u{0000}T\u{0000}F\u{0000}-16 Windows output 🦀"}],
         "irrelevant_large_body": "x".repeat(1024 * 1024),
     }).to_string();
     db.execute(
@@ -60,6 +125,8 @@ fn archive_usage_metadata_tracks_updates_rollbacks_and_deletion() {
     };
     assert_eq!(read()["tokens"]["input"], 42);
     assert_eq!(read()["cost"], "untrusted");
+    assert_eq!(read()["model"]["providerID"], r"literal\u0000");
+    assert_eq!(read()["model"]["id"], "\\\u{fffd}");
     let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
     assert_eq!(retained, raw);
     db.execute_batch("SAVEPOINT edit;

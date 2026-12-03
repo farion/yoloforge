@@ -50,6 +50,7 @@ use live::*;
 use work_routes::*;
 
 struct Entry {
+    resources: Option<factory_core::resources::ResourceUsage>,
     ip: Option<std::net::IpAddr>,
     ping_ms: Option<u64>,
     input: RegisterRunner,
@@ -71,6 +72,8 @@ impl Entry {
                     id == project && oid == head && seen.elapsed() < SYNC_ACTIVITY_LEASE))
         });
         RunnerView {
+            resources: self.resources.as_ref().filter(|usage|
+                connection == ConnectionState::Online && unix_ms().saturating_sub(usage.captured_unix_ms) < 30_000).cloned(),
             project_sync_status: overview.map(|overview| {
                 let activity = self.sync_activity.lock().unwrap();
                 overview.projects(id, self.registered_unix_ms, |project, head|
@@ -659,6 +662,7 @@ fn unix_ms() -> u64 {
 }
 fn registration(app: &App, id: RegistrationId) -> Json<Registration> {
     Json(Registration {
+        resource_telemetry: true,
         registration_id: id,
         boot_id: app.boot_id,
         heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),
@@ -847,6 +851,7 @@ async fn register(
             unix_ms: registered_unix_ms,
             registered_unix_ms,
             sync_activity: Default::default(),
+            resources: None,
         },
     );
     registry.revision.0 += 1;
@@ -894,6 +899,11 @@ async fn heartbeat(
     entry.ip = addresses.for_runner(entry.input.location);
     entry.ping_ms = reported_ping(&headers);
     entry.input.opencode = body.opencode;
+    if let Some(mut resources) = body.resources.filter(|usage| usage.valid()) {
+        // Use the server clock: runner clocks do not define telemetry freshness.
+        resources.captured_unix_ms = entry.unix_ms;
+        entry.resources = Some(resources);
+    }
     let input = entry.input.clone();
     registry.revision.0 += 1;
     // Presence must stay available while database/recovery work is queued.
@@ -1004,6 +1014,7 @@ fn build_snapshot(app: App, compact: bool, paged_intents: bool, queued: Instant)
             .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview))).collect())
     };
     Json(Snapshot {
+        server_resources: factory_platform::resources::latest(),
         intent_archive: durable.intent_archive,
         intent_archive_context: durable.intent_archive_context,
         project_sync: durable.project_sync,

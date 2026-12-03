@@ -36,6 +36,7 @@ fn opencode_version(status: &OpenCodeStatus) -> Option<&str> {
 
 #[derive(Clone, Debug)]
 struct Node {
+    resources: Option<ResourceDisplay>,
     version: String,
     compatibility: Option<Compatibility>,
     service: Option<String>,
@@ -48,6 +49,46 @@ struct Node {
     sync: Option<(String, Color32)>,
     detail: String,
     color: Color32,
+}
+
+#[derive(Clone, Debug)]
+struct ResourceDisplay {
+    lines: [String; 3],
+    detail: String,
+    color: Color32,
+}
+
+fn memory_text(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 * 1024 { format!("{:.1} GiB", bytes as f64 / (1024.0 * 1024.0 * 1024.0)) }
+    else { format!("{:.0} MiB", bytes as f64 / (1024.0 * 1024.0)) }
+}
+
+fn resource_display(usage: Option<&factory_core::resources::ResourceUsage>, online: bool) -> ResourceDisplay {
+    let Some(usage) = usage.filter(|usage| usage.valid()) else {
+        return ResourceDisplay {
+            lines: [crate::tr!("CPU / RAM: nicht verfügbar").into(), String::new(), String::new()],
+            detail: crate::tr!("Noch keine Ressourcenmessung verfügbar. Factory und Runner benötigen eine Version mit Ressourcenmessung.").into(),
+            color: MUTED,
+        };
+    };
+    if !online {
+        return ResourceDisplay {
+            lines: [crate::tr!("CPU / RAM: Stand veraltet").into(), String::new(), String::new()],
+            detail: crate::tr!("Letzte Ressourcenmessung: {}", timestamp(usage.captured_unix_ms)),
+            color: MUTED,
+        };
+    }
+    let cpu = |value: Option<f32>| value.map_or_else(|| "—".into(), |value| format!("{value:.0} %"));
+    ResourceDisplay {
+        lines: [
+            format!("CPU {} · Host {}", cpu(usage.process_cpu_percent), cpu(usage.host_cpu_percent)),
+            format!("RAM {}", memory_text(usage.process_memory_bytes)),
+            crate::tr!("Host-RAM: {} / {}", memory_text(usage.host_memory_used_bytes), memory_text(usage.host_memory_total_bytes)),
+        ],
+        detail: crate::tr!("Dienst inklusive Kindprozessen. Dienst-CPU: 100 % entspricht einem CPU-Kern; Host-CPU: 100 % entspricht allen Kernen. RAM des Dienstes ist die Summe des residenten Speichers; gemeinsam genutzte Seiten können mehrfach enthalten sein. Host-RAM ist der Arbeitsspeicher des Betriebssystems, kein Containerlimit. Messung alle 5 Sekunden.\nLetzte Messung: {}",
+            timestamp(usage.captured_unix_ms)),
+        color: if usage.host_cpu_percent.is_some_and(|cpu| cpu >= 85.0) { AMBER } else { MUTED },
+    }
 }
 
 pub(crate) fn runner_sync(status: Option<factory_protocol::project_sync::RunnerStatus>, online: bool) -> (String, Color32) {
@@ -226,7 +267,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
     };
     let clients=app.clients.iter().map(|client| {
         let fresh=app.online && now.saturating_sub(client.observed_unix_ms)<30_000;
-        Node {version:version_text(client.version.as_deref(),client.protocol_version),
+        Node {resources:None,version:version_text(client.version.as_deref(),client.protocol_version),
             compatibility:Some(compatibility::client(app.snapshot.as_deref(),client.protocol_version,fresh)),
             service:None,address:Some(address_with_ping(client.ip,client.ping_ms.filter(|_| fresh))),id:format!("client:{}",client.id),icon:match client.name.as_str() {
                 "Desktop"=>icons::DESKTOP,
@@ -240,7 +281,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
             color:if fresh {GREEN} else {MUTED}}
     }).collect::<Vec<_>>();
     let clients = if clients.is_empty() {
-        vec![Node {version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
+        vec![Node {resources:None,version:version_text(Some(env!("CARGO_PKG_VERSION")),Some(factory_protocol::PROTOCOL_VERSION)),
             compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
             service:None,address:Some(crate::tr!("IP unbekannt").into()),id:"this-desktop".into(),icon:icons::DESKTOP,title:crate::tr!("Dieser Desktop").into(),status:crate::tr!("Lokal geöffnet").into(),activity:crate::tr!("Weitere Clients unbekannt").into(),sync:None,detail:crate::tr!("Dieser Desktop ist lokal geöffnet. Es liegen noch keine bestätigten Client-Beobachtungen vor. Ältere Server/Clients benötigen ein Update für die Client-Präsenz.").into(),color:BLUE}]
     } else {
@@ -252,6 +293,7 @@ fn infrastructure(app: &App, now: u64) -> Graph {
         .map(|s| Activity::from_commands(s, s.commands.iter()))
         .unwrap_or_default();
     let server=Node {version:version_text(app.snapshot.as_ref().map(|s|s.server_version.as_str()),app.snapshot.as_ref().map(|s|s.protocol_version)),
+        resources:Some(resource_display(app.snapshot.as_ref().and_then(|s|s.server_resources.as_ref()), app.online)),
         compatibility:Some(compatibility::server(app.snapshot.as_deref(),app.online)),
         service:None,address:Some(app.server.clone()),id:"server".into(),icon:icons::HARD_DRIVES,title:crate::tr!("Factory-Server").into(),
         status:if app.online {crate::tr!("Verbunden")} else {"Offline"}.into(),activity:activity.text(),
@@ -384,6 +426,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
         let version = opencode_version(&r.opencode).map_or(version.clone(), |runtime|
             crate::tr!("{version} · OpenCode {runtime}", version = version, runtime = runtime));
         runners.push(Node {version,compatibility:Some(compatibility::runner(s,r,healthy)),
+            resources:Some(resource_display(r.resources.as_ref(), healthy)),
             service:Some(service),address:Some(address_with_ping(r.ip,r.ping_ms.filter(|_| healthy))),id:runner_key(r.id),icon:crate::design::RUNNER_ICON,title:r.name.clone(),status:status.into(),activity:a.text(),
             sync:Some(runner_sync(r.project_sync, healthy)),
             detail:crate::tr!("Runner: {}\nOrt: {:?}\nVersion: {}\nLetzter Kontakt: {}\nOpenCode-Fähigkeit: {:?}\n{}{}\nEine konfigurierte OpenCode-Version ist kein Nachweis einer laufenden Instanz.", r.id,r.location,r.version,timestamp(r.last_seen_unix_ms),r.opencode,a.text(),activity_details(s,&commands)),color});
@@ -398,14 +441,14 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
             let fresh = healthy && now.saturating_sub(instance.observed_unix_ms) < 30_000;
             let color = if fresh { a.color() } else { MUTED };
             let key = instance_key(r.id, &instance.id);
-            nodes.push(Node {version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
+            nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:format!("OpenCode · {}",crate::design::elide(&instance.id,6)),status:if fresh {crate::tr!("Präsenz bestätigt")} else {crate::tr!("Präsenz veraltet")}.into(),activity:a.text(),
                 detail:crate::tr!("Instanz: {}\nRunner: {}\nBeobachtet: {}\n{}{}\nPräsenz meldet den Dienst, nicht den Fortschritt einzelner Aufträge.", instance.id,r.name,timestamp(instance.observed_unix_ms),a.text(),activity_details(s,&commands)),color});
             edges.push((runner_key(r.id), key, color));
         }
         if !has_instances {
             let key = format!("unknown:{}", r.id);
-            nodes.push(Node {version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
+            nodes.push(Node {resources:None,version:version_text(opencode_version(&r.opencode),None),compatibility:None,sync:None,
                 service:None,address:None,id:key.clone(),icon:icons::TERMINAL_WINDOW,title:"OpenCode".into(),status:crate::tr!("Präsenz unbekannt").into(),activity:crate::tr!("Keine Instanz bestätigt").into(),detail:crate::tr!("Für {} liegt keine Instanzmeldung vor. Das bedeutet nicht zwingend, dass OpenCode nicht läuft.", r.name),color:MUTED});
             edges.push((runner_key(r.id), key, MUTED));
         }
@@ -417,6 +460,7 @@ fn workers(app: &App, project: Option<ProjectId>, unassigned: bool, now: u64) ->
     {
         let key = instance_key(instance.runner_id, &instance.id);
         nodes.push(Node {
+            resources:None,
             version:version_text(None,None), compatibility:None,
             service: None,
             sync: None,
@@ -480,6 +524,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 let key = runner_key(runner.id);
                 if !runners.iter().any(|node| node.id == key) {
                     runners.push(Node {
+                        resources:Some(resource_display(None, false)),
                         version:version_text(None,None),
                         compatibility:None,
                         service: None,
@@ -550,11 +595,15 @@ fn start_action_loading(app: &App) -> bool {
 #[derive(Clone, Copy)]
 enum RunnerNodeAction { Remove(RunnerId), Restart(RunnerId) }
 
-const ROW_HEIGHT: f32 = 236.0;
-const NODE_HEIGHT: f32 = 212.0;
+const ROW_HEIGHT: f32 = 308.0;
+const NODE_HEIGHT: f32 = 284.0;
 const MIN_NODE_WIDTH: f32 = 200.0;
 const STANDARD_COLUMN_GAP: f32 = 40.0;
 const LOCAL_RETURN_COLUMN_GAP: f32 = 72.0;
+
+fn node_height(node: &Node) -> f32 {
+    if node.resources.is_some() { NODE_HEIGHT } else { NODE_HEIGHT - 72.0 }
+}
 
 fn edge_route(a: Rect, b: Rect, server_on_left: bool, row: usize, rows: usize) -> [Pos2; 4] {
     let mut start = a.right_center();
@@ -604,14 +653,11 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         STANDARD_COLUMN_GAP
     };
     let width = ui.available_width().max(n as f32 * (MIN_NODE_WIDTH + column_gap));
-    let rows = graph
+    let height = 40.0 + graph
         .columns
         .iter()
-        .map(|(_, nodes)| nodes.len())
-        .max()
-        .unwrap_or(1)
-        .max(1);
-    let height = 40.0 + rows as f32 * ROW_HEIGHT;
+        .map(|(_, nodes)| nodes.iter().map(|node| node_height(node) + ROW_HEIGHT - NODE_HEIGHT).sum::<f32>())
+        .fold(0.0, f32::max);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let col = width / n as f32;
     let node_width = (col - column_gap).min(280.0);
@@ -625,14 +671,17 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             FontId::proportional(14.0),
             MUTED,
         );
+        let mut top = rect.top() + 42.0;
         for (row, node) in nodes.iter().enumerate() {
-            let center = Pos2::new(x, rect.top() + 42.0 + row as f32 * ROW_HEIGHT + NODE_HEIGHT * 0.5);
+            let height = node_height(node);
+            let center = Pos2::new(x, top + height * 0.5);
             placements.push((
                 node,
-                Rect::from_center_size(center, Vec2::new(node_width, NODE_HEIGHT)),
+                Rect::from_center_size(center, Vec2::new(node_width, height)),
                 column,
                 row,
             ));
+            top += height + ROW_HEIGHT - NODE_HEIGHT;
         }
     }
     let mut internet_badges = Vec::new();
@@ -791,6 +840,8 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             .into_iter()
             .chain(node.service.as_ref().map(|service| (service, 12.0, MUTED, 146.0)))
             .chain(node.sync.as_ref().map(|(sync, color)| (sync, 12.0, *color, 194.0)))
+            .chain(node.resources.iter().flat_map(|resources| resources.lines.iter().enumerate()
+                .map(|(index, line)| (line, 12.0, resources.color, 218.0 + index as f32 * 23.0))))
             .chain([
                 (&node.status, 14.0, node.color, 73.0),
                 (&node.version, 12.0, MUTED, 99.0),
@@ -805,6 +856,12 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 1,
             ));
             let position = rect.left_top() + Vec2::new(14.0, y - galley.size().y / 2.0);
+            #[cfg(test)]
+            if !text.is_empty() && node.resources.as_ref().is_some_and(|resources| resources.lines.contains(text)) {
+                ui.ctx().data_mut(|d| d.insert_temp(
+                    egui::Id::new(("test-infrastructure-resource", &node.id, text)),
+                    Rect::from_min_size(position, galley.size())));
+            }
             #[cfg(test)]
             if node.address.as_ref() == Some(text) {
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-infrastructure-ip", &node.id)),
@@ -848,13 +905,17 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 ui.add(egui::Label::new(&compatibility.detail).wrap());
             }
             ui.add(egui::Label::new(&node.detail).wrap());
+            if let Some(resources) = &node.resources {
+                for line in &resources.lines { if !line.is_empty() { ui.label(line); } }
+                ui.add(egui::Label::new(&resources.detail).wrap());
+            }
         });
         response.widget_info(|| {
             egui::WidgetInfo::labeled(
                 egui::WidgetType::Label,
                 true,
                 format!(
-                    "{} · {}{} · {} · {}{}",
+                    "{} · {}{} · {} · {}{}{}",
                     node.title,
                     node.address
                         .as_ref()
@@ -863,6 +924,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                     node.activity,
                     node.version,
                     node.sync.as_ref().map_or_else(String::new, |(sync, _)| format!(" · {sync}")),
+                    node.resources.as_ref().map_or_else(String::new, |resources| format!(" · {}", resources.lines.join(" · "))),
                 ),
             )
         });
@@ -913,6 +975,62 @@ mod tests {
     use super::*;
     use factory_protocol::{ClientPresence, OpenCodeInstance};
     use std::sync::Arc;
+
+    fn resource_sample() -> factory_core::resources::ResourceUsage {
+        factory_core::resources::ResourceUsage {
+            captured_unix_ms: now_ms(), host_cpu_percent: Some(79.0),
+            host_memory_used_bytes: 6 * 1024 * 1024 * 1024,
+            host_memory_total_bytes: 16 * 1024 * 1024 * 1024,
+            process_cpu_percent: Some(125.0), process_memory_bytes: 256 * 1024 * 1024,
+        }
+    }
+
+    #[test]
+    fn resource_labels_distinguish_service_host_missing_and_offline_values() {
+        let usage = resource_sample();
+        let display = resource_display(Some(&usage), true);
+        assert_eq!(display.lines[0], "CPU 125 % · Host 79 %");
+        assert_eq!(display.lines[1], "RAM 256 MiB");
+        assert_eq!(display.lines[2], crate::tr!("Host-RAM: {} / {}", "6.0 GiB", "16.0 GiB"));
+        let missing = resource_display(None, true);
+        assert_eq!(missing.lines[0], crate::tr!("CPU / RAM: nicht verfügbar"));
+        let offline = resource_display(Some(&usage), false);
+        assert_eq!(offline.lines[0], crate::tr!("CPU / RAM: Stand veraltet"));
+        assert!(!offline.lines.iter().any(|line| line.contains("125")));
+        let mut initial = usage;
+        initial.process_cpu_percent = None;
+        initial.host_cpu_percent = None;
+        assert_eq!(resource_display(Some(&initial), true).lines[0], "CPU — · Host —");
+    }
+
+    #[test]
+    fn factory_and_runner_resource_lines_are_visible_inside_their_nodes() {
+        for size in [Vec2::new(820.0, 560.0), Vec2::new(1360.0, 900.0)] {
+            let mut app = live_fixture();
+            let sample = resource_sample();
+            let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_resources = Some(sample.clone());
+            snapshot.runners[0].resources = Some(sample.clone());
+            let runner = runner_key(snapshot.runners[0].id);
+            let lines = resource_display(Some(&sample), true).lines;
+            let ctx = app.backend.context().clone();
+            for _ in 0..3 {
+                let _ = ctx.run(egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default()
+                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| show(ui, &mut app)); });
+            }
+            for node in ["server", runner.as_str()] {
+                let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-overview-node", "all", node)))).unwrap();
+                let mut previous_bottom = card.top() + 200.0;
+                for line in &lines {
+                    let rect: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-infrastructure-resource", node, line)))).unwrap();
+                    assert!(card.contains_rect(rect), "{size:?}: {line}: {card:?} / {rect:?}");
+                    assert!(rect.top() > previous_bottom, "Resource rows must not overlap");
+                    previous_bottom = rect.bottom();
+                }
+            }
+        }
+    }
 
     fn live_fixture() -> App {
         let mut app = crate::tests::fixture();

@@ -5,6 +5,41 @@ use reqwest::{Client, StatusCode};
 const TOKEN: &str = "test-only-credential-0123456789abcdef";
 
 #[tokio::test]
+async fn runner_resource_telemetry_is_live_optional_and_registration_fenced() {
+    let server = server().await;
+    let client = factory_protocol::client::FactoryClient::new(&server.url, TOKEN).unwrap();
+    let runner = runner();
+    let registration = client.register(&runner).await.unwrap();
+    assert!(registration.resource_telemetry);
+    let usage = factory_core::resources::ResourceUsage {
+        captured_unix_ms: 0, host_cpu_percent: Some(79.0),
+        host_memory_used_bytes: 100, host_memory_total_bytes: 200,
+        process_cpu_percent: Some(125.0), process_memory_bytes: 42,
+    };
+    let mut heartbeat = Heartbeat {
+        resources: Some(usage), registration_id: registration.registration_id,
+        opencode: runner.opencode.clone(),
+    };
+    client.heartbeat(runner.id, &heartbeat).await.unwrap();
+    let read = || async {
+        let value = client.management_request("GET", "/v1/desktop/presence", &serde_json::Value::Null).await.unwrap();
+        let presence: DesktopPresence = serde_json::from_value(value).unwrap();
+        presence.runners.into_iter().find(|r| r.id == runner.id).unwrap().resources.unwrap()
+    };
+    let first = read().await;
+    assert_eq!(first.process_memory_bytes, 42);
+    assert!(first.captured_unix_ms > 0, "Freshness uses the server clock");
+    heartbeat.resources.as_mut().unwrap().host_memory_used_bytes = 201;
+    client.heartbeat(runner.id, &heartbeat).await.unwrap();
+    assert_eq!(read().await.host_memory_used_bytes, 100, "Invalid telemetry must not replace a valid sample");
+    heartbeat.resources = None;
+    client.heartbeat(runner.id, &heartbeat).await.unwrap();
+    assert_eq!(read().await.captured_unix_ms, first.captured_unix_ms, "Legacy keepalives must not refresh old samples");
+    heartbeat.registration_id = RegistrationId::new();
+    assert!(client.heartbeat(runner.id, &heartbeat).await.is_err());
+}
+
+#[tokio::test]
 async fn releases_dispatch_only_to_registered_waiting_runner() {
     use factory_protocol::{client::FactoryClient, releases as rel};
     use serde_json::{json, Value};
@@ -390,6 +425,7 @@ async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
         )
         .header("x-real-ip", "2606:4700::42")
         .json(&Heartbeat {
+            resources: None,
             registration_id: registration.registration_id,
             opencode: runner.opencode.clone(),
         })
@@ -793,6 +829,7 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
     let path = format!("/v1/runners/{}/heartbeat", first.id);
     let stale = request(&client, &server, reqwest::Method::POST, &path)
         .json(&Heartbeat {
+            resources: None,
             registration_id: RegistrationId::new(),
             opencode: OpenCodeStatus::Unavailable,
         })
@@ -806,6 +843,7 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
     );
     let ok = request(&client, &server, reqwest::Method::POST, &path)
         .json(&Heartbeat {
+            resources: None,
             registration_id: registration.registration_id,
             opencode: OpenCodeStatus::Ready {
                 version: "2.0.27".into(),

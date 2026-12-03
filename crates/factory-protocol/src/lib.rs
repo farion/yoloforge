@@ -183,12 +183,17 @@ pub mod skills;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Heartbeat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<factory_core::resources::ResourceUsage>,
     pub registration_id: RegistrationId,
     pub opencode: OpenCodeStatus,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Registration {
+    /// Omit resource telemetry when speaking to an older, strict server.
+    #[serde(default)]
+    pub resource_telemetry: bool,
     pub registration_id: RegistrationId,
     pub boot_id: BootId,
     pub heartbeat_seconds: u64,
@@ -196,6 +201,8 @@ pub struct Registration {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RunnerView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<factory_core::resources::ResourceUsage>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub project_sync_status: std::collections::BTreeMap<ProjectId, project_sync::ProjectStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -222,9 +229,35 @@ pub const DESKTOP_PRESENCE_CAPABILITY: &str = "desktop-presence-v1";
 /// Transient infrastructure state, without loading the durable task snapshot.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DesktopPresence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_resources: Option<factory_core::resources::ResourceUsage>,
     pub runners: Vec<RunnerView>,
     pub instances: Vec<OpenCodeInstance>,
     pub clients: Vec<ClientPresence>,
+}
+
+#[cfg(test)]
+mod resource_compatibility_tests {
+    use super::*;
+
+    #[test]
+    fn old_servers_do_not_receive_new_heartbeat_fields() {
+        let registration: Registration = serde_json::from_value(serde_json::json!({
+            "registration_id": RegistrationId::new(), "boot_id": BootId::new(),
+            "heartbeat_seconds": 10
+        })).unwrap();
+        assert!(!registration.resource_telemetry);
+        let heartbeat: Heartbeat = serde_json::from_value(serde_json::json!({
+            "registration_id": registration.registration_id,
+            "opencode": {"status": "not_configured"}
+        })).unwrap();
+        assert!(heartbeat.resources.is_none());
+        assert!(serde_json::to_value(heartbeat).unwrap().get("resources").is_none());
+        let presence: DesktopPresence = serde_json::from_value(serde_json::json!({
+            "runners": [], "instances": [], "clients": []
+        })).unwrap();
+        assert!(presence.server_resources.is_none());
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -306,6 +339,8 @@ pub const INTENT_ATTENTION_EVENT: &str = "intent.attention_required";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_resources: Option<factory_core::resources::ResourceUsage>,
     /// Present only on the opt-in desktop projection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,

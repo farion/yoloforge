@@ -1104,6 +1104,8 @@ pub(crate) fn journal_reconcilable(method: &str, path: &str, body: &Value) -> bo
     matches!(method, "LOCAL_SSH_SAVE" | "RUNNER_HELPER") ||
         matches!(method, "POST" | "PATCH" | "PUT" | "DELETE") && (
             body["request_id"].is_string() || body["task"]["request_id"].is_string()
+            || (method == "POST" && path == "/v1/tasks/submit-with-model"
+                && body["submission"]["task"]["request_id"].is_string())
             || oauth_completion_path(method, path)
             || (method == "POST" && path.starts_with("/v1/devices/") && path.ends_with("/revoke"))
             || (method == "DELETE" && path.starts_with("/v1/projects/") && path.contains("/releases/")))
