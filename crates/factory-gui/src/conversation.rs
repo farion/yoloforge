@@ -1226,10 +1226,37 @@ fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(safe)
 }
 
-fn prompt_layers<'a>(text: &'a str, spec: &'a factory_core::AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
-    if text != spec.prompt {
-        return (vec![], Some(text));
+fn archived_prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec, native_prompt: bool) -> (Vec<&'a str>, Option<&'a str>) {
+    let Some(mut suffix) = text.strip_prefix(&spec.prompt) else { return (vec![], Some(text)); };
+    if suffix.is_empty() {
+        return prompt_layers(text, spec);
     }
+    // The Runner adds these instructions after the Factory has stored the AgentSpec.
+    // Only the command's native prompt can carry them, not later messages in the session.
+    if !native_prompt { return (vec![], Some(text)); }
+    let mut runner_layers = Vec::new();
+    if spec.factory_handoff && !spec.discussion {
+        if let Some(rest) = suffix.strip_prefix('\n').and_then(|rest|
+            rest.strip_prefix(embedded_prompt!("implementer/factory-handoff.md")))
+        {
+            runner_layers.push(suffix[..suffix.len() - rest.len()].trim());
+            suffix = rest;
+        }
+    }
+    let file_heading = embedded_prompt!("shared/runner-input-files.md")
+        .strip_prefix("{prompt}").and_then(|template| template.split_once("{files}"))
+        .map(|(heading, _)| heading);
+    if !spec.files.is_empty() && file_heading.is_some_and(|heading| suffix.starts_with(heading)) {
+        runner_layers.push(suffix.trim());
+        suffix = "";
+    }
+    if !suffix.is_empty() { return (vec![], Some(text)); }
+    let (mut factory, user) = prompt_layers(&spec.prompt, spec);
+    factory.extend(runner_layers);
+    (factory, user)
+}
+
+fn prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
     let release_intro = (spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_none()
         && spec.user_prompt.as_deref() != Some(text)).then(|| {
         text.strip_prefix(factory_protocol::releases::AGENT_INSTRUCTIONS)?.strip_prefix("\n\n")
@@ -1237,14 +1264,20 @@ fn prompt_layers<'a>(text: &'a str, spec: &'a factory_core::AgentSpec) -> (Vec<&
     let (intro, user) = if let Some(rest) = release_intro {
         (Some(text[..text.len() - rest.len()].trim_end()), rest)
     } else if spec.discussion {
-        text.strip_prefix(factory_core::DISCUSSION_INSTRUCTIONS)
-            .and_then(|rest| {
+        let input = embedded_prompt!("discussion/input.md");
+        let body = if spec.continuation.is_some() {
+            text.strip_prefix(input).and_then(|rest| rest.strip_prefix("\n\n"))
+        } else {
+            text.strip_prefix(DISCUSSION_INSTRUCTIONS).and_then(|rest| {
                 let rest = rest.strip_prefix('\n')?;
-                let rest = rest.strip_prefix(factory_core::DISCUSSION_REPOSITORY_INSTRUCTIONS)
+                let rest = rest.strip_prefix(DISCUSSION_REPOSITORY_INSTRUCTIONS)
+                    .and_then(|rest| rest.strip_prefix('\n')).unwrap_or(rest);
+                let rest = rest.strip_prefix(input)
                     .and_then(|rest| rest.strip_prefix('\n')).unwrap_or(rest);
                 rest.strip_prefix('\n')
             })
-            .map_or((None, text), |rest| (Some(text[..text.len() - rest.len()].trim_end()), rest))
+        };
+        body.map_or((None, text), |rest| (Some(text[..text.len() - rest.len()].trim_end()), rest))
     } else { (None, text) };
     if let Some(original) = &spec.user_prompt {
         if original.is_empty() {
@@ -1502,8 +1535,17 @@ fn message_content(
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
     let snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
-    let agent_spec = snapshot.as_ref().and_then(|s| s.commands.iter()
-        .find(|c| c.id == command)).and_then(|c| c.agent_spec.as_ref());
+    let (agent_spec, native_prompt) = snapshot.as_ref().map_or((None, false), |s| {
+        let archive_command = s.commands.iter().find(|c| c.id == command);
+        // A continuation can archive the opening prompt again. The native message
+        // ID identifies its original command even when deduplication keeps that copy.
+        let owner = archive_command.filter(|_| user).and_then(|archive_command| {
+            let id = value["id"].as_str()?;
+            s.commands.iter().find(|c| c.session_root() == archive_command.session_root()
+                && id == agent_message_id(c.id))
+        });
+        (owner.or(archive_command).and_then(|c| c.agent_spec.as_ref()), owner.is_some())
+    });
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
@@ -1544,7 +1586,7 @@ fn message_content(
             if user {
                 if let Some(text) = value["text"].as_str() {
                     let (factory, user_text) = agent_spec.map_or_else(|| (vec![], Some(text)),
-                        |spec| prompt_layers(text, spec));
+                        |spec| archived_prompt_layers(text, spec, native_prompt));
                     if !factory.is_empty() {
                         egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).color(MUTED))
                             .default_open(false)
@@ -2409,27 +2451,52 @@ mod tests {
     }
 
     #[test]
-    fn factory_prompt_starts_collapsed_without_hiding_the_user_prompt() {
+    fn factory_prompt_in_rearchived_discussion_can_toggle_without_hiding_user_content() {
         let mut app = crate::tests::fixture();
-        let command = &mut std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
+        let commands = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands;
+        let command = &mut commands[0];
         let spec = command.agent_spec.as_mut().unwrap();
         spec.discussion = true;
-        spec.user_prompt = Some("Discuss".into());
-        spec.prompt = format!("{DISCUSSION_INSTRUCTIONS}\n\nDiscuss");
+        spec.user_prompt = None; // Legacy archive without a separately stored original.
+        let input = embedded_prompt!("discussion/input.md");
+        spec.prompt = format!("{DISCUSSION_INSTRUCTIONS}\n{DISCUSSION_REPOSITORY_INSTRUCTIONS}\n{input}\n\nDiscuss");
+        spec.files.push(serde_json::from_value(json!({"name":"Anhang.txt","mime":"text/plain","data":"eA=="})).unwrap());
+        let archived = embedded_prompt!("shared/runner-input-files.md", prompt = spec.prompt, files = "Anhang.txt\n");
         let id = command.id;
+        let mut continuation = command.clone();
+        continuation.id = CommandId::new();
+        let next = continuation.agent_spec.as_mut().unwrap();
+        next.continuation = Some(SessionContinuation { root_command_id: id, previous_command_id: id });
+        next.prompt = format!("{input}\n\nFollow-up");
+        next.files.clear();
+        let archive_command = continuation.id;
+        commands.push(continuation);
         let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
-            message: json!({"id":agent_message_id(id),"type":"user","text":spec.prompt}) };
+            message: json!({"id":agent_message_id(id),"type":"user","text":archived,
+                "content":[{"type":"file","name":"Anhang.txt"}]}) };
         let ctx = app.backend.context().clone();
-        let output = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, id, &entry, false); });
-        });
-        let text: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
-            _ => None,
-        }).collect();
-        assert!(text.contains(&"Factory Prompt"), "{text:?}");
-        assert!(text.contains(&"Discuss"), "{text:?}");
-        assert!(!text.iter().any(|line| line.contains("collaboratively")), "{text:?}");
+        let mut render = |events| {
+            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, archive_command, &entry, false); });
+            });
+            let painted: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text),
+                _ => None,
+            }).collect();
+            let header = painted.iter().find(|text| text.galley.job.text == "Factory Prompt").unwrap();
+            assert!(painted.iter().any(|text| text.galley.job.text == "Discuss"));
+            assert!(painted.iter().any(|text| text.galley.job.text == "Anhang: Anhang.txt"));
+            let has = |needle| painted.iter().any(|text| text.galley.job.text.contains(needle));
+            (header.pos + header.galley.size() * 0.5, has("collaboratively"), has("Factory input files"))
+        };
+        let (header, opening, files) = render(vec![]);
+        assert!(!opening && !files);
+        render(crate::tests::click_events(header));
+        let (_, opening, files) = render(vec![]);
+        assert!(opening && files);
+        render(crate::tests::click_events(header));
+        let (_, opening, files) = render(vec![]);
+        assert!(!opening && !files);
     }
 
     #[test]
@@ -2446,7 +2513,21 @@ mod tests {
 
         spec.user_prompt = Some(String::new());
         assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], None));
-        assert_eq!(prompt_layers("Unveränderte weitere Nachricht", &spec), (vec![], Some("Unveränderte weitere Nachricht")));
+        assert_eq!(archived_prompt_layers("Unveränderte weitere Nachricht", &spec, false), (vec![], Some("Unveränderte weitere Nachricht")));
+    }
+
+    #[test]
+    fn factory_handoff_suffix_is_only_folded_on_its_native_prompt() {
+        let app = crate::tests::fixture();
+        let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
+        spec.factory_handoff = true;
+        spec.prompt = "Bitte prüfen".into();
+        let handoff = embedded_prompt!("implementer/factory-handoff.md");
+        let text = format!("{}\n{handoff}", spec.prompt);
+        assert_eq!(archived_prompt_layers(&text, &spec, true), (vec![handoff.trim()], Some("Bitte prüfen")));
+        assert_eq!(archived_prompt_layers(&text, &spec, false), (vec![], Some(text.as_str())));
+        let other = format!("{}\nEin anderer Zusatz", spec.prompt);
+        assert_eq!(archived_prompt_layers(&other, &spec, true), (vec![], Some(other.as_str())));
     }
 
     #[test]
