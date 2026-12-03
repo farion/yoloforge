@@ -1,6 +1,6 @@
 //! Live task flow. Motion follows observed states, never simulated progress.
 use crate::{
-    app::{App, BLUE, GREEN, MUTED},
+    app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     design,
     model::{
         command_project, needs_answer, session_status, task_bucket,
@@ -24,65 +24,39 @@ pub(crate) fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-/// Global activity, independent of the project selected in the Overview.
-pub(crate) fn factory_is_working(s: &Snapshot) -> bool {
-    s.commands.iter().any(|c| {
-        c.kind != CommandKind::CheckOpenCode
-            && c.state == CommandState::Accepted
-            && c.agent_progress.as_ref().is_none_or(|p| {
-                matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing)
-            })
-            && s.runners.iter().any(|r| r.id == c.runner_id && r.connection == ConnectionState::Online)
-            && !crate::model::session_closed(s, c)
-            && !s.runtime_terminations.iter().any(|t| t.command_id == c.id)
-            && !s.controls.iter().any(|control| control.stream_id == c.stream_id && control.state != PauseState::Released)
-            && !crate::model::command_waits_for_answer(s, c)
-    })
+pub(crate) fn overview_command_is_working(s: &Snapshot, c: &RunnerCommand) -> bool {
+    c.kind != CommandKind::CheckOpenCode
+        && c.state == CommandState::Accepted
+        && c.agent_progress.as_ref().is_none_or(|p| {
+            matches!(p.phase, AgentPhase::Starting | AgentPhase::Running | AgentPhase::Finalizing)
+        })
+        && s.runners.iter().any(|r| r.id == c.runner_id && r.connection == ConnectionState::Online)
+        && !crate::model::session_closed(s, c)
+        && !s.runtime_terminations.iter().any(|t| t.command_id == c.id)
+        && !s.controls.iter().any(|control| control.stream_id == c.stream_id && control.state != PauseState::Released)
+        && !crate::model::command_waits_for_answer(s, c)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// In ascending priority: work never masks a question or a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FactoryAttention {
-    Questions,
-    Waiting,
-    Blocked,
     Completed,
+    Waiting,
+    Working,
+    Questions,
+    Blocked,
 }
 
-pub(crate) fn factory_attention(s: &Snapshot, state: &FlowState) -> Option<FactoryAttention> {
-    let mut questions = s.questions.iter().any(crate::model::inbox_question);
-    let mut discussion_needs_reply = false;
-    let mut waiting = false;
-    let mut completed = false;
-    for card in flow_cards(s, state, None) {
-        if card.success {
-            completed = true;
-        } else if card.failed {
-            return Some(FactoryAttention::Blocked);
-        } else {
-            let needs_discussion_reply = [
-                crate::tr!("Diskussion: Antwort benötigt"),
-                crate::tr!("Diskussion: Umsetzung einreihen"),
-            ].contains(&card.status(s));
-            discussion_needs_reply |= needs_discussion_reply;
-            questions |= card.waiting || needs_discussion_reply;
-            waiting |= !card.waiting && !needs_discussion_reply;
-        }
-    }
-    // A discussion reply or explicit handoff must not be hidden by a queued Intent.
-    if waiting && !discussion_needs_reply {
-        Some(FactoryAttention::Waiting)
-    } else if (questions || completed)
-        // Neither a question nor a completed card should mask a separate Inbox blocker.
-        && s.projects.iter().any(|p| crate::model::inbox_problems(s, p.id).next().is_some())
-    {
-        Some(FactoryAttention::Blocked)
-    } else if questions {
-        Some(FactoryAttention::Questions)
-    } else if completed {
-        Some(FactoryAttention::Completed)
-    } else {
-        None
-    }
+pub(crate) fn factory_attention(
+    s: &Snapshot,
+    state: &FlowState,
+    selected_project: Option<ProjectId>,
+) -> Option<FactoryAttention> {
+    lanes(s, state, state.project_filter(selected_project))
+        .iter()
+        .flat_map(|lane| lane.cards.iter().take(lane.shown_count(state)))
+        .map(|card| card.attention())
+        .max()
 }
 
 pub struct FlowState {
@@ -142,6 +116,10 @@ impl Motion {
 }
 
 impl FlowState {
+    fn project_filter(&self, selected_project: Option<ProjectId>) -> Option<ProjectId> {
+        selected_project.filter(|_| self.project_only)
+    }
+
     pub fn cancel_activity_requests(&mut self) {
         for preview in self.activity.values_mut() {
             preview.request = None;
@@ -302,8 +280,9 @@ struct Card<'a> {
     command: Option<&'a RunnerCommand>,
     stage: Stage,
     waiting: bool,
-    failed: bool,
+    failure: Option<&'static str>,
     active: bool,
+    working: bool,
     agent_running: bool,
     success: bool,
 }
@@ -329,28 +308,45 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
             command,
             stage: Stage::Result,
             waiting: false,
-            failed: false,
+            failure: None,
             active: false,
+            working: false,
             agent_running: false,
             success: true,
         };
     }
-    let waiting = command.is_some_and(|c| crate::model::command_waits_for_answer(s, c));
+    // A stream can still contain an older execution while this Intent is queued
+    // for a new run. Only use the stream fallback for legacy, already started work.
+    let execution = command.filter(|c| {
+        Some(c.id) == ticket.execution_command
+            || (ticket.execution_command.is_none()
+                && !matches!(ticket.status, TicketState::Backlog | TicketState::Ready | TicketState::ReworkQueued)
+                && ticket.routing_note != factory_protocol::DISCUSSION_OPEN_NOTE)
+    });
+    let current = current_intent_run(s, ticket).filter(|c| {
+        s.intent_routing_commands.get(&ticket.id) == Some(&c.id)
+            || (ticket.status == TicketState::Validating && intent_run_role(c) == "Reviewer"
+                && matches!(c.state, CommandState::Pending | CommandState::Accepted))
+    }).or(execution);
+    let waiting = current.is_some_and(|c| crate::model::command_waits_for_answer(s, c))
+        || (ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE
+            && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Umsetzung einreihen")]
+                .contains(&task_display_status(s, ticket)));
     let retry_wait = command.is_none() && task_status(s, ticket) == crate::tr!("Wartet auf Wiederholung");
     let delivery_retry = delivery_retry_pending(ticket);
-    let failed = !retry_wait && !delivery_retry && (command.is_some_and(|c| {
-        c.state == CommandState::Failed || command_publication_blocked(c)
-            || c.agent_progress
-                .as_ref()
-                .is_some_and(|p| matches!(p.phase, AgentPhase::Failed | AgentPhase::Interrupted))
-    }) || ticket.status == TicketState::Blocked
-        || (command.is_none()
-            && (ticket
-                .routing_note
-                .starts_with("Orchestrator-Vorbereitung fehlgeschlagen")
-                || ticket
-                    .routing_note
-                    .starts_with("Orchestrator: Lauf fehlgeschlagen"))));
+    let failure = if ticket.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        Some(crate::tr!("Merge blockiert: lokale Änderungen"))
+    } else if delivery_retry {
+        None
+    } else if ticket.routing_note == MERGER_ATTEMPTS_EXHAUSTED_NOTE && ticket.status == TicketState::Blocked {
+        Some(crate::tr!("Fehlgeschlagen"))
+    } else if crate::model::validation_blocked(ticket) {
+        Some(crate::tr!("Validierung blockiert"))
+    } else {
+        current.filter(|_| !retry_wait).and_then(command_failure_status)
+            .or_else(|| (ticket.status == TicketState::Blocked).then(|| crate::tr!("Blockiert")))
+    };
+    let waiting = waiting && failure.is_none();
     let stage = if ticket.draft {
         Stage::Routing
     } else if ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
@@ -364,14 +360,8 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         Stage::Validation
     } else if ticket.status == TicketState::ReworkQueued {
         Stage::Routing
-    } else if waiting {
-        if command.is_some_and(|c| c.kind == CommandKind::PrepareWorkspace) {
-            Stage::Routing
-        } else {
-            Stage::Execution
-        }
-    } else if failed {
-        if command.is_some_and(|c| c.kind != CommandKind::PrepareWorkspace) {
+    } else if failure.is_some() || waiting {
+        if current.is_some_and(|c| c.kind != CommandKind::PrepareWorkspace) {
             Stage::Execution
         } else {
             Stage::Routing
@@ -397,8 +387,8 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         && !retry_wait
         && !ticket.draft
         && !waiting
-        && !failed
-        && command.is_some_and(|c| {
+        && failure.is_none()
+        && current.is_some_and(|c| {
             c.state == CommandState::Accepted
                 && c.agent_progress
                     .as_ref()
@@ -407,9 +397,9 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     let agent_running = stage != Stage::Result
         && !ticket.draft
         && !waiting
-        && !failed
+        && failure.is_none()
         && !delivery_retry
-        && command.map_or_else(
+        && current.map_or_else(
             || {
                 // Routing runs on a separate stream. Queued intents in the same
                 // project must not inherit this activity.
@@ -418,6 +408,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
                     && s.commands.iter().any(|c| {
                         c.agent_spec.as_ref().is_some_and(|spec| spec.role == "orchestrator")
                             && command_project(s, c) == Some(ticket.project_id)
+                            && overview_command_is_working(s, c)
                             && agent_running(s, c)
                     })
             },
@@ -428,14 +419,46 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         command,
         stage,
         waiting,
-        failed,
+        failure,
         active,
+        working: !delivery_retry && current.map_or(agent_running, |c| {
+            active && overview_command_is_working(s, c)
+        }),
         agent_running,
         success: false,
     }
 }
 
+fn command_failure_status(command: &RunnerCommand) -> Option<&'static str> {
+    let phase = command.agent_progress.as_ref().map(|p| p.phase);
+    if command_publication_blocked(command) {
+        Some(crate::tr!("Übernahme blockiert"))
+    } else if direct_merge_source(command).is_some() && command.state == CommandState::Failed {
+        Some(crate::tr!("Git Merge fehlgeschlagen"))
+    } else if phase == Some(AgentPhase::Interrupted) {
+        Some(crate::tr!("Unterbrochen"))
+    } else if command.state == CommandState::Failed || phase == Some(AgentPhase::Failed) {
+        Some(crate::tr!("Fehlgeschlagen"))
+    } else {
+        None
+    }
+}
+
 impl Card<'_> {
+    fn attention(&self) -> FactoryAttention {
+        if self.failure.is_some() {
+            FactoryAttention::Blocked
+        } else if self.waiting {
+            FactoryAttention::Questions
+        } else if self.working {
+            FactoryAttention::Working
+        } else if self.success {
+            FactoryAttention::Completed
+        } else {
+            FactoryAttention::Waiting
+        }
+    }
+
     fn merge_activity(&self) -> Option<&'static str> {
         let command = self.command?;
         if command.state != CommandState::Accepted {
@@ -455,10 +478,10 @@ impl Card<'_> {
         }
     }
     fn motion(&self) -> CardMotion {
-        if self.waiting {
-            CardMotion::Attention
-        } else if self.failed {
+        if self.failure.is_some() {
             CardMotion::Error
+        } else if self.waiting {
+            CardMotion::Attention
         } else if self.agent_running {
             CardMotion::Working
         } else {
@@ -486,6 +509,11 @@ impl Card<'_> {
     }
 
     fn color(&self, s: &Snapshot) -> Color32 {
+        match self.attention() {
+            FactoryAttention::Blocked => return RED,
+            FactoryAttention::Questions => return AMBER,
+            _ => {}
+        }
         let status = self.status(s);
         if [
             crate::tr!("Wartend"),
@@ -505,14 +533,25 @@ impl Card<'_> {
         }
     }
     fn status(&self, s: &Snapshot) -> &'static str {
-        task_display_status(s, self.ticket)
+        self.failure.unwrap_or_else(|| {
+            let status = task_display_status(s, self.ticket);
+            if self.waiting && self.ticket.routing_note != factory_protocol::DISCUSSION_OPEN_NOTE {
+                crate::tr!("Braucht Antwort")
+            } else {
+                status
+            }
+        })
     }
 
     fn status_label(&self, s: &Snapshot) -> Cow<'static, str> {
+        self.format_status_label(s, self.status(s), self.failure.is_some() || self.waiting)
+    }
+
+    fn format_status_label(&self, s: &Snapshot, status: &'static str, plain: bool) -> Cow<'static, str> {
         if self.ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
-            return self.status(s).into();
+            return status.into();
         }
-        let label = self.base_status_label(s);
+        let label = if plain { status.into() } else { self.base_status_label(s, status) };
         let Some(run) = current_intent_run(s, self.ticket) else { return label; };
         let stage = crate::model::intent_run_stage(run);
         if matches!(stage, "Discussion" | "Git Merge") {
@@ -537,8 +576,7 @@ impl Card<'_> {
         }
     }
 
-    fn base_status_label(&self, s: &Snapshot) -> Cow<'static, str> {
-        let status = self.status(s);
+    fn base_status_label(&self, s: &Snapshot, status: &'static str) -> Cow<'static, str> {
         if status == crate::tr!("Initialisiere OpenCode") {
             return status.into();
         }
@@ -571,7 +609,7 @@ impl Card<'_> {
 }
 
 pub(crate) fn intent_status_label(s: &Snapshot, ticket: &Ticket) -> Cow<'static, str> {
-    card(s, ticket).status_label(s)
+    card(s, ticket).format_status_label(s, task_display_status(s, ticket), false)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -622,6 +660,16 @@ struct Lane<'a> {
     title: String,
     stage: Stage,
     cards: Vec<Card<'a>>,
+}
+
+impl Lane<'_> {
+    fn shown_count(&self, state: &FlowState) -> usize {
+        if state.expanded.contains(&self.key) {
+            self.cards.len()
+        } else {
+            self.cards.len().min(design::FLOW_VISIBLE_CARDS)
+        }
+    }
 }
 
 const HEADER_HEIGHT: f32 = 54.0;
@@ -728,7 +776,7 @@ fn lanes<'a>(s: &'a Snapshot, state: &FlowState, project: Option<ProjectId>) -> 
                 !(c.agent_running || c.waiting),
                 if c.waiting {
                     0
-                } else if c.failed {
+                } else if c.failure.is_some() {
                     1
                 } else if c.active {
                     2
@@ -765,6 +813,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.settings.project.is_some(),
                 egui::Checkbox::new(&mut app.factory_flow.project_only, crate::tr!("Nur aktuelles Projekt")),
             );
+            if _filter.changed() {
+                ui.ctx().request_repaint();
+            }
             #[cfg(test)]
             ui.ctx().data_mut(|d| {
                 d.insert_temp(egui::Id::new("test-flow-session-activity"), activity.rect);
@@ -787,24 +838,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss."));
         return;
     };
-    let project = if app.factory_flow.project_only {
-        app.settings.project
-    } else {
-        None
-    };
+    let project = app.factory_flow.project_filter(app.settings.project);
     if let Some(project) = project.and_then(|id| s.projects.iter().find(|p| p.id == id)) {
         ui.label(crate::tr!("Projekt: {}", project.name));
     }
     let lanes = lanes(&s, &app.factory_flow, project);
-    let roots: BTreeMap<_, _> = lanes.iter().flat_map(|lane| {
-        let count = if app.factory_flow.expanded.contains(&lane.key) { lane.cards.len() }
-            else { design::FLOW_VISIBLE_CARDS };
-        lane.cards.iter().take(count)
-    }).filter_map(|card| {
-        let ticket = card.ticket;
-        overview_question_command(&s, ticket).or_else(|| current_intent_run(&s, ticket))
-            .map(|run| (ticket.id, run.session_root()))
-    }).collect();
+    let roots: BTreeMap<_, _> = lanes.iter()
+        .flat_map(|lane| lane.cards.iter().take(lane.shown_count(&app.factory_flow)))
+        .filter_map(|card| {
+            let ticket = card.ticket;
+            overview_question_command(&s, ticket).or_else(|| current_intent_run(&s, ticket))
+                .map(|run| (ticket.id, run.session_root()))
+        }).collect();
     let mut activity_roots = BTreeSet::new();
     if show_activity {
         activity_roots.extend(roots.values().copied());
@@ -839,11 +884,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 app.factory_flow.layout = Some(layout);
             }
             let lane_height = |lane: &Lane<'_>| {
-                let count = if app.factory_flow.expanded.contains(&lane.key) {
-                    lane.cards.len()
-                } else {
-                    lane.cards.len().min(design::FLOW_VISIBLE_CARDS)
-                };
+                let count = lane.shown_count(&app.factory_flow);
                 let cards_height = if count == 0 {
                     design::FLOW_CARD_SIZE.y + design::FLOW_CARD_GAP
                 } else {
@@ -923,11 +964,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     d.insert_temp(egui::Id::new(("test-flow-lane", &lane.key)), header)
                 });
                 let expanded = app.factory_flow.expanded.contains(&lane.key);
-                let shown = if expanded {
-                    lane.cards.len()
-                } else {
-                    lane.cards.len().min(design::FLOW_VISIBLE_CARDS)
-                };
+                let shown = lane.shown_count(&app.factory_flow);
                 if lane.cards.is_empty() {
                     text(
                         ui,
@@ -1024,6 +1061,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                         } else {
                             app.factory_flow.expanded.insert(lane.key.clone());
                         }
+                        ui.ctx().request_repaint();
                     }
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
@@ -1160,7 +1198,7 @@ fn card_border_color(
     let color = card.color(snapshot);
     let intensity = if card.waiting && animate {
         0.65 + 0.25 * (clock as f32 / 330.0).sin()
-    } else if card.active || card.waiting || card.failed || card.success {
+    } else if card.active || card.waiting || card.failure.is_some() || card.success {
         0.8
     } else {
         0.5
@@ -1577,13 +1615,13 @@ mod tests {
         snapshot.tickets[0].routing_note = INTEGRATION_RETRY_NOTE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
-        assert!(!tile.failed);
+        assert!(tile.failure.is_none());
         assert_eq!(tile.status_label(&snapshot), crate::tr!("Warten auf Merger"));
 
         snapshot.tickets[0].routing_note = SNAPSHOT_RETRY_NOTE.into();
         let tile = card(&snapshot, &snapshot.tickets[0]);
         assert_eq!(tile.stage, Stage::Validation);
-        assert!(!tile.failed);
+        assert!(tile.failure.is_none());
         assert!(!tile.agent_running);
         assert_eq!(tile.status(&snapshot), crate::tr!("Review"));
         snapshot.tickets[0].status = TicketState::Blocked;
@@ -1695,7 +1733,7 @@ mod tests {
         assert!(!card(&s, &s.tickets[0]).active);
         s.commands[0].state = CommandState::Failed;
         assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Execution);
-        assert!(card(&s, &s.tickets[0]).failed);
+        assert_eq!(card(&s, &s.tickets[0]).failure, Some(crate::tr!("Fehlgeschlagen")));
         s.commands[0].kind = CommandKind::PrepareWorkspace;
         assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Routing);
         s.tickets[0].draft = true;
@@ -1755,7 +1793,7 @@ mod tests {
         assert_eq!(done[0].ticket.id, completed);
         let result = card(&s, &s.tickets[0]);
         assert_eq!(result.stage, Stage::Result);
-        assert!(result.success && !result.failed && !result.waiting && !result.active);
+        assert!(result.success && result.failure.is_none() && !result.waiting && !result.active);
         assert_eq!(result.color(&s), GREEN);
         let archived = Default::default();
         assert!(crate::model::session_archived_for_page(&s, &s.commands[0], Page::Merger, 0, &archived));
@@ -2040,7 +2078,7 @@ mod tests {
         state.observe("test", &s, true, 222_000);
         state.observe("test", &s, true, 999_000);
         assert!(state.visible(&s.tickets[0]));
-        assert!(card(&s, &s.tickets[0]).failed);
+        assert!(card(&s, &s.tickets[0]).failure.is_some());
         complete(&mut s);
         let mut question = crate::tests::fixture().snapshot.unwrap().questions[0].clone();
         question.command_id = s.commands[0].id;
@@ -2184,7 +2222,115 @@ mod tests {
         // After the last completed card expires, neither badge remains.
         let s = app.snapshot.as_ref().unwrap();
         app.factory_flow.observe(&app.server, s, true, now_ms() + design::FLOW_SUCCESS_MS);
-        assert_eq!(factory_attention(s, &app.factory_flow), None);
+        assert_eq!(factory_attention(s, &app.factory_flow, app.settings.project), None);
+    }
+
+    #[test]
+    fn overview_sidebar_matches_question_and_failure_cards_under_the_project_filter() {
+        let mut app = crate::tests::fixture();
+        app.settings.page = Page::Overview;
+        app.factory_flow.motion = false;
+        app.settings.hide_overview_session_activity = false;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.tickets[0].routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
+        let discussion = s.commands[0].agent_spec.as_mut().unwrap();
+        discussion.discussion = true;
+        discussion.read_only = true;
+        s.commands[0].state = CommandState::Succeeded;
+        s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+
+        let mut project = s.projects[0].clone();
+        project.id = ProjectId::new();
+        s.projects.push(project.clone());
+        let mut running = s.tickets[0].clone();
+        running.id = TicketId::new();
+        running.project_id = project.id;
+        running.routing_note.clear();
+        let mut stream = s.streams[0].clone();
+        stream.id = StreamId::new();
+        stream.project_id = project.id;
+        stream.ticket_ids = vec![running.id];
+        let mut run = s.commands[0].clone();
+        run.id = CommandId::new();
+        run.stream_id = stream.id;
+        run.state = CommandState::Accepted;
+        run.agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        let spec = run.agent_spec.as_mut().unwrap();
+        spec.discussion = false;
+        spec.read_only = false;
+        running.execution_command = Some(run.id);
+        s.tickets.push(running.clone());
+        s.streams.push(stream);
+        s.commands.push(run.clone());
+
+        // This Inbox blocker is from a project that has no cards on the board.
+        project.id = ProjectId::new();
+        project.deleted = true;
+        let mut inbox_only = running.clone();
+        inbox_only.id = TicketId::new();
+        inbox_only.project_id = project.id;
+        inbox_only.status = TicketState::Blocked;
+        s.intent_problems.push(factory_protocol::IntentProblem {
+            ticket_id: inbox_only.id,
+            command_id: run.id,
+            reason: "Blocked".into(),
+            solution: None,
+            mcp: None,
+        });
+        s.tickets.push(inbox_only);
+        assert!(crate::model::inbox_problems(s, project.id).next().is_some());
+        s.projects.push(project);
+        let preview = "Factory · Fehlgeschlagen";
+        let size = egui::vec2(1680.0, 900.0);
+        let ctx = app.backend.context().clone();
+        let row = || ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(("test-factory-navigation", Page::Overview))).unwrap());
+        let has_icon = |output: &egui::FullOutput, icon: &str, color| {
+            output.shapes.iter().any(|entry| matches!(&entry.shape,
+                egui::Shape::Text(t) if row().contains(t.pos) && t.galley.job.text == icon && t.galley.job.sections[0].format.color == color))
+        };
+        // Let the shell observe the initial snapshot before populating the preview cache.
+        let _ = frame(&mut app, size, vec![]);
+        app.factory_flow.activity.entry(run.session_root()).or_default().text = preview.into();
+        let output = frame(&mut app, size, vec![]);
+        assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
+            egui::Shape::Text(t) if t.galley.job.text == preview)));
+        assert!(has_icon(&output, icons::QUESTION, AMBER));
+
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.commands[1].state = CommandState::Failed;
+        let output = frame(&mut app, size, vec![]);
+        assert!(has_icon(&output, icons::WARNING, RED));
+        let failed_card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-flow-task", running.id)))).unwrap();
+        assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
+            egui::Shape::Text(t) if failed_card.contains(t.pos) && t.galley.job.text == crate::tr!("Fehlgeschlagen"))));
+        assert!(output.shapes.iter().any(|entry| matches!(&entry.shape,
+            egui::Shape::Rect(r) if failed_card.contains_rect(r.rect) && r.fill == RED.gamma_multiply(0.45))));
+
+        let (filter, _, _): (Rect, Rect, f32) = ctx.data(|d| d.get_temp(egui::Id::new("test-flow-checkboxes"))).unwrap();
+        click(&mut app, size, filter);
+        assert!(app.factory_flow.project_only);
+        assert!(has_icon(&frame(&mut app, size, vec![]), icons::QUESTION, AMBER));
+    }
+
+    #[test]
+    fn overview_attention_excludes_cards_in_a_collapsed_stack() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        let mut flow = FlowState::default();
+        for _ in 1..design::FLOW_VISIBLE_CARDS {
+            let mut question = s.tickets[0].clone();
+            question.id = TicketId::new();
+            s.tickets.push(question);
+        }
+        let mut failed = s.tickets[0].clone();
+        failed.id = TicketId::new();
+        failed.status = TicketState::Blocked;
+        failed.routing_note = factory_protocol::DISCUSSION_OPEN_NOTE.into();
+        failed.execution_command = None;
+        s.tickets.push(failed);
+        assert_eq!(factory_attention(&s, &flow, None), Some(FactoryAttention::Questions));
+        flow.expanded.insert("implementation".into());
+        assert_eq!(factory_attention(&s, &flow, None), Some(FactoryAttention::Blocked));
     }
 
     fn click(app: &mut App, size: Vec2, rect: Rect) {
@@ -2804,7 +2950,7 @@ mod tests {
         let mut tile = card(&snapshot, &snapshot.tickets[0]);
         tile.agent_running = false;
         tile.waiting = false;
-        tile.failed = false;
+        tile.failure = None;
         for stage in [Stage::Routing, Stage::Execution, Stage::Validation, Stage::Result] {
             tile.stage = stage;
             assert_eq!(tile.motion().rect(base, 320, 0), base);
@@ -2818,7 +2964,7 @@ mod tests {
         let hop = tile.motion().rect(base, 320, 0);
         assert!(hop.top() < base.top() && hop.size() == base.size());
         tile.waiting = false;
-        tile.failed = true;
+        tile.failure = Some("Fehlgeschlagen");
         assert_eq!(tile.motion(), CardMotion::Error);
         let buzz = tile.motion().rect(base, 300, 0);
         assert_ne!(buzz.center(), base.center());

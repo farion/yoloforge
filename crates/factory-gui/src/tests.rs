@@ -2799,7 +2799,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     other.execution_command = None;
     other.status = TicketState::Backlog;
     s.tickets.push(other);
-    assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
+    assert_eq!(status_icons(draw(&mut app, vec![])), [(QUESTION.to_owned(), AMBER)]);
 
     Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[1].status = TicketState::Blocked;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(WARNING.to_owned(), RED)]);
@@ -2833,7 +2833,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
-        crate::tr!("Antwort erforderlich"), |events| draw(&mut app, events));
+        crate::tr!("Antwort oder Entscheidung erforderlich"), |events| draw(&mut app, events));
 
     // Another queued intent must not turn a visible request for a reply into a clock.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -7786,29 +7786,32 @@ fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
     assert_ne!(draw(&mut app).1.unwrap(), spinner, "The spinner should animate");
     assert_eq!(app.settings.page, Page::Tasks);
 
+    app.factory_flow.project_only = true;
+    assert!(draw(&mut app).1.is_none(), "Filtered work must not show the spinner");
+    app.factory_flow.project_only = false;
     app.online = false;
     assert!(draw(&mut app).1.is_none(), "Cached work must not animate offline");
 }
 
 #[test]
 fn factory_activity_distinguishes_running_work_from_queue_health_checks_and_pauses() {
-    use crate::overview::factory_is_working;
+    use crate::overview::overview_command_is_working;
     let app = fixture();
     let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
     snapshot.questions.clear();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
-    assert!(factory_is_working(&snapshot));
+    assert!(overview_command_is_working(&snapshot, &snapshot.commands[0]));
     snapshot.commands[0].agent_progress = None;
     snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
-    assert!(factory_is_working(&snapshot));
+    assert!(overview_command_is_working(&snapshot, &snapshot.commands[0]));
     snapshot.commands[0].state = CommandState::Pending;
-    assert!(!factory_is_working(&snapshot));
+    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
     snapshot.commands[0].state = CommandState::Accepted;
     snapshot.commands[0].kind = CommandKind::CheckOpenCode;
-    assert!(!factory_is_working(&snapshot));
+    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
     snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
     snapshot.runners[0].connection = ConnectionState::Unreachable;
-    assert!(!factory_is_working(&snapshot));
+    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
     snapshot.runners[0].connection = ConnectionState::Online;
     snapshot.controls.push(StreamControl {
         stream_id: snapshot.commands[0].stream_id,
@@ -7821,7 +7824,7 @@ fn factory_activity_distinguishes_running_work_from_queue_health_checks_and_paus
         summary: String::new(),
         previous_status: StreamState::Running,
     });
-    assert!(!factory_is_working(&snapshot));
+    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
 }
 
 #[test]

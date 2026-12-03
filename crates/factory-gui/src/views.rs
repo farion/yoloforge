@@ -285,9 +285,8 @@ impl App {
                             ui.separator();
                               ui.add_space(10.0);
                               ui.colored_label(MUTED, "FACTORY");
-                              let working = self.online && snapshot.as_deref().is_some_and(crate::overview::factory_is_working);
-                               let attention = (self.online && !working)
-                                   .then(|| snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow)))
+                                let attention = self.online
+                                    .then(|| snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow, self.settings.project)))
                                   .flatten();
                               for page in [
                                 Page::Overview,
@@ -298,16 +297,16 @@ impl App {
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                      let selected = self.page() == page;
-                                      if page == Page::Overview && working {
-                                           design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
-                                               self.factory_flow.motion, crate::tr!("Factory arbeitet"))
-                                      } else if page == Page::Overview {
-                                          match attention {
+                                       if page == Page::Overview {
+                                           match attention {
+                                               Some(crate::overview::FactoryAttention::Working) =>
+                                                   design::navigation_row_with_activity(ui, page.icon(), page.title(), selected,
+                                                       self.factory_flow.motion, crate::tr!("Factory arbeitet")),
                                               Some(crate::overview::FactoryAttention::Blocked) =>
                                                   design::navigation_row_with_status_icon(
                                                       ui, page.icon(), page.title(), selected,
                                                       egui_phosphor::regular::WARNING, RED,
-                                                      crate::tr!("Blockierte Intents"),
+                                                       crate::tr!("Blockierte oder fehlgeschlagene Intents"),
                                                   ),
                                               Some(crate::overview::FactoryAttention::Waiting) =>
                                                   design::navigation_row_with_status_icon(
@@ -319,7 +318,7 @@ impl App {
                                                    design::navigation_row_with_status_icon(
                                                        ui, page.icon(), page.title(), selected,
                                                        egui_phosphor::regular::QUESTION, AMBER,
-                                                       crate::tr!("Antwort erforderlich"),
+                                                        crate::tr!("Antwort oder Entscheidung erforderlich"),
                                                    ),
                                                Some(crate::overview::FactoryAttention::Completed) =>
                                                    design::navigation_row_with_status_icon(
