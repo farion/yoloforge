@@ -17,10 +17,13 @@ Git-Index werden vor dem Überschreiben unter
 neu angelegt; belegte Nicht-Git-Ordner werden zuvor vollständig als
 `.factory-sync-backup-<id>` daneben aufbewahrt. Aktive Feature-Branches bleiben
 unverändert, wenn nur ihre Basisbranch-Referenz abgeglichen werden muss.
+Ungetrackte Dateien, die dem Checkout nicht im Weg stehen, bleiben erhalten.
+Sie blockieren die Bestätigung eines bereits aktuellen Basisbranches nicht.
 
 Offline-Runner holen den gespeicherten Auftrag nach der Wiederverbindung ab.
-Erst eine Bestätigung für den konkreten Reparaturauftrag und aktuellen Commit
-gibt den Runner wieder frei. Wiederholte UI-Anfragen führen denselben Auftrag
+Erst wenn der aktuelle Commit im Runner-Cache für neue Worktrees verfügbar ist
+und die Projektordner geprüft sind, bestätigt der Runner den konkreten
+Reparaturauftrag. Wiederholte UI-Anfragen führen denselben Auftrag
 nicht ein zweites Mal aus. Server und Runner müssen
 `project-sync-repair-v1` unterstützen; ältere Versionen verlangen ein Update
 statt einen unsicheren Fallback anzubieten.

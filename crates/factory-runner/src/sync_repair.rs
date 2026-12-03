@@ -14,7 +14,7 @@ fn align_selected(path: &Path, cache: &Path, branch: &str, head: &str) -> Result
             let checkout = worktree.context("Worktree des Basisbranches fehlt")?;
             // This also backs up staged/unstaged edits when HEAD already matches.
             checkout::update(&checkout, branch, &before, head)?;
-            return Ok(());
+            return verify_synced_checkout(&checkout, branch, head);
         }
     }
     // Preserve a user's active feature branch; only replace the shared-base ref.
@@ -41,8 +41,10 @@ fn restore_local(raw: &str, cache: &Path, protected_root: &Path, branch: &str, h
     let path = parent.join(name);
     let stage = tempfile::Builder::new().prefix(".factory-sync-repair-").tempdir_in(&parent)?;
     git(stage.path(), &["init", "-b", branch])?;
+    crate::publication::safe_checkout_filters(stage.path())?;
     fetch(stage.path(), cache, head)?;
     git(stage.path(), &["checkout", "-B", branch, head])?;
+    verify_synced_checkout(stage.path(), branch, head)?;
     if fs::symlink_metadata(&path).is_ok() {
         // A missing/non-Git source can be repaired too. Move the entire old entry
         // beside it (including .git, ignored files or a symlink itself), never
@@ -73,6 +75,7 @@ pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path,
     } else { None };
     tokio::task::block_in_place(|| -> Result<()> {
         if let Some((_, path)) = &bundle { import(&cache, head, path)?; }
+        pin_sync_commit(&cache, head)?;
         let reference = format!("refs/heads/{}", project.branch);
         let current = tip(&cache, &reference);
         let applied = tip(&cache, APPLIED);
@@ -83,8 +86,10 @@ pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path,
                 .with_context(|| format!("Projektordner {raw:?} konnte nicht wiederhergestellt werden. Freien Speicher, Schreibrechte und Projektzuordnung prüfen; die gespeicherte Reparatur wird automatisch erneut versucht"))?);
         }
         if let Some(old) = legacy(root, project, runner) {
-            if old != cache && !locals.contains(&old) && tip(&old, &reference).is_some() {
-                align_selected(&old, &cache, &project.branch, head)?;
+            if old != cache && !locals.contains(&old) {
+                align_selected(&old, &cache, &project.branch, head).with_context(|| format!(
+                    "Bisheriges Runner-Repository {} konnte nicht angeglichen werden. Basisbranch, Schreibrechte und Git-Sperren prüfen",
+                    old.display()))?;
             }
         }
         Ok(())

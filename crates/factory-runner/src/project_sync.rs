@@ -70,6 +70,18 @@ fn local_path(raw: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
+fn verify_synced_checkout(path: &Path, branch: &str, head: &str) -> Result<()> {
+    crate::publication::safe_checkout_filters(path)?;
+    ensure!(git(path, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{branch}")
+        && tip(path, "HEAD").as_deref() == Some(head),
+        "Basisbranch wurde während des Abgleichs geändert; automatische Wiederholung folgt");
+    // A current checkout needs no writes. Untracked files are not part of
+    // the project base, and explicit repair preserves non-obstructing ones.
+    ensure!(git(path, &["status", "--porcelain", "--untracked-files=no"])?.is_empty(),
+        "Lokale Änderungen zuerst sichern oder committen; danach wird automatisch erneut synchronisiert");
+    Ok(())
+}
+
 fn align(path: &Path, cache: &Path, branch: &str, oid: &str, replaced: Option<&str>) -> Result<()> {
     let reference = format!("refs/heads/{branch}");
     let before = tip(path, &reference).context("Zielbranch fehlt; Branch im Projektordner anlegen und erneut synchronisieren")?;
@@ -87,10 +99,10 @@ fn align(path: &Path, cache: &Path, branch: &str, oid: &str, replaced: Option<&s
         if field.strip_prefix("branch ") == Some(reference.as_str()) { checkout = worktree.clone(); }
     }
     if let Some(path) = checkout.as_deref() {
+        if before == oid { return verify_synced_checkout(path, branch, oid); }
         crate::publication::safe_checkout_filters(path)?;
         crate::publication::unchanged_target(path, branch, &before)
             .context("Lokale Änderungen zuerst sichern oder committen; danach wird automatisch erneut synchronisiert")?;
-        if before == oid { return Ok(()); }
         if forward {
             git(path, &["-c", "merge.autoStash=false", "-c", "submodule.recurse=false", "merge", "--ff-only", "--no-overwrite-ignore", oid])?;
         } else {
@@ -101,16 +113,28 @@ fn align(path: &Path, cache: &Path, branch: &str, oid: &str, replaced: Option<&s
             git(path, &["read-tree", "-m", "-u", &before, oid])?;
             git(path, &["update-ref", "-m", "Factory: gewählten Projektstand übernehmen", &reference, oid, &before])?;
         }
-    } else {
-        if before == oid { return Ok(()); }
-        // Do not switch a user's active feature branch. Its main ref can be
-        // advanced safely only when no worktree currently has it checked out.
-        if !forward {
-            git(path, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), &before])?;
-        }
-        git(path, &["update-ref", "-m", "Factory project sync", &reference, oid, &before])?;
+        return verify_synced_checkout(path, branch, oid);
     }
+    if before == oid { return Ok(()); }
+    // Do not switch a user's active feature branch. Its main ref can be
+    // advanced safely only when no worktree currently has it checked out.
+    if !forward {
+        git(path, &["update-ref", &format!("refs/yoloforge/sync-backups/{before}"), &before])?;
+    }
+    git(path, &["update-ref", "-m", "Factory project sync", &reference, oid, &before])?;
     ensure!(tip(path, &reference).as_deref() == Some(oid), "Zielbranch wurde während des Sync erneut geändert; automatische Wiederholung folgt");
+    Ok(())
+}
+
+fn pin_sync_commit(cache: &Path, head: &str) -> Result<()> {
+    // Workspace preparation resolves the confirmed commit through this ref.
+    // Both ordinary sync and explicit repair must have it before reporting ready.
+    let reference = format!("refs/factory/commits/{head}");
+    if git(cache, &["rev-parse", "--verify", &reference]).ok().as_deref() != Some(head) {
+        git(cache, &["update-ref", &reference, head]).with_context(|| format!(
+            "Bestätigten Commit konnte der Runner nicht im Git-Cache {} sichern. Schreibrechte, freien Speicher und Git-Sperren prüfen; der Abgleich wird automatisch wiederholt",
+            cache.display()))?;
+    }
     Ok(())
 }
 
@@ -129,7 +153,8 @@ fn align_cache(cache: &Path, branch: &str, head: &str, current: Option<&str>, ap
         let old = current.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
         let parent = applied.map(str::to_owned).unwrap_or_else(|| "0".repeat(head.len()));
         let txn = format!("update {reference} {head} {old}\nupdate {APPLIED} {head} {parent}\n");
-        crate::workspace::git_input(cache, &["update-ref", "--stdin"], txn.as_bytes())?;
+        crate::workspace::git_input(cache, &["update-ref", "--stdin"], txn.as_bytes())
+            .with_context(|| format!("Basisbranch {branch} im Runner-Git-Cache {} konnte nicht aktualisiert werden. Laufende Git-Operationen und Schreibrechte prüfen; der Abgleich wird automatisch wiederholt", cache.display()))?;
     }
     ensure!(tip(cache, &reference).as_deref() == Some(head), "Runner-main wurde gleichzeitig geändert; automatische Wiederholung folgt");
     Ok(())
@@ -364,7 +389,7 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
     } else { None };
     tokio::task::block_in_place(|| -> Result<()> {
         if let Some((_, path)) = &bundle { import(cache, head, path)?; }
-        git(cache, &["update-ref", &format!("refs/factory/commits/{head}"), head])?;
+        pin_sync_commit(cache, head)?;
         align_cache(cache, &p.branch, head, current, applied,
             p.state.replace.get(&format!("{runner}/cache")).map(String::as_str))?;
         Ok(())
@@ -422,6 +447,9 @@ mod tests {
         align(&local, &upstream, "main", &head, None).unwrap();
         assert_eq!(tip(&local, "HEAD").unwrap(), head);
         assert_eq!(fs::read_to_string(local.join("reviewer")).unwrap(), "formatted\n");
+        fs::write(local.join("notes.txt"), "untracked draft\n").unwrap();
+        align(&local, &upstream, "main", &head, None).unwrap();
+        assert_eq!(fs::read_to_string(local.join("notes.txt")).unwrap(), "untracked draft\n");
         fs::write(local.join("reviewer"), "old or locally edited representation\n").unwrap();
         assert!(align(&local, &upstream, "main", &head, None).is_err(),
             "Matching refs alone do not prove that the local checkout reflects main");
@@ -577,6 +605,8 @@ mod tests {
         assert!(confirm_commit(&client, a.id, &a_root, a_reg, p.id, &"f".repeat(40), None).await.is_err(),
             "A private or absent commit cannot be called published just because the cache is ready");
         fs::write(b_path.join("base"), "draft\n").unwrap();
+        let notes = b_path.join("notes.txt");
+        fs::write(&notes, "untracked draft\n").unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
         assert!(project(&client, b.id, &b_root, b_reg, spec).await.is_err());
         let blocked = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
@@ -584,12 +614,27 @@ mod tests {
         assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
         assert_eq!(tip(&b_path, "HEAD").unwrap(), base);
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
+        // Simulate a runner that has the commit object but cannot create the
+        // commit ref required to prepare new workspaces.
+        let cache = repo(&b_root, p.id);
+        let pinned = format!("refs/factory/commits/{published}");
+        git(&cache, &["update-ref", "-d", &pinned]).unwrap();
+        let lock = cache.join(format!("{pinned}.lock"));
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        fs::write(&lock, "").unwrap();
         let repair = wire::Repair { request_id: RequestId::new(), revision: blocked.revision, runners: vec![b.id] };
         client.request_sync_repair(p.id, &repair).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
         assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
+        assert!(project(&client, b.id, &b_root, b_reg, spec).await.unwrap_err().to_string().contains("Git-Cache"));
+        let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+        assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
+        assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
+        assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
+        fs::remove_file(lock).unwrap();
         project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
         assert_eq!(tip(&b_path, "HEAD").unwrap(), published);
+        assert_eq!(tip(&cache, &pinned).as_deref(), Some(published.as_str()));
         let recovered = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
         assert!(recovered.blocked.is_empty() && recovered.repairs.is_empty());
         let saved = PathBuf::from(git(&b_path, &["rev-parse", "--absolute-git-dir"]).unwrap())
@@ -597,6 +642,13 @@ mod tests {
         let backup = fs::read_dir(saved).unwrap().next().unwrap().unwrap().path();
         assert_eq!(fs::read_to_string(backup.join("files/base")).unwrap(), "draft\n");
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "base\n");
+        for _ in 0..2 {
+            let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
+            project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
+            assert_eq!(status(b.id).await, current);
+        }
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "untracked draft\n");
+        fs::remove_file(notes).unwrap();
         client.request_sync_repair(p.id, &repair).await.unwrap();
         assert!(client.sync_projects(b.id, b_reg).await.unwrap()[0].state.repairs.is_empty(),
             "Replaying a confirmed UI request must not repeat its destructive job");
