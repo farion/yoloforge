@@ -1508,6 +1508,43 @@ fn run_discussion_handoff(from_chat: bool) {
 }
 
 #[test]
+fn manual_followup_after_unsent_failure_waits_for_empty_archive_then_starts_once() {
+    let (dir, store, ticket, first) = handoff_fixture();
+    store.set_session_manual(first.id, SetSessionManual {
+        request_id: RequestId::new(), manual: true,
+    }).unwrap();
+    agent_reply(&store, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nInitial work"));
+    final_archive(&store, &first);
+    let failed = store.prompt_manual_session(first.id, PromptSession {
+        request_id: RequestId::new(), prompt: "First follow-up".into(), images: vec![], files: vec![],
+    }).unwrap();
+    complete(&store, &failed, CommandOutput::Agent { agent: AgentProgress {
+        session_id: failed.session_id(), message_id: agent_message_id(failed.id),
+        phase: AgentPhase::Failed, summary: releases::CONTINUATION_NOT_SENT.into(),
+    }});
+    let body = PromptSession {
+        request_id: RequestId::new(), prompt: "los".into(), images: vec![], files: vec![],
+    };
+    let queued = store.prompt_manual_session(first.id, body.clone()).unwrap();
+    store.scheduler_tick().unwrap();
+    assert_eq!(store.snapshot().unwrap().deferred_manual_turns[0].id, queued.id);
+    assert!(store.pending(first.runner_id).unwrap().is_empty());
+    drop(store);
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
+    final_archive(&store, &failed); // The Runner repairs the durable, explicitly empty archive.
+    for _ in 0..2 { store.scheduler_tick().unwrap(); }
+    assert!(store.snapshot().unwrap().deferred_manual_turns.is_empty());
+    let pending = store.pending(first.runner_id).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, queued.id);
+    assert_eq!(pending[0].agent_spec.as_ref().unwrap().prompt, "los");
+    assert_eq!(pending[0].session_root(), first.id);
+    assert_eq!(pending[0].stream_id, first.stream_id);
+    assert_eq!(store.task_payload(ticket.id).unwrap().execution_command, Some(queued.id));
+    assert_eq!(store.prompt_manual_session(first.id, body).unwrap().id, queued.id);
+}
+
+#[test]
 fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
     for (changed, decision_only, fail_initial) in [(true, false, false), (false, false, false), (true, true, false), (false, false, true)] {
         let dir = tempfile::tempdir().unwrap();

@@ -147,9 +147,35 @@ pub async fn step(
     registration: RegistrationId,
 ) -> Result<bool> {
     if record.inputs_purged { return Ok(true); }
-    if record.command.kind != CommandKind::RunAgent
-        || record.agent.as_ref().is_none_or(|a| !a.prompt_attempted)
-    {
+    if record.command.kind != CommandKind::RunAgent || record.agent.is_none() {
+        return Ok(true);
+    }
+    if !record.agent.as_ref().unwrap().prompt_attempted {
+        // A terminal pre-send failure has no native messages for this command.
+        // Still persist and acknowledge an empty final archive: both Factory's
+        // deferred turn queue and the next Runner turn require that receipt.
+        // Never scan/replay the shared session's older messages as this turn.
+        if record.result.is_none() { return Ok(true); }
+        ensure!(record.archive.blobs.is_empty(), "Unsent execution has unexpected archive blobs");
+        if !record.archive.finished {
+            if record.archive.pending.is_none() {
+                record.archive.pending = Some(ArchiveBatch {
+                    session_id: record.command.session_id(),
+                    revision: record.archive.revision.checked_add(1).context("Archive revision exhausted")?,
+                    captured_unix_ms: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+                    final_scan_complete: true,
+                    messages: vec![],
+                });
+                tokio::task::block_in_place(|| journal.save(record))?;
+            }
+            ensure!(record.archive.pending.as_ref().is_some_and(|batch|
+                batch.final_scan_complete && batch.messages.is_empty()),
+                "Unsent execution has an unexpected archive outbox");
+            upload(factory, journal, record, registration).await?;
+        }
+        record.archive.supplement_scan_complete = true;
+        tokio::task::block_in_place(|| journal.save(record))?;
         return Ok(true);
     }
     if record.archive.finished {
@@ -506,6 +532,74 @@ mod tests {
         assert!(!seen[1].batch.final_scan_complete);
         assert!(seen[2].batch.final_scan_complete);
         assert_eq!(seen[2].batch.messages, vec![publication_message(id, record.publication_notice.as_ref().unwrap())]);
+        server.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unsent_terminal_turn_gets_an_empty_final_archive_and_retries_after_restart() {
+        use clap::Parser;
+        use serde_json::json;
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let router = Router::new()
+            .route("/v1/runners/{runner}/commands/{id}/archive", put(receive))
+            .with_state(seen.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let client = FactoryClient::new(&endpoint, "test-archive-token-0123456789abcdef").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal");
+        let runner = RunnerId::new();
+        let id = CommandId::new();
+        let args = Args::try_parse_from(["factory-runner", "--id", &runner.to_string(), "--name", "test"]).unwrap();
+        let journal = Journal::open(&path, &endpoint, runner).unwrap();
+        let command = serde_json::from_value(json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":runner,"ownership_epoch":1,
+            "kind":"run_agent","state":"accepted","created_unix_ms":1
+        })).unwrap();
+        let mut record = journal.receive(command).unwrap();
+        record.agent = Some(serde_json::from_value(json!({
+            "workspace":{"path":"/work","branch":"main","base_commit":"a".repeat(40)},
+            "endpoint":"http://never-contacted","session_attempted":true,"prompt_attempted":false
+        })).unwrap());
+        let registration = RegistrationId::new();
+        assert!(step(&client, &journal, &mut record, &args, registration).await.unwrap());
+        assert!(!record.archive.finished, "An execution that may still send its prompt is not terminal");
+        assert!(seen.lock().unwrap().is_empty());
+        record.reported = true;
+        record.result = Some(CommandOutput::Agent { agent: AgentProgress {
+            session_id: record.command.session_id(), message_id: agent_message_id(id),
+            phase: AgentPhase::Failed, summary: factory_protocol::releases::CONTINUATION_NOT_SENT.into(),
+        }});
+        let result = record.result.clone();
+        journal.save(&record).unwrap();
+        assert!(journal.archive_backfill(0).unwrap().is_some(), "Older unsent failures must be repairable");
+        backfill(&client, &journal, &args, registration).await.unwrap();
+        drop(journal);
+        let journal = Journal::open(&path, &endpoint, runner).unwrap();
+        let mut saved = journal.record(id).unwrap().unwrap();
+        assert!(!saved.archive.finished, "Do not grant completion without the Factory receipt");
+        assert!(saved.archive.pending.is_some());
+        saved.archive.retry_after_ms = 0;
+        journal.save(&saved).unwrap();
+        backfill(&client, &journal, &args, registration).await.unwrap();
+        let saved = journal.record(id).unwrap().unwrap();
+        assert!(saved.archive.finished && saved.archive.supplement_scan_complete);
+        assert_eq!(saved.result, result);
+        assert!(!saved.agent.as_ref().unwrap().prompt_attempted);
+        assert!(journal.archive_backfill(u64::MAX).unwrap().is_none());
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].batch, requests[1].batch, "Replay the exact durable outbox after restart");
+        assert!(requests[1].batch.final_scan_complete);
+        assert!(requests[1].batch.messages.is_empty(), "Do not copy an older turn's transcript");
+        drop(requests);
+        let mut purged = saved;
+        purged.inputs_purged = true;
+        purged.archive.finished = false;
+        purged.archive.supplement_scan_complete = false;
+        journal.save(&purged).unwrap();
+        assert!(journal.archive_backfill(u64::MAX).unwrap().is_none(), "Purged records must not starve repairable turns");
         server.abort();
     }
 
