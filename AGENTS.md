@@ -10,6 +10,26 @@
 
 Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
 
+- **Relational speichern.** Fachliche Attribute als normale, passend typisierte
+  Tabellenspalten speichern; Beziehungen als relationale Zuordnungen mit
+  Schlüsseln und passenden Constraints modellieren. Das gilt insbesondere für
+  Listenfelder, Status, Zuordnungen, Zeitstempel sowie Filter- und Sortierfelder.
+- **Keine JSON-Persistenz ohne ausdrückliche Freigabe.** Fachliche Datensätze
+  nicht als JSON-/JSONB-Dokumente speichern, auch nicht als serialisiertes JSON
+  in einer TEXT-Spalte. Eine technisch notwendige Ausnahme vorher konkret
+  benennen und vom Nutzer freigeben lassen. Vorhandene JSON-Persistenz ist keine
+  pauschale Freigabe für neue oder ausgeweitete JSON-Speicherung.
+- **Keine Rekonstruktion im Leseweg.** Listen-, Filter- und Sortierattribute
+  nicht während eines `SELECT` aus gespeicherten JSON-Dokumenten herausparsen.
+  Auch generierte JSON-Metadaten oder weitere JSON-Projektionen ersetzen kein
+  ordentliches relationales Schema. Normale Spalten direkt in den fachlichen
+  Schreibpfaden innerhalb derselben Transaktion pflegen, nicht nachträglich über
+  Synchronisierungs-Trigger oder Hintergrundkopien.
+- **Bestandsdaten verlustfrei migrieren.** Bestehende JSON-Daten nicht ungefragt
+  löschen oder abschneiden. Ihre Inhalte und Beziehungen bei der Schemaumstellung
+  vollständig erhalten; verbleibende notwendige JSON-Ausnahmen ausdrücklich
+  zur Freigabe vorlegen. JSON als API-Transportformat ist davon zu unterscheiden
+  und keine Freigabe zur Speicherung.
 - **Nur benötigte Daten laden.** Eine Liste lädt ausschließlich die Felder
   der angeforderten Listenseite. Niemals alle Intents, Aufträge, Sessions,
   Fragen oder Historien laden und anschließend im Server oder Client filtern,
