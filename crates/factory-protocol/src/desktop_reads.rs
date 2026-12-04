@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub const PAGE_SIZE: usize = 25;
 pub const RESPONSE_LIMIT: usize = 200_000;
 pub const CAPABILITY: &str = "indexed-desktop-reads-v1";
+pub const SCROLL_CAPABILITY: &str = "bidirectional-desktop-scroll-v1";
 
 /// Bounded CLI metadata. Original inputs and execution results use detail routes.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -170,6 +171,9 @@ pub struct IntentCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewQuery {
+    /// Fetch the nearest newer page instead of the nearest older page.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reverse: bool,
     pub project: Option<ProjectId>,
     pub view: String,
     pub role: String,
@@ -194,6 +198,11 @@ pub struct PageCursor {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ViewResponse {
+    /// Stable order for heterogeneous inbox rows (question/problem/discussion).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inbox_order: Vec<PageCursor>,
+    #[serde(default)]
+    pub previous: Option<PageCursor>,
     pub snapshot: super::Snapshot,
     pub rows: Vec<IntentRow>,
     pub next: Option<PageCursor>,
@@ -325,6 +334,8 @@ mod tests {
         }))
         .unwrap();
         let mut response = ViewResponse {
+            inbox_order: Vec::new(),
+            previous: None,
             snapshot,
             rows: vec![],
             next: None,

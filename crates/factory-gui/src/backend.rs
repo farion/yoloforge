@@ -35,9 +35,7 @@ pub enum Event {
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
     IntentArchivePage(u64, Result<IntentArchivePage, String>),
-    DesktopWindow(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>, Option<u64>,
-        Vec<factory_protocol::desktop_reads::IntentCounts>,std::collections::BTreeMap<TicketId,usize>,
-        std::collections::BTreeMap<CommandId,factory_protocol::desktop_reads::QuestionCounts>),
+    DesktopView(factory_protocol::desktop_reads::ViewQuery, factory_protocol::desktop_reads::ViewResponse, Vec<crate::scroll_window::PageView>),
     IntentContext(TicketId, Result<factory_protocol::desktop_reads::IntentContext,String>),
     SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
     OpenArchivedIntent(u64, Result<Ticket, String>),
@@ -151,7 +149,7 @@ pub struct Backend {
     connection: Option<tokio::task::JoinHandle<()>>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
-    desktop_previous: Vec<factory_protocol::desktop_reads::ViewQuery>,
+    desktop_pending: bool,
     pub generation: u64,
     storage_tx: tokio::sync::mpsc::UnboundedSender<StorageWrite>,
     #[cfg(test)]
@@ -195,7 +193,7 @@ impl Backend {
             connection: None,
             intent_archive_read: None,
             desktop_scope,
-            desktop_previous: Vec::new(),
+            desktop_pending: false,
             generation: 0,
             storage_tx,
             #[cfg(test)]
@@ -268,6 +266,9 @@ impl Backend {
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let mut first = true;
             let mut project_details=std::collections::BTreeMap::<ProjectId,Project>::new();
+            let mut window=crate::scroll_window::Window::default();
+            let mut unsupported_scroll_reported=false;
+            let mut search_query=String::new();
             loop {
                 if !first {
                     let delay = if online && live_presence {
@@ -287,15 +288,49 @@ impl Backend {
                     sender.send(Event::ConnectionAttemptStarted);
                 }
                 let query = scope.borrow_and_update().clone();
-                let result=client.desktop_view(&query).await;
+                if query.q!=search_query {
+                    search_query=query.q.clone();
+                    tokio::select! {
+                        _=tokio::time::sleep(Duration::from_millis(250))=>{},
+                        changed=scope.changed()=>{
+                            if changed.is_err() {break;}
+                            first=true;
+                            continue;
+                        }
+                    }
+                }
+                let result=tokio::select! {
+                    result=client.desktop_view(&query)=>result,
+                    changed=scope.changed()=>{
+                        if changed.is_err() {break;}
+                        first=true;
+                        continue;
+                    }
+                };
                 if *scope.borrow()!=query { first=true; continue; }
                 match result {
-                    Ok((mut view, peer)) => {
+                    Ok((view, peer)) => {
+                        if !view.snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
+                            if !unsupported_scroll_reported {
+                                sender.send(Event::Snapshot(Err(crate::tr!("Für automatische Listen ist ein Factory-Server-Update erforderlich.").into())));
+                                unsupported_scroll_reported=true;
+                            }
+                            online=false;
+                            continue;
+                        }
+                        unsupported_scroll_reported=false;
                         if *scope.borrow()!=query { first=true; continue; }
+                        // Cache only list responses, not the full project settings
+                        // that the selected-project cache attaches below.
+                        let mut view=window.receive(&query,view);
                         if let Some(id)=query.project.or_else(||view.snapshot.projects.first().map(|p|p.id)) {
                             if let Some(metadata)=view.snapshot.projects.iter_mut().find(|p|p.id==id) {
                                 if project_details.get(&id).is_none_or(|p|p.revision!=metadata.revision) {
-                                    if let Ok(project)=client.desktop_project_detail(id).await {
+                                    let result=tokio::select! {
+                                        result=client.desktop_project_detail(id)=>result,
+                                        _=scope.changed()=>{first=true;continue;}
+                                    };
+                                    if let Ok(project)=result {
                                         if project_details.len()>=8 { project_details.clear(); }
                                         project_details.insert(id,project);
                                     }
@@ -306,10 +341,8 @@ impl Backend {
                             }
                         }
                         if *scope.borrow()!=query { first=true; continue; }
-                        let mut snapshot = view.snapshot;
-                        snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
-                        let attachments=view.rows.iter().map(|row|(row.id,row.attachment_count)).collect();
-                        sender.send(Event::DesktopWindow(query.clone(),view.next,view.next_sequence,view.counts,attachments,view.question_counts));
+                         let snapshot = &mut view.snapshot;
+                         snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
                         snapshots.succeeded();
                         online = true;
                         live_presence = snapshot.server_capabilities.iter()
@@ -371,7 +404,7 @@ impl Backend {
                             })));
                         }
                         sender.send(Event::SnapshotPeer(peer));
-                        sender.send(Event::Snapshot(Ok(snapshot)));
+                         sender.send(Event::DesktopView(query.clone(),view,window.views()));
                         if metadata.as_ref().is_none_or(|task| task.0.is_finished()) {
                             let client = client.clone();
                             let sender = sender.clone();
@@ -403,25 +436,46 @@ impl Backend {
         self.client.is_some()
     }
     pub fn set_desktop_scope(&mut self,query: factory_protocol::desktop_reads::ViewQuery) {
-        let mut current = self.desktop_scope.borrow().clone();
-        current.before_key=None; current.before_id=None; current.before_sequence=None;
+        let current = crate::scroll_window::scope(self.desktop_scope.borrow().clone());
         if current!=query {
-            self.desktop_previous.clear();
+            self.desktop_pending=true;
             self.desktop_scope.send_replace(query);
         }
     }
     pub fn next_desktop_page(&mut self,next: Option<factory_protocol::desktop_reads::PageCursor>,sequence: Option<u64>) {
+        if self.desktop_pending {return;}
         if next.is_none() && sequence.is_none() { return; }
         let mut query = self.desktop_scope.borrow().clone();
-        self.desktop_previous.push(query.clone());
+        query.reverse=false;
         query.before_key=next.as_ref().map(|c| c.sort_key);
         query.before_id=next.map(|c| c.id);
         query.before_sequence=sequence;
+        self.desktop_pending=true;
         self.desktop_scope.send_replace(query);
     }
-    pub fn has_previous_desktop_page(&self) -> bool { !self.desktop_previous.is_empty() }
-    pub fn previous_desktop_page(&mut self) {
-        if let Some(query)=self.desktop_previous.pop() { self.desktop_scope.send_replace(query); }
+    pub fn previous_desktop_page(&mut self,previous: factory_protocol::desktop_reads::PageCursor) {
+        if self.desktop_pending {return;}
+        let mut query=self.desktop_scope.borrow().clone();
+        query.reverse=true;
+        if query.view=="infrastructure" {
+            query.before_sequence=Some(previous.sort_key);
+        } else {
+            query.before_key=Some(previous.sort_key);
+            query.before_id=Some(previous.id);
+        }
+        self.desktop_pending=true;
+        self.desktop_scope.send_replace(query);
+    }
+    pub fn desktop_loaded(&mut self) {self.desktop_pending=false;}
+    pub fn revisit_desktop_page(&mut self,query: factory_protocol::desktop_reads::ViewQuery) {
+        let current=self.desktop_scope.borrow().clone();
+        if self.desktop_pending || current==query
+            || crate::scroll_window::scope(current)!=crate::scroll_window::scope(query.clone()) {return;}
+        self.desktop_pending=true;
+        self.desktop_scope.send_replace(query);
+    }
+    pub fn desktop_query_is_current(&self,query: &factory_protocol::desktop_reads::ViewQuery) -> bool {
+        *self.desktop_scope.borrow()==*query
     }
     pub fn intent_context(&self,id: TicketId,before: Option<u64>) {
         let Some(client)=self.client.clone() else { return; };
@@ -438,7 +492,7 @@ impl Backend {
         });
     }
     pub fn disconnect(&mut self) {
-        self.desktop_previous.clear();
+        self.desktop_pending=false;
         self.desktop_scope.send_replace(Default::default());
         self.cancel_intent_archive_read();
         if let Some(task) = self.connection.take() {
@@ -913,22 +967,63 @@ mod indexed_reads_tests {
     use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
 
     #[test]
+    fn lazy_scroll_queued_responses_cannot_replace_a_newer_filter() {
+        let mut app=crate::tests::fixture();
+        let snapshot=(**app.snapshot.as_ref().unwrap()).clone();
+        let old=ViewQuery {view:"tasks".into(),..Default::default()};
+        let current=ViewQuery {q:"new filter".into(),..old.clone()};
+        app.backend.set_desktop_scope(current.clone());
+        let mut stale=crate::scroll_window::tests::page(&snapshot,100);
+        stale.snapshot.server_version="stale response".into();
+        app.backend.emit_for_test(Event::DesktopView(old,stale,vec![]));
+        app.receive();
+        assert!(app.desktop_window.is_none());
+        assert_ne!(app.snapshot.as_ref().unwrap().server_version,"stale response");
+        assert!(app.backend.desktop_pending);
+        assert!(app.backend.desktop_query_is_current(&current));
+    }
+
+    #[test]
+    fn lazy_scroll_visible_page_refresh_is_scoped_and_not_repeated_each_frame() {
+        let mut backend=Backend::new(egui::Context::default());
+        let head=ViewQuery {project:Some(ProjectId::new()),view:"tasks".into(),..Default::default()};
+        backend.set_desktop_scope(head.clone());
+        backend.desktop_loaded();
+        backend.next_desktop_page(Some(PageCursor {sort_key:42,id:TicketId::new().to_string()}),None);
+        backend.desktop_loaded();
+        backend.revisit_desktop_page(head.clone());
+        assert!(backend.desktop_query_is_current(&head));
+        backend.desktop_loaded();
+        let mut observer=backend.desktop_scope.subscribe();
+        observer.borrow_and_update();
+        backend.revisit_desktop_page(head.clone());
+        backend.revisit_desktop_page(ViewQuery {q:"other scope".into(),..head});
+        assert!(!observer.has_changed().unwrap(),"No reload on every render and no stale-scope requests");
+    }
+
+    #[test]
     fn indexed_page_cursor_survives_frames_but_not_filter_or_server_changes() {
         let mut backend=Backend::new(egui::Context::default());
         let query=ViewQuery {project:Some(ProjectId::new()),view:"tasks".into(),..Default::default()};
         backend.set_desktop_scope(query.clone());
+        backend.desktop_loaded();
         let cursor=PageCursor {sort_key:42,id:TicketId::new().to_string()};
         backend.next_desktop_page(Some(cursor.clone()),None);
+        backend.next_desktop_page(Some(PageCursor {sort_key:1,id:TicketId::new().to_string()}),None);
         backend.set_desktop_scope(query.clone());
+        assert_eq!(backend.desktop_scope.borrow().before_id,Some(cursor.id.clone()));
+        backend.desktop_loaded();
+        backend.previous_desktop_page(cursor.clone());
+        assert!(backend.desktop_scope.borrow().reverse);
         assert_eq!(backend.desktop_scope.borrow().before_id,Some(cursor.id));
-        assert!(backend.has_previous_desktop_page());
-        backend.previous_desktop_page();
-        assert_eq!(*backend.desktop_scope.borrow(),query);
+        backend.set_desktop_scope(query.clone());
+        assert!(backend.desktop_scope.borrow().reverse,"Frames must preserve the newer-page cursor too");
+        backend.desktop_loaded();
         backend.next_desktop_page(None,Some(12));
         let changed=ViewQuery {q:"different".into(),..query};
         backend.set_desktop_scope(changed.clone());
         assert_eq!(*backend.desktop_scope.borrow(),changed);
-        assert!(!backend.has_previous_desktop_page());
+        assert!(backend.desktop_pending);
         backend.disconnect();
         assert_eq!(*backend.desktop_scope.borrow(),ViewQuery::default());
     }

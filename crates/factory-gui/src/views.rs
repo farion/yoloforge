@@ -466,26 +466,6 @@ impl App {
             }
             self.backend.set_desktop_scope(query);
         }
-        if self.active_tab==0 && self.snapshot.as_ref().is_some_and(|s|s.server_capabilities.iter()
-            .any(|c|c==factory_protocol::desktop_reads::CAPABILITY)) {
-            if let Some((_,next,sequence,_))=self.desktop_window.clone() {
-                let previous=self.backend.has_previous_desktop_page();
-                if previous || next.is_some() || sequence.is_some() {
-                    egui::TopBottomPanel::bottom("desktop-list-page").show(ctx,|ui| {
-                        ui.horizontal(|ui| {
-                            if design::button(ui,egui::Button::new(crate::tr!("Vorherige Seite")),
-                                (!previous).then_some(crate::tr!("Bereits auf der ersten Seite."))).clicked() {
-                                self.backend.previous_desktop_page();
-                            }
-                            if design::button(ui,egui::Button::new(crate::tr!("Nächste Seite")),
-                                (next.is_none()&&sequence.is_none()).then_some(crate::tr!("Keine weitere Seite."))).clicked() {
-                                self.backend.next_desktop_page(next,sequence);
-                            }
-                        });
-                    });
-                }
-            }
-        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -1009,7 +989,7 @@ impl App {
         let archive = s.intent_archive.as_ref().map(|projects| projects.get(&project).copied().unwrap_or_default());
         if let Some(summary) = archive { counts[TaskBucket::Archive.index()] = summary.count; }
         if indexed {
-            if let Some(count)=self.desktop_window.as_ref().and_then(|(_,_,_,counts)|counts.iter().find(|c|c.project_id==project)) {
+            if let Some(count)=self.desktop_window.as_ref().and_then(|(_,_,_,counts,_)|counts.iter().find(|c|c.project_id==project)) {
                 counts=[count.active,count.draft,count.archive];
             }
         }
@@ -1022,11 +1002,15 @@ impl App {
             &tabs,
             &mut self.task_filter,
         );
-        if indexed && self.desktop_window.as_ref().is_none_or(|(query,_,_,_)|
+        if indexed && self.desktop_window.as_ref().is_none_or(|(query,_,_,_,_)|
             query.project!=Some(project) || query.bucket.as_str()!=match self.task_filter {
                 1=>"draft",2=>"archive",_=>"active"
             } || query.q!=self.query) {
             ui.spinner();
+            return;
+        }
+        if indexed && self.task_filter==TaskBucket::Archive.index() {
+            self.scrolling_indexed_archive(ui,&s,project);
             return;
         }
         if let Some(summary) = archive.filter(|_| self.task_filter == TaskBucket::Archive.index()) {
@@ -1046,7 +1030,12 @@ impl App {
                         || t.prompt.as_deref().is_some_and(|prompt| prompt.to_lowercase().contains(&needle)))
             })
             .collect::<Vec<_>>();
-        tasks.sort_by_key(|t| (t.status != TicketState::ReworkQueued, std::cmp::Reverse(t.created_unix_ms)));
+        if indexed {
+            // Keep the SQL keyset order across page boundaries.
+            tasks.sort_by_key(|t|std::cmp::Reverse((t.created_unix_ms,t.id)));
+        } else {
+            tasks.sort_by_key(|t| (t.status != TicketState::ReworkQueued, std::cmp::Reverse(t.created_unix_ms)));
+        }
         if tasks.is_empty() {
             let message = if !needle.is_empty() {
                 crate::tr!("Keine passenden Aufgaben")
@@ -1070,12 +1059,16 @@ impl App {
                     .collect::<Vec<_>>(),
             ),
         );
-        egui::ScrollArea::vertical()
-            .id_salt(("tasks", project, self.task_filter))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        let mut scroll=crate::list_scroll::Scroll::prepare(ui,self.desktop_scroll_scope(),
+            tasks.iter().map(|t|t.id.to_string()).collect());
+        if scroll.inserted>0 {list.list.items_inserted_at_start(scroll.inserted);}
+        let mut area=egui::ScrollArea::vertical()
+            .id_salt(("tasks", project, self.task_filter)).auto_shrink([false, false]).animated(false);
+        if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
+        let output=area.show(ui, |ui| {
                 list.list.ui_custom_layout(ui, tasks.len(), |ui, index| {
                     let t = tasks[index];
+                    let start=ui.next_widget_position().y;
                     ui.push_id(t.id, |ui| {
                         design::task_row_frame().show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -1243,10 +1236,79 @@ impl App {
                                 });
                         });
                     });
+                    scroll.record(&t.id.to_string(),start,ui.next_widget_position().y-start);
                     1
                 });
             });
+        let edge=scroll.finish(ui,&output);
+        self.load_scroll_edge(edge);
         self.put_list(list_key, list);
+    }
+
+    pub(crate) fn desktop_scroll_scope(&self) -> u64 {
+        hash_of((self.server.clone(),self.desktop_window.as_ref()
+            .map(|(query,_,_,_,_)|format!("{:?}",crate::scroll_window::scope(query.clone())))))
+    }
+
+    pub(crate) fn load_scroll_edge(&mut self, edge: Option<crate::list_scroll::Edge>) {
+        if !self.online {return;}
+        let Some((_,next,sequence,_,previous))=self.desktop_window.clone() else {return;};
+        match edge {
+            Some(crate::list_scroll::Edge::Older)=>{
+                if next.is_some() || sequence.is_some() {self.backend.next_desktop_page(next,sequence);}
+                else if let Some(page)=self.desktop_pages.last() {self.backend.revisit_desktop_page(page.query.clone());}
+            }
+            Some(crate::list_scroll::Edge::FillOlder)=>{
+                if self.desktop_cached_pages<crate::scroll_window::MAX_PAGES {
+                    self.backend.next_desktop_page(next,sequence);
+                }
+            }
+            Some(crate::list_scroll::Edge::Newer)=>{
+                if let Some(previous)=previous {self.backend.previous_desktop_page(previous);}
+                else if let Some(page)=self.desktop_pages.first() {self.backend.revisit_desktop_page(page.query.clone());}
+            }
+            Some(crate::list_scroll::Edge::Visible(key))=>{
+                if let Some(page)=self.desktop_pages.iter().find(|page|page.keys.contains(&key)) {
+                    self.backend.revisit_desktop_page(page.query.clone());
+                }
+            }
+            None=>{},
+        }
+    }
+
+    fn scrolling_indexed_archive(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, project: ProjectId) {
+        let mut rows: Vec<_>=snapshot.tickets.iter()
+            .filter(|t|t.project_id==project && self.desktop_attachments.contains_key(&t.id))
+            .map(|t|IntentArchiveRow {
+                id:t.id,key:t.key.clone(),title:t.title.clone(),intent_title:t.intent_title.clone(),
+                has_prompt:t.prompt.is_some(),preview:t.description.clone(),status:t.status,
+                execution_command:t.execution_command,created_unix_ms:t.created_unix_ms,
+                attachment_count:self.desktop_attachments[&t.id],
+            }).collect();
+        rows.sort_by_key(|r|std::cmp::Reverse((r.created_unix_ms,r.id)));
+        if rows.is_empty() {
+            design::list_empty_state(ui,Page::Tasks.icon(),if self.query.is_empty() {
+                crate::tr!("Keine archivierten Aufgaben")
+            } else {crate::tr!("Keine passenden Aufgaben")});
+            return;
+        }
+        let mut scroll=crate::list_scroll::Scroll::prepare(ui,self.desktop_scroll_scope(),
+            rows.iter().map(|r|r.id.to_string()).collect());
+        scroll.uniform_rows(112.0+ui.spacing().item_spacing.y);
+        let mut area=egui::ScrollArea::vertical().id_salt(("indexed-intent-archive",project))
+            .auto_shrink([false,false]).animated(false);
+        if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
+        let output=area.show_rows(ui,112.0,rows.len(),|ui,range| {
+            for index in range {
+                let start=ui.next_widget_position().y;
+                self.intent_archive_row(ui,snapshot,project,&rows[index]);
+                scroll.record(&rows[index].id.to_string(),start,ui.next_widget_position().y-start);
+            }
+        });
+        #[cfg(test)]
+        ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-indexed-archive-scroll"),(output.id,output.state,output.content_size,output.inner_rect)));
+        let edge=scroll.finish(ui,&output);
+        self.load_scroll_edge(edge);
     }
 
     fn paged_intent_archive(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, project: ProjectId, summary: IntentArchiveSummary) {
@@ -1312,6 +1374,10 @@ impl App {
         let status = match row.status {
             TicketState::Cancelled => crate::tr!("Abgebrochen"),
             TicketState::Done => crate::tr!("Abgeschlossen"),
+            // Membership in this server-side archive is the completion proof;
+            // missing live context must not turn a closed row into "queued".
+            _ if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) =>
+                crate::tr!("Abgeschlossen"),
             _ => snapshot.tickets.iter().find(|ticket| ticket.id == row.id)
                 .map_or_else(|| crate::tr!("Abgeschlossen"), |ticket| task_display_status(snapshot, ticket)),
         };
@@ -1336,7 +1402,9 @@ impl App {
                 let pending = self.opening_archived_intent.is_some_and(|open| open.1 == row.id);
                 let blocked = design::pending(pending).or(design::offline(self.online));
                 if design::button(ui, egui::Button::new(crate::tr!("Anzeigen")), blocked).clicked() {
-                    self.open_intent_archive_row(project, row.id);
+                    if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
+                        self.view_intent(row.id);
+                    } else {self.open_intent_archive_row(project, row.id);}
                 }
                 if server_supports(snapshot, DELETE_TASK_CAPABILITY) {
                     let path = format!("/v1/tasks/{}/intent", row.id);
@@ -1575,10 +1643,38 @@ impl App {
             design::list_empty_state(ui, egui_phosphor::regular::CHAT_CIRCLE_TEXT, message);
             return;
         }
-        egui::ScrollArea::vertical()
-            .id_salt(("inbox", project, self.inbox_filter as u8, self.show_answered))
-            .show(ui, |ui| {
+        enum Row<'a> {
+            Problem((&'a IntentProblem,&'a Ticket)),
+            Discussion(DiscussionInboxEntry<'a>),
+            Question(QuestionTaskGroup<'a>),
+        }
+        impl Row<'_> {
+            fn key(&self) -> String {
+                match self {
+                    Self::Problem((p,_))=>format!("problem/{}",p.ticket_id),
+                    Self::Discussion(d)=>format!("discussion/{}",d.command.id),
+                    Self::Question(g)=>format!("question/{}",g.command.id),
+                }
+            }
+        }
+        let mut items=Vec::new();
+        if show_problems {items.extend(problems.into_iter().map(Row::Problem));}
+        items.extend(discussions.into_iter().map(Row::Discussion));
+        items.extend(groups.into_iter().map(Row::Question));
+        if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
+            items.retain(|row|self.desktop_inbox_order.contains_key(&row.key()));
+            items.sort_by_key(|row|self.desktop_inbox_order[&row.key()]);
+        }
+        let mut keys=Vec::new();
+        if sync_conflict.is_some() {keys.push("project-sync".to_string());}
+        keys.extend(items.iter().map(Row::key));
+        let mut scroll=crate::list_scroll::Scroll::prepare(ui,self.desktop_scroll_scope(),keys);
+        let mut area=egui::ScrollArea::vertical()
+            .id_salt(("inbox", project, self.inbox_filter as u8, self.show_answered)).animated(false);
+        if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
+        let output=area.show(ui, |ui| {
                 if let Some(state) = sync_conflict {
+                    let start=ui.next_widget_position().y;
                     design::task_row_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.heading(if state.head.is_none() { crate::tr!("Projekt kann noch nicht starten") }
@@ -1600,11 +1696,18 @@ impl App {
                         }
                         ui.label(crate::tr!("Nach dem Beheben wird automatisch erneut synchronisiert. Lokale Änderungen werden nicht überschrieben."));
                     });
+                    scroll.record("project-sync",start,ui.next_widget_position().y-start);
                 }
-                if show_problems {
-                    self.intent_problems(ui, &s, problems);
-                }
-                for entry in discussions {
+                for item in items {
+                    match item {
+                    Row::Problem(pair)=>{
+                        let start=ui.next_widget_position().y;
+                        let key=format!("problem/{}",pair.0.ticket_id);
+                        self.intent_problems(ui,&s,vec![pair]);
+                        scroll.record(&key,start,ui.next_widget_position().y-start);
+                    }
+                    Row::Discussion(entry)=>{
+                    let start=ui.next_widget_position().y;
                     let root = entry.command.session_root();
                     let key = entry.ticket.map_or("", |t| t.key.as_str());
                     let title = entry.ticket.map(task_intent_text)
@@ -1635,8 +1738,10 @@ impl App {
                             });
                         });
                     });
-                }
-                for group in groups {
+                    scroll.record(&format!("discussion/{}",entry.command.id),start,ui.next_widget_position().y-start);
+                    }
+                    Row::Question(group)=>{
+                    let start=ui.next_widget_position().y;
                     let command = group.command;
                     let aggregate=self.desktop_question_counts.get(&command.id);
                     let (total, answered) = aggregate.map(|count|(count.total,count.answered))
@@ -1686,8 +1791,13 @@ impl App {
                         #[cfg(not(test))]
                         let _ = row;
                     });
+                    scroll.record(&format!("question/{}",command.id),start,ui.next_widget_position().y-start);
+                    }
+                    }
                 }
             });
+        let edge=scroll.finish(ui,&output);
+        self.load_scroll_edge(edge);
     }
     fn intent_problems(&mut self, ui: &mut egui::Ui, s: &Snapshot,
         problems: Vec<(&IntentProblem, &Ticket)>,
@@ -1998,7 +2108,12 @@ impl App {
         }
         let session_index = SessionListIndex::new(&s);
         let mut rows: Vec<_> = sessions.iter().map(Row::Work).chain(manual.into_iter().map(Row::Manual)).collect();
-        if page == Page::Sessions {
+        if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
+            rows.sort_by_key(|row|std::cmp::Reverse(match row {
+                Row::Work(c)=>(c.created_unix_ms,c.id),
+                Row::Manual(d)=>(d.created_unix_ms,d.id),
+            }));
+        } else if page == Page::Sessions {
             rows.sort_by_cached_key(|row| std::cmp::Reverse(match row {
                 Row::Work(c) => session_index.activity(c),
                 Row::Manual(d) => session_index.direct_activity(d),
@@ -2013,19 +2128,23 @@ impl App {
             Row::Work(command) => command.session_root(),
             Row::Manual(direct) => direct.id,
         }).collect();
+        let mut scroll=crate::list_scroll::Scroll::prepare(ui,self.desktop_scroll_scope(),
+            row_ids.iter().map(ToString::to_string).collect());
         if layout.rows != row_ids {
             layout.rows = row_ids;
             layout.list.reset();
         }
         layout.list.hide_on_resize(None);
-        egui::ScrollArea::vertical()
+        if scroll.inserted>0 {layout.list.items_inserted_at_start(scroll.inserted);}
+        let mut area=egui::ScrollArea::vertical()
             .id_salt((
                 "sessions",
                 project,
                 page,
                 self.sessions_closed,
-            ))
-            .show(ui, |ui| {
+            )).animated(false);
+        if let Some(offset)=scroll.offset {area=area.vertical_scroll_offset(offset);}
+        let output=area.show(ui, |ui| {
                 for ticket in awaiting_review {
                     design::task_row_frame().show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -2045,10 +2164,12 @@ impl App {
                     });
                 }
                   let visible_rows = layout.list.ui_custom_layout(ui, rows.len(), |ui, row| {
+                      let start=ui.next_widget_position().y;
                       let c = match &rows[row] {
                           Row::Work(c) => c,
                           Row::Manual(d) => {
-                              self.manual_session_row(ui, &s, d, &session_index);
+                               self.manual_session_row(ui, &s, d, &session_index);
+                               scroll.record(&d.id.to_string(),start,ui.next_widget_position().y-start);
                               return 1;
                          }
                      };
@@ -2142,13 +2263,16 @@ impl App {
                         #[cfg(test)]
                          ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new(("test-session-row",c.session_root())),_row.response.rect));
                      });
-                     1
-                 });
-                 #[cfg(test)]
+                      scroll.record(&c.session_root().to_string(),start,ui.next_widget_position().y-start);
+                      1
+              });
+                  #[cfg(test)]
                  ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-session-list-range"), visible_rows.item_range));
                  #[cfg(not(test))]
-                 let _ = visible_rows;
-             });
+                  let _ = visible_rows;
+              });
+        let edge=scroll.finish(ui,&output);
+        self.load_scroll_edge(edge);
     }
     fn manual_session_row(&mut self, ui: &mut egui::Ui, s: &Snapshot, direct: &factory_protocol::directs::Direct,
         session_index: &SessionListIndex<'_>) {
@@ -3683,6 +3807,79 @@ fn log_event_message(event: &FactoryEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lazy_scroll_small_response_pages_do_not_autofetch_the_entire_history() {
+        use factory_protocol::desktop_reads::*;
+        let mut app=crate::tests::fixture();
+        let query=ViewQuery {view:"tasks".into(),bucket:Bucket::Archive,..Default::default()};
+        app.backend.set_desktop_scope(query.clone());
+        app.backend.desktop_loaded();
+        let cursor=PageCursor {sort_key:10,id:TicketId::new().to_string()};
+        app.desktop_window=Some((query.clone(),Some(cursor.clone()),None,vec![],None));
+        app.desktop_cached_pages=crate::scroll_window::MAX_PAGES;
+        app.load_scroll_edge(Some(crate::list_scroll::Edge::FillOlder));
+        assert!(app.backend.desktop_query_is_current(&query),"A small viewport buffer is not permission to drain history");
+        app.load_scroll_edge(Some(crate::list_scroll::Edge::Older));
+        let requested=ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),..query};
+        assert!(app.backend.desktop_query_is_current(&requested),"A real scroll gesture can request the next page");
+    }
+
+    #[test]
+    fn lazy_scroll_archive_virtualizes_and_keeps_its_anchor_when_old_pages_are_evicted() {
+        use factory_protocol::desktop_reads::*;
+        for size in [egui::vec2(760.0,460.0),egui::vec2(1440.0,900.0)] {
+            let mut app=crate::tests::fixture();
+            let ctx=app.backend.context().clone();
+            let mut snapshot=(**app.snapshot.as_ref().unwrap()).clone();
+            let project=app.settings.project.unwrap();
+            let mut pages=Vec::new();
+            for high in [150,125,100,75] {
+                let mut page=crate::scroll_window::tests::page(&snapshot,high);
+                for row in &mut page.rows {row.project_id=project;}
+                pages.push(page.rows);
+            }
+            snapshot.server_capabilities.extend([CAPABILITY.into(),SCROLL_CAPABILITY.into()]);
+            let query=ViewQuery {view:"tasks".into(),project:Some(project),bucket:Bucket::Archive,..Default::default()};
+            app.backend.set_desktop_scope(query.clone());
+            app.backend.desktop_loaded();
+            let next=PageCursor {sort_key:76,id:pages[2][24].id.to_string()};
+            app.desktop_window=Some((query,Some(next),None,vec![],None));
+            let replace=|app: &mut App,snapshot: &mut Snapshot,rows: Vec<IntentRow>| {
+                snapshot.tickets=rows.iter().map(IntentRow::list_ticket).collect();
+                app.desktop_attachments=rows.iter().map(|r|(r.id,0)).collect();
+            };
+            replace(&mut app,&mut snapshot,pages[..3].concat());
+            let draw=|app: &mut App,snapshot: &Snapshot,events| {
+                for row in pages.iter().flatten() {
+                    ctx.data_mut(|d|d.remove::<egui::Rect>(egui::Id::new(("test-archive-row",row.id))));
+                }
+                let _=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),events,..Default::default()},|ctx| {
+                    egui::CentralPanel::default().show(ctx,|ui|app.scrolling_indexed_archive(ui,snapshot,project));
+                });
+            };
+            draw(&mut app,&snapshot,vec![]);
+            let last=pages[2][24].id;
+            let rect=|id|ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new(("test-archive-row",id))));
+            assert!(rect(pages[0][0].id).is_some());
+            assert!(rect(last).is_none(),"Only viewport rows are drawn");
+            let (scroll_id,mut state,content,viewport)=ctx.data(|d|d.get_temp::<(
+                egui::Id,egui::scroll_area::State,egui::Vec2,egui::Rect
+            )>(egui::Id::new("test-indexed-archive-scroll")).unwrap());
+            state.offset.y=(content.y-viewport.height()).max(0.0);
+            state.store(&ctx,scroll_id);
+            let events=vec![egui::Event::PointerMoved(size.to_pos2()*0.5),egui::Event::MouseWheel {
+                unit:egui::MouseWheelUnit::Point,delta:egui::vec2(0.0,-120.0),modifiers:Default::default(),
+            }];
+            draw(&mut app,&snapshot,events);
+            draw(&mut app,&snapshot,vec![]);
+            let before=rect(last).expect("Last cached row is visible after scrolling");
+            replace(&mut app,&mut snapshot,pages[1..4].concat());
+            draw(&mut app,&snapshot,vec![]);
+            let after=rect(last).expect("Evicting a page must retain the visible anchor");
+            assert!((before.top()-after.top()).abs()<=1.0,"{size:?}: {before:?} -> {after:?}");
+            assert_eq!(app.desktop_attachments.len(),75);
+        }
+    }
     #[test]
     fn excerpts_do_not_split_unicode_and_are_marked() {
         assert_eq!(design::elide("Grüße界", 5), "Grüße…");

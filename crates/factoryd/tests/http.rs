@@ -138,6 +138,11 @@ async fn desktop_intent_archive_is_opt_in_authenticated_and_searchable_over_http
     assert!(compact.snapshot.tickets.is_empty());
     assert_eq!(compact.counts[0].archive, 1);
     assert_eq!(compact.rows[0].id,ticket.id);
+    assert!(compact.snapshot.commands.is_empty());
+    assert!(compact.snapshot.questions.is_empty());
+    assert!(compact.snapshot.streams.is_empty());
+    assert!(compact.snapshot.token_totals.by_execution.is_empty());
+    assert!(compact.snapshot.server_capabilities.iter().any(|c|c==desktop_reads::SCROLL_CAPABILITY));
     let query = IntentArchiveQuery { q: "& SEARCH?".into(), ..Default::default() };
     let page = client.intent_archive(project.id, &query).await.unwrap();
     assert_eq!(page.rows[0].id, ticket.id);

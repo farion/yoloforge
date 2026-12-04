@@ -59,6 +59,8 @@ const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::tex
     q.state,q.answer_request,q.orchestration_note,q.external_id,q.kind,q.first_header,q.first_question";
 
 pub struct DesktopRead {
+    pub inbox_order: Vec<PageCursor>,
+    pub previous: Option<PageCursor>,
     pub snapshot: DurableSnapshot,
     pub rows: Vec<IntentRow>,
     pub next: Option<PageCursor>,
@@ -73,7 +75,8 @@ impl Store {
         if query.q.chars().count()>1024 || query.q.contains('\0')
             || query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
             || !matches!((query.before_key,query.before_id.as_ref()),(None,None)|(Some(0..=9223372036854775807),Some(_)))
-            || query.before_sequence.is_some_and(|id|id>i64::MAX as u64)
+             || query.before_sequence.is_some_and(|id|id>i64::MAX as u64)
+             || (query.reverse && if query.view=="infrastructure" {query.before_sequence.is_none()} else {query.before_id.is_none()})
             || query.before_id.as_ref().is_some_and(|id|if query.view=="questions" {
                 id.split_once('/').is_none_or(|(kind,id)|!matches!(kind,"question"|"problem"|"discussion") || id.parse::<CommandId>().is_err())
             } else { id.parse::<CommandId>().is_err() })
@@ -83,6 +86,8 @@ impl Store {
         }
         let limit=query.page_size.unwrap_or(PAGE_SIZE);
         let mut next = None;
+        let mut previous = None;
+        let mut inbox_order=Vec::new();
         let mut next_sequence = None;
         let mut counts = Vec::new();
         let mut list_rows=Vec::new();
@@ -124,12 +129,29 @@ impl Store {
             {
                 let page = self.intent_list_selected(project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
                     before_time:query.before_key,before_id:query.before_id.as_ref()
-                        .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit)?;
-                next = page.next.map(|c|PageCursor {sort_key:c.created_unix_ms,id:c.id.to_string()});
+                        .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse)?;
+                let edge = page.next.map(|c|PageCursor {sort_key:c.created_unix_ms,id:c.id.to_string()});
+                let anchor = |row: &IntentRow| PageCursor {sort_key:row.created_unix_ms,id:row.id.to_string()};
+                if query.reverse {
+                    previous=edge;
+                    next=page.rows.last().map(anchor);
+                } else {
+                    next=edge;
+                    previous=query.before_id.as_ref().and_then(|_|page.rows.first().map(anchor));
+                }
                 snapshot.tickets = page.rows.iter().map(IntentRow::list_ticket).collect();
                 list_rows=page.rows;
                 if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
             }
+        }
+        // Archived list rows need no live execution/profile/question/history
+        // context. Opening an entry uses the explicit intent-context endpoint.
+        if query.view=="tasks" && query.bucket==Bucket::Archive {
+            let db=self.0.read().map_err(|_|StoreError::Internal)?;
+            snapshot.token_totals.by_execution=usage::execution_totals(&db,
+                &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
+            snapshot.tickets.clear();
+            return Ok(DesktopRead {snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -143,35 +165,48 @@ impl Store {
                 snapshot.commands=page.commands;
                 question_counts=page.counts;
                 next=page.next;
+                previous=page.previous;
+                inbox_order=page.order;
                 let command_ids=snapshot.commands.iter().map(|c|c.id.to_string()).collect::<Vec<_>>();
                 list_rows=intent_rows(&tx,"SELECT t.id FROM tickets t
                     WHERE (t.execution_command=ANY($1::text[]) OR t.requested_session=ANY($1::text[]))
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                     ORDER BY t.rowid DESC,t.id DESC LIMIT 25",[command_ids])?;
             } else if query.view=="sessions" {
-                let (commands,directs,cursor)=session_page(&tx,query,project)?;
+                let (commands,directs,cursor,back)=session_page(&tx,query,project)?;
                 snapshot.commands=commands;
                 snapshot.directs=directs;
                 next=cursor;
+                previous=back;
             } else if query.view=="infrastructure" {
                 let mut sql = String::from("SELECT c.rowid,c.id FROM commands c
                     WHERE c.kind='run_agent' AND c.state IN ('pending','accepted')");
                 let mut values = Vec::new();
                 if let Some(before) = query.before_sequence {
                     values.push(before.to_string());
-                    sql.push_str(&format!(" AND c.rowid<${}::bigint",values.len()));
+                    sql.push_str(&format!(" AND c.rowid{}${}::bigint",if query.reverse {">"} else {"<"},values.len()));
                 }
                 if !query.q.is_empty() {
                     values.push(query.q.clone());
                     sql.push_str(&format!(" AND strpos(factory_archive_lower(COALESCE(c.intent_key,'')),factory_archive_lower(${}))>0",
                         values.len()));
                 }
-                sql.push_str(&format!(" ORDER BY c.rowid DESC LIMIT {}",limit+1));
+                sql.push_str(&format!(" ORDER BY c.rowid {} LIMIT {}",if query.reverse {"ASC"} else {"DESC"},limit+1));
                 let mut statement = tx.prepare(&sql)?;
                 let mut rows = statement.query_map(values.iter().map(crate::database::ToValue::to_value).collect::<Vec<_>>(),
                     |row| Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?)))?
                     .collect::<std::result::Result<Vec<_>,_>>()?;
-                if rows.len()>limit { rows.pop(); next_sequence=rows.last().map(|(id,_)| *id); }
+                let more=rows.len()>limit;
+                if more { rows.pop(); }
+                if query.reverse { rows.reverse(); }
+                let first=rows.first().map(|(key,id)|PageCursor {sort_key:*key,id:id.clone()});
+                if query.reverse {
+                    previous=first.filter(|_|more);
+                    next_sequence=rows.last().map(|(key,_)|*key);
+                } else {
+                    previous=first.filter(|_|query.before_sequence.is_some());
+                    next_sequence=rows.last().filter(|_|more).map(|(key,_)|*key);
+                }
                 let ids=rows.into_iter().rev().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
                     .collect::<Result<Vec<_>>>()?;
                 snapshot.commands=super::command_storage::list_for_ids(&tx,&ids)?;
@@ -249,7 +284,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {snapshot,rows:list_rows,next,next_sequence,counts,question_counts})
+        Ok(DesktopRead {snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -330,10 +365,10 @@ impl Store {
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
-        self.intent_list_selected(Some(project),query,PAGE_SIZE)
+        self.intent_list_selected(Some(project),query,PAGE_SIZE,false)
     }
 
-    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize) -> Result<IntentPage> {
+    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool) -> Result<IntentPage> {
         validate_query(&query)?;
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
@@ -357,20 +392,17 @@ impl Store {
         if let (Some(time), Some(id)) = (query.before_time, query.before_id) {
             values.push(time.to_value());
             values.push(id.to_string().to_value());
-            sql.push_str(" AND (t.created_ms,t.id)<($3::bigint,$4)");
+            sql.push_str(if reverse {" AND (t.created_ms,t.id)>($3::bigint,$4)"} else {" AND (t.created_ms,t.id)<($3::bigint,$4)"});
         }
         if !query.q.trim().is_empty() {
             values.push(query.q.to_value());
             sql.push_str(&format!(" AND ({SEARCH_SQL}) @@ websearch_to_tsquery('simple',${})", values.len()));
         }
-        sql.push_str(&format!(" ORDER BY t.created_ms DESC,t.id DESC LIMIT {}",limit+1));
-        let mut rows=intent_rows(&tx,&sql,values)?;
-        let next = if rows.len() > limit {
-            rows.pop();
-            rows.last().map(|row| IntentArchiveCursor { created_unix_ms: row.created_unix_ms, id: row.id })
-        } else { None };
+        let order=if reverse {"ASC"} else {"DESC"};
+        sql.push_str(&format!(" ORDER BY t.created_ms {order},t.id {order} LIMIT {}",limit+1));
+        let rows=intent_rows(&tx,&sql,values)?;
         tx.commit()?;
-        Ok(IntentPage { rows, next })
+        Ok(intent_page(rows,limit,reverse))
     }
 
     pub fn intent_list_counts(&self, project: ProjectId) -> Result<IntentCounts> {
@@ -389,6 +421,17 @@ impl Store {
     }
 }
 
+fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {
+    // The outer metadata SELECT is always newest-first. With an ascending
+    // inner seek, its first row is the lookahead, not the last row.
+    let next=if rows.len()>limit {
+        if reverse {rows.remove(0);} else {rows.pop();}
+        (if reverse {rows.first()} else {rows.last()})
+            .map(|r|IntentArchiveCursor {created_unix_ms:r.created_unix_ms,id:r.id})
+    } else {None};
+    IntentPage {rows,next}
+}
+
 fn validate_query(query: &IntentQuery) -> Result<()> {
     if query.q.chars().count()>1024 || query.q.contains('\0')
         || !matches!((query.before_time,query.before_id),(None,None)|(Some(0..=9223372036854775807),Some(_)))
@@ -397,6 +440,8 @@ fn validate_query(query: &IntentQuery) -> Result<()> {
 }
 
 struct InboxPage {
+    order: Vec<PageCursor>,
+    previous: Option<PageCursor>,
     commands: Vec<RunnerCommand>,
     questions: Vec<Question>,
     problems: Vec<IntentProblem>,
@@ -467,16 +512,24 @@ fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
     if let (Some(key),Some(id))=(query.before_key,query.before_id.as_ref()) {
         values.push(crate::database::ToValue::to_value(&key));
         values.push(crate::database::ToValue::to_value(id));
-        sql.push_str(" AND (sort_key,kind||'/'||id)<($8::bigint,$9)");
+        sql.push_str(if query.reverse {" AND (sort_key,kind||'/'||id)>($8::bigint,$9)"} else {" AND (sort_key,kind||'/'||id)<($8::bigint,$9)"});
     }
     let limit=query.page_size.unwrap_or(PAGE_SIZE);
-    sql.push_str(&format!(" ORDER BY sort_key DESC,list_id DESC LIMIT {}",limit+1));
+    let order=if query.reverse {"ASC"} else {"DESC"};
+    sql.push_str(&format!(" ORDER BY sort_key {order},list_id {order} LIMIT {}",limit+1));
     let mut statement=tx.prepare(&sql)?;
     let mut rows=statement.query_map(values,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
         row.get::<_,u64>(2)?,row.get::<_,String>(3)?,row.get::<_,String>(4)?,
         QuestionCounts {total:row.get(5)?,answered:row.get(6)?,queued:row.get(7)?,needs_answer:row.get(8)?})))?
         .collect::<std::result::Result<Vec<_>,_>>()?;
-    let next=if rows.len()>limit {rows.pop();rows.last().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key})} else {None};
+    let more=rows.len()>limit;
+    if more {rows.pop();}
+    if query.reverse {rows.reverse();}
+    let first=rows.first().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key});
+    let last=rows.last().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key});
+    let previous=first.filter(|_|if query.reverse {more} else {query.before_id.is_some()});
+    let next=last.filter(|_|if query.reverse {query.before_id.is_some()} else {more});
+    let order=rows.iter().map(|(_,id,key,_,_,_)|PageCursor {id:id.clone(),sort_key:*key}).collect();
     let mut counts=std::collections::BTreeMap::new();
     let mut question_ids=Vec::new();
     let mut sequences=Vec::new();
@@ -510,11 +563,11 @@ fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
             ORDER BY c.rowid DESC LIMIT 1) FROM chosen)
         SELECT c.id FROM commands c WHERE c.id IN(SELECT id FROM ids) ORDER BY c.rowid",
         [command_ids.into_iter().collect::<Vec<_>>()])?;
-    Ok(InboxPage {commands,questions,problems,counts,next})
+    Ok(InboxPage {commands,questions,problems,counts,next,previous,order})
 }
 
 fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
-    -> Result<(Vec<RunnerCommand>,Vec<factory_protocol::directs::Direct>,Option<PageCursor>)>
+    -> Result<(Vec<RunnerCommand>,Vec<factory_protocol::directs::Direct>,Option<PageCursor>,Option<PageCursor>)>
 {
     let mut sql=String::from("SELECT kind,id,created::text AS created_value FROM (
         SELECT 'run' AS kind,c.id,c.created_ms AS created
@@ -553,7 +606,7 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
     if let (Some(time),Some(id))=(query.before_key,query.before_id.as_ref()) {
         values.push(crate::database::ToValue::to_value(&time));
         values.push(crate::database::ToValue::to_value(id));
-        sql.push_str(" AND (created,id)<($6::bigint,$7)");
+        sql.push_str(if query.reverse {" AND (created,id)>($6::bigint,$7)"} else {" AND (created,id)<($6::bigint,$7)"});
     }
     // Session titles are list metadata in excerpts, not prompt bodies. Search
     // is applied in SQL before limiting the page.
@@ -565,24 +618,61 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
                 factory_archive_lower(${}))>0)",values.len()));
     }
     let limit=query.page_size.unwrap_or(PAGE_SIZE);
-    sql.push_str(&format!(" ORDER BY created DESC,id DESC LIMIT {}",limit+1));
+    let order=if query.reverse {"ASC"} else {"DESC"};
+    sql.push_str(&format!(" ORDER BY created {order},id {order} LIMIT {}",limit+1));
     let mut statement=tx.prepare(&sql)?;
     let mut rows=statement.query_map(values,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
         row.get::<_,String>(2)?.parse::<u64>().map_err(|_|pg::Error::Conversion)?)))?
         .collect::<std::result::Result<Vec<_>,_>>()?;
-    let next=if rows.len()>limit {rows.pop();rows.last().map(|(_,id,time)|PageCursor {id:id.clone(),sort_key:*time})} else {None};
+    let more=rows.len()>limit;
+    if more {rows.pop();}
+    if query.reverse {rows.reverse();}
+    let first=rows.first().map(|(_,id,time)|PageCursor {id:id.clone(),sort_key:*time});
+    let last=rows.last().map(|(_,id,time)|PageCursor {id:id.clone(),sort_key:*time});
+    let previous=first.filter(|_|if query.reverse {more} else {query.before_id.is_some()});
+    let next=last.filter(|_|if query.reverse {query.before_id.is_some()} else {more});
     let direct_ids=rows.iter().filter(|(kind,_,_)|kind=="direct").map(|(_,id,_)|id.clone()).collect::<Vec<_>>();
     let directs=super::workflow_storage::directs_for_ids(tx,direct_ids)?;
     let ids=rows.iter().filter(|(kind,_,_)|kind=="run").map(|(_,id,_)|id.clone())
         .chain(directs.iter().filter_map(|d|d.current_command_id).map(|id|id.to_string())).collect::<Vec<_>>();
     let commands=super::command_storage::list_select(tx,"SELECT c.id FROM commands c
         WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
-    Ok((commands,directs,next))
+    Ok((commands,directs,next,previous))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lazy_scroll_archive_returns_before_loading_execution_or_project_detail_context() {
+        let source=include_str!("desktop_reads.rs");
+        let start=source.find("// Archived list rows").unwrap();
+        let end=source[start..].find("return Ok(DesktopRead").unwrap()+start;
+        let branch=&source[start..end];
+        assert!(branch.contains("query.view==\"tasks\" && query.bucket==Bucket::Archive"));
+        for forbidden in ["list_select","list_questions","observed_token_totals","project_sync::"] {
+            assert!(!branch.contains(forbidden));
+        }
+        assert!(end<source.find("snapshot.commands=super::command_storage::list_select").unwrap());
+    }
+
+    #[test]
+    fn lazy_scroll_reverse_lookahead_keeps_the_nearest_page_and_equal_time_id_cursor() {
+        let rows=(1..=26).rev().map(|n|IntentRow {
+            id:format!("00000000-0000-0000-0000-{n:012x}").parse().unwrap(),
+            project_id:ProjectId::new(),revision:Revision(1),key:format!("TEST-{n}"),title:"Title".into(),
+            intent_title:None,has_prompt:false,preview:"Preview".into(),status:TicketState::Done,draft:false,
+            execution_command:None,requested_session:None,routing_note:String::new(),priority:1,
+            created_unix_ms:42,updated_unix_ms:42,attachment_count:0,
+        }).collect::<Vec<_>>();
+        let newer=intent_page(rows.clone(),25,true);
+        assert_eq!(newer.rows,rows[1..]);
+        assert_eq!(newer.next.unwrap().id,rows[1].id);
+        let older=intent_page(rows.clone(),25,false);
+        assert_eq!(older.rows,rows[..25]);
+        assert_eq!(older.next.unwrap().id,rows[24].id);
+        assert!(intent_page(vec![],25,true).next.is_none());
+    }
     #[test]
     fn scoped_reads_bind_native_arrays_without_json_parameter_shredding() {
         let runtime=include_str!("desktop_reads.rs").split("#[cfg(test)]").next().unwrap();

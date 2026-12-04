@@ -507,7 +507,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         });
     ui.add_space(12.0);
     let now = now_ms();
-    egui::ScrollArea::both()
+    let mut scroll=crate::list_scroll::Scroll::prepare(ui,app.desktop_scroll_scope(),
+        app.snapshot.iter().flat_map(|s|&s.commands).map(|c|c.id.to_string()).collect());
+    scroll.autofill=false; // This is a graph, not a row-per-command list.
+    let output=egui::ScrollArea::both()
         .id_salt("factory-overview")
         .auto_shrink([false, false])
         .show(ui, |ui| {
@@ -584,6 +587,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 }
             }
         });
+    let edge=scroll.finish(ui,&output);
+    app.load_scroll_edge(edge);
     ui.ctx()
         .request_repaint_after(std::time::Duration::from_secs(1));
 }
