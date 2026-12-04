@@ -58,14 +58,7 @@ fn scope(tx: &Transaction<'_>, project: ProjectId, ticket: Option<TicketId>) -> 
 impl Store {
     pub fn knowledge_note(&self, id: KnowledgeId) -> Result<KnowledgeNote> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let data: Option<String> = db
-            .query_row(
-                "SELECT data FROM knowledge WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
+        super::catalog_storage::load_knowledge(&db, id)?.ok_or(StoreError::NotFound)
     }
     pub fn create_knowledge(&self, body: CreateKnowledge) -> Result<KnowledgeNote> {
         self.mutate(body.request_id, "knowledge.create", &body, |tx| {
@@ -100,7 +93,7 @@ impl Store {
                 ));
             }
             if let Some(branch) = &body.branch {
-                let source_branch:String=tx.query_row("SELECT ((s.data)::jsonb #>> ARRAY['branch']) FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",[command.to_string()],|r|r.get(0))?;
+                let source_branch:String=tx.query_row("SELECT s.branch FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",[command.to_string()],|r|r.get(0))?;
                 if *branch != source_branch {
                     return Err(StoreError::Invalid(
                         "Knowledge branch differs from source command workstream",
@@ -109,14 +102,7 @@ impl Store {
             }
         }
         let mut previous = if let Some(replacement) = &body.supersedes {
-            let data: Option<String> = tx
-                .query_row(
-                    "SELECT data FROM knowledge WHERE id=$1",
-                    [replacement.id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let old: KnowledgeNote = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+            let old = super::catalog_storage::load_knowledge(tx, replacement.id)?.ok_or(StoreError::NotFound)?;
             if old.project_id != body.project_id
                 || old.ticket_id != body.ticket_id
                 || old.branch != body.branch
@@ -151,24 +137,12 @@ impl Store {
             retired: false,
             created_unix_ms: super::super::unix_ms(),
         };
-        tx.execute(
-            "INSERT INTO knowledge(id,project_id,ticket_id,priority,data) VALUES($1,$2,$3,$4,$5)",
-            params![
-                note.id.to_string(),
-                note.project_id.to_string(),
-                note.ticket_id.map(|id| id.to_string()),
-                note.priority,
-                serde_json::to_string(&note)?
-            ],
-        )?;
+        super::catalog_storage::save_knowledge(tx, &note)?;
         if let Some(old) = &mut previous {
             old.retired = true;
             old.superseded_by = Some(note.id);
             old.revision.0 += 1;
-            tx.execute(
-                "UPDATE knowledge SET retired=1,data=$1 WHERE id=$2",
-                params![serde_json::to_string(old)?, old.id.to_string()],
-            )?;
+            super::catalog_storage::save_knowledge(tx, old)?;
             event(tx, "knowledge.superseded", old.id.to_string(), old)?;
         }
         event(tx, "knowledge.created", note.id.to_string(), &note)?;
@@ -184,25 +158,14 @@ impl Store {
             &format!("knowledge.retire/{id}"),
             &body,
             |tx| {
-                let data: Option<String> = tx
-                    .query_row(
-                        "SELECT data FROM knowledge WHERE id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let mut note: KnowledgeNote =
-                    serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let mut note = super::catalog_storage::load_knowledge(tx, id)?.ok_or(StoreError::NotFound)?;
                 if note.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(note.revision));
                 }
                 if !note.retired {
                     note.retired = true;
                     note.revision.0 += 1;
-                    tx.execute(
-                        "UPDATE knowledge SET retired=1,data=$1 WHERE id=$2",
-                        params![serde_json::to_string(&note)?, id.to_string()],
-                    )?;
+                    super::catalog_storage::save_knowledge(tx, &note)?;
                     event(tx, "knowledge.retired", id.to_string(), &note)?;
                 }
                 Ok(note)
@@ -214,11 +177,11 @@ impl Store {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         scope(&tx, project, None)?;
-        let mut stmt = tx.prepare(
-            "SELECT data FROM knowledge WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 200",
-        )?;
-        let rows = stmt.query_map([project.to_string()], |r| r.get::<_, String>(0))?;
-        rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
+        super::catalog_storage::query_knowledge(
+            &tx,
+            "WHERE k.project_id=$1 ORDER BY k.rowid DESC NULLS LAST LIMIT 200",
+            [project.to_string()],
+        )
     }
     pub fn knowledge_context(
         &self,
@@ -259,28 +222,21 @@ impl Store {
         if let Some(value) = selected_branch {
             branch(value)?;
         }
-        let project_data: String = tx.query_row(
-            "SELECT data FROM active_projects WHERE id=$1",
-            [project.to_string()],
-            |r| r.get(0),
-        )?;
-        let project_value: Project = serde_json::from_str(&project_data)?;
+        let project_value=super::relational::load_project(tx,project)?;
         let plan = project_value.profile.context_planning;
         let tokenizer = plan.as_ref().map(|p| tokenizer(p.tokenizer)).transpose()?;
         // Filter scope in SQL before limiting; unrelated ticket notes cannot crowd out project notes.
-        let ticket_json = serde_json::to_string(tickets)?;
-        let filter="project_id=$1 AND retired=0 AND (ticket_id IS NULL OR ticket_id IN (SELECT value FROM jsonb_array_elements_text(($2)::jsonb) AS scope(value))) AND (((data)::jsonb #>> ARRAY['branch']) IS NULL OR ((data)::jsonb #>> ARRAY['branch'])=$3)";
+        let ticket_ids = tickets.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let filter = "k.project_id=$1 AND k.retired=0 AND (k.ticket_id IS NULL OR k.ticket_id=ANY($2::text[])) AND (k.branch IS NULL OR k.branch=$3)";
         let total: usize = tx.query_row(
-            &format!("SELECT count(*) FROM knowledge WHERE {filter}"),
-            params![project.to_string(), ticket_json, selected_branch],
+            &format!("SELECT count(*) FROM knowledge k WHERE {filter}"),
+            params![project.to_string(), ticket_ids.clone(), selected_branch],
             |r| r.get(0),
         )?;
-        let mut stmt = tx.prepare(&format!(
-            "SELECT data FROM knowledge WHERE {filter} ORDER BY priority DESC NULLS LAST,rowid DESC NULLS LAST LIMIT 256"
-        ))?;
-        let rows = stmt.query_map(
-            params![project.to_string(), ticket_json, selected_branch],
-            |r| r.get::<_, String>(0),
+        let rows = super::catalog_storage::query_knowledge(
+            tx,
+            &format!("WHERE {filter} ORDER BY k.priority DESC NULLS LAST,k.rowid DESC NULLS LAST LIMIT 256"),
+            params![project.to_string(), ticket_ids, selected_branch],
         )?;
         let mut context = KnowledgeContext {
             token_plan: plan.as_ref().map(|p| ContextTokenCount {
@@ -293,8 +249,7 @@ impl Store {
             budget_bytes: budget,
             omitted: total,
         };
-        for row in rows {
-            let note: KnowledgeNote = serde_json::from_str(&row?)?;
+        for note in rows {
             let item = format!(
                 "\n[Knowledge {} revision {} | branch: {}]\n{}\nSource: {}\n{}\n",
                 note.id,

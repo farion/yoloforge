@@ -61,8 +61,7 @@ impl Store {
             if let Some(config)=&b.setup.harness {if !config.is_object() || serde_json::to_vec(config)?.len()>32768 {return Err(StoreError::Invalid("Harness must be a JSON object up to 32 KiB"));}}
             let mut project=if let Some(id)=b.project_id {
                 if super::releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
-                let data:Option<String>=tx.query_row("SELECT data FROM active_projects WHERE id=$1",[id.to_string()],|r|r.get(0)).optional()?;
-                let mut p:Project=serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let mut p=super::relational::load_project(tx,id)?;
                 if p.revision!=b.expected_revision{return Err(StoreError::RevisionConflict(p.revision));}
                 // Existing stream plans stay pinned; project setup applies to new preparations.
                 if p.repository!=b.repository || p.base_branch!=b.base_branch {
@@ -84,7 +83,7 @@ impl Store {
                 }
             }
             project.runner_bindings.insert(b.setup.runner_id,ProjectLocation {repository_path:b.setup.repository_path.clone(),service_registration:b.setup.service_registration.clone()});
-            tx.execute("INSERT INTO projects(id,data) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",params![project.id.to_string(),serde_json::to_string(&project)?])?;
+            super::relational::save_project(tx,&project)?;
             super::numbering::reserve_key(tx,project.id,&project.key)?;
             event(tx,"project.setup",project.id.to_string(),&project)?;
             let stream=Self::create_stream_in(tx,&CreateStream {request_id:b.request_id,project_id:project.id,runner_id:b.setup.runner_id,goal:"Projekt einrichten und OpenCode pruefen".into(),ticket_ids:vec![]})?;

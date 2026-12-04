@@ -1,5 +1,17 @@
 use super::*;
 
+pub(super) async fn runner_work_status(
+    State(app): State<App>, Path(id): Path<RunnerId>,
+    axum::Extension(principal): axum::Extension<Principal>,
+) -> Response {
+    if !matches!(principal.role,DeviceRole::Admin|DeviceRole::Operator) {
+        return error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Desktop access required for runner work status");
+    }
+    let ready=restart_status(&app,id).await.ready;
+    db_call(RequestId::new(),move ||app.store.runner_is_busy(id).map(|busy|
+        RunnerWorkStatus {runner_id:id,busy,ready})).await
+}
+
 pub(super) async fn runner_restart_status(
     State(app): State<App>, Path(id): Path<RunnerId>,
     axum::Extension(principal): axum::Extension<Principal>,
@@ -185,6 +197,7 @@ pub(super) async fn presence(State(app): State<App>) -> Response {
     let registry = app.registry.read().await;
     let now = unix_ms();
     Json(DesktopPresence {
+        server_resources: factory_platform::resources::latest(),
         runners: registry.entries.iter().map(|(id, entry)| entry.view(*id, overview.as_ref())).collect(),
         instances: registry.instances.values().flatten().filter(|instance|
             now.saturating_sub(instance.observed_unix_ms) < 30_000

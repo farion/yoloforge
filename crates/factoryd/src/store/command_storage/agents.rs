@@ -1,0 +1,216 @@
+use super::*;
+use base64::Engine;
+use sha2::{Digest,Sha256};
+
+const COLUMNS: &str = "command_id,prompt_utf8,user_prompt_utf8,role,read_only,factory_handoff,discussion,manual_turn,
+    defer_publication,direct_merge_prompt,merge_source,merge_parent,approved_publication_source,merge_recovery,reviewed_merger,repo_skills_selected,review_of,review_source,continuation_root,continuation_previous,
+    toolchain,start_command,test_command,provider_id,model_id,context_tokenizer,context_knowledge_tokens";
+
+fn tokenizer(value: ContextTokenizer) -> &'static str {
+    match value {
+        ContextTokenizer::Cl100kBase=>"cl100k_base",
+        ContextTokenizer::O200kBase=>"o200k_base",
+        ContextTokenizer::P50kBase=>"p50k_base",
+    }
+}
+
+fn read_tokenizer(value: &str) -> pg::Result<ContextTokenizer> {
+    match value {
+        "cl100k_base"=>Ok(ContextTokenizer::Cl100kBase),
+        "o200k_base"=>Ok(ContextTokenizer::O200kBase),
+        "p50k_base"=>Ok(ContextTokenizer::P50kBase),
+        _=>Err(pg::Error::Conversion),
+    }
+}
+
+fn attachment(tx: &Transaction<'_>,id: CommandId,kind: &str,position: usize,name: &str,mime: &str,data: &str) -> Result<()> {
+    let bytes=base64::engine::general_purpose::STANDARD.decode(data).map_err(|_|StoreError::Invalid("Invalid command attachment"))?;
+    let digest=format!("{:x}",Sha256::digest(&bytes));
+    let encoded_sha256=format!("{:x}",Sha256::digest(data.as_bytes()));
+    tx.execute("INSERT INTO input_blobs(digest,content) VALUES($1,$2) ON CONFLICT(digest) DO NOTHING",params![digest,bytes])?;
+    tx.execute("INSERT INTO command_attachments(command_id,kind,position,name,mime,blob_digest,encoded_sha256)
+        VALUES($1,$2,$3,$4,$5,$6,$7)",params![id.to_string(),kind,position,name,mime,digest,encoded_sha256])?;
+    Ok(())
+}
+
+pub(super) fn write(tx: &Transaction<'_>,id: CommandId,value: Option<&AgentSpec>) -> Result<()> {
+    let mut statement=tx.prepare("SELECT blob_digest FROM command_attachments WHERE command_id=$1")?;
+    let released=statement.query_map([id.to_string()],|row|row.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    tx.execute("DELETE FROM command_agents WHERE command_id=$1",[id.to_string()])?;
+    let Some(value)=value else {return super::super::relational::collect_input_blobs(tx,released);};
+    let continuation=value.continuation.as_ref();
+    let context=value.profile.context_planning.as_ref();
+    let merge_source=if value.role==MERGER_ROLE {
+        value.prompt.strip_prefix(DIRECT_MERGE_PREFIX).and_then(|id|id.parse::<CommandId>().ok())
+    } else {None};
+    let merge_parent=value.prompt.lines().next()
+        .and_then(|line|line.strip_prefix(MERGE_PARENT_PREFIX))
+        .and_then(|id|id.parse::<CommandId>().ok());
+    let approved_publication_source=if value.role==APPROVED_PUBLICATION_ROLE {
+        value.prompt.parse::<CommandId>().ok()
+    } else {None};
+    let merge_recovery=value.role==MERGER_ROLE && value.prompt.lines().nth(1)==Some(MERGER_RECOVERY_PROMPT_MARKER);
+    let reviewed_merger=value.role==MERGER_ROLE && value.prompt.lines().nth(2)==Some(REVIEWED_MERGER_POLICY);
+    let values=params![id.to_string(),value.prompt.as_bytes(),value.user_prompt.as_ref().map(|text|text.as_bytes().to_vec()),
+        value.role,value.read_only,value.factory_handoff,value.discussion,value.manual_turn,value.defer_publication,
+        value.prompt.starts_with(DIRECT_MERGE_PREFIX),merge_source.map(|id|id.to_string()),
+        merge_parent.map(|id|id.to_string()),approved_publication_source.map(|id|id.to_string()),merge_recovery,reviewed_merger,
+        value.repo_skills.is_some(),value.review_of.map(|id|id.to_string()),value.review_source.map(|id|id.to_string()),
+        continuation.map(|c|c.root_command_id.to_string()),continuation.map(|c|c.previous_command_id.to_string()),
+        value.profile.toolchain,value.profile.start_command,value.profile.test_command,value.profile.provider_id,
+        value.profile.model_id,context.map(|c|tokenizer(c.tokenizer)),context.map(|c|c.knowledge_tokens)];
+    let placeholders=(1..=27).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
+    tx.execute(&format!("INSERT INTO command_agents({COLUMNS}) VALUES({placeholders})"),values)?;
+    for (position,skill) in value.repo_skills.as_deref().unwrap_or_default().iter().enumerate() {
+        tx.execute("INSERT INTO command_repo_skills(command_id,position,skill_id) VALUES($1,$2,$3)",
+            params![id.to_string(),position,skill])?;
+    }
+    for (position,skill) in value.factory_skills.iter().enumerate() {
+        tx.execute("INSERT INTO command_factory_skills(command_id,position,skill_id,version) VALUES($1,$2,$3,$4)",
+            params![id.to_string(),position,skill.id,skill.version])?;
+    }
+    for (position,mcp) in value.local_mcps.iter().enumerate() {
+        tx.execute("INSERT INTO command_local_mcps(command_id,position,mcp_id,name,all_runners) VALUES($1,$2,$3,$4,$5)",
+            params![id.to_string(),position,mcp.id,mcp.name,mcp.all_runners])?;
+        for (index,argument) in mcp.command.iter().enumerate() {
+            tx.execute("INSERT INTO command_mcp_arguments(command_id,mcp_position,position,argument) VALUES($1,$2,$3,$4)",
+                params![id.to_string(),position,index,argument])?;
+        }
+        for (excluded,runners) in [(false,&mcp.runners),(true,&mcp.excluded_runners)] {
+            for (index,runner) in runners.iter().enumerate() {
+                tx.execute("INSERT INTO command_mcp_runners(command_id,mcp_position,excluded,position,runner_id)
+                    VALUES($1,$2,$3,$4,$5)",params![id.to_string(),position,excluded,index,runner.to_string()])?;
+            }
+        }
+    }
+    for (position,mcp) in value.remote_mcps.iter().enumerate() {
+        tx.execute("INSERT INTO command_remote_mcps(command_id,position,mcp_id,name,revision) VALUES($1,$2,$3,$4,$5)",
+            params![id.to_string(),position,mcp.id,mcp.name,mcp.revision.0])?;
+    }
+    for (position,image) in value.images.iter().enumerate() {
+        attachment(tx,id,"image",position,&image.name,&image.mime,&image.data)?;
+    }
+    for (position,file) in value.files.iter().enumerate() {
+        attachment(tx,id,"file",position,&file.name,&file.mime,&file.data)?;
+    }
+    super::super::relational::collect_input_blobs(tx,released)
+}
+
+fn agent(row: &pg::Row) -> pg::Result<AgentSpec> {
+    let continuation=if let Some(root)=row.get::<_,Option<String>>("continuation_root")? {
+        Some(SessionContinuation {root_command_id:root.parse().map_err(|_|pg::Error::Conversion)?,
+            previous_command_id:row.get::<_,String>("continuation_previous")?.parse().map_err(|_|pg::Error::Conversion)?})
+    } else {None};
+    let context_planning=if let Some(name)=row.get::<_,Option<String>>("context_tokenizer")? {
+        Some(ContextPlanning {tokenizer:read_tokenizer(&name)?,
+            knowledge_tokens:integer(row,"context_knowledge_tokens")?.try_into().map_err(|_|pg::Error::Conversion)?})
+    } else {None};
+    Ok(AgentSpec {
+        factory_handoff:row.get("factory_handoff")?,
+        user_prompt:row.get::<_,Option<Vec<u8>>>("user_prompt_utf8")?
+            .map(|bytes|String::from_utf8(bytes).map_err(|_|pg::Error::Conversion)).transpose()?,
+        discussion:row.get("discussion")?,manual_turn:row.get("manual_turn")?,defer_publication:row.get("defer_publication")?,
+        repo_skills:row.get::<_,bool>("repo_skills_selected")?.then(Vec::new),
+        factory_skills:Vec::new(),local_mcps:Vec::new(),remote_mcps:Vec::new(),files:Vec::new(),images:Vec::new(),
+        role:row.get("role")?,review_of:row.get::<_,Option<String>>("review_of")?
+            .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+        review_source:row.get::<_,Option<String>>("review_source")?
+            .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+        read_only:row.get("read_only")?,continuation,
+        prompt:String::from_utf8(row.get("prompt_utf8")?).map_err(|_|pg::Error::Conversion)?,
+        profile:ExecutionProfile {toolchain:row.get("toolchain")?,start_command:row.get("start_command")?,
+            test_command:row.get("test_command")?,provider_id:row.get("provider_id")?,model_id:row.get("model_id")?,context_planning},
+    })
+}
+
+fn selected_agent<'a>(commands: &'a mut BTreeMap<CommandId,RunnerCommand>,id: &str) -> Result<&'a mut AgentSpec> {
+    selected(commands,id)?.agent_spec.as_mut().ok_or(StoreError::Internal)
+}
+
+pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerCommand>,ids: Vec<pg::Value>) -> Result<()> {
+    let columns=COLUMNS.replace("context_knowledge_tokens","context_knowledge_tokens::text AS context_knowledge_tokens");
+    let mut statement=db.prepare(&format!("SELECT {columns} FROM command_agents WHERE command_id=ANY($1::text[])"))?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>("command_id")?,agent(row)?)))? {
+        let (id,agent)=row?;
+        selected(commands,&id)?.agent_spec=Some(agent);
+    }
+    let mut statement=db.prepare("SELECT command_id,skill_id FROM command_repo_skills
+        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))? {
+        let (id,skill)=row?;
+        selected_agent(commands,&id)?.repo_skills.as_mut().ok_or(StoreError::Internal)?.push(skill);
+    }
+    let mut statement=db.prepare("SELECT command_id,skill_id,version FROM command_factory_skills
+        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,
+        FactorySkillRef {id:row.get(1)?,version:row.get(2)?})))? {
+        let (id,skill)=row?;
+        selected_agent(commands,&id)?.factory_skills.push(skill);
+    }
+    let mut positions=BTreeMap::new();
+    let mut statement=db.prepare("SELECT command_id,position,mcp_id,name,all_runners FROM command_local_mcps
+        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
+        LocalMcp {id:row.get(2)?,name:row.get(3)?,all_runners:row.get(4)?,command:Vec::new(),runners:Vec::new(),excluded_runners:Vec::new()})))? {
+        let (id,position,mcp)=row?;
+        let agent=selected_agent(commands,&id)?;
+        positions.insert((id,position),agent.local_mcps.len());
+        agent.local_mcps.push(mcp);
+    }
+    let mut statement=db.prepare("SELECT command_id,mcp_position,argument FROM command_mcp_arguments
+        WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,row.get::<_,String>(2)?)))? {
+        let (id,position,argument)=row?;
+        let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
+        selected_agent(commands,&id)?.local_mcps[index].command.push(argument);
+    }
+    let mut statement=db.prepare("SELECT command_id,mcp_position,excluded,runner_id FROM command_mcp_runners
+        WHERE command_id=ANY($1::text[]) ORDER BY command_id,mcp_position,excluded,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,usize>(1)?,
+        row.get::<_,bool>(2)?,row.get::<_,String>(3)?)))? {
+        let (id,position,excluded,runner)=row?;
+        let index=*positions.get(&(id.clone(),position)).ok_or(StoreError::Internal)?;
+        let mcp=&mut selected_agent(commands,&id)?.local_mcps[index];
+        let runner=runner.parse().map_err(|_|StoreError::Internal)?;
+        if excluded {mcp.excluded_runners.push(runner);} else {mcp.runners.push(runner);}
+    }
+    let mut statement=db.prepare("SELECT command_id,mcp_id,name,revision::text AS revision FROM command_remote_mcps
+        WHERE command_id=ANY($1::text[]) ORDER BY command_id,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,
+        RemoteMcpRef {id:row.get(1)?,name:row.get(2)?,revision:Revision(integer(row,"revision")?)})))? {
+        let (id,mcp)=row?;
+        selected_agent(commands,&id)?.remote_mcps.push(mcp);
+    }
+    let mut statement=db.prepare("SELECT a.command_id,a.kind,a.name,a.mime,b.content FROM command_attachments a
+        JOIN input_blobs b ON b.digest=a.blob_digest WHERE a.command_id=ANY($1::text[]) ORDER BY a.command_id,a.kind,a.position")?;
+    for row in statement.query_map(ids,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
+        row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,Vec<u8>>(4)?)))? {
+        let (id,kind,name,mime,bytes)=row?;
+        let data=base64::engine::general_purpose::STANDARD.encode(bytes);
+        let agent=selected_agent(commands,&id)?;
+        match kind.as_str() {
+            "image"=>agent.images.push(PromptImage {name,mime,data}),
+            "file"=>agent.files.push(PromptFile {name,mime,data}),
+            _=>return Err(StoreError::Internal),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stateless_command_profiles_and_skill_selection_have_explicit_scalar_storage() {
+        assert_eq!(COLUMNS.split(',').count(),27);
+        for value in [ContextTokenizer::Cl100kBase,ContextTokenizer::O200kBase,ContextTokenizer::P50kBase] {
+            assert_eq!(read_tokenizer(tokenizer(value)).unwrap(),value);
+        }
+        assert!(read_tokenizer("unmodeled").is_err());
+        assert!(COLUMNS.contains("repo_skills_selected"));
+        assert!(COLUMNS.contains("user_prompt_utf8"));
+        assert!(!COLUMNS.contains("json"));
+    }
+}

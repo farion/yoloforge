@@ -20,29 +20,32 @@ pub(super) fn legacy_dirty_checkout(command: &RunnerCommand) -> bool {
 
 pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     let mut stmt = tx.prepare(
-        "SELECT t.data,c.data FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         JOIN commands c ON c.id=r.agent_id JOIN archive_status a ON a.command_id=c.id
-         WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status'])='blocked'
-           AND ((t.data)::jsonb #>> ARRAY['execution_command'])=c.id AND c.state='succeeded'
-           AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1
-           AND strpos(((c.data)::jsonb #>> ARRAY['result','agent','summary']),$2)=1
+        "SELECT t.id,c.id FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
+         JOIN commands c ON c.id=r.agent_id
+         JOIN command_results cr ON cr.command_id=c.id
+         JOIN archive_status a ON a.command_id=c.id
+          WHERE t.project_id=$1 AND t.status='blocked'
+            AND t.execution_command=c.id AND c.state='succeeded'
+           AND a.final_scan_complete
+           AND cr.publication_blocked
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
            AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
            AND NOT EXISTS(SELECT 1 FROM manual_sessions m WHERE m.stream_id=c.stream_id AND m.held=1)
            AND NOT EXISTS(SELECT 1 FROM commands n WHERE n.stream_id=c.stream_id AND n.rowid>c.rowid)
            AND NOT EXISTS(SELECT 1 FROM publication_recovery_holds h WHERE h.project_id=t.project_id
-                          AND h.expires_ms>$3)
+                          AND h.expires_ms>$2)
            AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id)",
     )?;
-    let rows = stmt.query_map(params![project.to_string(), PUBLICATION_BLOCKED_PREFIX, super::super::unix_ms()],
+    let rows = stmt.query_map(params![project.to_string(), super::super::unix_ms()],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
-    for (ticket, source) in rows {
-        let source: RunnerCommand = serde_json::from_str(&source)?;
+    let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids=rows.iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
+    let sources=super::command_storage::for_ids(tx,&cmd_ids)?;
+    for (source,mut ticket) in sources.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
         if !legacy_dirty_checkout(&source) {
             continue;
         }
-        let mut ticket: Ticket = serde_json::from_str(&ticket)?;
         let owner = super::work::stream(tx, source.stream_id)?;
         if owner.runner_id == source.runner_id && owner.ownership_epoch == source.ownership_epoch
             && !super::sessions::closed(tx, source.session_root())?
@@ -51,21 +54,21 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
         }
     }
     let blocked = {
-        let mut stmt = tx.prepare("SELECT t.data, v.reviewer_id FROM tickets t
-            JOIN validations v ON v.ticket_id=t.id AND v.source_id=((t.data)::jsonb #>> ARRAY['execution_command'])
+        let mut stmt = tx.prepare("SELECT t.id, v.reviewer_id FROM tickets t
+            JOIN validations v ON v.ticket_id=t.id AND v.source_id=t.execution_command
             JOIN commands r ON r.id=v.reviewer_id
-            WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status'])='blocked'
-              AND ((t.data)::jsonb #>> ARRAY['routing_note'])='Reviewer: Validierung blockiert'
+            WHERE t.project_id=$1 AND t.status='blocked'
+              AND t.routing_note='Reviewer: Validierung blockiert'
               AND v.retired=0 AND v.rework_id IS NULL AND r.state IN ('succeeded','failed')
               AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=t.id AND e.kind='validation.uncertain'
-                             AND ((e.payload)::jsonb #>> ARRAY['command_id'])=v.reviewer_id)
+                             AND e.command_id=v.reviewer_id)
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.ticket_id=t.id)")?;
         let rows = stmt.query_map([project.to_string()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<pg::Result<Vec<_>>>()?
     };
-    for (ticket, reviewer) in blocked {
-        let mut ticket: Ticket = serde_json::from_str(&ticket)?;
+    let ids=blocked.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+    for ((_,reviewer),mut ticket) in blocked.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
         retry_review(tx, &mut ticket, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
     }
     Ok(())
@@ -131,9 +134,9 @@ fn interrupted_snapshot(report: &str) -> bool {
 pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         WHERE r.stream_id=$1 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=r.agent_id
-           AND (((t.data)::jsonb #>> ARRAY['status']) IN ('validating','rework_queued')
-                OR (((t.data)::jsonb #>> ARRAY['status'])='in_progress' AND ((t.data)::jsonb #>> ARRAY['routing_note']) IN ($2,$3))))",
+          WHERE r.stream_id=$1 AND t.execution_command=r.agent_id
+            AND (t.status IN ('validating','rework_queued')
+                 OR (t.status='in_progress' AND t.routing_note IN ($2,$3))))",
         params![stream.to_string(), SNAPSHOT_RETRY_NOTE, INTEGRATION_RETRY_NOTE], |r| r.get(0),
     )?)
 }
@@ -146,14 +149,11 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     {
         return Ok(());
     }
-    let raw: Option<String> = tx.query_row(
-        "SELECT t.data FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         WHERE r.agent_id=$1 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=r.agent_id
-           AND ((t.data)::jsonb #>> ARRAY['status'])='in_progress'",
-        [command.id.to_string()], |r| r.get(0),
-    ).optional()?;
-    if let Some(raw) = raw {
-        let mut ticket: Ticket = serde_json::from_str(&raw)?;
+    let ticket=super::relational::select_tickets(tx,
+        "SELECT t.id FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
+          WHERE r.agent_id=$1 AND t.execution_command=r.agent_id AND t.status='in_progress'",
+        [command.id.to_string()])?.pop();
+    if let Some(mut ticket) = ticket {
         transition(tx, &mut ticket, TicketState::Validating, "validation.pending", None)?;
     }
     Ok(())
@@ -191,32 +191,39 @@ pub(super) fn resume_after_clarification(
 
 pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     let mut stmt = tx.prepare(
-        "SELECT t.data,c.data,v.source_id,
+        "SELECT t.id,c.id,v.source_id,
             EXISTS(SELECT 1 FROM questions q WHERE q.command_id=v.source_id
-                    AND ((q.data)::jsonb #>> ARRAY['state']) IN ('pending','rejected')),
-            ((source.data)::jsonb #>> ARRAY['result','agent','summary'])
+                    AND q.state IN ('pending','rejected')),
+            sr.agent_summary_utf8
          FROM validations v JOIN tickets t ON t.id=v.ticket_id JOIN commands source ON source.id=v.source_id
-         JOIN commands c ON c.id=v.reviewer_id WHERE t.project_id=$1 AND v.retired=0
+         LEFT JOIN command_results sr ON sr.command_id=source.id AND sr.kind='agent'
+         JOIN commands c ON c.id=v.reviewer_id
+         LEFT JOIN command_results cr ON cr.command_id=c.id
+         WHERE t.project_id=$1 AND v.retired=0
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-           AND (((t.data)::jsonb #>> ARRAY['status'])='validating'
-             OR (((t.data)::jsonb #>> ARRAY['status'])='done' AND c.state='succeeded'
-               AND ((CASE WHEN (((c.data)::jsonb #>> ARRAY['result','agent','summary']) IS JSON)
-                   THEN ((c.data)::jsonb #>> ARRAY['result','agent','summary']) ELSE '{}' END)::jsonb #>> ARRAY['action'])='approve_decision'
+           AND (t.status='validating'
+             OR (t.status='done' AND c.state='succeeded'
+               AND cr.reviewer_action='approve_decision'
                AND EXISTS(SELECT 1 FROM events approval
                    WHERE approval.aggregate_id=t.id AND approval.kind='validation.approved'
-                     AND ((approval.payload)::jsonb #>> ARRAY['command_id'])=c.id
-                     AND ((approval.payload)::jsonb #>> ARRAY['source_command_id'])=source.id
+                     AND approval.command_id=c.id
+                     AND approval.source_command_id=source.id
                      AND EXISTS(SELECT 1 FROM events request WHERE request.aggregate_id=t.id
                          AND request.kind='discussion.implement' AND request.sequence<approval.sequence))))
-           AND ((t.data)::jsonb #>> ARRAY['execution_command'])=v.source_id
+           AND t.execution_command=v.source_id
            AND c.state IN ('succeeded','failed') ORDER BY v.rowid NULLS FIRST",
     )?;
     let rows = stmt.query_map([project.to_string()], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, String>(4)?))
+        let report = r.get::<_, Option<Vec<u8>>>(4)?
+            .map(|bytes| String::from_utf8(bytes).map_err(|_| pg::Error::Conversion))
+            .transpose()?
+            .unwrap_or_default();
+        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, report))
     })?.collect::<pg::Result<Vec<_>>>()?;
-    for (ticket, reviewer, source, unresolved, report) in rows {
-        let mut ticket: Ticket = serde_json::from_str(&ticket)?;
-        let reviewer: RunnerCommand = serde_json::from_str(&reviewer)?;
+    let ids=rows.iter().map(|(id,_,_,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+    let rev_ids=rows.iter().map(|(_,id,_,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
+    let reviewers=super::command_storage::for_ids(tx,&rev_ids)?;
+    for (((_,_,source,unresolved,report),reviewer),mut ticket) in rows.into_iter().zip(reviewers).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         if ticket.status == TicketState::Done {
             // Repair a legacy decision-only closure without recreating or
             // discarding the saved Implementer snapshot.
@@ -263,8 +270,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
             }
             Some(Decision::Approve { no_change_reason }) if !report.trim().is_empty()
                 && (!unchanged_git_tree(&report) || no_change_reason.as_deref().is_some_and(valid_followup)) => {
-                let original: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [&source], |r| r.get(0))?;
-                let original: RunnerCommand = serde_json::from_str(&original)?;
+                let original = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
                 if unchanged_git_tree(&report) && super::manual_sessions::review_context(tx, &original, ticket.id)?.is_some() {
                     transition(tx, &mut ticket, TicketState::Done, "validation.approved", Some(reviewer.id))?;
                     super::delivery::clear(tx, ticket.id, "review")?;
@@ -329,24 +335,30 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
 
 pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()> {
     let candidate: Option<(String, String)> = tx.query_row(
-        "SELECT t.data,c.data FROM tickets t JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
-          WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status'])='validating'
+        "SELECT t.id,c.id FROM tickets t JOIN commands c ON c.id=t.execution_command
+          WHERE t.project_id=$1 AND t.status='validating'
            AND NOT EXISTS(SELECT 1 FROM delivery_retries d WHERE d.ticket_id=t.id AND d.step='review' AND d.next_ms>$2)
            AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.retired=0)
-          ORDER BY (((t.data)::jsonb #>> ARRAY['routing_note'])='Validierung manuell eingereiht.') DESC NULLS LAST,
-            (((t.data)::jsonb #>> ARRAY['updated_unix_ms'])::bigint) NULLS FIRST, t.rowid NULLS FIRST LIMIT 1",
+          ORDER BY (t.routing_note='Validierung manuell eingereiht.') DESC NULLS LAST,
+            t.updated_ms NULLS FIRST,t.rowid NULLS FIRST LIMIT 1",
         params![policy.project_id.to_string(), super::super::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
     let Some((ticket, source)) = candidate else { return Ok(()); };
-    let ticket: Ticket = serde_json::from_str(&ticket)?;
-    let source: RunnerCommand = serde_json::from_str(&source)?;
+    let ticket=super::relational::load_ticket(tx,ticket.parse().map_err(|_|StoreError::Internal)?)?;
+    let source = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
     let Some(controller) = controller(tx, policy, &source, ticket.id)? else { return Ok(()); };
     let mut stmt = tx.prepare(
-        "SELECT ((c.data)::jsonb #>> ARRAY['result','agent','summary']), v.followup FROM validations v
-         JOIN commands c ON c.id=v.source_id WHERE v.ticket_id=$1 AND v.rework_id IS NOT NULL ORDER BY v.rowid NULLS FIRST",
+        "SELECT cr.agent_summary_utf8, v.followup FROM validations v
+         JOIN commands c ON c.id=v.source_id
+         LEFT JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
+         WHERE v.ticket_id=$1 AND v.rework_id IS NOT NULL ORDER BY v.rowid NULLS FIRST",
     )?;
     let prior = stmt.query_map([ticket.id.to_string()], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        let summary = r.get::<_, Option<Vec<u8>>>(0)?
+            .map(|bytes| String::from_utf8(bytes).map_err(|_| pg::Error::Conversion))
+            .transpose()?
+            .unwrap_or_default();
+        Ok((summary, r.get::<_, String>(1)?))
     })?.collect::<pg::Result<Vec<_>>>()?;
     let evidence = serde_json::json!({
         "original_request": ticket.prompt.as_deref().unwrap_or(&ticket.description),
@@ -390,8 +402,8 @@ Evidence:
 
 fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCommand, ticket: TicketId) -> Result<Option<Workstream>> {
     let shared: Option<(String,bool)> = tx.query_row(
-        "SELECT ((s.data)::jsonb #>> ARRAY['runner_id']), EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=s.id
-            AND ((c.data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND c.state='failed')
+        "SELECT s.runner_id, EXISTS(SELECT 1 FROM commands c WHERE c.stream_id=s.id
+            AND c.kind='prepare_workspace' AND c.state='failed')
          FROM orchestrators o JOIN streams s ON s.id=o.stream_id WHERE o.project_id=$1",
         [policy.project_id.to_string()], |r| Ok((r.get(0)?,r.get(1)?)),
     ).optional()?;
@@ -414,7 +426,7 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
         let owner = super::work::stream(tx, id.parse().map_err(|_| StoreError::Internal)?)?;
         let (prepared,busy): (bool,bool) = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded'
-                AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2),
+                AND kind='prepare_workspace' AND ownership_epoch=$2),
               EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
             params![id, owner.ownership_epoch], |r| Ok((r.get(0)?,r.get(1)?)),
         )?;
@@ -461,19 +473,20 @@ fn valid_followup(text: &str) -> bool {
 pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -> Result<usize> {
     if slots == 0 { return Ok(0); }
     let mut stmt = tx.prepare(
-        "SELECT t.data,c.data,v.followup FROM validations v JOIN tickets t ON t.id=v.ticket_id
+        "SELECT t.id,c.id,v.followup FROM validations v JOIN tickets t ON t.id=v.ticket_id
          JOIN commands c ON c.id=v.source_id WHERE t.project_id=$1 AND v.rework_id IS NULL AND v.retired=0
-           AND v.followup IS NOT NULL AND ((t.data)::jsonb #>> ARRAY['status'])='rework_queued'
-           AND ((t.data)::jsonb #>> ARRAY['execution_command'])=v.source_id ORDER BY v.rowid NULLS FIRST",
+            AND v.followup IS NOT NULL AND t.status='rework_queued'
+            AND t.execution_command=v.source_id ORDER BY v.rowid NULLS FIRST",
     )?;
     let rows = stmt.query_map([project.to_string()], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
     })?.collect::<pg::Result<Vec<_>>>()?;
     let mut started = 0;
-    for (ticket, previous, followup) in rows {
-        let mut ticket: Ticket = serde_json::from_str(&ticket)?;
+    let ids=rows.iter().map(|(id,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids=rows.iter().map(|(_,id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
+    let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
+    for (((_,_,followup),previous),mut ticket) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         if !super::delivery::ready(tx, ticket.id, "rework")? { continue; }
-        let previous: RunnerCommand = serde_json::from_str(&previous)?;
         let owner = super::work::stream(tx, previous.stream_id)?;
         let goal = if super::manual_sessions::review_context(tx, &previous, ticket.id)?.is_some() {
             embedded_prompt!("implementer/rework-current-goal.md")
@@ -490,7 +503,7 @@ pub(super) fn dispatch(tx: &Transaction<'_>, project: ProjectId, slots: usize) -
         super::scheduler::save_ticket(tx, &mut ticket)?;
         let interrupted = response(&previous).is_some_and(interrupted_snapshot);
         if interrupted && !tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",
+            "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",
             [previous.id.to_string()], |r| r.get::<_, bool>(0),
         )? {
             tx.execute_batch("ROLLBACK TO priority_rework; RELEASE priority_rework")?;

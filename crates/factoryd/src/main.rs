@@ -120,6 +120,23 @@ async fn main() -> Result<()> {
     let push = push_config
         .map(|config| tokio::spawn(factoryd::push::run(store.clone(), config, stopping.clone())));
     let supervisor_store = store.clone();
+    let purge_worker = {
+        let store = store.clone();
+        let stopping = stopping.clone();
+        tokio::spawn(async move {
+            let delay = std::time::Duration::from_secs(5);
+            let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + delay, delay);
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                interval.tick().await;
+                if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
+                let store = store.clone();
+                if !matches!(tokio::task::spawn_blocking(move || store.advance_input_purges()).await, Ok(Ok(()))) {
+                    eprintln!("Attachment cleanup deferred; durable cursor retained for retry");
+                }
+            }
+        })
+    };
     let scheduler_wakeup = store.scheduler_wakeup();
     let supervisor_stopping = stopping.clone();
     let supervisor = tokio::spawn(async move {
@@ -182,6 +199,7 @@ async fn main() -> Result<()> {
     // Let an in-flight blocking store operation finish before dropping its pool.
     // Aborting only the async wrapper would leave a database-owning worker alive.
     let _ = supervisor.await;
+    let _ = purge_worker.await;
     android_push.abort();
     let _ = android_push.await;
     if let Some(push) = push {

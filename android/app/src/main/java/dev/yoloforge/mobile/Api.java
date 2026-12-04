@@ -11,7 +11,7 @@ import org.json.JSONTokener;
 
 final class Api {
     static final int PROTOCOL_VERSION=1;
-    static final String SNAPSHOT_PATH="/v1/desktop/snapshot";
+    static final String VIEW_PATH="/v1/desktop/view";
     static final String CLIENT_ID=java.util.UUID.randomUUID().toString();
     final String base;
     private final String token;
@@ -43,6 +43,31 @@ final class Api {
     }
     JSONObject request(String method, String path, JSONObject body) throws Exception {
         return (JSONObject) requestJson(method,path,body);
+    }
+    JSONObject view(JSONObject query) throws Exception {
+        JSONObject response=request("POST",VIEW_PATH,query);
+        JSONObject snapshot=response.getJSONObject("snapshot");
+        JSONArray projects=snapshot.optJSONArray("projects");
+        if(projects!=null)for(int i=0;i<projects.length();i++)projects.getJSONObject(i).put("_metadata",true);
+        JSONArray rows=response.optJSONArray("rows");
+        if(rows!=null&&rows.length()>0){
+            JSONArray tickets=new JSONArray();
+            for(int i=0;i<rows.length();i++){
+                JSONObject ticket=new JSONObject(rows.getJSONObject(i).toString());
+                ticket.put("description",ticket.optString("preview"));
+                if(ticket.optBoolean("has_prompt"))ticket.put("prompt",ticket.optString("preview"));
+                ticket.put("_metadata",true);
+                tickets.put(ticket);
+            }
+            snapshot.put("tickets",tickets);
+        }
+        snapshot.put("_page",response.opt("next"));
+        snapshot.put("_sequence",response.opt("next_sequence"));
+        snapshot.put("_counts",response.opt("counts"));
+        snapshot.put("_query",new JSONObject(query.toString()));
+        JSONArray questions=snapshot.optJSONArray("questions");
+        if(questions!=null)for(int i=0;i<questions.length();i++)questions.getJSONObject(i).put("_metadata",true);
+        return snapshot;
     }
     JSONObject optionalObject(String path) throws Exception {
         Object result=requestJson("GET",path,null);
@@ -93,7 +118,7 @@ final class Api {
             }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) throw new HttpFailure(status);
-            try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in, 16 * 1024 * 1024), StandardCharsets.UTF_8)).nextValue(); }
+            try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in, path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024), StandardCharsets.UTF_8)).nextValue(); }
         } finally { connection.disconnect(); }
     }
     static byte[] read(InputStream input, int maximum) throws Exception {

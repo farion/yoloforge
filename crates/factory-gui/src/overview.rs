@@ -227,6 +227,9 @@ pub(crate) fn receive_activity(
 }
 
 fn poll_activity(ui: &egui::Ui, app: &mut App, s: &Snapshot, roots: BTreeSet<CommandId>) {
+    // The overview uses the bounded activity caption from the list response.
+    // Native messages/tool output are fetched only after opening the intent.
+    if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) { return; }
     if !app.online || roots.is_empty() { return; }
     let now = Instant::now();
     let mut slots = 4usize.saturating_sub(app.factory_flow.activity.values().filter(|p| p.request.is_some()).count());

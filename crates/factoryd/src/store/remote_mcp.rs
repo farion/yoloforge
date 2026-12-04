@@ -1,24 +1,14 @@
 use super::*;
-use factory_protocol::mcp::{ProjectLocalMcps, RemoteMcp, RemoteMcpAuth, RemoveRemoteMcp};
+use factory_protocol::mcp::{RemoteMcp, RemoteMcpAuth, RemoveRemoteMcp};
 
 type Stored = (RemoteMcp, Option<Vec<u8>>);
 
 pub(super) fn entries(db: &Connection) -> Result<Vec<RemoteMcp>> {
-    let mut statement = db.prepare("SELECT data FROM remote_mcps WHERE COALESCE((((data)::jsonb #>> ARRAY['deleted'])::boolean::integer),0)=0 ORDER BY id NULLS FIRST")?;
-    let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
-    rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
+    super::catalog_storage::active_remote_mcps(db)
 }
 
 fn entry(db: &Connection, id: &str) -> Result<Option<Stored>> {
-    let row: Option<(String, Option<Vec<u8>>)> = db
-        .query_row(
-            "SELECT data,sealed FROM remote_mcps WHERE id=$1 AND COALESCE((((data)::jsonb #>> ARRAY['deleted'])::boolean::integer),0)=0",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    row.map(|(data, sealed)| Ok((serde_json::from_str(&data)?, sealed)))
-        .transpose()
+    super::catalog_storage::load_remote_mcp(db, id)
 }
 
 impl Store {
@@ -31,7 +21,7 @@ impl Store {
     ) -> Result<bool> {
         let db = self.0.get().map_err(|_| StoreError::Internal)?;
         Ok(db.execute(
-            "UPDATE remote_mcps SET sealed=$1 WHERE id=$2 AND sealed=$3 AND (((data)::jsonb #>> ARRAY['revision'])::bigint)=$4",
+            "UPDATE remote_mcps SET sealed=$1 WHERE id=$2 AND sealed=$3 AND revision=$4",
             params![replacement, id, expected, revision.0],
         )? == 1)
     }
@@ -102,19 +92,9 @@ impl Store {
             _ => None,
         };
         meta.has_key = sealed.is_some();
-        let previous: Option<u64> = tx
-            .query_row(
-                "SELECT (((data)::jsonb #>> ARRAY['revision'])::bigint) FROM remote_mcps WHERE id=$1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let previous = super::catalog_storage::remote_mcp_revision(&tx, id)?;
         meta.reference.revision = Revision(previous.unwrap_or(0) + 1);
-        tx.execute(
-            "INSERT INTO remote_mcps(id,data,sealed) VALUES($1,$2,$3)
-             ON CONFLICT(id) DO UPDATE SET data=excluded.data,sealed=excluded.sealed",
-            params![id, serde_json::to_string(&meta)?, sealed],
-        )?;
+        super::catalog_storage::save_remote_mcp_row(&tx, &meta, sealed)?;
         event(&tx, "mcp.remote", id.clone(), &meta.reference)?;
         tx.commit()?;
         Ok(meta)
@@ -126,15 +106,15 @@ impl Store {
             if body.expected_revision != entry.reference.revision {
                 return Err(StoreError::RevisionConflict(entry.reference.revision));
             }
-            let mut statement = tx.prepare("SELECT m.data FROM project_local_mcps m JOIN active_projects p ON p.id=m.project_id")?;
-            for row in statement.query_map([], |r| r.get::<_,String>(0))? {
-                let settings: ProjectLocalMcps = serde_json::from_str(&row?)?;
-                if settings.required.iter().chain(&settings.optional).any(|entry| entry == id) {
-                    return Err(StoreError::Invalid("MCP zuerst in allen Projekten entfernen"));
-                }
+            let in_use: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_mcp_grants g JOIN active_projects p ON p.id=g.project_id WHERE g.mcp_id=$1)",
+                [id],
+                |r| r.get(0),
+            )?;
+            if in_use {
+                return Err(StoreError::Invalid("MCP zuerst in allen Projekten entfernen"));
             }
-            tx.execute("UPDATE remote_mcps SET data=$1,sealed=NULL WHERE id=$2",
-                params![serde_json::json!({"revision":entry.reference.revision,"deleted":true}).to_string(),id])?;
+            super::catalog_storage::tombstone_remote_mcp(tx, id, entry.reference.revision)?;
             event(tx, "mcp.remote.removed", id.to_owned(), &entry.reference)?;
             Ok(true)
         })
@@ -149,7 +129,7 @@ impl Store {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let raw: Option<(String, String)> = db
             .query_row(
-                "SELECT c.data, s.data FROM commands c JOIN streams s ON s.id=c.stream_id
+                "SELECT c.id, s.id FROM commands c JOIN streams s ON s.id=c.stream_id
              JOIN active_projects p ON p.id=s.project_id
              WHERE c.id=$1 AND c.runner_id=$2 AND c.state='accepted'",
                 params![command.to_string(), runner.to_string()],
@@ -157,8 +137,8 @@ impl Store {
             )
             .optional()?;
         let (raw, stream) = raw.ok_or(StoreError::NotFound)?;
-        let command: RunnerCommand = serde_json::from_str(&raw)?;
-        let stream: Workstream = serde_json::from_str(&stream)?;
+        let command = super::command_storage::load(&db, raw.parse().map_err(|_| StoreError::Internal)?)?;
+        let stream=super::relational::load_stream(&db,stream.parse().map_err(|_|StoreError::Internal)?)?;
         let selected = command
             .agent_spec
             .as_ref()

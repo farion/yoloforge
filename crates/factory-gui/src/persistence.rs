@@ -590,7 +590,7 @@ pub async fn start_local() -> Result<LocalConnection> {
         startup.0 = true;
         let mut ready = false;
         for _ in 0..30 {
-            if client.snapshot().await.is_ok() {
+            if client.desktop_presence().await.is_ok() {
                 ready = true;
                 break;
             }
@@ -598,7 +598,9 @@ pub async fn start_local() -> Result<LocalConnection> {
         }
         ensure!(ready, crate::tr!("Lokaler Server startet nicht. Diagnose: {}", root.join("factoryd.log").display()));
     }
-    client.desktop_snapshot().await.map_err(|error| anyhow::anyhow!("{}", crate::tr!("Lokaler Server auf Port 17433 läuft, ist aber nicht mit dieser GUI kompatibel oder nicht erreichbar ({error}). Eine ältere laufende factoryd-Version zuerst gezielt neu starten; es werden keine fremden oder laufenden Prozesse automatisch beendet.", error = error)))?;
+    client.desktop_view(&factory_protocol::desktop_reads::ViewQuery {
+        view:"metadata".into(),..Default::default()
+    }).await.map_err(|error| anyhow::anyhow!("{}", crate::tr!("Lokaler Server auf Port 17433 läuft, ist aber nicht mit dieser GUI kompatibel oder nicht erreichbar ({error}). Eine ältere laufende factoryd-Version zuerst gezielt neu starten; es werden keine fremden oder laufenden Prozesse automatisch beendet.", error = error)))?;
     // The control API is healthy. Keep it reachable even when its worker cannot
     // authenticate/start, otherwise the user cannot open Settings to repair access.
     let runner_error = crate::local_runners::ensure_builtin(&client, &server, &root).await

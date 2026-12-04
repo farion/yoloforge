@@ -42,10 +42,10 @@ pub(super) fn supersede(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
     let changed = tx.execute("UPDATE manual_sessions SET review_source=NULL
         WHERE root_id=$1 AND held=1 AND review_source IS NOT NULL", [root.to_string()])?;
     if changed != 0 {
-        let raw: Option<String> = tx.query_row("SELECT t.data FROM manual_sessions m JOIN tickets t ON t.id=m.ticket_id WHERE m.root_id=$1",
-            [root.to_string()], |r| r.get(0)).optional()?;
-        if let Some(raw) = raw {
-            let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        let ticket=super::relational::select_tickets(tx,
+            "SELECT t.id FROM manual_sessions m JOIN tickets t ON t.id=m.ticket_id WHERE m.root_id=$1",
+            [root.to_string()])?.pop();
+        if let Some(mut ticket) = ticket {
             if ticket.status == TicketState::InProgress && ticket.routing_note == PENDING_NOTE {
                 ticket.routing_note = "OpenCode-Session wird manuell geführt".into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -91,13 +91,13 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
         }
         if !super::manual_sessions::idle(tx, &command)?
             || super::controls::load(tx, owner.id)?.is_some_and(|c| c.state != PauseState::Released)
-            || tx.query_row("SELECT COALESCE((data::jsonb->>'paused')::boolean,false)
+            || tx.query_row("SELECT paused
                 FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
         { continue; }
-        let receipt: Option<String> = tx.query_row("SELECT data::jsonb->>'state' FROM questions
+        let receipt: Option<String> = tx.query_row("SELECT state FROM questions
             WHERE command_id=$1 AND kind='permission'
-              AND data::jsonb#>>'{external,payload,action}'=$2
-              AND data::jsonb#>>'{answer,decision}'='once'
+              AND permission_action=$2
+              AND answer_decision='once'
             ORDER BY rowid DESC NULLS LAST LIMIT 1",
             params![command.id.to_string(), FACTORY_HANDOFF_ACTION], |r| r.get(0)).optional()?;
         if receipt.as_deref() != Some("answered") {

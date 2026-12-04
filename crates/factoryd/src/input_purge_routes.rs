@@ -20,10 +20,8 @@ pub(super) async fn pending(State(app): State<App>, Path(runner): Path<RunnerId>
         Ok(guard) => guard, Err(error) => return *error,
     };
     let store = app.store.clone();
-    db_call(RequestId::new(), move || {
-        store.advance_input_purges()?;
-        store.pending_input_purges(runner)
-    }).await
+    // Polls are read-only: do not make a runner wait for unrelated deletion work.
+    db_call(RequestId::new(), move || store.pending_input_purges(runner)).await
 }
 
 pub(super) async fn report(

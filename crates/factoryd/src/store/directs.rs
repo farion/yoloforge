@@ -3,11 +3,11 @@ use factory_protocol::{directs::*, models::ModelSelection};
 use factory_protocol::releases as release_protocol;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Turn {
-    prompt: String,
-    images: Vec<PromptImage>,
-    files: Vec<PromptFile>,
-    mcps: Option<McpProfile>,
+pub(super) struct Turn {
+    pub prompt: String,
+    pub images: Vec<PromptImage>,
+    pub files: Vec<PromptFile>,
+    pub mcps: Option<McpProfile>,
 }
 
 impl Store {
@@ -105,16 +105,12 @@ impl Store {
                 });
             }
             if direct.preparation_failed {
-                let old: Option<String> = tx.query_row("SELECT pending_turn FROM directs WHERE id=$1",
-                    [id.to_string()], |row| row.get(0))?;
-                if let Some(old) = old {
-                    pinned_mcps = serde_json::from_str::<Turn>(&old)?.mcps;
+                if let Some(old) = super::workflow_storage::load_direct_pending_turn(tx, id)? {
+                    pinned_mcps = old.mcps;
                 }
             }
             if direct.release_agent && direct.root_command_id.is_some() {
-                let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1",
-                    [direct.current_command_id.ok_or(StoreError::WorkConflict)?.to_string()], |row| row.get(0))?;
-                let previous: RunnerCommand = serde_json::from_str(&raw)?;
+                let previous=super::command_storage::load(tx,direct.current_command_id.ok_or(StoreError::WorkConflict)?)?;
                 if release_protocol::unsent_agent_turn(&previous)
                     && previous.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_none())
                 {
@@ -134,8 +130,7 @@ impl Store {
                 }, None, role(&direct))?;
                 direct.current_command_id = Some(prepare.id);
                 direct.preparation_failed = false;
-                tx.execute("UPDATE directs SET pending_turn=$1 WHERE id=$2",
-                    params![serde_json::to_string(&turn)?, id.to_string()])?;
+                super::workflow_storage::save_direct_pending_turn(tx, id, &turn)?;
             } else {
                 enqueue_turn(tx, &mut direct, turn)?;
             }
@@ -171,40 +166,25 @@ fn insert(tx: &Transaction<'_>, project_id: ProjectId, release_agent: bool) -> R
     let direct = Direct { id: CommandId::new(), project_id, release_agent, state: DirectState::Open,
         created_unix_ms: crate::unix_ms(), stream_id: None, selection: None, root_command_id: None,
         current_command_id: None, preparation_failed: false };
-    tx.execute("INSERT INTO directs(id,project_id,data) VALUES($1,$2,$3)",
-        params![direct.id.to_string(), project_id.to_string(), serde_json::to_string(&direct)?])?;
+    super::workflow_storage::save_direct(tx, &direct)?;
     event(tx, "direct.created", direct.id.to_string(), &direct)?;
     Ok(direct)
 }
 
 pub(super) fn list(db: &Connection, project: Option<ProjectId>) -> Result<Vec<Direct>> {
-    let mut statement = db.prepare(
-        "SELECT d.data FROM directs d JOIN active_projects p ON p.id=d.project_id
-         WHERE ($1::text IS NULL OR d.project_id=$1) ORDER BY d.rowid DESC NULLS LAST",
-    )?;
-    let rows = statement.query_map([project.map(|id| id.to_string())], |row| row.get::<_, String>(0))?;
-    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    super::workflow_storage::list_directs(db, project)
 }
 
 fn project(tx: &Transaction<'_>, id: ProjectId) -> Result<Project> {
-    let data: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [id.to_string()], |row| row.get(0)).optional()?.ok_or(StoreError::NotFound)?;
-    Ok(serde_json::from_str(&data)?)
+    super::relational::load_project(tx,id)
 }
 
 fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Direct> {
-    let data: String = tx.query_row(
-        "SELECT d.data FROM directs d JOIN active_projects p ON p.id=d.project_id WHERE d.id=$1",
-        [id.to_string()], |row| row.get(0),
-    ).optional()?.ok_or(StoreError::NotFound)?;
-    Ok(serde_json::from_str(&data)?)
+    super::workflow_storage::load_direct(tx, id)
 }
 
 fn save(tx: &Transaction<'_>, direct: &Direct) -> Result<()> {
-    tx.execute("UPDATE directs SET stream_id=$1,data=$2 WHERE id=$3", params![
-        direct.stream_id.map(|id| id.to_string()), serde_json::to_string(direct)?, direct.id.to_string(),
-    ])?;
-    Ok(())
+    super::workflow_storage::save_direct(tx, direct)
 }
 
 fn busy(tx: &Transaction<'_>, direct: &Direct) -> Result<bool> {
@@ -235,8 +215,7 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
     let previous = direct.root_command_id.and(direct.current_command_id);
     let mut skills = super::skills::selected(tx, direct.project_id)?;
     let mcps = if let Some(root) = direct.root_command_id {
-        let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [root.to_string()], |row| row.get(0))?;
-        let first: RunnerCommand = serde_json::from_str(&raw)?;
+        let first=super::command_storage::load(tx,root)?;
         let spec = first.agent_spec.ok_or(StoreError::Internal)?;
         skills = skills.for_session_prompt(&spec).ok_or(StoreError::Invalid("Direct skills are no longer granted"))?;
         McpProfile { local: spec.local_mcps, remote: spec.remote_mcps }
@@ -267,32 +246,30 @@ fn enqueue_turn(tx: &Transaction<'_>, direct: &mut Direct, turn: Turn) -> Result
 }
 
 pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
-    let raw: Option<(String, Option<String>)> = tx.query_row(
-        "SELECT data,pending_turn FROM directs WHERE stream_id=$1",
-        [command.stream_id.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?;
-    let Some((data, pending)) = raw else { return Ok(()); };
-    let mut direct: Direct = serde_json::from_str(&data)?;
+    let Some(mut direct) = super::workflow_storage::direct_by_stream(tx, command.stream_id)? else {
+        return Ok(());
+    };
     if direct.current_command_id != Some(command.id) {
         return Ok(());
     }
     if command.kind == CommandKind::PrepareWorkspace {
         direct.preparation_failed = true;
-        if let Some(pending) = pending.filter(|_| command.state == CommandState::Succeeded) {
-            let turn = serde_json::from_str(&pending)?;
-            // Settings can be revoked while the workspace is preparing. Do not
-            // roll back a valid runner receipt if the queued turn now fails admission.
-            tx.execute_batch("SAVEPOINT direct_start")?;
-            match enqueue_turn(tx, &mut direct, turn) {
-                Ok(()) => tx.execute_batch("RELEASE direct_start")?,
-                Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
-                    tx.execute_batch("ROLLBACK TO direct_start; RELEASE direct_start")?;
+        if command.state == CommandState::Succeeded {
+            if let Some(turn) = super::workflow_storage::load_direct_pending_turn(tx, direct.id)? {
+                // Settings can be revoked while the workspace is preparing. Do not
+                // roll back a valid runner receipt if the queued turn now fails admission.
+                tx.execute_batch("SAVEPOINT direct_start")?;
+                match enqueue_turn(tx, &mut direct, turn) {
+                    Ok(()) => tx.execute_batch("RELEASE direct_start")?,
+                    Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
+                        tx.execute_batch("ROLLBACK TO direct_start; RELEASE direct_start")?;
+                    }
+                    Err(error) => return Err(error),
                 }
-                Err(error) => return Err(error),
             }
         }
         if !direct.preparation_failed {
-            tx.execute("UPDATE directs SET pending_turn=NULL WHERE id=$1", [direct.id.to_string()])?;
+            super::workflow_storage::clear_direct_pending_turn(tx, direct.id)?;
         }
     }
     if direct.release_agent && matches!(&command.result, Some(CommandOutput::Agent { agent })
@@ -310,7 +287,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
         });
         let turn = Turn { prompt: prompt.into(), images: spec.images.clone(), files: spec.files.clone(),
             mcps: Some(McpProfile { local: spec.local_mcps.clone(), remote: spec.remote_mcps.clone() }) };
-        let pending = serde_json::to_string(&turn)?;
+        let fallback_turn = Turn { prompt: turn.prompt.clone(), images: turn.images.clone(), files: turn.files.clone(), mcps: turn.mcps.clone() };
         direct.root_command_id = None;
         tx.execute_batch("SAVEPOINT release_agent_reopen")?;
         match enqueue_turn(tx, &mut direct, turn) {
@@ -318,8 +295,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
             Err(StoreError::Invalid(_) | StoreError::WorkConflict) => {
                 tx.execute_batch("ROLLBACK TO release_agent_reopen; RELEASE release_agent_reopen")?;
                 direct.preparation_failed = true;
-                tx.execute("UPDATE directs SET pending_turn=$1 WHERE id=$2",
-                    params![pending, direct.id.to_string()])?;
+                super::workflow_storage::save_direct_pending_turn(tx, direct.id, &fallback_turn)?;
             }
             Err(e) => return Err(e),
         }
@@ -339,7 +315,7 @@ pub(super) fn intent_request(
         return Ok(None);
     }
     let valid_direct: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['current_command_id'])=$2)",
+        "SELECT EXISTS(SELECT 1 FROM directs WHERE stream_id=$1 AND current_command_id=$2)",
         params![command.stream_id.to_string(), command.id.to_string()], |row| row.get(0),
     )?;
     if !valid_direct || command.agent_spec.as_ref().is_none_or(|spec| spec.role != ROLE) {
@@ -386,8 +362,7 @@ pub(super) fn save_intent(
     let skills = super::skills::selected(tx, owner.project_id)?;
     let optional = super::mcp::default_optional(tx, owner.project_id)?;
     let mcps = super::mcp::resolve(tx, owner.project_id, &optional)?;
-    tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,$3,$4)",
-        params![ticket.id.to_string(), owner.project_id.to_string(), ticket.revision.0, serde_json::to_string(&ticket)?])?;
+    super::relational::save_ticket(tx,&ticket)?;
     if !ticket.draft { super::skills::pin(tx, ticket.id, &skills)?; }
     super::mcp::pin(tx, ticket.id, mcps, optional)?;
     if let Some(models) = models { super::models::save_ticket(tx, ticket.id, &models)?; }

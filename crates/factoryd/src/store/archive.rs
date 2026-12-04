@@ -30,15 +30,7 @@ impl Store {
             return Err(StoreError::Invalid("Invalid archive batch"));
         }
         let fingerprint = format!("{:x}", Sha256::digest(&encoded));
-        let previous: Option<(String, String)> = tx
-            .query_row(
-                "SELECT fingerprint,data FROM archive_status WHERE command_id=$1",
-                [id.to_string()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        let previous = if let Some((hash, data)) = previous {
-            let status: ArchiveStatus = serde_json::from_str(&data)?;
+        let previous = if let Some((hash, status)) = super::archive_state_storage::status_with_fingerprint(&tx, id)? {
             if status.revision == batch.revision && hash == fingerprint {
                 return Ok(status);
             }
@@ -68,7 +60,16 @@ impl Store {
             let hash = format!("{:x}", Sha256::digest(data.as_bytes()));
             let latest:Option<String>=tx.query_row("SELECT fingerprint FROM archive_messages WHERE command_id=$1 AND message_id=$2 ORDER BY sequence DESC NULLS LAST LIMIT 1",params![id.to_string(),message_id],|r|r.get(0)).optional()?;
             if latest.as_ref() != Some(&hash) {
-                tx.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data) VALUES($1,$2,$3,$4,$5,$6)",params![id.to_string(),message_id,hash,batch.revision,batch.captured_unix_ms,data])?;
+                super::structured_storage::insert_archive_message(
+                    &tx,
+                    id,
+                    message_id,
+                    &hash,
+                    batch.revision,
+                    batch.captured_unix_ms,
+                    message,
+                    data.len(),
+                )?;
             }
         }
         super::routing::save_streamed_title(&tx, &command, &batch.messages)?;
@@ -78,7 +79,7 @@ impl Store {
             captured_unix_ms: batch.captured_unix_ms,
             final_scan_complete: batch.final_scan_complete,
         };
-        tx.execute("INSERT INTO archive_status(command_id,fingerprint,data) VALUES($1,$2,$3) ON CONFLICT(command_id) DO UPDATE SET fingerprint=excluded.fingerprint,data=excluded.data",params![id.to_string(),fingerprint,serde_json::to_string(&status)?])?;
+        super::archive_state_storage::save_status(&tx, id, &fingerprint, &status)?;
         tx.commit()?;
         if status.final_scan_complete { self.wake_scheduler(); }
         Ok(status)
@@ -97,42 +98,35 @@ impl Store {
         if !exists {
             return Err(StoreError::NotFound);
         }
-        let status: Option<String> = tx
-            .query_row(
-                "SELECT data FROM archive_status WHERE command_id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let status: Option<ArchiveStatus> = status.map(|v| serde_json::from_str(&v)).transpose()?;
+        let status = super::archive_state_storage::status(&tx, id)?;
         let ceiling = through.unwrap_or_else(|| status.as_ref().map_or(0, |s| s.revision));
         if ceiling > i64::MAX as u64 {
             return Err(StoreError::Invalid("Invalid archive revision"));
         }
-        // A page contains at most one raw message (each <=8 MiB), keeping reads bounded.
-        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms,data FROM archive_messages WHERE command_id=$1 AND sequence>$2 AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT 1")?;
-        let rows = stmt.query_map(params![id.to_string(), after, ceiling], |r| {
+        // A page contains at most one message, keeping reads bounded.
+        let mut stmt=tx.prepare("SELECT sequence,sample_revision,captured_unix_ms FROM archive_messages WHERE command_id=$1 AND sequence>$2 AND sample_revision<=$3 ORDER BY sequence NULLS FIRST LIMIT 1")?;
+        let headers = stmt.query_map(params![id.to_string(), after, ceiling], |r| {
             Ok((
                 r.get::<_, u64>(0)?,
                 r.get::<_, u64>(1)?,
                 r.get::<_, u64>(2)?,
-                r.get::<_, String>(3)?,
             ))
-        })?;
+        })?.collect::<pg::Result<Vec<_>>>()?;
+        let seqs: Vec<u64> = headers.iter().map(|(s, _, _)| *s).collect();
+        let mut bodies = super::structured_storage::archive_messages_by_sequences(&tx, &seqs)?;
         let mut page = ArchivePage {
             termination: super::termination::load(&tx, id)?,
             status,
             entries: Vec::new(),
             next_after: after,
         };
-        for row in rows {
-            let (sequence, sample_revision, captured_unix_ms, data) = row?;
+        for (sequence, sample_revision, captured_unix_ms) in headers {
             page.next_after = sequence;
             page.entries.push(ArchivedMessage {
                 sequence,
                 sample_revision,
                 captured_unix_ms,
-                message: serde_json::from_str(&data)?,
+                message: bodies.remove(&sequence).ok_or(StoreError::Internal)?,
             });
         }
         Ok(page)

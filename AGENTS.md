@@ -6,6 +6,100 @@
 - Implementer liefern den Arbeitsstand für den Review. Sie mergen nicht und
   schreiben nicht in den Zielbranch. Ein Merge ist Aufgabe des Mergers.
 
+## Datenzugriff und Performance
+
+Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
+
+- **Relational speichern.** Fachliche Attribute als normale, passend typisierte
+  Tabellenspalten speichern; Beziehungen als relationale Zuordnungen mit
+  Schlüsseln und passenden Constraints modellieren. Das gilt insbesondere für
+  Listenfelder, Status, Zuordnungen, Zeitstempel sowie Filter- und Sortierfelder.
+- **Zielzustand: kein JSON in der Datenbank.** Die Umstellung endet nicht bei
+  schneller gelesenen Listenfeldern neben unverändert weitergeschriebenen
+  JSON-Datensätzen. Auch die betroffenen Detaildaten, Schreibpfade, Journale
+  und Quittungen sind relational umzustellen. JSON nicht ersatzweise in TEXT,
+  BYTEA/BLOB, Nebenablagen oder generischen Payload-Spalten verstecken.
+  Notwendige Ausnahmen bleiben bis zur ausdrücklichen Nutzerfreigabe gesperrt.
+- **Saubere Lese- und Schreibzugriffe.** Parametrisierte `SELECT`, `INSERT`,
+  `UPDATE` und `DELETE` auf typisierten Spalten und Beziehungen verwenden.
+  Keine JSON-Operatoren, JSON-Zerlegung oder JSON-Zusammenbau in den regulären
+  SQL-Pfaden. JSON-Altbestände dürfen ausschließlich für die einmalige,
+  verlustfreie Migration ausgelesen werden. API-Antworten erst in der
+  Anwendung serialisieren.
+- **Keine JSON-Persistenz ohne ausdrückliche Freigabe.** Fachliche Datensätze
+  nicht als JSON-/JSONB-Dokumente speichern, auch nicht als serialisiertes JSON
+  in einer TEXT-Spalte. Eine technisch notwendige Ausnahme vorher konkret
+  benennen und vom Nutzer freigeben lassen. Vorhandene JSON-Persistenz ist keine
+  pauschale Freigabe für neue oder ausgeweitete JSON-Speicherung.
+- **Keine Rekonstruktion im Leseweg.** Listen-, Filter- und Sortierattribute
+  nicht während eines `SELECT` aus gespeicherten JSON-Dokumenten herausparsen.
+  Auch generierte JSON-Metadaten oder weitere JSON-Projektionen ersetzen kein
+  ordentliches relationales Schema. Normale Spalten direkt in den fachlichen
+  Schreibpfaden innerhalb derselben Transaktion pflegen, nicht nachträglich über
+  Synchronisierungs-Trigger oder Hintergrundkopien.
+- **Bestandsdaten verlustfrei migrieren.** Bestehende JSON-Daten nicht ungefragt
+  löschen oder abschneiden. Ihre Inhalte und Beziehungen bei der Schemaumstellung
+  vollständig erhalten; verbleibende notwendige JSON-Ausnahmen ausdrücklich
+  zur Freigabe vorlegen. JSON als API-Transportformat ist davon zu unterscheiden
+  und keine Freigabe zur Speicherung.
+- **Nur benötigte Daten laden.** Eine Liste lädt ausschließlich die Felder
+  der angeforderten Listenseite. Niemals alle Intents, Aufträge, Sessions,
+  Fragen oder Historien laden und anschließend im Server oder Client filtern,
+  sortieren, kürzen oder paginieren. Eine paginierte Oberfläche allein ist
+  keine Datenbank-Paginierung.
+- **Listen sind gezielte `SELECT`s auf bestehenden Tabellen.** Benötigte Spalten
+  ausdrücklich auswählen, Filter und Sortierung mit passenden Indizes
+  unterstützen und die Ergebnismenge bereits in SQL begrenzen. Nicht
+  `SELECT *`, vollständige JSON-Dokumente oder Binärdaten holen, wenn wenige
+  Metadaten genügen.
+- **Echte Seitengrenzen.** Stabile Sortierung mit eindeutigem Tie-Breaker,
+  Cursor-Bedingung und festem `LIMIT` verwenden. Suche und Filter gehören vor
+  das `LIMIT` in SQL. Eine Anfrage lädt genau eine Seite; weitere Seiten nur
+  bei tatsächlichem Bedarf, nicht automatisch die gesamte Liste.
+- **Details erst beim Öffnen.** Nur den ausgewählten Intent bzw. die ausgewählte
+  Session laden. Auch deren Ausführungen, Nachrichten und Ereignisse paginieren.
+  Prompts, Anhänge, native Toolausgaben, vollständige Ausführungsprofile und
+  Ergebnistexte gehören nicht in Listen oder globale Snapshots.
+- **Kein globaler Datenstaubsauger.** Der normale Desktop-Snapshot enthält nur
+  notwendige globale Zustände, Referenzen und kleine Zähler, keine Historie
+  und keine versteckten Detaildaten. Obergrenze: **200.000 Byte unkomprimiertes
+  JSON pro normaler Snapshot-/Listenantwort**. Kompression zählt nicht als
+  Erfüllung dieser Grenze.
+- **Einfach vor clever.** Keine zusätzlichen Lesetabellen, materialisierten
+  Views, neuen Datenbank-Views, Synchronisierungs-Trigger oder sonstigen
+  parallelen Datenhaltungen als Performance-Fix ohne ausdrückliche Freigabe.
+  Zuerst Datenfluss, gezielte `SELECT`s und Indizes korrigieren.
+- **Keine N+1-Abfragen und keine historischen Vollscans im Takt.** Benötigte
+  Zuordnungen mengenorientiert abfragen. Zähler und Statistiken gezielt in SQL
+  aggregieren; dafür keine vollständigen Datensätze zum Client übertragen.
+  Nicht große JSON-/TEXT-Inhalte für jedes Filterfeld erneut parsen.
+- **Aktualisierungen begrenzen.** Nur betroffene Einträge bzw. die benötigte
+  sichtbare Seite aktualisieren, nicht bei jedem Ereignis die gesamte Historie
+  neu laden. Caches begrenzen und nach Server, Projekt, Filter und Revision
+  trennen; verspätete Antworten dürfen keinen neueren Stand überschreiben.
+- **Schreibsperren kurz halten.** Historische Suche, Statistikberechnung und
+  umfangreiche Bereinigung nicht unter einer globalen Schreibsperre erledigen.
+  Hintergrundarbeit begrenzen und sicher wiederaufnehmbar machen.
+- **Originale und Semantik bewahren.** Keine Originaldaten abschneiden oder
+  verändern, um eine Größenmessung zu verbessern. Status-, Eigentums- und
+  Löschschutzprüfungen dürfen durch einen Performance-Fix nicht entfallen.
+- **Nachweisen statt behaupten.** Antwortgröße, wiederholte Antwortzeiten,
+  Abfrageanzahl und Indexnutzung prüfen. Größen- und Seitengrenzen durch
+  Regressionstests absichern. Eine schnelle Einzelmessung oder ein kleinerer,
+  aber weiterhin falscher Snapshot ist kein abgeschlossener Fix.
+- **Keine versteckten Rückfälle.** Ein neuer Client darf nicht still auf einen
+  alten Vollsnapshot zurückfallen. Erforderliche Server-/Desktop-Updates und
+  noch nicht umgestellte Aufrufstellen ausdrücklich benennen.
+
+## Test- und Rollout-Grenzen
+
+- Keine Testdatenbanken starten, sofern der Nutzer dies nicht ausdrücklich
+  wieder freigibt. Zustandslose Tests und reine Compile-Prüfungen sind möglich;
+  nicht ausgeführte Datenbanktests klar benennen.
+- Bei Rollouts keine Datenbanksicherungen anlegen. Fehlende Testfreigaben
+  rechtfertigen weder ungeprüfte Produktivexperimente noch einen als fertig
+  gemeldeten Zwischenstand.
+
 ## Oberflächen
 
 Diese Designregeln des Nutzers gelten bei UI-Arbeiten in diesem Repository:

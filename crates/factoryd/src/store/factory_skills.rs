@@ -106,10 +106,7 @@ mod tests {
 impl Store {
     pub fn factory_skill_catalog(&self) -> Result<Vec<FactorySkillSummary>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let mut statement =
-            db.prepare("SELECT summary FROM factory_skill_versions ORDER BY id NULLS FIRST,version DESC NULLS LAST")?;
-        let rows = statement.query_map([], |r| r.get::<_, String>(0))?;
-        rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
+        super::catalog_storage::factory_skill_catalog(&db)
     }
 
     pub fn import_factory_skill(&self, body: ImportFactorySkill) -> Result<FactorySkillSummary> {
@@ -131,18 +128,16 @@ impl Store {
             if version >= 32 || (version == 0 && count >= 32) {
                 return Err(StoreError::Invalid("Maximal 32 Factory-Skills mit je 32 Versionen"));
             }
-            let files = serde_json::to_string(&body.files)?;
-            let bytes: u64 = tx.query_row("SELECT COALESCE(SUM(octet_length(files)),0) FROM factory_skill_versions",
-                [], |row| row.get(0))?;
-            if bytes.saturating_add(files.len() as u64) > 16 * 1024 * 1024 {
+            let added_bytes: u64 = body.files.iter().map(|(k, v)| (k.len() + v.len()) as u64).sum();
+            let bytes = super::catalog_storage::factory_skill_bytes(tx)?;
+            if bytes.saturating_add(added_bytes) > 16 * 1024 * 1024 {
                 return Err(StoreError::Invalid("Der Factory-Skill-Katalog hat das 16-MiB-Limit erreicht"));
             }
             let skill = FactorySkillSummary {
                 reference:FactorySkillRef {id:body.id.clone(),version:version + 1},
                 name:body.name.clone(), description:body.description.clone(), files:body.files.keys().cloned().collect(),
             };
-            tx.execute("INSERT INTO factory_skill_versions(id,version,summary,files) VALUES($1,$2,$3,$4)",
-                params![skill.reference.id,skill.reference.version,serde_json::to_string(&skill)?,files])?;
+            super::catalog_storage::insert_factory_skill(tx, &skill, &body.files)?;
             event(tx, "skills.factory.imported", skill.reference.id.clone(), &skill)?;
             Ok(skill)
         })
@@ -156,13 +151,13 @@ impl Store {
     ) -> Result<FactorySkillBundle> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let pair: Option<(String,String)> = db.query_row(
-            "SELECT c.data, s.data FROM commands c JOIN streams s ON s.id=c.stream_id
+            "SELECT c.id, s.id FROM commands c JOIN streams s ON s.id=c.stream_id
              JOIN active_projects p ON p.id=s.project_id WHERE c.id=$1 AND c.runner_id=$2 AND c.state='accepted'",
             params![id.to_string(),runner.to_string()], |row| Ok((row.get(0)?,row.get(1)?)),
         ).optional()?;
         let (command, stream) = pair.ok_or(StoreError::NotFound)?;
-        let command: RunnerCommand = serde_json::from_str(&command)?;
-        let stream: Workstream = serde_json::from_str(&stream)?;
+        let command = super::command_storage::load(&db, command.parse().map_err(|_| StoreError::Internal)?)?;
+        let stream=super::relational::load_stream(&db,stream.parse().map_err(|_|StoreError::Internal)?)?;
         if command.ownership_epoch != stream.ownership_epoch
             || stream.runner_id != runner
             || command
@@ -172,20 +167,6 @@ impl Store {
         {
             return Err(StoreError::NotFound);
         }
-        let (summary, files): (String, String) = db
-            .query_row(
-                "SELECT summary,files FROM factory_skill_versions WHERE id=$1 AND version=$2",
-                params![skill.id, skill.version],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or(StoreError::NotFound)?;
-        let summary: FactorySkillSummary = serde_json::from_str(&summary)?;
-        Ok(FactorySkillBundle {
-            reference: skill,
-            name: summary.name,
-            description: summary.description,
-            files: serde_json::from_str(&files)?,
-        })
+        super::catalog_storage::load_factory_skill_bundle(&db, skill)?.ok_or(StoreError::NotFound)
     }
 }

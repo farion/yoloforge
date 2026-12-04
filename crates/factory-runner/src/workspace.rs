@@ -2,7 +2,6 @@
 use crate::journal::Journal;
 use anyhow::{bail, ensure, Context, Result};
 use factory_core::*;
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
@@ -14,13 +13,13 @@ use std::{
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Plan {
-    spec: WorkspaceSpec,
-    repository: PathBuf,
-    common_dir: PathBuf,
-    path: PathBuf,
-    commit: String,
-    ready: bool,
+pub(crate) struct Plan {
+    pub(crate) spec: WorkspaceSpec,
+    pub(crate) repository: PathBuf,
+    pub(crate) common_dir: PathBuf,
+    pub(crate) path: PathBuf,
+    pub(crate) commit: String,
+    pub(crate) ready: bool,
 }
 
 /// Keep canonical paths for filesystem checks and journal bindings, but pass
@@ -387,9 +386,7 @@ pub(crate) fn common_dir(repository: &Path) -> Result<PathBuf> {
     )?)?)
 }
 fn save(journal: &Journal, stream: impl ToString, plan: &Plan) -> Result<()> {
-    journal.db.execute("INSERT INTO workspaces(stream_id,data) VALUES(?1,?2) ON CONFLICT(stream_id) DO UPDATE SET data=excluded.data",
-        params![stream.to_string(),serde_json::to_string(plan)?])?;
-    Ok(())
+    journal.save_workspace_plan(&stream.to_string(), plan)
 }
 fn key(command: &RunnerCommand) -> String {
     if command.ownership_epoch == 1 {
@@ -408,8 +405,7 @@ fn path_key(command: &RunnerCommand) -> String {
 }
 
 pub(crate) fn has_plan(journal: &Journal, command: &RunnerCommand) -> Result<bool> {
-    Ok(journal.db.query_row("SELECT EXISTS(SELECT 1 FROM workspaces WHERE stream_id=?1)",
-        [key(command)], |row| row.get(0))?)
+    journal.has_workspace_plan(&key(command))
 }
 
 /// Only an explicit draft reset reaches here. Bind the removal to the recorded
@@ -418,9 +414,7 @@ pub(crate) fn discard(
     journal: &Journal, command: &RunnerCommand, workspace: &Workspace,
     root: &Path, verified: bool, remove: bool,
 ) -> Result<()> {
-    let raw: String = journal.db.query_row("SELECT data FROM workspaces WHERE stream_id=?1",
-        [key(command)], |row| row.get(0)).context("No journaled worktree")?;
-    let plan: Plan = serde_json::from_str(&raw)?;
+    let plan: Plan = journal.workspace_plan(&key(command))?.context("No journaled worktree")?;
     let root = fs::canonicalize(root)?;
     ensure!(plan.ready && plan.path.parent() == Some(root.as_path())
         && (plan.path == root.join(path_key(command)) || plan.path == root.join(key(command)))
@@ -507,17 +501,7 @@ fn prepare_inner(
     let common = common_dir(&repository).context("Mapped path is not a Git repository")?;
     fs::create_dir_all(root).context("Cannot create workspace root")?;
     let root = fs::canonicalize(root)?;
-    let previous: Option<String> = journal
-        .db
-        .query_row(
-            "SELECT data FROM workspaces WHERE stream_id=?1",
-            [key(command)],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let previous: Option<Plan> = previous
-        .map(|value| serde_json::from_str(&value))
-        .transpose()?;
+    let previous: Option<Plan> = journal.workspace_plan(&key(command))?;
     if snapshot_only {
         ensure!(previous.as_ref().is_some_and(|plan| plan.ready), "Workspace preparation is not confirmed");
     }
@@ -701,16 +685,9 @@ pub fn existing(
     mapping: Option<&Path>,
     root: &Path,
 ) -> Result<Workspace> {
-    let data: Option<String> = journal
-        .db
-        .query_row(
-            "SELECT data FROM workspaces WHERE stream_id=?1",
-            [key(command)],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let plan: Plan =
-        serde_json::from_str(&data.context("Prepare workspace on this runner first")?)?;
+    let plan: Plan = journal
+        .workspace_plan(&key(command))?
+        .context("Prepare workspace on this runner first")?;
     ensure!(plan.ready, "Workspace preparation is not confirmed");
     prepare_inner(journal, command, mapping, root, false)
 }
@@ -813,16 +790,7 @@ mod tests {
             prepare_inner(&self.journal, command, Some(&self.mapping), &self.root, false)
         }
         fn plan(&self, command: &RunnerCommand) -> Plan {
-            let data: String = self
-                .journal
-                .db
-                .query_row(
-                    "SELECT data FROM workspaces WHERE stream_id=?1",
-                    [command.stream_id.to_string()],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            serde_json::from_str(&data).unwrap()
+            self.journal.workspace_plan(&command.stream_id.to_string()).unwrap().unwrap()
         }
     }
     #[test]

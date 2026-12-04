@@ -3,57 +3,35 @@ use factory_protocol::models::*;
 use std::collections::HashSet;
 
 pub(super) fn factory(db: &Connection) -> Result<Option<FactoryModelSettings>> {
-    let data: Option<String> = db
-        .query_row(
-            "SELECT data FROM factory_model_settings WHERE id=1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    data.map(|raw| Ok(serde_json::from_str(&raw)?)).transpose()
+    super::catalog_storage::load_factory_models(db)
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<ProjectModelSettings> {
-    let data: Option<String> = db
-        .query_row(
-            "SELECT data FROM project_model_settings WHERE project_id=$1",
-            [id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    Ok(data
-        .map(|raw| serde_json::from_str(&raw))
-        .transpose()?
-        .unwrap_or(ProjectModelSettings {
-            revision: Revision(0),
-            roles: RoleModels::default(),
-        }))
+    Ok(super::catalog_storage::load_project_models(db, id)?.unwrap_or(ProjectModelSettings {
+        revision: Revision(0),
+        roles: RoleModels::default(),
+    }))
 }
 
 pub(super) fn ticket(db: &Connection, id: TicketId) -> Result<Option<TaskModels>> {
-    let data: Option<String> = db
-        .query_row(
-            "SELECT data FROM task_models WHERE ticket_id=$1",
-            [id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    data.map(|raw| Ok(serde_json::from_str(&raw)?)).transpose()
+    super::catalog_storage::load_task_models(db, id)
 }
 
 pub(super) fn for_command(db: &Connection, command: &RunnerCommand) -> Result<Option<TaskModels>> {
-    let data: Option<String> = db
+    Ok(db
         .query_row(
-            "SELECT m.data FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+            &format!(
+                "SELECT {} FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
          JOIN task_models m ON m.ticket_id=t.id WHERE st.stream_id=$1
-         AND (((t.data)::jsonb #>> ARRAY['execution_command'])=$2 OR EXISTS(
+         AND (t.execution_command=$2 OR EXISTS(
              SELECT 1 FROM validations v WHERE v.ticket_id=t.id AND v.source_id=$2 AND v.retired=0))
          LIMIT 1",
+                super::catalog_storage::TASK_MODEL_COLS
+            ),
             params![command.stream_id.to_string(), command.id.to_string()],
-            |r| r.get(0),
+            super::catalog_storage::task_models_row,
         )
-        .optional()?;
-    data.map(|raw| Ok(serde_json::from_str(&raw)?)).transpose()
+        .optional()?)
 }
 
 fn verify_project(db: &Connection, id: ProjectId) -> Result<()> {
@@ -218,9 +196,7 @@ pub(super) fn for_task(
 }
 
 pub(super) fn save_ticket(db: &Connection, id: TicketId, models: &TaskModels) -> Result<()> {
-    db.execute("INSERT INTO task_models(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
-        params![id.to_string(), serde_json::to_string(models)?])?;
-    Ok(())
+    super::catalog_storage::save_task_models(db, id, models)
 }
 
 pub(super) fn require_available(db: &Connection, selection: &ModelSelection) -> Result<()> {
@@ -231,23 +207,15 @@ pub(super) fn require_available(db: &Connection, selection: &ModelSelection) -> 
 }
 
 fn pin_legacy_tasks(tx: &Transaction<'_>, default: &ModelSelection) -> Result<()> {
-    let pin = TaskModels {
-        implementer_override: None,
-        orchestrator: Some(default.clone()),
-        implementer: Some(default.clone()),
-        reviewer: Some(default.clone()),
-        supervisor: Some(default.clone()),
-        memorizer: Some(default.clone()),
-    };
     tx.execute(
-        "INSERT INTO task_models(ticket_id,data)
-        SELECT t.id,$1 FROM tickets t JOIN active_projects p ON p.id=t.project_id
-        WHERE ((t.data)::jsonb #>> ARRAY['prompt']) IS NOT NULL
-        AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
-        AND COALESCE((((t.data)::jsonb #>> ARRAY['draft'])::boolean::integer),0)=0
-        AND ((t.data)::jsonb #>> ARRAY['execution_command']) IS NULL
+        "INSERT INTO task_models(ticket_id,orchestrator_access_id,orchestrator_model_id,
+            implementer_access_id,implementer_model_id,reviewer_access_id,reviewer_model_id,
+            supervisor_access_id,supervisor_model_id,memorizer_access_id,memorizer_model_id)
+        SELECT t.id,$1,$2,$1,$2,$1,$2,$1,$2,$1,$2 FROM tickets t JOIN active_projects p ON p.id=t.project_id
+        WHERE t.prompt IS NOT NULL AND t.status IN ('backlog','ready')
+        AND NOT t.draft AND t.execution_command IS NULL
         AND NOT EXISTS(SELECT 1 FROM task_routing e WHERE e.ticket_id=t.id) ON CONFLICT DO NOTHING",
-        [serde_json::to_string(&pin)?],
+        params![default.access_id, default.model_id],
     )?;
     Ok(())
 }
@@ -285,7 +253,7 @@ mod tests {
         assert!(matches!(store.remove_model_access(&access.id), Err(StoreError::Invalid(_))));
         {
             let db = store.0.get().unwrap();
-            db.execute("UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['status'],COALESCE(to_jsonb('done'::text),'null'::jsonb),true))::text WHERE id=$1",
+            db.execute("UPDATE tickets SET status='done' WHERE id=$1",
                 [task.id.to_string()]).unwrap();
         }
         let (settings, credential) = store.remove_model_access(&access.id).unwrap();
@@ -330,9 +298,7 @@ mod tests {
 }
 
 fn save_oauth_outcome(db: &Connection, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
-    db.execute("UPDATE model_oauth_completions SET result=$3 WHERE access_id=$1 AND attempt_id=$2 AND result IS NULL",
-        params![access, attempt, serde_json::to_string(result)?])?;
-    Ok(())
+    super::catalog_storage::save_oauth_outcome(db, access, attempt, result)
 }
 
 impl Store {
@@ -348,9 +314,9 @@ impl Store {
                 SELECT 1 FROM task_models m
                 JOIN tickets t ON t.id=m.ticket_id
                 JOIN active_projects p ON p.id=t.project_id
-                WHERE ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('done','cancelled')
-                AND EXISTS (SELECT 1 FROM jsonb_each((m.data)::jsonb) role
-                            WHERE ((role.value)::jsonb #>> ARRAY['access_id'])=$1)
+                WHERE t.status NOT IN ('done','cancelled')
+                AND $1 IN (m.override_access_id,m.orchestrator_access_id,m.implementer_access_id,
+                    m.reviewer_access_id,m.supervisor_access_id,m.memorizer_access_id)
              )",
             [alias],
             |row| row.get(0),
@@ -364,23 +330,11 @@ impl Store {
         }
         clear_role_accesses(&mut settings.roles, alias);
         settings.revision.0 = settings.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-        tx.execute(
-            "UPDATE factory_model_settings SET data=$1 WHERE id=1",
-            [serde_json::to_string(&settings)?],
-        )?;
-        let projects = {
-            let mut query = tx.prepare("SELECT project_id,data FROM project_model_settings")?;
-            let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-            rows.collect::<pg::Result<Vec<_>>>()?
-        };
-        for (id, raw) in projects {
-            let mut project: ProjectModelSettings = serde_json::from_str(&raw)?;
+        super::catalog_storage::save_factory_models(&tx, &settings)?;
+        for (id, mut project) in super::catalog_storage::all_project_models(&tx)? {
             if clear_role_accesses(&mut project.roles, alias) {
                 project.revision.0 = project.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-                tx.execute(
-                    "UPDATE project_model_settings SET data=$2 WHERE project_id=$1",
-                    params![id, serde_json::to_string(&project)?],
-                )?;
+                super::catalog_storage::save_project_models(&tx, &id, &project)?;
                 event(&tx, "models.project_changed", id, &project)?;
             }
         }
@@ -479,25 +433,13 @@ impl Store {
         if automatic_default.is_some() {
             event(&tx, "models.factory_changed", "factory".into(), &settings)?;
         }
-        tx.execute(
-            "UPDATE factory_model_settings SET data=$1 WHERE id=1",
-            [serde_json::to_string(&settings)?],
-        )?;
+        super::catalog_storage::save_factory_models(&tx, &settings)?;
         tx.commit()?;
         Ok(automatic_default)
     }
     pub fn enable_model_settings(&self) -> Result<()> {
         let db = self.0.get().map_err(|_| StoreError::Internal)?;
-        db.execute(
-            "INSERT INTO factory_model_settings(id,data) VALUES(1,$1) ON CONFLICT DO NOTHING",
-            [serde_json::to_string(&FactoryModelSettings {
-                revision: Revision(0),
-                default_model: None,
-                roles: RoleModels::default(),
-                accesses: vec![],
-            })?],
-        )?;
-        Ok(())
+        super::catalog_storage::enable_factory_models(&db)
     }
     pub(crate) fn model_binding(&self, alias: &str) -> Result<Option<String>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -561,9 +503,7 @@ impl Store {
 
     pub(crate) fn oauth_completion(&self, access: &str, attempt: &str) -> Result<Option<Option<serde_json::Value>>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let row = db.query_row("SELECT result FROM model_oauth_completions WHERE access_id=$1 AND attempt_id=$2",
-            params![access, attempt], |r| r.get::<_, Option<String>>(0)).optional()?;
-        row.map(|body| body.map(|json| serde_json::from_str(&json)).transpose()).transpose().map_err(Into::into)
+        super::catalog_storage::load_oauth_outcome(&db, access, attempt)
     }
 
     pub(crate) fn record_oauth_outcome(&self, access: &str, attempt: &str, result: &serde_json::Value) -> Result<()> {
@@ -614,8 +554,7 @@ impl Store {
             if let Some(model) = &next.default_model { check_selection(&next, model)?; }
             check_roles(&next, &next.roles)?;
             next.revision.0 = revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-            tx.execute("INSERT INTO factory_model_settings(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                [serde_json::to_string(&next)?])?;
+            super::catalog_storage::save_factory_models(tx, &next)?;
             // Unassigned legacy tasks used to be admitted without an explicit model.
             // Pin the first available default once; never rewrite an existing pin.
             if let Some(default) = &next.default_model {
@@ -659,11 +598,7 @@ impl Store {
                     .0
                     .checked_add(1)
                     .ok_or(StoreError::Internal)?;
-                tx.execute(
-                    "INSERT INTO project_model_settings(project_id,data) VALUES($1,$2)
-                ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
-                    params![id.to_string(), serde_json::to_string(&next)?],
-                )?;
+                super::catalog_storage::save_project_models(tx, &id.to_string(), &next)?;
                 event(tx, "models.project_changed", id.to_string(), &next)?;
                 Ok(next)
             },

@@ -2,6 +2,7 @@
 use anyhow::{ensure, Result};
 use std::{fs, path::Path};
 pub mod runner_control;
+pub mod resources;
 
 pub const GUI_LIFETIME_PIPE: &str = "YOLOFORGE_GUI_LIFETIME_PIPE";
 

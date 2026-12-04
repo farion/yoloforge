@@ -81,30 +81,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn full_and_desktop_snapshots_share_capacity_but_health_does_not() {
-        let app = crate::App {
-            registry: Arc::default(),
-            token_hash: None,
-            boot_id: factory_core::BootId::new(),
-            store: crate::Store::open_test(std::path::Path::new(":memory:")).unwrap(),
-            stopping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            mcp_probes: Default::default(),
-            releases: Default::default(),
-            snapshot_work: Default::default(),
-        };
-        let permit = app.snapshot_work.0.clone().acquire_owned().await.unwrap();
-        let health = crate::access::health(axum::extract::State(app.clone())).await;
-        assert_eq!(health.status(), axum::http::StatusCode::OK);
-        let (full, desktop) = tokio::join!(
-            crate::snapshot_response(app.clone(), false, false),
-            crate::snapshot_response(app.clone(), true, false),
-        );
-        for response in [full, desktop] {
-            assert_eq!(response.status(), axum::http::StatusCode::SERVICE_UNAVAILABLE);
-            assert_eq!(response.headers()["retry-after"], "2");
+    async fn stateless_retired_snapshots_never_acquire_database_or_worker_capacity() {
+        for response in [crate::snapshot().await, crate::desktop_snapshot().await,
+            crate::runner_snapshot().await] {
+            assert_eq!(response.status(), axum::http::StatusCode::GONE);
+            let body=axum::body::to_bytes(response.into_body(),4096).await.unwrap();
+            let value:serde_json::Value=serde_json::from_slice(&body).unwrap();
+            assert!(value["message"].as_str().unwrap().contains("/v1/desktop/view"));
         }
-        drop(permit);
-        assert_eq!(crate::snapshot_response(app.clone(), true, true).await.status(), axum::http::StatusCode::OK);
-        assert_eq!(crate::snapshot_response(app, false, false).await.status(), axum::http::StatusCode::OK);
     }
 }

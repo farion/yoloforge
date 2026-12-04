@@ -1,0 +1,235 @@
+//! Typed primary Git-sync storage. Runtime queries never reconstruct JSON.
+use super::*;
+use factory_protocol::project_sync as wire;
+use std::collections::{BTreeMap,BTreeSet};
+
+fn legacy(raw: &str) -> anyhow::Result<wire::State> {
+    let value:serde_json::Value=serde_json::from_str(raw)?;
+    let object=value.as_object().ok_or_else(||anyhow::anyhow!("Expected project sync state"))?;
+    anyhow::ensure!(object.keys().all(|key|["head","conflict","revision","bootstrap_ms",
+        "observed","replace","blocked","repairs"].contains(&key.as_str())),
+        "Legacy project sync contains unmodeled attributes; migration would lose data");
+    // Each map has a concrete domain value type. Unknown nested payloads fail
+    // decoding; none is placed in a generic value/blob/payload column.
+    Ok(serde_json::from_value(value)?)
+}
+
+pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
+    let mut statement=db.prepare(&format!("SELECT p.project_id,p.head,p.revision::text AS revision,
+        p.bootstrap_ms::text AS bootstrap_ms FROM project_sync p {suffix}"))?;
+    let mut states=statement.query_map(values,|row|Ok((
+        row.get::<_,String>("project_id")?.parse().map_err(|_|pg::Error::Conversion)?,
+        wire::State {head:row.get("head")?,
+            revision:row.get::<_,String>("revision")?.parse().map_err(|_|pg::Error::Conversion)?,
+            bootstrap_ms:row.get::<_,String>("bootstrap_ms")?.parse().map_err(|_|pg::Error::Conversion)?,
+            ..Default::default()},
+    )))?.collect::<pg::Result<BTreeMap<ProjectId,wire::State>>>()?;
+    if states.is_empty() {return Ok(states);}
+    let ids=params![states.keys().map(ToString::to_string).collect::<Vec<_>>()];
+    let mut statement=db.prepare("SELECT project_id,source_key,observed_oid,replaced_oid
+        FROM project_sync_sources WHERE project_id=ANY($1::text[]) ORDER BY project_id,source_key")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
+        row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?)))? {
+        let (project,key,observed,replaced)=row?;
+        let state=selected(&mut states,&project)?;
+        if let Some(oid)=observed {state.observed.insert(key.clone(),oid);}
+        if let Some(oid)=replaced {state.replace.insert(key,oid);}
+    }
+    let mut statement=db.prepare("SELECT project_id,oid FROM project_sync_conflicts
+        WHERE project_id=ANY($1::text[]) ORDER BY project_id,position")?;
+    for row in statement.query_map(ids.clone(),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?)))? {
+        let (project,oid)=row?;
+        selected(&mut states,&project)?.conflict.push(oid);
+    }
+    let mut statement=db.prepare("SELECT project_id,runner_key,blocked_reason,repair_request
+        FROM project_sync_runner_state WHERE project_id=ANY($1::text[]) ORDER BY project_id,runner_key")?;
+    for row in statement.query_map(ids,|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,
+        row.get::<_,Option<String>>(2)?,row.get::<_,Option<String>>(3)?)))? {
+        let (project,key,blocked,repair)=row?;
+        let state=selected(&mut states,&project)?;
+        if let Some(reason)=blocked {state.blocked.insert(key.clone(),reason);}
+        if let Some(request)=repair {state.repairs.insert(key,request.parse().map_err(|_|StoreError::Internal)?);}
+    }
+    Ok(states)
+}
+
+fn selected<'a>(states: &'a mut BTreeMap<ProjectId,wire::State>,project: &str) -> Result<&'a mut wire::State> {
+    let project=project.parse().map_err(|_|StoreError::Internal)?;
+    states.get_mut(&project).ok_or(StoreError::Internal)
+}
+
+/// Header and relationships must change in the caller's existing transaction.
+pub(super) fn save(tx: &Transaction<'_>,id: ProjectId,state: &wire::State) -> Result<()> {
+    tx.execute("INSERT INTO project_sync(project_id,head,revision,bootstrap_ms) VALUES($1,$2,$3,$4)
+        ON CONFLICT(project_id) DO UPDATE SET head=EXCLUDED.head,revision=EXCLUDED.revision,bootstrap_ms=EXCLUDED.bootstrap_ms",
+        params![id.to_string(),state.head,state.revision,state.bootstrap_ms])?;
+    tx.execute("DELETE FROM project_sync_sources WHERE project_id=$1",[id.to_string()])?;
+    let sources=state.observed.keys().chain(state.replace.keys()).collect::<BTreeSet<_>>();
+    for source in sources {
+        tx.execute("INSERT INTO project_sync_sources(project_id,source_key,observed_oid,replaced_oid)
+            VALUES($1,$2,$3,$4)",params![id.to_string(),source,state.observed.get(source),state.replace.get(source)])?;
+    }
+    tx.execute("DELETE FROM project_sync_conflicts WHERE project_id=$1",[id.to_string()])?;
+    for (position,oid) in state.conflict.iter().enumerate() {
+        tx.execute("INSERT INTO project_sync_conflicts(project_id,position,oid) VALUES($1,$2,$3)",
+            params![id.to_string(),position,oid])?;
+    }
+    tx.execute("DELETE FROM project_sync_runner_state WHERE project_id=$1",[id.to_string()])?;
+    let runners=state.blocked.keys().chain(state.repairs.keys()).collect::<BTreeSet<_>>();
+    for runner in runners {
+        tx.execute("INSERT INTO project_sync_runner_state(project_id,runner_key,blocked_reason,repair_request)
+            VALUES($1,$2,$3,$4)",params![id.to_string(),runner,state.blocked.get(runner),
+                state.repairs.get(runner).map(ToString::to_string)])?;
+    }
+    Ok(())
+}
+
+pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
+    tx.execute_batch(include_str!("../../postgres/071_relational_project_sync.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
+    let mut after=0u64;
+    loop {
+        let mut statement=tx.prepare("SELECT rowid,project_id,data FROM project_sync
+            WHERE rowid>$1 ORDER BY rowid LIMIT 32")?;
+        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,
+            row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        if rows.is_empty() {break;}
+        for (rowid,key,raw) in rows {
+            let project=key.parse().map_err(|_|anyhow::anyhow!("Invalid project identity at sync row {rowid}"))?;
+            let state=legacy(&raw).map_err(|error|
+                anyhow::anyhow!("Project sync migration blocked at row {rowid}: {error}"))?;
+            save(tx,project,&state).map_err(|error|
+                anyhow::anyhow!("Project sync migration write failed at row {rowid}: {error:?}"))?;
+            let restored=query(tx,"WHERE p.project_id=$1",[key]).map_err(|error|
+                anyhow::anyhow!("Project sync migration readback failed at row {rowid}: {error:?}"))?;
+            anyhow::ensure!(restored.get(&project)==Some(&state),
+                "Project sync migration blocked: relational round-trip differs at row {rowid}");
+            after=rowid;
+        }
+    }
+    tx.execute_batch("ALTER TABLE project_sync ALTER COLUMN revision SET NOT NULL,
+        ALTER COLUMN bootstrap_ms SET NOT NULL,DROP COLUMN data")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> wire::State {
+        wire::State {
+            head:Some("a".repeat(40)),revision:u64::MAX,bootstrap_ms:u64::MAX,
+            conflict:vec!["b".repeat(40),"a".repeat(40),"b".repeat(40)],
+            observed:[("external".into(),"a".repeat(40)),("runner/local/λ".into(),"c".repeat(40))].into(),
+            replace:[("replace-only".into(),"d".repeat(40)),("runner/local/λ".into(),"e".repeat(40))].into(),
+            blocked:[("runner".into(),"Commit local changes — retry\\n".into()),("blocked-only".into(),String::new())].into(),
+            repairs:[("runner".into(),RequestId::new()),("repair-only".into(),RequestId::new())].into(),
+        }
+    }
+
+    #[test]
+    fn stateless_project_sync_decoder_retains_order_independent_memberships_and_exact_counters() {
+        let value=example();
+        assert_eq!(legacy(&serde_json::to_string(&value).unwrap()).unwrap(),value);
+        let older=serde_json::json!({"head":null,"revision":0,"bootstrap_ms":0,"conflict":[],
+            "observed":{},"replace":{}});
+        assert_eq!(legacy(&older.to_string()).unwrap(),wire::State::default());
+        let mut unknown=older.clone();
+        unknown["unmodeled"]=serde_json::json!({"retain":"original"});
+        assert!(legacy(&unknown.to_string()).is_err());
+        unknown=older;
+        unknown["observed"]["external"]=serde_json::json!({"not":"a commit string"});
+        assert!(legacy(&unknown.to_string()).is_err());
+    }
+
+    #[test]
+    fn stateless_project_sync_primary_schema_has_only_domain_specific_columns() {
+        let schema=include_str!("../../postgres/071_relational_project_sync.sql");
+        for forbidden in ["json","payload","CREATE VIEW","CREATE TRIGGER"] {
+            assert!(!schema.contains(forbidden));
+        }
+        assert!(schema.contains("PRIMARY KEY(project_id,source_key)"));
+        assert!(schema.contains("PRIMARY KEY(project_id,runner_key)"));
+        assert!(schema.contains("PRIMARY KEY(project_id,position)"));
+        assert!(schema.contains("observed_oid IS NOT NULL OR replaced_oid IS NOT NULL"));
+        assert!(schema.contains("blocked_reason IS NOT NULL OR repair_request IS NOT NULL"));
+    }
+
+    fn legacy_database() -> Connection {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        db.execute_batch("CREATE TABLE projects(id text PRIMARY KEY);
+            CREATE TABLE project_sync(rowid bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+                project_id text PRIMARY KEY,data text NOT NULL)").unwrap();
+        db
+    }
+
+    // Compile-only without explicit database test permission.
+    #[test]
+    fn relational_sync_migration_preserves_sources_conflict_order_runner_jobs_and_owner_scope() {
+        let mut db=legacy_database();
+        let project=ProjectId::new();
+        let other=ProjectId::new();
+        let state=example();
+        let empty=wire::State::default();
+        for (index,(id,value)) in [(project,&state),(other,&empty)].into_iter().enumerate() {
+            db.execute("INSERT INTO projects(id) VALUES($1)",[id.to_string()]).unwrap();
+            db.execute("INSERT INTO project_sync(rowid,project_id,data) VALUES($1,$2,$3)",
+                params![index+51,id.to_string(),serde_json::to_string(value).unwrap()]).unwrap();
+        }
+        let tx=db.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        {
+            let tx=db.read_transaction().unwrap();
+            assert_eq!(query(&tx,"",[]).unwrap(),[(project,state.clone()),(other,empty.clone())].into());
+            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state.clone())].into());
+            assert!(query(&tx,"WHERE p.project_id=$1",[ProjectId::new().to_string()]).unwrap().is_empty());
+        }
+        let rowid:u64=db.query_row("SELECT rowid FROM project_sync WHERE project_id=$1",
+            [project.to_string()],|r|r.get(0)).unwrap();
+        assert_eq!(rowid,51);
+        let legacy_columns:u64=db.query_row("SELECT count(*) FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name='project_sync' AND column_name='data'",[],|r|r.get(0)).unwrap();
+        assert_eq!(legacy_columns,0);
+        {
+            let tx=db.transaction().unwrap();
+            save(&tx,project,&empty).unwrap();
+            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,empty.clone())].into());
+            // Drop restores both the header and all source/runner relationships.
+        }
+        {
+            let tx=db.read_transaction().unwrap();
+            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state)].into());
+        }
+        let tx=db.transaction().unwrap();
+        save(&tx,project,&empty).unwrap();
+        assert_eq!(query(&tx,"",[]).unwrap(),[(project,empty.clone()),(other,empty)].into());
+        tx.commit().unwrap();
+    }
+
+    #[test]
+    fn relational_sync_migration_rolls_back_without_discarding_unknown_or_malformed_details() {
+        for malformed in [false,true] {
+            let mut db=legacy_database();
+            let project=ProjectId::new();
+            let mut value=serde_json::to_value(example()).unwrap();
+            if malformed {value["blocked"]["runner"]=serde_json::json!({"retain":"nested data"});}
+            else {value["unmodeled"]=serde_json::json!({"retain":"original"});}
+            let original=value.to_string();
+            db.execute("INSERT INTO projects(id) VALUES($1)",[project.to_string()]).unwrap();
+            db.execute("INSERT INTO project_sync(project_id,data) VALUES($1,$2)",
+                params![project.to_string(),original]).unwrap();
+            {
+                let tx=db.transaction().unwrap();
+                assert!(migrate(&tx).is_err());
+            }
+            let restored:String=db.query_row("SELECT data FROM project_sync WHERE project_id=$1",
+                [project.to_string()],|r|r.get(0)).unwrap();
+            assert_eq!(restored,original);
+            let child_tables:u64=db.query_row("SELECT count(*) FROM information_schema.tables
+                WHERE table_schema=current_schema() AND table_name IN
+                    ('project_sync_sources','project_sync_conflicts','project_sync_runner_state')",[],|r|r.get(0)).unwrap();
+            assert_eq!(child_tables,0);
+        }
+    }
+}

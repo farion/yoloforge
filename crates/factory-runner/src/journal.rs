@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+mod storage;
+
 pub struct Journal {
     pub(crate) db: Connection,
     _lock: File,
@@ -65,6 +67,7 @@ pub struct Record {
     #[serde(default)]
     pub replies: std::collections::BTreeMap<RequestId, crate::questions::Receipt>,
 }
+
 impl Journal {
     pub fn open(path: &Path, server: &str, runner: RunnerId) -> Result<Self> {
         if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -79,49 +82,26 @@ impl Journal {
         fs2::FileExt::try_lock_exclusive(&lock)?;
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(3))?;
-        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+        db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         let tx = db.transaction()?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 11, "runner journal schema is too new");
+        ensure!(version <= 12, "runner journal schema is too new");
         if version == 0 {
-            tx.execute_batch("CREATE TABLE identity(id INTEGER PRIMARY KEY CHECK(id=1),server TEXT NOT NULL,runner TEXT NOT NULL);
-                CREATE TABLE commands(id TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
-                PRAGMA user_version=1;")?;
+            tx.execute_batch(storage::SCHEMA_DDL)?;
             tx.execute(
                 "INSERT INTO identity VALUES(1,?1,?2)",
                 params![server.trim_end_matches('/'), runner.to_string()],
             )?;
+            tx.execute_batch("PRAGMA user_version=12;")?;
+        } else if version < 12 {
+            storage::migrate_v12(&tx)?;
         }
-        if version < 2 {
-            tx.execute_batch("CREATE TABLE workspaces(stream_id TEXT PRIMARY KEY NOT NULL,data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=2;")?;
-        }
-        if version < 3 {
-            tx.execute_batch("PRAGMA user_version=3;")?;
-        }
-        if version < 4 {
-            tx.execute_batch("PRAGMA user_version=4;")?;
-        }
-        if version < 5 {
-            tx.execute_batch("PRAGMA user_version=5;")?;
-        }
-        if version < 6 {
-            tx.execute_batch("PRAGMA user_version=6;")?;
-        }
-        if version < 7 {
-            tx.execute_batch("PRAGMA user_version=7;")?;
-        }
-        if version < 8 {
-            tx.execute_batch("PRAGMA user_version=8;")?;
-        }
-        if version < 9 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS publications(command_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=9;")?;
-        }
-        if version < 10 {
-            tx.execute_batch("CREATE TABLE IF NOT EXISTS target_git_executions(id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=10;")?;
-        }
-        if version < 11 {
-            tx.execute_batch("CREATE TABLE input_purge_receipts(request_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data))); PRAGMA user_version=11;")?;
-        }
+        let json_artifacts: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
+            [],
+            |r| r.get(0),
+        )?;
+        ensure!(json_artifacts == 0, "runner journal schema must not contain JSON checks or projections");
         let (saved_server, saved_runner): (String, String) =
             tx.query_row("SELECT server,runner FROM identity WHERE id=1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
@@ -133,21 +113,18 @@ impl Journal {
         tx.commit()?;
         Ok(Self { db, _lock: lock })
     }
+
     pub fn receive(&self, mut command: RunnerCommand) -> Result<Record> {
-        let previous: Option<String> = self
-            .db
-            .query_row(
-                "SELECT data FROM commands WHERE id=?1",
-                [command.id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(previous) = previous {
-            let record: Record = serde_json::from_str(&previous)?;
+        if let Some(record) = self.record(command.id)? {
             if record.inputs_purged {
-                ensure!(matches!(command.state, CommandState::Succeeded | CommandState::Failed),
-                    "A purged command must never be executed again");
-                if let Some(spec) = &mut command.agent_spec { spec.files.clear(); spec.images.clear(); }
+                ensure!(
+                    matches!(command.state, CommandState::Succeeded | CommandState::Failed),
+                    "A purged command must never be executed again"
+                );
+                if let Some(spec) = &mut command.agent_spec {
+                    spec.files.clear();
+                    spec.images.clear();
+                }
             }
             let old = &record.command;
             ensure!(
@@ -191,91 +168,293 @@ impl Journal {
         self.save(&record)?;
         Ok(record)
     }
+
     pub fn record(&self, id: CommandId) -> Result<Option<Record>> {
-        let data: Option<String> = self
-            .db
-            .query_row(
-                "SELECT data FROM commands WHERE id=?1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        data.map(|v| serde_json::from_str(&v).map_err(Into::into))
-            .transpose()
+        storage::load_record_by_str(&self.db, &id.to_string())
     }
+
+    pub(crate) fn read_record_from_conn(db: &Connection, id: CommandId) -> Result<Option<Record>> {
+        storage::load_record_by_str(db, &id.to_string())
+    }
+
     pub fn save(&self, record: &Record) -> Result<()> {
-        self.db.execute("INSERT INTO commands(id,data) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-            params![record.command.id.to_string(),serde_json::to_string(record)?])?;
-        Ok(())
+        storage::save_record_in(&self.db, record, true)
     }
+
     pub fn input_sources(&self, workspace: &Path) -> Result<Vec<Record>> {
-        let mut stmt = self.db.prepare("SELECT data FROM commands WHERE json_extract(data,'$.agent.workspace.path')=?1 AND COALESCE(json_extract(data,'$.inputs_purged'),0)=0")?;
-        let rows = stmt.query_map([workspace.to_str().context("Non-UTF8 input workspace")?], |r| r.get::<_, String>(0))?;
-        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+        let path = workspace.to_str().context("Non-UTF8 input workspace")?;
+        let mut stmt = self.db.prepare(
+            "SELECT id FROM commands WHERE agent_workspace_path=?1 AND inputs_purged=0 ORDER BY rowid",
+        )?;
+        let ids = stmt
+            .query_map([path], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(rec) = storage::load_record_by_str(&self.db, &id)? {
+                out.push(rec);
+            }
+        }
+        Ok(out)
     }
 
     pub fn input_cleanup_candidate(&self, now: u64) -> Result<Option<Record>> {
-        let raw: Option<String> = self.db.query_row(
-            "SELECT data FROM commands WHERE json_extract(data,'$.reported')=1
-             AND json_extract(data,'$.result') IS NOT NULL
-             AND (json_extract(data,'$.archive.finished')=1 OR json_extract(data,'$.agent.prompt_attempted')=0)
-             AND COALESCE(json_extract(data,'$.agent.inputs_cleaned'),0)=0
-             AND json_extract(data,'$.agent.input_prompt') IS NOT NULL
-             AND (json_array_length(json_extract(data,'$.command.agent_spec.files'))>0
-                  OR EXISTS(SELECT 1 FROM json_each(json_extract(commands.data,'$.agent.input_batches'))))
-             AND COALESCE(json_extract(data,'$.agent.input_cleanup_after_ms'),0)<=?1
-             ORDER BY COALESCE(json_extract(data,'$.agent.input_cleanup_after_ms'),0),rowid LIMIT 1",
-            [now.min(i64::MAX as u64)], |r| r.get(0)).optional()?;
-        raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into)).transpose()
-    }
-    pub fn unreported(&self) -> Result<Vec<Record>> {
-        let mut stmt = self.db.prepare("SELECT data FROM commands WHERE json_extract(data,'$.reported')=0 AND json_extract(data,'$.result') IS NOT NULL ORDER BY rowid")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        let mut result = Vec::new();
-        for row in rows {
-            result.push(serde_json::from_str(&row?)?);
-        }
-        Ok(result)
-    }
-    pub fn archive_backfill(&self, now: u64) -> Result<Option<Record>> {
-        let raw: Option<String> = self.db.query_row(
-            "SELECT data FROM commands WHERE json_extract(data,'$.reported')=1
-             AND json_extract(data,'$.command.kind')='run_agent'
-             AND json_extract(data,'$.result') IS NOT NULL
-             AND COALESCE(json_extract(data,'$.inputs_purged'),0)=0
-             AND json_extract(data,'$.agent.prompt_attempted') IN (0,1)
-             AND (COALESCE(json_extract(data,'$.archive.finished'),0)=0
-                  OR COALESCE(json_extract(data,'$.archive.supplement_scan_complete'),0)=0
-                  OR EXISTS(SELECT 1 FROM json_each(json_extract(commands.data,'$.archive.blobs')) b
-                      WHERE json_extract(b.value,'$.offset')<json_extract(b.value,'$.file.bytes')))
-             AND COALESCE(json_extract(data,'$.archive.retry_after_ms'),0)<=?1
-             ORDER BY CASE WHEN COALESCE(json_extract(data,'$.archive.finished'),0)=0
-                 AND (json_extract(data,'$.command.agent_spec.discussion')=1
-                      OR json_extract(data,'$.agent.prompt_attempted')=0)
-                 THEN 0 ELSE 1 END,
-                 COALESCE(json_extract(data,'$.archive.retry_after_ms'),0),rowid LIMIT 1",
-            [now.min(i64::MAX as u64)], |r| r.get(0),
-        ).optional()?;
-        let raw = match raw {
-            Some(raw) => Some(raw),
-            None => self.db.query_row(
-                "SELECT data FROM commands WHERE json_extract(data,'$.reported')=1
-                 AND json_extract(data,'$.command.kind')='run_agent'
-                 AND json_extract(data,'$.result') IS NOT NULL
-                 AND COALESCE(json_extract(data,'$.inputs_purged'),0)=0
-                 AND json_extract(data,'$.agent.prompt_attempted')=1
-                 AND json_extract(data,'$.archive.finished')=1
-                 AND COALESCE(json_extract(data,'$.archive.native_archived'),0)=0
-                 AND json_extract(data,'$.command.agent_spec.read_only')=1
-                 AND json_extract(data,'$.command.agent_spec.role') IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer','reviewer')
-                 AND COALESCE(json_extract(data,'$.archive.retry_after_ms'),0)<=?1
-                 ORDER BY COALESCE(json_extract(data,'$.archive.retry_after_ms'),0),rowid LIMIT 1",
-                [now.min(i64::MAX as u64)],
+        let id: Option<String> = self
+            .db
+            .query_row(
+                "SELECT id FROM commands WHERE reported=1
+                 AND has_result=1
+                 AND (archive_finished=1 OR agent_prompt_attempted=0)
+                 AND COALESCE(agent_inputs_cleaned,0)=0
+                 AND COALESCE(agent_has_input_prompt,0)=1
+                 AND (COALESCE(agent_has_files,0)=1 OR COALESCE(agent_has_input_batches,0)=1)
+                 AND COALESCE(agent_input_cleanup_after_ms,0)<=?1
+                 ORDER BY COALESCE(agent_input_cleanup_after_ms,0), rowid LIMIT 1",
+                [now.min(i64::MAX as u64) as i64],
                 |r| r.get(0),
-            ).optional()?,
+            )
+            .optional()?;
+        match id {
+            Some(id) => storage::load_record_by_str(&self.db, &id),
+            None => Ok(None),
+        }
+    }
+
+    pub fn unreported(&self) -> Result<Vec<Record>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT id FROM commands WHERE reported=0 AND has_result=1 ORDER BY rowid")?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            if let Some(rec) = storage::load_record_by_str(&self.db, &id)? {
+                out.push(rec);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn archive_backfill(&self, now: u64) -> Result<Option<Record>> {
+        let bound = now.min(i64::MAX as u64) as i64;
+        let id: Option<String> = self
+            .db
+            .query_row(
+                "SELECT id FROM commands WHERE reported=1
+                 AND kind='run_agent'
+                 AND has_result=1
+                 AND inputs_purged=0
+                 AND agent_prompt_attempted IN (0,1)
+                 AND (archive_finished=0 OR archive_supplement_complete=0 OR archive_has_incomplete_blobs=1)
+                 AND archive_retry_after_ms<=?1
+                 ORDER BY CASE WHEN archive_finished=0
+                     AND (COALESCE(agent_discussion,0)=1 OR agent_prompt_attempted=0)
+                     THEN 0 ELSE 1 END,
+                     archive_retry_after_ms, rowid LIMIT 1",
+                [bound],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let id = match id {
+            Some(id) => Some(id),
+            None => self
+                .db
+                .query_row(
+                    "SELECT id FROM commands WHERE reported=1
+                     AND kind='run_agent'
+                     AND has_result=1
+                     AND inputs_purged=0
+                     AND agent_prompt_attempted=1
+                     AND archive_finished=1
+                     AND archive_native_archived=0
+                     AND COALESCE(agent_read_only,0)=1
+                     AND agent_role IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer','reviewer')
+                     AND archive_retry_after_ms<=?1
+                     ORDER BY archive_retry_after_ms, rowid LIMIT 1",
+                    [bound],
+                    |r| r.get(0),
+                )
+                .optional()?,
         };
-        raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into))
-            .transpose()
+        match id {
+            Some(id) => storage::load_record_by_str(&self.db, &id),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn prior_target_git_records(
+        &self,
+        exclude: CommandId,
+        stream: StreamId,
+        epoch: u64,
+    ) -> Result<Vec<(Record, bool)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, target_git_started, target_git_started_known FROM commands
+             WHERE id<>?1 AND stream_id=?2 AND ownership_epoch=?3 AND kind='target_git'
+             ORDER BY rowid",
+        )?;
+        let rows = stmt
+            .query_map(
+                params![exclude.to_string(), stream.to_string(), epoch as i64],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::with_capacity(rows.len());
+        for (id, started, known) in rows {
+            if let Some(rec) = storage::load_record_by_str(&self.db, &id)? {
+                out.push((rec, known && !started));
+            }
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn save_workspace_plan(&self, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
+        storage::save_workspace(&self.db, stream_key, plan)
+    }
+
+    pub(crate) fn has_workspace_plan(&self, stream_key: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workspaces WHERE stream_id=?1)",
+            [stream_key],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(crate) fn workspace_plan(&self, stream_key: &str) -> Result<Option<crate::workspace::Plan>> {
+        storage::load_workspace(&self.db, stream_key)
+    }
+
+    pub(crate) fn save_publication(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
+        storage::save_publication(&self.db, id, plan, false)
+    }
+
+    pub(crate) fn insert_publication_if_absent(&self, id: CommandId, plan: &crate::publication::Plan) -> Result<()> {
+        storage::save_publication(&self.db, id, plan, true)
+    }
+
+    pub(crate) fn has_publication(&self, id: CommandId) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM publications WHERE command_id=?1)",
+            [id.to_string()],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(crate) fn publication(&self, id: CommandId) -> Result<Option<crate::publication::Plan>> {
+        storage::load_publication_by_str(&self.db, &id.to_string())
+    }
+
+    pub(crate) fn previous_published(
+        &self,
+        stream: StreamId,
+        epoch: u64,
+        managed: bool,
+    ) -> Result<Option<(crate::publication::Plan, Record)>> {
+        let cid: Option<String> = self
+            .db
+            .query_row(
+                "SELECT p.command_id FROM publications p JOIN commands c ON c.id=p.command_id
+                 WHERE p.stream=?1 AND p.epoch=?2 AND p.published=1
+                   AND (?3=0 OR (c.agent_role=?4
+                       AND (COALESCE(c.agent_reviewed_merger,0)=1 OR COALESCE(c.agent_direct_merge,0)=1)))
+                 ORDER BY p.rowid DESC LIMIT 1",
+                params![stream.to_string(), epoch.to_string(), i64::from(managed), MERGER_ROLE],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(cid) = cid else { return Ok(None); };
+        let plan = storage::load_publication_by_str(&self.db, &cid)?
+            .context("Published plan missing")?;
+        let rec = storage::load_record_by_str(&self.db, &cid)?
+            .context("Published command record missing")?;
+        Ok(Some((plan, rec)))
+    }
+
+    pub(crate) fn latest_published_for_stream(
+        &self,
+        stream: StreamId,
+        epoch: u64,
+    ) -> Result<Option<crate::publication::Plan>> {
+        let cid: Option<String> = self
+            .db
+            .query_row(
+                "SELECT command_id FROM publications WHERE stream=?1 AND epoch=?2 AND published=1
+                 ORDER BY rowid DESC LIMIT 1",
+                params![stream.to_string(), epoch.to_string()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match cid {
+            Some(cid) => storage::load_publication_by_str(&self.db, &cid),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn acknowledge_publication_recovery(&self, id: CommandId) -> Result<()> {
+        self.db.execute(
+            "UPDATE publications SET recovery_reported=1 WHERE command_id=?1",
+            [id.to_string()],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn publication_recovery_candidate(&self, position: usize) -> Result<Option<CommandId>> {
+        const PREDICATE: &str = "FROM publications p JOIN commands c ON c.id=p.command_id
+            WHERE c.reported=1
+              AND c.recovery_required=0
+              AND COALESCE(c.agent_defer_publication,0)=0
+              AND p.recovery_reported=0
+              AND c.result_agent_phase='succeeded'
+              AND p.snapshot IS NOT NULL
+              AND COALESCE(c.result_pub_blocked,0)=1";
+        let candidates: i64 = self.db.query_row(&format!("SELECT COUNT(*) {PREDICATE}"), [], |r| r.get(0))?;
+        if candidates == 0 {
+            return Ok(None);
+        }
+        let id: String = self.db.query_row(
+            &format!("SELECT p.command_id {PREDICATE} ORDER BY p.rowid LIMIT 1 OFFSET ?1"),
+            [(position as u64 % candidates as u64) as i64],
+            |r| r.get(0),
+        )?;
+        Ok(Some(id.parse()?))
+    }
+
+    pub(crate) fn review_snapshot_candidate(&self, position: usize) -> Result<Option<CommandId>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id FROM commands
+             WHERE reported=1
+               AND recovery_required=0
+               AND COALESCE(agent_read_only,0)=0
+               AND COALESCE(agent_role,'') IN ('','implementer')
+               AND result_agent_phase='succeeded'
+               AND (COALESCE(result_pub_blocked,0)=1 OR COALESCE(result_pub_conflict,0)=1)
+               AND NOT EXISTS(SELECT 1 FROM publications p WHERE p.command_id=commands.id AND p.recovery_reported=1)
+             ORDER BY rowid DESC",
+        )?;
+        let ids = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(ids[position % ids.len()].parse()?))
+    }
+
+    pub(crate) fn target_git_execution(&self, key: &str) -> Result<Option<crate::target_git::Execution>> {
+        storage::load_target_git(&self.db, key)
+    }
+
+    pub(crate) fn save_target_git_execution(&self, key: &str, state: &crate::target_git::Execution) -> Result<()> {
+        storage::save_target_git(&self.db, key, state)
+    }
+
+    pub(crate) fn input_purge_receipt(&self, request_id: RequestId) -> Result<Option<crate::input_purges::Receipt>> {
+        storage::load_purge_receipt(&self.db, request_id)
+    }
+
+    pub(crate) fn save_input_purge_receipt(&self, receipt: &crate::input_purges::Receipt) -> Result<()> {
+        storage::save_purge_receipt(&self.db, receipt)
     }
 }
 
@@ -283,7 +462,7 @@ impl Journal {
 mod tests {
     use super::*;
     #[test]
-    fn migrates_v1_journal_without_losing_legacy_results() {
+    fn migrates_v1_journal_without_losing_legacy_results_and_eliminates_all_json_schema() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("runner.db");
         let runner = RunnerId::new();
@@ -318,7 +497,17 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM workspaces", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+        let data_cols: i64 = journal
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('commands') WHERE name='data'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(data_cols, 0);
     }
+
     #[test]
     fn restart_keeps_receipts_and_results_and_rejects_payload_changes() {
         let dir = tempfile::tempdir().unwrap();

@@ -18,10 +18,9 @@ pub async fn sync(
     args: &Args,
     registration: RegistrationId,
 ) -> Result<()> {
-    let snapshot = client.runner_snapshot(args.id).await?;
+    let candidates = client.runner_presence_candidates(args.id).await?;
     let mut latest = BTreeMap::new();
-    for c in snapshot
-        .commands
+    for c in candidates
         .iter()
         .rev()
         .filter(|c| c.runner_id == args.id && c.kind == CommandKind::RunAgent)
@@ -56,7 +55,7 @@ pub async fn sync(
             .1
             .push((c.id, c.session_id(), execution.workspace.path));
     }
-    for c in snapshot.commands.iter().filter(|c| {
+    for c in candidates.iter().filter(|c| {
         c.runner_id == args.id
             && c.kind == CommandKind::PrepareWorkspace
             && c.state == CommandState::Succeeded

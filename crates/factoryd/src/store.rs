@@ -5,6 +5,8 @@ use crate::database::{self as pg, params, Connection, OptionalExtension, Transac
 use serde::{de::DeserializeOwned, Serialize};
 pub(crate) mod releases;
 use sha2::{Digest, Sha256};
+mod termination_storage;
+mod checkpoint_storage;
 use std::{
     path::Path,
     sync::Arc,
@@ -20,7 +22,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 68;
+pub const SCHEMA_VERSION: u32 = 71;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -35,6 +37,7 @@ impl From<serde_json::Error> for StoreError {
 #[derive(Clone)]
 pub struct Store(Arc<pg::Pool>, Arc<tokio::sync::Notify>, Arc<std::path::PathBuf>, Arc<std::path::PathBuf>);
 
+#[derive(Default)]
 pub struct DurableSnapshot {
     pub intent_archive: Option<std::collections::BTreeMap<ProjectId, IntentArchiveSummary>>,
     pub intent_archive_context: Vec<Ticket>,
@@ -128,7 +131,68 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/068_intent_archive.sql"))?;
             version = 68;
         }
+        if version == 68 {
+            tx.execute_batch(include_str!("../postgres/069_archive_unicode.sql"))?;
+            version = 69;
+        }
+        if version == 69 {
+            tx.execute_batch(include_str!("../postgres/070_hot_path_metadata.sql"))?;
+            version = 70;
+        }
+        if version == 70 {
+            tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE; DROP VIEW IF EXISTS archived_intents;")?;
+            tx.execute_batch(include_str!("../postgres/071_relational_state.sql"))?;
+            tx.execute_batch(include_str!("../postgres/071_relational_purges.sql"))?;
+            tx.execute_batch(include_str!("../postgres/071_relational_bindings.sql"))?;
+            relational::migrate_projects(&tx)?;
+            scheduler_policy::migrate(&tx)?;
+            token_budgets::migrate(&tx)?;
+            relational::migrate_streams(&tx)?;
+            relational::migrate_tickets(&tx)?;
+            command_storage::migrate(&tx)?;
+            termination_storage::migrate(&tx)?;
+            checkpoint_storage::migrate(&tx)?;
+            archive_state_storage::migrate(&tx)?;
+            catalog_storage::migrate(&tx)?;
+            workflow_storage::migrate(&tx)?;
+            structured_storage::migrate(&tx)?;
+            controls::migrate(&tx)?;
+            compaction::migrate(&tx)?;
+            project_sync_storage::migrate(&tx)?;
+            review_storage::migrate(&tx)?;
+            supervisor_policy::migrate(&tx)?;
+            excerpts::migrate(&tx)?;
+            tx.execute_batch(include_str!("../postgres/071_ticket_archive.sql"))?;
+            tx.execute_batch(include_str!("../postgres/071_desktop_lists.sql"))?;
+            version = 71;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
+        // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
+        // and zero legacy document columns anywhere in PostgreSQL.
+        let json_columns: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema=current_schema() AND data_type IN ('json','jsonb')",
+            [],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(json_columns == 0, "Database schema contains {json_columns} JSON/JSONB column(s); zero JSON is permitted.");
+        let is_json_checks: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM pg_constraint c JOIN pg_namespace n ON n.oid=c.connamespace
+             WHERE n.nspname=current_schema() AND c.contype='c'
+               AND pg_get_constraintdef(c.oid) ILIKE '%IS JSON%'",
+            [],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(is_json_checks == 0, "Database schema contains {is_json_checks} IS JSON check constraint(s); zero JSON is permitted.");
+        let legacy_doc_columns: u64 = tx.query_row(
+            "SELECT COUNT(*) FROM information_schema.columns
+             WHERE table_schema=current_schema()
+               AND ((table_name<>'archive_blob_chunks' AND column_name='data')
+                    OR column_name IN ('payload','response','pending_turn','archive_metadata','desktop_metadata','snapshot_metadata','input_hashes','scope_ids'))",
+            [],
+            |row| row.get(0),
+        )?;
+        anyhow::ensure!(legacy_doc_columns == 0, "Database schema contains {legacy_doc_columns} legacy document column(s); zero JSON is permitted.");
         releases::fail_active(&tx, None)
             .map_err(|error| anyhow::anyhow!("Could not recover interrupted releases: {error:?}"))?;
         tx.commit()?;
@@ -154,27 +218,18 @@ impl Store {
         let fingerprint = format!("{:x}", hash.finalize());
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let previous: Option<(String, String)> = tx
-            .query_row(
-                "SELECT fingerprint, response FROM requests WHERE id=$1",
-                [id.to_string()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((original, response)) = previous {
+        if let Some((original, response)) = structured_storage::load_request_receipt(&tx, id)? {
             if original != fingerprint {
                 return Err(StoreError::RequestConflict);
             }
-            return Ok(serde_json::from_str(&response)?);
+            return Ok(serde_json::from_value(response)?);
         }
         let response = change(&tx)?;
-        tx.execute(
-            "INSERT INTO requests(id,fingerprint,response) VALUES($1,$2,$3)",
-            params![
-                id.to_string(),
-                fingerprint,
-                serde_json::to_string(&response)?
-            ],
+        structured_storage::insert_request_receipt(
+            &tx,
+            id,
+            &fingerprint,
+            &serde_json::to_value(&response)?,
         )?;
         tx.commit()?;
         Ok(response)
@@ -207,10 +262,7 @@ impl Store {
             if let Some(mapping) = body.runner_mapping {
                 scheduler::map_project_runner(tx, &mut project, mapping)?;
             }
-            tx.execute(
-                "INSERT INTO projects(id,data) VALUES($1,$2)",
-                params![project.id.to_string(), serde_json::to_string(&project)?],
-            )?;
+            relational::save_project(tx,&project)?;
             event(tx, "project.created", project.id.to_string(), &project)?;
             numbering::reserve_key(tx,project.id,&project.key)?;
             Ok(project)
@@ -258,15 +310,7 @@ impl Store {
                 created_unix_ms: now,
                 updated_unix_ms: now,
             };
-            tx.execute(
-                "INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,$3,$4)",
-                params![
-                    ticket.id.to_string(),
-                    ticket.project_id.to_string(),
-                    1,
-                    serde_json::to_string(&ticket)?
-                ],
-            )?;
+            relational::save_ticket(tx,&ticket)?;
             event(tx, "ticket.created", ticket.id.to_string(), &ticket)?;
             Ok(ticket)
         })
@@ -280,15 +324,7 @@ impl Store {
             |tx| {
                 tasks::require_no_publication_recovery(tx, id)?;
                 if releases::locked(tx, id)? { return Err(StoreError::WorkConflict); }
-                let data: Option<String> = tx
-                    .query_row(
-                        "SELECT data FROM active_projects WHERE id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let mut project: Project =
-                    serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let mut project=relational::load_project(tx,id)?;
                 if project.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(project.revision));
                 }
@@ -351,10 +387,7 @@ impl Store {
                     .0
                     .checked_add(1)
                     .ok_or(StoreError::Internal)?;
-                tx.execute(
-                    "UPDATE projects SET data=$1 WHERE id=$2",
-                    params![serde_json::to_string(&project)?, id.to_string()],
-                )?;
+                relational::save_project(tx,&project)?;
                 event(tx, "project.updated", id.to_string(), &project)?;
                 Ok(project)
             },
@@ -363,21 +396,13 @@ impl Store {
     pub fn set_project_mirror(&self, id: ProjectId, body: SetProjectMirror) -> Result<Project> {
         self.mutate(body.request_id, &format!("project.mirror/{id}"), &body, |tx| {
             tasks::require_no_publication_recovery(tx, id)?;
-            let data: Option<String> = tx.query_row(
-                "SELECT data FROM active_projects WHERE id=$1",
-                [id.to_string()],
-                |row| row.get(0),
-            ).optional()?;
-            let mut project: Project = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+            let mut project=relational::load_project(tx,id)?;
             if project.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(project.revision));
             }
             update_mirror(&mut project, &body)?;
             project.revision.0 += 1;
-            tx.execute(
-                "UPDATE projects SET data=$1 WHERE id=$2",
-                params![serde_json::to_string(&project)?, id.to_string()],
-            )?;
+            relational::save_project(tx,&project)?;
             event(tx, "project.mirror", id.to_string(), &project)?;
             Ok(project)
         })
@@ -389,14 +414,7 @@ impl Store {
             &format!("ticket.update/{id}"),
             &body,
             |tx| {
-                let data: Option<String> = tx
-                    .query_row(
-                        "SELECT t.data FROM tickets t WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let mut ticket: Ticket = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let mut ticket=relational::load_visible_ticket(tx,id)?;
                 if ticket.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(ticket.revision));
                 }
@@ -465,15 +483,7 @@ impl Store {
                     ticket.priority,
                 )?;
                 ticket.updated_unix_ms = super::unix_ms();
-                let changed = tx.execute(
-                    "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3 AND revision=$4",
-                    params![
-                        ticket.revision.0,
-                        serde_json::to_string(&ticket)?,
-                        id.to_string(),
-                        body.expected_revision.0
-                    ],
-                )?;
+                let changed=relational::update_ticket_header(tx,&ticket,body.expected_revision)?;
                 if changed != 1 {
                     return Err(StoreError::Internal);
                 }
@@ -498,18 +508,44 @@ impl Store {
     pub fn runner_snapshot(&self, runner: RunnerId) -> Result<(Vec<Project>, Vec<Workstream>, Vec<RunnerCommand>)> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let mut projects: Vec<Project> = records(&tx, "SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
-        let mut statement = tx.prepare("SELECT data FROM streams WHERE data::jsonb->>'runner_id'=$1 ORDER BY rowid NULLS FIRST")?;
-        let streams: Vec<Workstream> = statement.query_map([runner.to_string()], |r| r.get::<_, String>(0))?
-            .map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<_>>()?;
-        let mut statement = tx.prepare("SELECT data FROM commands WHERE runner_id=$1 ORDER BY rowid NULLS FIRST")?;
-        let commands = statement.query_map([runner.to_string()], |r| r.get::<_, String>(0))?
-            .map(|r| Ok(serde_json::from_str(&r?)?)).collect::<Result<Vec<RunnerCommand>>>()?;
-        projects.retain(|p| streams.iter().any(|s| s.project_id == p.id)
-            || p.runner_bindings.contains_key(&runner)
-            || p.setup.as_ref().is_some_and(|setup| setup.runner_id == runner));
+        let projects=relational::query_projects(&tx,"WHERE NOT p.deleted AND (
+            EXISTS(SELECT 1 FROM streams s WHERE s.project_id=p.id AND s.runner_id=$1)
+            OR EXISTS(SELECT 1 FROM project_runner_bindings r WHERE r.project_id=p.id AND r.runner_id=$1)
+            OR EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id AND s.runner_id=$1))
+            ORDER BY p.rowid",[runner.to_string()])?;
+        let streams=relational::query_streams(&tx,"WHERE s.runner_id=$1 ORDER BY s.rowid,s.id",[runner.to_string()])?;
+        let commands = command_storage::select(
+            &tx,
+            "SELECT id FROM commands WHERE runner_id=$1 ORDER BY rowid NULLS FIRST",
+            [runner.to_string()],
+        )?;
         tx.commit()?;
         Ok((projects, streams, commands))
+    }
+
+    pub fn runner_presence_candidates(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let commands = command_storage::list_select(
+            &tx,
+            "SELECT c.id FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+             WHERE c.runner_id=$1 AND (
+                 (c.kind='run_agent'
+                  AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
+                  AND NOT EXISTS(SELECT 1 FROM commands newer LEFT JOIN command_agents na ON na.command_id=newer.id
+                      WHERE newer.runner_id=$1 AND newer.kind='run_agent'
+                        AND COALESCE(na.continuation_root,newer.id)=COALESCE(a.continuation_root,c.id)
+                        AND newer.rowid>c.rowid))
+                 OR (c.kind='prepare_workspace' AND c.state='succeeded'
+                  AND NOT EXISTS(SELECT 1 FROM commands newer
+                      WHERE newer.stream_id=c.stream_id AND newer.runner_id=$1
+                        AND newer.kind='prepare_workspace' AND newer.state='succeeded'
+                        AND newer.rowid>c.rowid))
+             ) ORDER BY c.rowid NULLS FIRST",
+            [runner.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(commands)
     }
 
     fn snapshot_with_usage(&self, include_usage: bool, paged_intents: bool) -> Result<DurableSnapshot> {
@@ -520,39 +556,57 @@ impl Store {
         let cursor = tx.query_row("SELECT COALESCE(MAX(sequence),0) FROM events", [], |r| {
             r.get(0)
         })?;
-        let projects = records(&tx, "SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
+        let projects=relational::query_projects(&tx,"WHERE NOT p.deleted ORDER BY p.rowid",[])?;
         let (tickets, intent_archive_context, intent_archive) = if paged_intents {
             let (tickets, context, summary) = snapshots::paged_intent_tickets(&tx)?;
             (tickets, context, Some(summary))
+        } else if include_usage {
+            (relational::select_tickets_without_blobs(
+                &tx,
+                "SELECT t.id FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST",
+                [],
+            )?, Vec::new(), None)
         } else {
-            (records(&tx, if include_usage { snapshots::TICKETS } else {
-                "SELECT t.data FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST"
-            })?, Vec::new(), None)
+            (relational::select_tickets(
+                &tx,
+                "SELECT t.id FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST",
+                [],
+            )?, Vec::new(), None)
         };
         let intent_problems = desktop::intent_problems(&tx)?;
-        let draft_resets = records(&tx, "SELECT data FROM draft_resets WHERE completed=0 ORDER BY rowid NULLS FIRST")?;
+        let draft_resets = workflow_storage::query_draft_resets(
+            &tx,
+            "SELECT request_id,ticket_id,command_id,root_id,stream_id,ownership_epoch::text AS ownership_epoch,completed<>0 AS is_completed
+             FROM draft_resets WHERE completed=0 ORDER BY rowid NULLS FIRST",
+            [],
+        )?.into_iter().map(|(d, _)| d).collect();
         let mut editable_tasks = std::collections::BTreeMap::new();
         for ticket in &tickets {
             if tasks::editable(&tx, ticket)? {
                 editable_tasks.insert(ticket.id, ticket.revision);
             }
         }
-        let streams = records(&tx, "SELECT data FROM streams ORDER BY rowid NULLS FIRST")?;
-        let commands: Vec<RunnerCommand> =
-            records(&tx, if include_usage { snapshots::COMMANDS } else {
-                "SELECT data FROM commands ORDER BY rowid NULLS FIRST"
-            })?;
-        let questions = records(&tx, "SELECT data FROM questions ORDER BY rowid NULLS FIRST")?;
-        let controls = records(&tx, "SELECT data FROM controls ORDER BY rowid NULLS FIRST")?;
-        let scheduler_policies =
-            records(&tx, "SELECT data FROM scheduler_policies ORDER BY rowid NULLS FIRST")?;
-        let token_budgets = records(&tx, "SELECT data FROM token_budgets ORDER BY rowid NULLS FIRST")?;
-        let session_closures = records(&tx, "SELECT data FROM session_closures ORDER BY rowid NULLS FIRST")?;
-        let compactions = records(&tx, "SELECT data FROM compactions ORDER BY rowid NULLS FIRST")?;
-        let runtime_terminations =
-            records(&tx, "SELECT data FROM runtime_terminations ORDER BY rowid NULLS FIRST")?;
+        let streams=relational::query_streams(&tx,"ORDER BY s.rowid,s.id",[])?;
+        let commands: Vec<RunnerCommand> = if include_usage {
+            command_storage::list_select(&tx, "SELECT id FROM commands ORDER BY rowid NULLS FIRST", [])?
+        } else {
+            command_storage::select(&tx, "SELECT id FROM commands ORDER BY rowid NULLS FIRST", [])?
+        };
+        let questions = structured_storage::query_questions(
+            &tx,
+            &format!("SELECT {} FROM questions q ORDER BY q.rowid NULLS FIRST", structured_storage::QUESTION_HEADER_COLS),
+            [],
+        )?;
+        let controls = controls::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
+        let scheduler_policies = scheduler_policy::query(&tx,"ORDER BY p.rowid NULLS FIRST",[])?;
+        let token_budgets = token_budgets::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
+        let session_closures = tx.prepare(&format!("SELECT {} FROM session_closures ORDER BY rowid NULLS FIRST",
+            sessions::CLOSURE_COLUMNS))?.query_map([], sessions::closure_row)?
+            .collect::<pg::Result<Vec<_>>>()?;
+        let compactions = compaction::query(&tx,"ORDER BY rowid NULLS FIRST",[])?;
+        let runtime_terminations = termination_storage::query(&tx,"ORDER BY t.rowid NULLS FIRST",[])?;
         let session_titles = {
-            let mut stmt=tx.prepare("SELECT e.snapshot_metadata->>'session_id',e.snapshot_metadata->>'session_title' FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE jsonb_typeof(e.snapshot_metadata->'session_title')='string' ORDER BY (c.data::jsonb->>'created_unix_ms')::bigint NULLS FIRST,(e.snapshot_metadata->>'captured_unix_ms')::bigint NULLS FIRST")?;
+            let mut stmt=tx.prepare("SELECT e.session_id,e.session_title FROM excerpts e JOIN commands c ON c.id=e.command_id WHERE e.session_title IS NOT NULL ORDER BY c.created_ms NULLS FIRST,e.captured_ms NULLS FIRST")?;
             let rows = stmt.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
@@ -599,7 +653,7 @@ impl Store {
             let mut stmt = tx.prepare(
                 "SELECT c.id,MIN(e.created_unix_ms) FROM commands c
                  JOIN events e ON e.aggregate_id=c.id AND e.kind='command.updated'
-                 WHERE c.state='failed' AND ((e.payload)::jsonb #>> ARRAY['state'])='failed'
+                  WHERE c.state='failed' AND e.entity_state='failed'
                  GROUP BY c.id",
             )?;
             let rows = stmt.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))?;
@@ -623,11 +677,11 @@ impl Store {
         };
         let directs = directs::list(&tx, None)?;
         let intent_routing_commands = {
-            let mut stmt = tx.prepare("SELECT r.ticket_id,((r.data)::jsonb #>> ARRAY['command'])
+            let mut stmt = tx.prepare("SELECT r.ticket_id,r.command_id
                 FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
-                WHERE (((r.data)::jsonb #>> ARRAY['resolved'])::boolean::integer)=0
-                AND ((r.data)::jsonb #>> ARRAY['input']) NOT LIKE 'title-only:%'
-                AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready')
+                WHERE NOT r.resolved
+                AND r.input NOT LIKE 'title-only:%'
+                AND t.status IN ('backlog','ready')
                 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
             let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
             rows.map(|row| {
@@ -679,8 +733,12 @@ impl Store {
         self.read_events(after, limit, false)
     }
 
-    pub(crate) fn health_probe(&self) -> Result<EventPage> {
-        self.read_events(0, 1, true)
+    pub(crate) fn health_probe(&self) -> Result<()> {
+        let mut timing = DbTiming::new("health");
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        timing.acquired();
+        let _: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
+        Ok(())
     }
 
     fn read_events(&self, after: u64, limit: u32, health: bool) -> Result<EventPage> {
@@ -692,27 +750,11 @@ impl Store {
         if let Some(timing) = &mut timing {
             timing.acquired();
         }
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2")?;
-        let rows = stmt.query_map(params![after, limit], |r| {
-            Ok((
-                r.get::<_, u64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, u64>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
-        let mut events = Vec::new();
-        for row in rows {
-            let (sequence, kind, aggregate_id, created_unix_ms, payload) = row?;
-            events.push(FactoryEvent {
-                sequence,
-                kind,
-                aggregate_id,
-                created_unix_ms,
-                payload: serde_json::from_str(&payload)?,
-            });
-        }
+        let events = structured_storage::query_events(
+            &db,
+            "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2",
+            params![after, limit],
+        )?;
         let next_cursor = events.last().map_or(after, |e| e.sequence);
         Ok(EventPage {
             events,
@@ -754,10 +796,18 @@ mod factory_skills;
 
 mod archive;
 mod archive_blobs;
+mod archive_state_storage;
+mod catalog_storage;
+mod structured_storage;
+mod workflow_storage;
 mod checkpoints;
 mod compaction;
+mod command_storage;
 mod controls;
 mod desktop;
+mod desktop_reads;
+pub use desktop_reads::DesktopRead;
+mod relational;
 mod draft_resets;
 mod devices;
 mod excerpts;
@@ -769,11 +819,14 @@ mod delivery;
 mod question_orchestrator;
 mod questions;
 mod reviews;
+mod review_storage;
 mod routing;
 mod runner_restart;
 mod scheduler;
+mod scheduler_policy;
 #[path = "store/project_sync.rs"]
 pub(crate) mod project_sync;
+mod project_sync_storage;
 mod validation;
 mod sessions;
 mod directs;
@@ -783,6 +836,7 @@ mod session_prompt_queue;
 mod merger;
 mod setup;
 mod supervisor;
+mod supervisor_policy;
 mod tasks;
 mod intent_actions;
 mod task_history;
@@ -795,21 +849,8 @@ mod snapshots;
 mod work;
 mod workspace_recovery;
 
-fn records<T: DeserializeOwned>(tx: &Transaction<'_>, sql: &str) -> Result<Vec<T>> {
-    let mut stmt = tx.prepare(sql)?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-    let mut result = Vec::new();
-    for row in rows {
-        result.push(serde_json::from_str(&row?)?);
-    }
-    Ok(result)
-}
 fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {
-    tx.query_row(
-        "INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES($1,$2,$3,$4) RETURNING sequence",
-        params![kind, id, super::unix_ms(), serde_json::to_string(payload)?],
-        |row| row.get(0),
-    ).map_err(StoreError::from)
+    structured_storage::insert_event(tx, kind, id, &serde_json::to_value(payload)?)
 }
 fn event(tx: &Transaction<'_>, kind: &str, id: String, payload: &impl Serialize) -> Result<()> {
     let sequence = append_event(tx, kind, &id, payload)?;

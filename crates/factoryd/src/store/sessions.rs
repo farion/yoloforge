@@ -1,4 +1,44 @@
 use super::*;
+
+pub(super) const CLOSURE_COLUMNS: &str =
+    "root_command_id,request_id,last_command_id,session_id,reason,closed_unix_ms";
+
+pub(super) fn closure_row(row: &pg::Row) -> pg::Result<SessionClosure> {
+    Ok(SessionClosure {
+        root_command_id: row.get::<_, String>(0)?.parse().map_err(|_| pg::Error::Conversion)?,
+        request_id: row.get::<_, String>(1)?.parse().map_err(|_| pg::Error::Conversion)?,
+        last_command_id: row.get::<_, String>(2)?.parse().map_err(|_| pg::Error::Conversion)?,
+        session_id: row.get(3)?,
+        reason: row.get(4)?,
+        closed_unix_ms: row.get(5)?,
+    })
+}
+
+pub(super) enum ClosureConflict {
+    Reject,
+    Keep,
+    Replace,
+}
+
+pub(super) fn write_closure(
+    tx: &Transaction<'_>,
+    closure: &SessionClosure,
+    conflict: ClosureConflict,
+) -> Result<usize> {
+    let suffix = match conflict {
+        ClosureConflict::Reject => "",
+        ClosureConflict::Keep => " ON CONFLICT(root_command_id) DO NOTHING",
+        ClosureConflict::Replace => " ON CONFLICT(root_command_id) DO UPDATE SET
+            request_id=EXCLUDED.request_id,last_command_id=EXCLUDED.last_command_id,
+            session_id=EXCLUDED.session_id,reason=EXCLUDED.reason,closed_unix_ms=EXCLUDED.closed_unix_ms",
+    };
+    Ok(tx.execute(
+        &format!("INSERT INTO session_closures({CLOSURE_COLUMNS}) VALUES($1,$2,$3,$4,$5,$6){suffix}"),
+        params![closure.root_command_id.to_string(), closure.request_id.to_string(),
+            closure.last_command_id.to_string(), closure.session_id, closure.reason, closure.closed_unix_ms],
+    )?)
+}
+
 pub(super) fn closed(tx: &Transaction<'_>, root: CommandId) -> Result<bool> {
     Ok(super::input_purges::requested(tx, root)? || tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=$1)",
@@ -39,14 +79,7 @@ impl Store {
         body: &CloseSession,
     ) -> Result<SessionClosure> {
         line(&body.reason, 512)?;
-        let data: Option<String> = tx
-            .query_row(
-                "SELECT data FROM commands WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let command: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+        let command=super::command_storage::load(tx,id)?;
         if command.kind != CommandKind::RunAgent || command.state != CommandState::Succeeded
             || command_publication_blocked(&command) {
             return Err(StoreError::WorkConflict);
@@ -57,13 +90,13 @@ impl Store {
         }
         let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
         let latest:String=tx.query_row(
-            "SELECT id FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['kind'])='run_agent'
-             AND NOT ((COALESCE(((data)::jsonb #>> ARRAY['agent_spec','role']),'')=$2
-                 OR COALESCE(strpos(((data)::jsonb #>> ARRAY['agent_spec','prompt']),$4),0)=1) AND state='succeeded'
-                 AND COALESCE(strpos(((data)::jsonb #>> ARRAY['result','agent','summary']),$3),0)=1)
-             ORDER BY rowid DESC NULLS LAST LIMIT 1",
-             params![owner.id.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX], |r|r.get(0))?;
-        let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[id.to_string()],|r|r.get(0))?;
+             "SELECT c.id FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+              LEFT JOIN command_results r ON r.command_id=c.id WHERE c.stream_id=$1 AND c.kind='run_agent'
+              AND NOT ((COALESCE(a.role,'')=$2 OR COALESCE(a.direct_merge_prompt,false))
+                  AND c.state='succeeded' AND COALESCE(r.publication_confirmed_prefix,false))
+              ORDER BY c.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
+              params![owner.id.to_string(), APPROVED_PUBLICATION_ROLE], |r|r.get(0))?;
+        let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[id.to_string()],|r|r.get(0))?;
         if latest != id.to_string()
             || busy
             || super::validation::awaiting(tx, owner.id)?
@@ -81,13 +114,7 @@ impl Store {
             reason: body.reason.clone(),
             closed_unix_ms: super::super::unix_ms(),
         };
-        tx.execute(
-            "INSERT INTO session_closures(root_command_id,data) VALUES($1,$2)",
-            params![
-                closure.root_command_id.to_string(),
-                serde_json::to_string(&closure)?
-            ],
-        )?;
+        write_closure(tx, &closure, ClosureConflict::Reject)?;
         let status = owner.status;
         super::work::save_stream(tx, &mut owner, status)?;
         event(
@@ -100,22 +127,13 @@ impl Store {
     }
     pub fn session_closure(&self, id: CommandId) -> Result<Option<SessionClosure>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let data: Option<String> = db
-            .query_row(
-                "SELECT data FROM commands WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let command: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
-        let data: Option<String> = db
-            .query_row(
-                "SELECT data FROM session_closures WHERE root_command_id=$1",
-                [command.session_root().to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        data.map(|v| serde_json::from_str(&v).map_err(Into::into))
-            .transpose()
+        let root:String=db.query_row("SELECT COALESCE(a.continuation_root,c.id) FROM commands c
+            LEFT JOIN command_agents a ON a.command_id=c.id WHERE c.id=$1",[id.to_string()],|row|row.get(0))
+            .optional()?.ok_or(StoreError::NotFound)?;
+        Ok(db.query_row(
+            &format!("SELECT {CLOSURE_COLUMNS} FROM session_closures WHERE root_command_id=$1"),
+            [root],
+            closure_row,
+        ).optional()?)
     }
 }

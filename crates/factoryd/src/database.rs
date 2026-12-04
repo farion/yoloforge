@@ -83,6 +83,28 @@ impl ToValue for Vec<u8> {
         self.as_slice().to_value()
     }
 }
+/// PostgreSQL text-array parameters, not JSON documents or persisted arrays.
+/// Quote every element so quotes, backslashes, commas and NULL remain literal.
+impl ToValue for Vec<String> {
+    fn to_value(&self) -> Value {
+        let elements=self.iter().map(|value|format!("\"{}\"",
+            value.replace('\\',"\\\\").replace('"',"\\\""))).collect::<Vec<_>>().join(",");
+        Value(Some(format!("{{{elements}}}")))
+    }
+}
+impl ToValue for Vec<Option<String>> {
+    fn to_value(&self) -> Value {
+        let elements = self
+            .iter()
+            .map(|value| match value {
+                None => "NULL".to_owned(),
+                Some(s) => format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")),
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        Value(Some(format!("{{{elements}}}")))
+    }
+}
 macro_rules! numbers {
     ($($t:ty),*) => { $(impl ToValue for $t {
         fn to_value(&self) -> Value { Value(Some(self.to_string())) }
@@ -121,6 +143,19 @@ macro_rules! pg_params {
     };
 }
 pub use crate::pg_params as params;
+
+#[cfg(test)]
+mod array_parameter_tests {
+    use super::*;
+    #[test]
+    fn text_arrays_preserve_literal_null_quotes_backslashes_and_delimiters() {
+        assert_eq!(Vec::<String>::new().to_value().0.as_deref(),Some("{}"));
+        let values:Vec<String>=vec!["NULL".into(),"a,b".into(),"{x}".into(),"a\"b".into(),"a\\b".into(),"".into(),"λ".into()];
+        assert_eq!(values.to_value().0.as_deref(),Some(r#"{"NULL","a,b","{x}","a\"b","a\\b","","λ"}"#));
+        let nullable:Vec<Option<String>>=vec![None,Some("NULL".into()),Some(String::new()),Some("a\"b\\c".into())];
+        assert_eq!(nullable.to_value().0.as_deref(),Some(r#"{NULL,"NULL","","a\"b\\c"}"#));
+    }
+}
 pub trait Params {
     fn values(self) -> Vec<Value>;
 }

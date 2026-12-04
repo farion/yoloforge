@@ -3,22 +3,18 @@ use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient, input_purges::*};
-use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, path::{Path, PathBuf}};
 
 #[derive(Serialize, Deserialize)]
-struct Receipt {
-    job: InputPurgeJob,
-    verified_roots: BTreeSet<CommandId>,
-    complete: bool,
+pub(crate) struct Receipt {
+    pub(crate) job: InputPurgeJob,
+    pub(crate) verified_roots: BTreeSet<CommandId>,
+    pub(crate) complete: bool,
 }
 
 fn save(journal: &Journal, receipt: &Receipt) -> Result<()> {
-    journal.db.execute("INSERT INTO input_purge_receipts(request_id,data) VALUES(?1,?2)
-        ON CONFLICT(request_id) DO UPDATE SET data=excluded.data",
-        rusqlite::params![receipt.job.request_id.to_string(), serde_json::to_string(receipt)?])?;
-    Ok(())
+    journal.save_input_purge_receipt(receipt)
 }
 
 /// Every destructive step is scoped to an authenticated, durable server manifest.
@@ -48,10 +44,7 @@ pub(crate) async fn step(factory: &FactoryClient, journal: &Journal, args: &Args
 
 async fn discard(journal: &Journal, args: &Args, job: InputPurgeJob) -> Result<()> {
     ensure!(job.runner_id == args.id, "Löschauftrag gehört zu einem anderen Runner");
-    let previous: Option<String> = journal.db.query_row("SELECT data FROM input_purge_receipts WHERE request_id=?1",
-        [job.request_id.to_string()], |row| row.get(0)).optional()?;
-    let mut receipt = if let Some(raw) = previous {
-        let receipt: Receipt = serde_json::from_str(&raw)?;
+    let mut receipt = if let Some(receipt) = journal.input_purge_receipt(job.request_id)? {
         ensure!(receipt.job == job, "Löschauftrag wurde nachträglich verändert");
         receipt
     } else {

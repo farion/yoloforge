@@ -369,23 +369,15 @@ async fn publish_pinned(
         !record.recovery_required,
         "Review journal requires recovery"
     );
-    let snapshot = client.snapshot().await?;
-    let current = snapshot
-        .commands
-        .iter()
-        .find(|c| c.id == id)
-        .context("Review missing from Factory")?;
+    let ctx = client.command_execution_context(id).await?;
+    let current = &ctx.command;
     ensure!(
         current.kind == CommandKind::ReviewCheckpoint
             && current.state == CommandState::Succeeded
             && current.result == record.result,
         "Only a centrally confirmed successful review can be published"
     );
-    let owner = snapshot
-        .streams
-        .iter()
-        .find(|s| s.id == current.stream_id)
-        .context("Review stream missing")?;
+    let owner = &ctx.stream;
     ensure!(
         owner.runner_id == args.id
             && current.runner_id == args.id
@@ -477,6 +469,7 @@ async fn publish_pinned(
     Ok(())
 }
 
+#[cfg(test)]
 fn candidates(
     snapshot: &factory_protocol::Snapshot,
     runner: RunnerId,
@@ -516,8 +509,8 @@ pub async fn watch(args: &Args, client: &FactoryClient, project: ProjectId) -> R
             validate(&current)? == pinned,
             "Hosting destination changed; restart helper explicitly to select a new destination"
         );
-        if let Ok(snapshot) = client.snapshot().await {
-            for id in candidates(&snapshot, args.id, project) {
+        if let Ok(ids) = client.hosting_candidates(project, args.id).await {
+            for id in ids {
                 if completed.contains(&id)
                     || retry_at
                         .get(&id)

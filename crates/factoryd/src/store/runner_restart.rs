@@ -1,7 +1,16 @@
 //! Fence new acknowledgements while a desktop replaces an idle local runner.
 use super::*;
 
+const WORK_STATUS_SQL: &str = "SELECT
+    EXISTS(SELECT 1 FROM commands WHERE runner_id=$1 AND state IN ('pending','accepted'))
+    OR EXISTS(SELECT 1 FROM streams WHERE runner_id=$1 AND status NOT IN ('idle','completed'))";
+
 impl Store {
+    pub fn runner_is_busy(&self, runner: RunnerId) -> Result<bool> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        Ok(db.query_row(WORK_STATUS_SQL,[runner.to_string()],|row|row.get(0))?)
+    }
+
     pub fn hold_runner_restart(&self, runner: RunnerId, request: RequestId) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -19,23 +28,25 @@ impl Store {
         // An accepted agent in finalization has already left active execution.
         // Keep the same command and let the replacement resume its journal.
         let blocked: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands WHERE runner_id=$1 AND
-                ((state='accepted' AND NOT (((data)::jsonb #>> ARRAY['kind'])='run_agent'
-                    AND COALESCE(((data)::jsonb #>> ARRAY['agent_progress','phase']),'')='finalizing'))
-                 OR COALESCE(((data)::jsonb #>> ARRAY['result','agent','phase']),
-                    ((data)::jsonb #>> ARRAY['agent_progress','phase']))='unknown'))
-             OR EXISTS(SELECT 1 FROM streams s WHERE ((s.data)::jsonb #>> ARRAY['runner_id'])=$1 AND
-                (((s.data)::jsonb #>> ARRAY['status']) IN ('waiting_input','pausing','paused')
-                 OR (((s.data)::jsonb #>> ARRAY['status'])='running' AND NOT EXISTS(
-                    SELECT 1 FROM commands c WHERE c.stream_id=s.id AND c.runner_id=$1
-                      AND c.state='accepted' AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
-                      AND ((c.data)::jsonb #>> ARRAY['agent_progress','phase'])='finalizing'))))
+            "SELECT EXISTS(SELECT 1 FROM commands c
+                LEFT JOIN command_progress p ON p.command_id=c.id
+                LEFT JOIN command_results r ON r.command_id=c.id WHERE c.runner_id=$1 AND
+                ((c.state='accepted' AND NOT (c.kind='run_agent'
+                    AND COALESCE(p.phase,'')='finalizing'))
+                 OR COALESCE(r.agent_phase,p.phase)='unknown'))
+             OR EXISTS(SELECT 1 FROM streams s WHERE s.runner_id=$1 AND
+                (s.status IN ('waiting_input','pausing','paused')
+                 OR (s.status='running' AND NOT EXISTS(
+                     SELECT 1 FROM commands c JOIN command_progress p ON p.command_id=c.id
+                     WHERE c.stream_id=s.id AND c.runner_id=$1
+                       AND c.state='accepted' AND c.kind='run_agent'
+                       AND p.phase='finalizing'))))
              OR EXISTS(SELECT 1 FROM controls c JOIN streams s ON s.id=c.stream_id
-                WHERE ((s.data)::jsonb #>> ARRAY['runner_id'])=$1 AND ((c.data)::jsonb #>> ARRAY['state'])<>'released')
+                 WHERE s.runner_id=$1 AND c.state<>'released')
              OR EXISTS(SELECT 1 FROM runtime_terminations r JOIN commands c ON c.id=r.command_id
-                WHERE c.runner_id=$1 AND ((r.data)::jsonb #>> ARRAY['state'])<>'stopped')
+                 WHERE c.runner_id=$1 AND r.state<>'stopped')
               OR EXISTS(SELECT 1 FROM publication_recovery_holds WHERE runner_id=$1 AND expires_ms>$2)
-              OR EXISTS(SELECT 1 FROM project_releases WHERE active=1 AND ((data)::jsonb #>> ARRAY['runner'])=$1)",
+              OR EXISTS(SELECT 1 FROM project_releases WHERE active=1 AND runner_id=$1)",
             params![runner.to_string(), now], |r| r.get(0),
         )?;
         if blocked {
@@ -69,5 +80,40 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stateless_runner_work_status_selects_only_scoped_existence_checks() {
+        for forbidden in ["json","data","SELECT *","JOIN","ORDER BY"] {
+            assert!(!WORK_STATUS_SQL.contains(forbidden));
+        }
+        assert_eq!(WORK_STATUS_SQL.matches("runner_id=$1").count(),2);
+        assert!(WORK_STATUS_SQL.contains("state IN ('pending','accepted')"));
+        assert!(WORK_STATUS_SQL.contains("status NOT IN ('idle','completed')"));
+        let response=RunnerWorkStatus { runner_id: RunnerId::new(), busy: true, ready: false };
+        assert!(serde_json::to_vec(&response).unwrap().len()<128);
+    }
+
+    // Compile-only without explicit database test permission.
+    #[test]
+    fn runner_work_status_preserves_pending_accepted_and_unresolved_stream_safety() {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        let sql=format!("WITH commands(runner_id,state) AS (VALUES
+            ('pending','pending'),('accepted','accepted'),('finished','succeeded'),('failed','failed')),
+            streams(runner_id,status) AS (VALUES
+            ('idle','idle'),('complete','completed'),('unknown','blocked'),('waiting','waiting_input'),
+            ('paused','paused'),('pausing','pausing'),('running','running'))
+            {WORK_STATUS_SQL}");
+        for (runner,expected) in [("pending",true),("accepted",true),("finished",false),("failed",false),
+            ("idle",false),("complete",false),("unknown",true),("waiting",true),("paused",true),
+            ("pausing",true),("running",true),("missing",false)] {
+            let actual:bool=db.query_row(&sql,[runner],|r|r.get(0)).unwrap();
+            assert_eq!(actual,expected,"runner={runner}");
+        }
     }
 }

@@ -28,6 +28,25 @@ impl Principal {
         })
     }
 }
+
+#[cfg(test)]
+mod scoped_read_tests {
+    use super::*;
+
+    #[test]
+    fn stateless_runner_work_status_keeps_desktop_and_runner_permissions_separate() {
+        let runner=RunnerId::new();
+        let read=format!("/v1/desktop/runners/{runner}/work-status");
+        let management=format!("/v1/runners/{runner}/restart");
+        for role in [DeviceRole::Admin,DeviceRole::Operator,DeviceRole::Runner] {
+            let principal=Principal {role,runner_id:Some(runner),device_id:None};
+            assert_eq!(principal.allows(&read),role!=DeviceRole::Runner);
+            if role==DeviceRole::Operator {
+                assert!(!principal.allows(&management),"The new read must not grant runner management");
+            }
+        }
+    }
+}
 pub(super) async fn health(State(app): State<App>) -> Response {
     let store = app.store.clone();
     let queued = std::time::Instant::now();

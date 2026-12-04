@@ -36,7 +36,7 @@ pub struct Execution {
     queued_input_prompt: Option<(RequestId, String)>,
     /// Exact enriched text is durable before sending; old executions retain legacy receipts.
     #[serde(default)]
-    input_prompt: Option<String>,
+    pub(crate) input_prompt: Option<String>,
     #[serde(default)]
     pub(crate) input_batches: std::collections::BTreeMap<String, Vec<PromptFile>>,
     #[serde(default)]

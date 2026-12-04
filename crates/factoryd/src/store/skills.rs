@@ -1,14 +1,7 @@
 use super::*;
 
 fn settings(db: &Connection, project: ProjectId) -> Result<Option<ProjectSkills>> {
-    let row: Option<String> = db
-        .query_row(
-            "SELECT data FROM project_skills WHERE project_id=$1",
-            [project.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    row.map(|raw| Ok(serde_json::from_str(&raw)?)).transpose()
+    super::catalog_storage::load_project_skills(db, project)
 }
 
 pub(super) fn check_project(db: &Connection, project: ProjectId) -> Result<()> {
@@ -127,11 +120,7 @@ impl Store {
                     repo_skills: ids,
                     factory_skills: imports,
                 };
-                tx.execute(
-                    "INSERT INTO project_skills(project_id,data) VALUES($1,$2)
-                 ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
-                    params![project.to_string(), serde_json::to_string(&saved)?],
-                )?;
+                super::catalog_storage::save_project_skills(tx, project, &saved)?;
                 event(tx, "project.skills", project.to_string(), &saved)?;
                 Ok(saved)
             },
@@ -183,12 +172,7 @@ pub(super) fn selected(db: &Connection, project: ProjectId) -> Result<SkillProfi
 }
 
 pub(super) fn pin(tx: &Transaction<'_>, ticket: TicketId, skills: &SkillProfile) -> Result<()> {
-    tx.execute(
-        "INSERT INTO task_skills(ticket_id,data) VALUES($1,$2)
-         ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
-        params![ticket.to_string(), serde_json::to_string(skills)?],
-    )?;
-    Ok(())
+    super::catalog_storage::save_task_skills(tx, ticket, skills)
 }
 
 pub(super) fn for_ticket(
@@ -196,24 +180,8 @@ pub(super) fn for_ticket(
     ticket: TicketId,
     project: ProjectId,
 ) -> Result<SkillProfile> {
-    let row: Option<String> = db
-        .query_row(
-            "SELECT data FROM task_skills WHERE ticket_id=$1",
-            [ticket.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    match row {
-        Some(raw) => {
-            if raw.starts_with('{') {
-                Ok(serde_json::from_str(&raw)?)
-            } else {
-                Ok(SkillProfile {
-                    repo: serde_json::from_str(&raw)?,
-                    factory: Vec::new(),
-                })
-            }
-        }
+    match super::catalog_storage::load_task_skills(db, ticket)? {
+        Some(profile) => Ok(profile),
         None => selected(db, project),
     }
 }

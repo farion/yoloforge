@@ -11,13 +11,15 @@ pub(super) fn report_intent_problem(
         (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
     else { return Ok(()); };
     let problem = IntentProblem { ticket_id: ticket.id, command_id, reason: reason.into(), solution, mcp: None };
+    let solution_str: Option<String> = match solution {
+        None => None,
+        Some(s) => serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)),
+    };
     let existing: bool = tx.query_row(
-        "SELECT COALESCE((SELECT ((payload)::jsonb #>> ARRAY['solution']) IS NOT DISTINCT FROM (($4)::jsonb #>> ARRAY['solution'])
-             OR (($4)::jsonb #>> ARRAY['solution']) IS NULL
-             FROM events WHERE kind=$1 AND aggregate_id=$2 AND ((payload)::jsonb #>> ARRAY['command_id'])=$3
+        "SELECT COALESCE((SELECT solution IS NOT DISTINCT FROM $4 OR $4::text IS NULL
+             FROM events WHERE kind=$1 AND aggregate_id=$2 AND command_id=$3
              ORDER BY sequence DESC NULLS LAST LIMIT 1),false)",
-        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(),
-            serde_json::to_string(&problem)?],
+        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(), solution_str],
         |row| row.get(0),
     )?;
     if existing { return Ok(()); }
@@ -26,17 +28,15 @@ pub(super) fn report_intent_problem(
 
 pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, failed: &RunnerCommand) -> Result<()> {
     let Some((mcp_id, name, details)) = super::tasks::blocked_mcp(failed) else { return Ok(()); };
-    for id in &owner.ticket_ids {
-        let raw: Option<String> = tx.query_row("SELECT data FROM tickets t WHERE id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$2
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-            params![id.to_string(), failed.id.to_string()], |r| r.get(0)).optional()?;
-        let Some(raw) = raw else { continue; };
-        let mut ticket: Ticket = serde_json::from_str(&raw)?;
+    for mut ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
+        "t.execution_command=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+        params![failed.id.to_string()])? {
+        let id=ticket.id;
         let optional = super::tasks::can_skip_mcp(tx, &ticket, failed, mcp_id)?;
         let reason = format!("MCP „{name}“ kann nicht starten: {details} Der Prompt wurde nicht gesendet.");
         ticket.status = TicketState::Blocked;
         super::routing::note(tx, &mut ticket, &reason)?;
-        let problem = IntentProblem { ticket_id: *id, command_id: failed.id, reason, solution: None,
+        let problem = IntentProblem { ticket_id: id, command_id: failed.id, reason, solution: None,
             mcp: Some(McpBlocker { id: mcp_id.into(), optional }) };
         event(tx, INTENT_ATTENTION_EVENT, id.to_string(), &problem)?;
     }
@@ -44,34 +44,30 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
 }
 
 pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {
-    for id in &owner.ticket_ids {
-        let raw: Option<String> = tx.query_row(
-            "SELECT data FROM tickets t WHERE id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$2
-                AND ((data)::jsonb #>> ARRAY['status'])='blocked'
-                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-            params![id.to_string(), command.to_string()], |row| row.get(0),
-        ).optional()?;
-        if let Some(raw) = raw {
-            require_intent_attention(tx, &serde_json::from_str::<Ticket>(&raw)?, reason)?;
-        }
+    for ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
+        "t.execution_command=$1 AND t.status='blocked'
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+        params![command.to_string()])? {
+        require_intent_attention(tx,&ticket,reason)?;
     }
     Ok(())
 }
 
 pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>> {
     let mut query = tx.prepare(
-        "SELECT e.payload FROM events e JOIN tickets t ON t.id=e.aggregate_id
+        "SELECT COALESCE(e.ticket_id,e.aggregate_id) AS ticket_id,e.command_id,e.reason,e.solution,
+            e.mcp_blocker_id,e.mcp_blocker_optional
+         FROM events e JOIN tickets t ON t.id=e.aggregate_id
          JOIN active_projects p ON p.id=t.project_id
-         WHERE e.kind=$1
+         WHERE e.kind=$1 AND e.command_id IS NOT NULL
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
            AND NOT EXISTS(SELECT 1 FROM events newer WHERE newer.kind=e.kind
                AND newer.aggregate_id=e.aggregate_id AND newer.sequence>e.sequence
-               AND ((newer.payload)::jsonb #>> ARRAY['command_id'])=((e.payload)::jsonb #>> ARRAY['command_id']))
+               AND newer.command_id=e.command_id)
          ORDER BY e.sequence DESC NULLS LAST",
     )?;
-    let rows = query.query_map([INTENT_ATTENTION_EVENT], |row| row.get::<_, String>(0))?;
-    let mut problems: Vec<IntentProblem> = rows.map(|raw| Ok(serde_json::from_str(&raw?)?))
-        .collect::<Result<_>>()?;
+    let mut problems = query.query_map([INTENT_ATTENTION_EVENT], super::structured_storage::problem_from_event_row)?
+        .collect::<pg::Result<Vec<_>>>()?;
 
     // This blocker is tied to current runner evidence, not a terminal failure.
     // Project it even for commands quarantined before this version, and drop
@@ -79,12 +75,13 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
     let mut quarantined = tx.prepare(
         "SELECT t.id, c.id FROM tickets t
          JOIN active_projects p ON p.id=t.project_id
-         JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
-         WHERE ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked')
+         JOIN commands c ON c.id=t.execution_command
+         JOIN command_progress progress ON progress.command_id=c.id
+         WHERE t.status IN ('in_progress','blocked')
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-           AND c.state='accepted' AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
-           AND ((c.data)::jsonb #>> ARRAY['agent_progress','phase'])='unknown'
-           AND strpos(((c.data)::jsonb #>> ARRAY['agent_progress','summary']),$1)=1
+            AND c.state='accepted' AND c.kind='run_agent'
+            AND progress.phase='unknown'
+            AND substring(progress.summary_utf8 FROM 1 FOR octet_length(convert_to($1,'UTF8')))=convert_to($1,'UTF8')
          ORDER BY c.rowid NULLS FIRST",
     )?;
     for row in quarantined.query_map([EXECUTION_JOURNAL_MISSING], |row| {
@@ -214,10 +211,7 @@ pub(super) fn record_notification(
         created_unix_ms: super::super::unix_ms(),
         read: false,
     };
-    tx.execute(
-        "INSERT INTO notifications(id,dedup,data) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-        params![sequence, dedup, serde_json::to_string(&n)?],
-    )?;
+    super::catalog_storage::insert_notification(tx, &dedup, &n)?;
     Ok(())
 }
 
@@ -246,19 +240,13 @@ impl Store {
         if !exists {
             return Err(StoreError::NotFound);
         }
-        let status: Option<String> = tx
-            .query_row(
-                "SELECT data FROM archive_status WHERE command_id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
+        let status = super::archive_state_storage::status(&tx, id)?;
         let latest_sequence = tx.query_row(
             "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )?;
-        let mut stmt = tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,m.position FROM archive_messages a JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=$1 GROUP BY message_id) m ON a.sequence=m.latest WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?;
+        let mut stmt = tx.prepare("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,m.position FROM archive_messages a JOIN (SELECT message_id,MIN(sequence) position,MAX(sequence) latest FROM archive_messages WHERE command_id=$1 GROUP BY message_id) m ON a.sequence=m.latest WHERE m.position<$2 ORDER BY m.position DESC NULLS LAST LIMIT 33")?;
         let rows = stmt.query_map(
             params![id.to_string(), before.unwrap_or(i64::MAX as u64)],
             |r| {
@@ -266,36 +254,41 @@ impl Store {
                     r.get::<_, u64>(0)?,
                     r.get::<_, u64>(1)?,
                     r.get::<_, u64>(2)?,
-                    r.get::<_, String>(3)?,
+                    r.get::<_, i32>(3)?.max(0) as usize,
                     r.get::<_, u64>(4)?,
                 ))
             },
-        )?;
-        let mut entries = Vec::new();
+        )?.collect::<pg::Result<Vec<_>>>()?;
+        let mut chosen = Vec::new();
         let mut bytes = 0;
         let mut more = false;
         let mut oldest = None;
         let mut positions = std::collections::BTreeMap::new();
-        for row in rows {
-            let (sequence, sample_revision, captured_unix_ms, data, position) = row?;
-            if entries.len() >= 32 || (!entries.is_empty() && bytes + data.len() > 8 * 1024 * 1024)
+        for (sequence, sample_revision, captured_unix_ms, est_len, position) in rows {
+            if chosen.len() >= 32 || (!chosen.is_empty() && bytes + est_len > 8 * 1024 * 1024)
             {
                 more = true;
                 break;
             }
-            bytes += data.len();
+            bytes += est_len;
             oldest = Some(position);
             positions.insert(sequence, position);
+            chosen.push((sequence, sample_revision, captured_unix_ms));
+        }
+        let seqs: Vec<u64> = chosen.iter().map(|(s, _, _)| *s).collect();
+        let mut bodies = super::structured_storage::archive_messages_by_sequences(&tx, &seqs)?;
+        let mut entries = Vec::with_capacity(chosen.len());
+        for (sequence, sample_revision, captured_unix_ms) in chosen {
             entries.push(ArchivedMessage {
                 sequence,
                 sample_revision,
                 captured_unix_ms,
-                message: serde_json::from_str(&data)?,
+                message: bodies.remove(&sequence).ok_or(StoreError::Internal)?,
             });
         }
         entries.reverse();
         Ok(ArchiveWindow {
-            status: status.map(|s| serde_json::from_str(&s)).transpose()?,
+            status,
             entries,
             positions,
             next_after: latest_sequence,
@@ -319,14 +312,34 @@ impl Store {
             return Err(StoreError::Invalid("Invalid event cursor or limit"));
         }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT $2")?;
+        let mut stmt = db.prepare("SELECT e.sequence,e.kind,e.aggregate_id,e.created_unix_ms,
+            COALESCE(e.project_id,t.project_id,s.project_id,qs.project_id,p.id,d.project_id),
+            COALESCE(ca.continuation_root,c.id,qa.continuation_root,qc.id),
+            t.id
+            FROM (SELECT sequence,kind,aggregate_id,created_unix_ms,project_id FROM events
+                WHERE sequence>$1 ORDER BY sequence LIMIT $2) e
+            LEFT JOIN tickets t ON t.id=e.aggregate_id
+            LEFT JOIN commands c ON c.id=e.aggregate_id
+            LEFT JOIN command_agents ca ON ca.command_id=c.id
+            LEFT JOIN streams s ON s.id=COALESCE(c.stream_id,e.aggregate_id)
+            LEFT JOIN questions q ON q.id=e.aggregate_id
+            LEFT JOIN commands qc ON qc.id=q.command_id
+            LEFT JOIN command_agents qa ON qa.command_id=qc.id
+            LEFT JOIN streams qs ON qs.id=qc.stream_id
+            LEFT JOIN projects p ON p.id=e.aggregate_id
+            LEFT JOIN directs d ON d.id=e.aggregate_id
+            ORDER BY e.sequence")?;
         let rows = stmt.query_map(params![after, limit], |r| {
             Ok(FactoryEvent {
                 sequence: r.get(0)?,
                 kind: r.get(1)?,
                 aggregate_id: r.get(2)?,
                 created_unix_ms: r.get(3)?,
-                payload: serde_json::Value::Null,
+                payload: serde_json::json!({
+                    "project_id":r.get::<_,Option<String>>(4)?,
+                    "root_command_id":r.get::<_,Option<String>>(5)?,
+                    "ticket_id":r.get::<_,Option<String>>(6)?,
+                }),
             })
         })?;
         let events = rows.collect::<std::result::Result<Vec<_>, _>>()?;
@@ -341,28 +354,13 @@ impl Store {
             return Err(StoreError::Invalid("Invalid event cursor"));
         }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100")?;
-        let rows = stmt.query_map([after], |r| {
-            Ok((
-                r.get::<_, u64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, u64>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })?;
-        let mut events = Vec::new();
-        for row in rows {
-            let (sequence, kind, aggregate_id, created_unix_ms, payload) = row?;
-            let mut payload = serde_json::from_str(&payload)?;
-            defer_binary(&mut payload);
-            events.push(FactoryEvent {
-                sequence,
-                kind,
-                aggregate_id,
-                created_unix_ms,
-                payload,
-            });
+        let mut events = super::structured_storage::query_events(
+            &db,
+            "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence>$1 ORDER BY sequence NULLS FIRST LIMIT 100",
+            [after],
+        )?;
+        for e in &mut events {
+            defer_binary(&mut e.payload);
         }
         let next_cursor = events.last().map_or(after, |e| e.sequence);
         Ok(EventPage {
@@ -372,25 +370,120 @@ impl Store {
     }
     pub fn task_payload(&self, id: TicketId) -> Result<Ticket> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let data: Option<String> = db
-            .query_row(
-                "SELECT t.data FROM tickets t WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
+        super::relational::load_visible_ticket(&db,id)
     }
     pub fn command_payload(&self, id: CommandId) -> Result<RunnerCommand> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let data: Option<String> = db
-            .query_row(
-                "SELECT data FROM commands WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
+        super::command_storage::load(&db,id)
+    }
+    pub fn question_payload(&self, id: QuestionId) -> Result<Question> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        super::structured_storage::load_question(&db, id)
+    }
+    pub fn command_execution_context(&self, id: CommandId) -> Result<CommandExecutionContext> {
+        let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let tx = db.read_transaction()?;
+        let command = super::command_storage::load(&tx, id)?;
+        let stream = super::relational::streams_for_ids(&tx, &[command.stream_id])?
+            .pop()
+            .ok_or(StoreError::NotFound)?;
+        let ticket_ids: Vec<String> = stream.ticket_ids.iter().map(ToString::to_string).collect();
+        let tickets = super::relational::select_tickets_without_blobs(
+            &tx,
+            "SELECT t.id FROM tickets t WHERE t.id=ANY($1::text[])
+               AND NOT t.draft AND t.status<>'cancelled' AND t.execution_command=$2
+               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+             ORDER BY t.rowid NULLS FIRST",
+            params![ticket_ids, id.to_string()],
+        )?;
+        let project_has_active_commands: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+             WHERE s.project_id=$1 AND c.state IN ('pending','accepted'))",
+            [stream.project_id.to_string()],
+            |r| r.get(0),
+        )?;
+        let latest_agent: Option<String> = tx.query_row(
+            "SELECT id FROM commands WHERE stream_id=$1 AND kind='run_agent' ORDER BY rowid DESC NULLS LAST LIMIT 1",
+            [stream.id.to_string()],
+            |r| r.get(0),
+        ).optional()?;
+        let is_latest_stream_agent = latest_agent.as_deref() == Some(&id.to_string());
+        tx.commit()?;
+        Ok(CommandExecutionContext {
+            command,
+            stream,
+            tickets,
+            project_has_active_commands,
+            is_latest_stream_agent,
+        })
+    }
+    pub fn hosting_candidates(&self, project: ProjectId, runner: RunnerId) -> Result<Vec<CommandId>> {
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let mut stmt = db.prepare(
+            "SELECT c.id FROM commands c
+             JOIN streams s ON s.id=c.stream_id
+             JOIN active_projects p ON p.id=s.project_id
+             JOIN command_results r ON r.command_id=c.id AND r.kind='review'
+             WHERE p.id=$1 AND NOT p.paused
+               AND c.runner_id=$2 AND s.runner_id=$2 AND s.ownership_epoch=c.ownership_epoch
+               AND c.kind='review_checkpoint' AND c.state='succeeded'
+               AND r.test_exit_code=0
+               AND NOT EXISTS(SELECT 1 FROM hosted_reviews h WHERE h.command_id=c.id)
+             ORDER BY c.rowid DESC LIMIT 50"
+        )?;
+        let rows = stmt.query_map(params![project.to_string(), runner.to_string()], |r| r.get::<_, String>(0))?;
+        rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect()
+    }
+    pub fn resource_page(&self, resource: &str, parent: Option<String>, before: Option<String>)
+        -> Result<factory_protocol::desktop_reads::ResourceListPage>
+    {
+        use factory_protocol::desktop_reads::{ResourceListPage, ResourceListRow, PAGE_SIZE};
+        if before.as_ref().is_some_and(|id| id.parse::<ProjectId>().is_err()) {
+            return Err(StoreError::Invalid("Invalid list cursor"));
+        }
+        // Only these static fragments can become SQL; every request value is bound.
+        let (columns, table, filter) = match resource {
+            "projects" => ("id,left(name,160),CASE WHEN paused THEN 'paused' ELSE 'active' END,revision::text,NULL::text",
+                "projects", "NOT deleted AND $1::text IS NULL"),
+            "streams" => ("id,left(goal,160),status,revision::text,project_id",
+                "streams", "($1::text IS NULL OR project_id=$1)"),
+            "commands" => ("id,kind,state,NULL::text,stream_id",
+                "commands", "($1::text IS NULL OR stream_id=$1)"),
+            "questions" => ("id,left(COALESCE(first_header,first_question,''),160),state,revision::text,command_id",
+                "questions", "($1::text IS NULL OR command_id=$1)"),
+            "tickets" => ("id,left(title,160),status,revision::text,project_id",
+                "tickets", "($1::text IS NULL OR project_id=$1) AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=tickets.id)"),
+            _ => return Err(StoreError::Invalid("Invalid list resource")),
+        };
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let sql=format!("SELECT {columns} FROM {table} WHERE {filter}
+            AND ($2::text IS NULL OR id<$2)
+            ORDER BY id DESC LIMIT {}", PAGE_SIZE+1);
+        let mut statement=db.prepare(&sql)?;
+        let mut entries=statement.query_map(params![parent,before],|r|Ok(ResourceListRow {
+            id:r.get(0)?,label:r.get(1)?,state:r.get(2)?,
+            revision:r.get::<_,Option<String>>(3)?.map(|s|s.parse::<u64>()
+                .map_err(|_|pg::Error::Conversion)).transpose()?,
+            parent_id:r.get(4)?,
+        }))?.collect::<pg::Result<Vec<_>>>()?;
+        let next=if entries.len()>PAGE_SIZE {
+            entries.pop();entries.last().map(|row|row.id.clone())
+        } else {None};
+        Ok(ResourceListPage {entries,next})
+    }
+    pub fn running_agent_count(&self, online: Vec<String>) -> Result<u64> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT count(*) FROM commands c
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_progress progress ON progress.command_id=c.id
+            WHERE c.kind='run_agent' AND c.state='accepted' AND c.runner_id=ANY($1::text[])
+            AND (progress.phase IS NULL OR progress.phase IN ('starting','running','finalizing'))
+            AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id AND control.state<>'released')
+            AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','rejected'))
+            AND NOT EXISTS(SELECT 1 FROM runtime_terminations t WHERE t.command_id=c.id)
+            AND NOT EXISTS(SELECT 1 FROM session_closures closed
+                WHERE closed.root_command_id=COALESCE(a.continuation_root,c.id))",
+            [online],|row|row.get(0))?)
     }
     pub fn notification_states(
         &self,
@@ -401,17 +494,20 @@ impl Store {
             return Err(StoreError::Invalid("Too many or invalid notification IDs"));
         }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let id_strs: Vec<String> = ids.iter().map(ToString::to_string).collect();
         let mut stmt = db.prepare(
-            "SELECT EXISTS(SELECT 1 FROM notification_reads WHERE owner=$1 AND notification_id=$2)",
+            "SELECT notification_id FROM notification_reads WHERE owner=$1 AND notification_id=ANY($2::bigint[])",
         )?;
-        ids.iter()
-            .map(|id| {
-                Ok(NotificationReadState {
-                    id: *id,
-                    read: stmt.query_row(params![owner, id], |r| r.get(0))?,
-                })
+        let read_set = stmt
+            .query_map(params![owner, id_strs], |r| r.get::<_, u64>(0))?
+            .collect::<pg::Result<std::collections::BTreeSet<_>>>()?;
+        Ok(ids
+            .iter()
+            .map(|id| NotificationReadState {
+                id: *id,
+                read: read_set.contains(id),
             })
-            .collect()
+            .collect())
     }
     /// Current window first, then cursor-based history or live catch-up. Never truncate a message.
     pub fn archive_window(
@@ -435,23 +531,16 @@ impl Store {
         if !exists {
             return Err(StoreError::NotFound);
         }
-        let status: Option<String> = tx
-            .query_row(
-                "SELECT data FROM archive_status WHERE command_id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let status = status.map(|s| serde_json::from_str(&s)).transpose()?;
+        let status = super::archive_state_storage::status(&tx, id)?;
         let latest_sequence = tx.query_row(
             "SELECT COALESCE(MAX(sequence),0) FROM archive_messages WHERE command_id=$1",
             [id.to_string()],
             |r| r.get(0),
         )?;
         let (sql, cursor) = if let Some(after) = after {
-            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.data,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id) FROM archive_messages a WHERE a.command_id=$1 AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
+            ("SELECT a.sequence,a.sample_revision,a.captured_unix_ms,a.estimated_bytes,(SELECT MIN(m.sequence) FROM archive_messages m WHERE m.command_id=a.command_id AND m.message_id=a.message_id) FROM archive_messages a WHERE a.command_id=$1 AND a.sequence>$2 ORDER BY a.sequence ASC NULLS FIRST LIMIT 33", after)
         } else {
-            ("SELECT sequence,sample_revision,captured_unix_ms,data,NULL FROM archive_messages WHERE command_id=$1 AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
+            ("SELECT sequence,sample_revision,captured_unix_ms,estimated_bytes,NULL::bigint FROM archive_messages WHERE command_id=$1 AND sequence<$2 ORDER BY sequence DESC NULLS LAST LIMIT 33", before.unwrap_or(i64::MAX as u64))
         };
         let mut stmt = tx.prepare(sql)?;
         let rows = stmt.query_map(params![id.to_string(), cursor], |r| {
@@ -459,30 +548,35 @@ impl Store {
                 r.get::<_, u64>(0)?,
                 r.get::<_, u64>(1)?,
                 r.get::<_, u64>(2)?,
-                r.get::<_, String>(3)?,
+                r.get::<_, i32>(3)?.max(0) as usize,
                 r.get::<_, Option<u64>>(4)?,
             ))
-        })?;
-        let mut entries = Vec::new();
+        })?.collect::<pg::Result<Vec<_>>>()?;
+        let mut chosen = Vec::new();
         let mut bytes = 0;
         let mut more = false;
         let mut positions = std::collections::BTreeMap::new();
-        for row in rows {
-            let (sequence, sample_revision, captured_unix_ms, data, position) = row?;
-            if entries.len() >= 32 || (!entries.is_empty() && bytes + data.len() > 8 * 1024 * 1024)
+        for (sequence, sample_revision, captured_unix_ms, est_len, position) in rows {
+            if chosen.len() >= 32 || (!chosen.is_empty() && bytes + est_len > 8 * 1024 * 1024)
             {
                 more = true;
                 break;
             }
-            bytes += data.len();
+            bytes += est_len;
             if let Some(position) = position {
                 positions.insert(sequence, position);
             }
+            chosen.push((sequence, sample_revision, captured_unix_ms));
+        }
+        let seqs: Vec<u64> = chosen.iter().map(|(s, _, _)| *s).collect();
+        let mut bodies = super::structured_storage::archive_messages_by_sequences(&tx, &seqs)?;
+        let mut entries = Vec::with_capacity(chosen.len());
+        for (sequence, sample_revision, captured_unix_ms) in chosen {
             entries.push(ArchivedMessage {
                 sequence,
                 sample_revision,
                 captured_unix_ms,
-                message: serde_json::from_str(&data)?,
+                message: bodies.remove(&sequence).ok_or(StoreError::Internal)?,
             });
         }
         if after.is_none() {
@@ -524,31 +618,13 @@ impl Store {
     }
     pub fn event_history(&self, before: Option<u64>) -> Result<EventHistoryPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT sequence,kind,aggregate_id,created_unix_ms,payload FROM events WHERE sequence<$1 ORDER BY sequence DESC NULLS LAST LIMIT 101")?;
-        let rows = stmt.query_map(
+        let mut events = super::structured_storage::query_events(
+            &db,
+            "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence<$1 ORDER BY sequence DESC NULLS LAST LIMIT 101",
             [before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
-            |r| {
-                Ok((
-                    r.get::<_, u64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, u64>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            },
         )?;
-        let mut events = Vec::new();
-        for row in rows {
-            let (sequence, kind, aggregate_id, created_unix_ms, payload) = row?;
-            let mut payload = serde_json::from_str(&payload)?;
-            defer_binary(&mut payload);
-            events.push(FactoryEvent {
-                sequence,
-                kind,
-                aggregate_id,
-                created_unix_ms,
-                payload,
-            });
+        for e in &mut events {
+            defer_binary(&mut e.payload);
         }
         let more = events.len() > 100;
         events.truncate(100);
@@ -566,17 +642,7 @@ impl Store {
     pub fn notifications(&self, owner: &str, before: Option<u64>) -> Result<NotificationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let ceiling = before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64);
-        let mut stmt = db.prepare("SELECT n.data,EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id) FROM notifications n WHERE n.id<$2 ORDER BY n.id DESC NULLS LAST LIMIT 101")?;
-        let rows = stmt.query_map(params![owner, ceiling], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
-        })?;
-        let mut entries = Vec::new();
-        for row in rows {
-            let (data, read) = row?;
-            let mut n: Notification = serde_json::from_str(&data)?;
-            n.read = read;
-            entries.push(n);
-        }
+        let mut entries = super::catalog_storage::notifications_before(&db, owner, ceiling)?;
         let more = entries.len() > 100;
         entries.truncate(100);
         let unread = db.query_row("SELECT COUNT(*) FROM notifications n WHERE NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)", [owner], |r| r.get(0))?;

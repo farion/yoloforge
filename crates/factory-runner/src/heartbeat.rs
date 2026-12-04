@@ -57,6 +57,7 @@ impl Lease {
                     .heartbeat(
                         runner,
                         &Heartbeat {
+                            resources: registration.resource_telemetry.then(factory_platform::resources::latest).flatten(),
                             registration_id: registration.registration_id,
                             opencode,
                         },
@@ -119,7 +120,7 @@ fn retryable(error: &ClientError) -> bool {
     match error {
         ClientError::Transport | ClientError::DesktopSnapshotTimeout => true,
         ClientError::Http { status, .. } => status.is_server_error(),
-        ClientError::InvalidResponse => false,
+        ClientError::InvalidResponse | ClientError::DesktopReadTooLarge => false,
     }
 }
 
@@ -212,6 +213,7 @@ mod tests {
 
     fn registration() -> Registration {
         Registration {
+            resource_telemetry: false,
             registration_id: RegistrationId::new(),
             boot_id: BootId::new(),
             heartbeat_seconds: HEARTBEAT_INTERVAL.as_secs(),

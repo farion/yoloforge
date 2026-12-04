@@ -1949,7 +1949,7 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
     agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nBlocked checkout"));
     // Model a completed local-checkout command without running a runner in this store test.
     let db = factoryd::database::Connection::open_test(dir.path().join("db")).unwrap();
-    db.execute("UPDATE projects SET data=(jsonb_set((data)::jsonb,ARRAY['repository'],COALESCE(to_jsonb('/local/project'::text),'null'::jsonb),true))::text WHERE id=$1",
+    db.execute("UPDATE projects SET repository='/local/project' WHERE id=$1",
         [project.id.to_string()]).unwrap();
     db.execute("UPDATE commands SET data=(jsonb_set((data)::jsonb,ARRAY['workspace_spec','setup','repository_source'],COALESCE(to_jsonb('/local/project'::text),'null'::jsonb),true))::text WHERE id=$1",
         [run.id.to_string()]).unwrap();

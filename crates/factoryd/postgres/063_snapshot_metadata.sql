@@ -31,7 +31,8 @@ CREATE FUNCTION factory_update_archive_usage() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO archive_message_usage(sequence,data)
-        VALUES(NEW.sequence,factory_archive_usage(NEW.data::jsonb))
+        VALUES(NEW.sequence,factory_archive_usage(
+            regexp_replace(NEW.data, '(?<!\\)((?:\\\\)*)\\u0000', '\1\\ufffd', 'g')::jsonb))
         ON CONFLICT(sequence) DO UPDATE SET data=excluded.data;
     RETURN NEW;
 END
@@ -42,6 +43,7 @@ CREATE TRIGGER archive_message_usage_update
     FOR EACH ROW EXECUTE FUNCTION factory_update_archive_usage();
 
 INSERT INTO archive_message_usage(sequence,data)
-    SELECT sequence,factory_archive_usage(data::jsonb) FROM archive_messages;
+    SELECT sequence,factory_archive_usage(
+        regexp_replace(data, '(?<!\\)((?:\\\\)*)\\u0000', '\1\\ufffd', 'g')::jsonb) FROM archive_messages;
 ANALYZE archive_message_usage;
 UPDATE factory_schema SET version=63;

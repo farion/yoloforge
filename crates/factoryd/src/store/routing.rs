@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Decision {
+pub(super) enum Decision {
     Discussion { reason: String },
     New {
         reason: String,
@@ -30,17 +30,18 @@ enum Decision {
     },
 }
 #[derive(Serialize, Deserialize)]
-struct Evaluation {
-    candidates: Vec<CommandId>,
-    input: String,
-    context: String,
-    command: CommandId,
-    decision: Option<Decision>,
-    resolved: bool,
-    after_ms: u64,
-    attempts: u32,
+pub(super) struct Evaluation {
+    pub candidates: Vec<CommandId>,
+    pub input: String,
     #[serde(default)]
-    question_id: Option<QuestionId>,
+    pub max_parallel: u8,
+    pub command: CommandId,
+    pub decision: Option<Decision>,
+    pub resolved: bool,
+    pub after_ms: u64,
+    pub attempts: u32,
+    #[serde(default)]
+    pub question_id: Option<QuestionId>,
 }
 pub(super) enum Route {
     Discussion,
@@ -123,16 +124,14 @@ pub(super) fn save_streamed_title(
     else { return Ok(()); };
     // Match the current routing attempt, not merely a historical command that
     // once saw this intent. Ordinary routing also locks the intent against edits.
-    let raw: Option<String> = tx.query_row(
-        "SELECT t.data FROM intent_input_commands i JOIN task_routing r ON r.ticket_id=i.ticket_id
+    let ticket=super::relational::select_tickets(tx,
+        "SELECT t.id FROM intent_input_commands i JOIN task_routing r ON r.ticket_id=i.ticket_id
          JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
-         WHERE i.command_id=$1 AND r.data::jsonb ->> 'command'=$1
-           AND t.data::jsonb ->> 'intent_title' IS NULL
+         WHERE i.command_id=$1 AND r.command_id=$1
+            AND t.intent_title IS NULL
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        [command.id.to_string()], |row| row.get(0),
-    ).optional()?;
-    if let Some(raw) = raw {
-        let mut ticket = serde_json::from_str(&raw)?;
+        [command.id.to_string()])?.pop();
+    if let Some(mut ticket) = ticket {
         save_title(tx, &mut ticket, title)?;
     }
     Ok(())
@@ -155,30 +154,22 @@ pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<(
     t.routing_note = text;
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
-    tx.execute(
-        "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
-        params![t.revision.0, serde_json::to_string(t)?, t.id.to_string()],
-    )?;
+    super::relational::save_ticket_header(tx,t)?;
     event(tx, "task.routing", t.id.to_string(), t)
 }
 fn save(tx: &Transaction<'_>, id: TicketId, e: &Evaluation) -> Result<()> {
     super::input_purges::remember(tx, id, e.command)?;
-    tx.execute("INSERT INTO task_routing(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(e)?])?;
-    Ok(())
+    super::workflow_storage::save_routing_evaluation(tx, id, e, false)
 }
 
 fn save_evaluation(tx: &Transaction<'_>, id: TicketId, e: &Evaluation, title_only: bool) -> Result<()> {
     if !title_only { return save(tx, id, e); }
     super::input_purges::remember(tx, id, e.command)?;
-    tx.execute("INSERT INTO task_title_runs(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
-        params![id.to_string(), serde_json::to_string(e)?])?;
-    Ok(())
+    super::workflow_storage::save_routing_evaluation(tx, id, e, true)
 }
 
 pub(super) fn close_clarification(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
-    let raw: Option<String> = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
-        [ticket.to_string()], |r| r.get(0)).optional()?;
-    if let Some(id) = raw.map(|s| serde_json::from_str::<Evaluation>(&s)).transpose()?.and_then(|e| e.question_id) {
+    if let Some(id) = super::workflow_storage::load_routing_evaluation(tx, ticket, false)?.and_then(|e| e.question_id) {
         let mut question = super::questions::load(tx, id)?;
         if question.state == QuestionState::Pending {
             question.state = QuestionState::Unknown;
@@ -192,15 +183,13 @@ pub(super) fn close_clarification(tx: &Transaction<'_>, ticket: TicketId) -> Res
 pub(super) fn answer_clarification(
     tx: &Transaction<'_>, value: &mut Question, body: &AnswerQuestion,
 ) -> Result<bool> {
-    let raw: Option<String> = tx.query_row(
-        "SELECT t.data FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
+    let ticket=super::relational::select_tickets(tx,
+        "SELECT t.id FROM task_routing r JOIN tickets t ON t.id=r.ticket_id
          JOIN active_projects p ON p.id=t.project_id
-         WHERE ((r.data)::jsonb #>> ARRAY['question_id'])=$1 AND ((r.data)::jsonb #>> ARRAY['command'])=$2
+         WHERE r.question_id=$1 AND r.command_id=$2
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        params![value.id.to_string(), value.command_id.to_string()], |r| r.get(0),
-    ).optional()?;
-    let Some(raw) = raw else { return Ok(false); };
-    let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        params![value.id.to_string(), value.command_id.to_string()])?.pop();
+    let Some(mut ticket) = ticket else { return Ok(false); };
     if value.state != QuestionState::Pending || ticket.draft || ticket.execution_command.is_some()
         || ticket.requested_session.is_some()
         || !matches!(ticket.status, TicketState::Backlog | TicketState::Ready)
@@ -223,39 +212,98 @@ pub(super) fn answer_clarification(
     Ok(true)
 }
 fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerCommand>> {
-    let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent' AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND c.rowid=(SELECT MAX(c2.rowid) FROM commands c2 WHERE c2.stream_id=c.stream_id AND ((c2.data)::jsonb #>> ARRAY['kind'])='run_agent'
-        AND NOT ((COALESCE(((c2.data)::jsonb #>> ARRAY['agent_spec','role']),'')=$2
-            OR COALESCE(strpos(((c2.data)::jsonb #>> ARRAY['agent_spec','prompt']),$4),0)=1) AND c2.state='succeeded'
-                 AND COALESCE(strpos(((c2.data)::jsonb #>> ARRAY['result','agent','summary']),$3),0)=1)) ORDER BY c.rowid DESC NULLS LAST")?;
-    let rows = stmt.query_map(params![project.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX], |r| r.get::<_, String>(0))?;
-    let mut result = Vec::new();
-    for row in rows {
-        let command: RunnerCommand = serde_json::from_str(&row?)?;
-        if !super::work::published_worktree(tx, command.stream_id)?
-            && !session_location_changed(tx, &command)?
-        {
-            result.push(command);
-        }
+    // Two set-based metadata reads replace two queries for every historical
+    // stream. Exclude retired/moved workspaces before fetching execution bodies.
+    let published = super::work::published_worktrees(tx, project)?.into_iter().collect::<Vec<_>>();
+    let changed = changed_locations(tx, project)?
+        .into_iter()
+        .map(|(stream, root)| format!("{stream}/{root}"))
+        .collect::<Vec<_>>();
+    super::command_storage::select(
+        tx,
+        "SELECT c.id FROM commands c
+         JOIN streams s ON s.id=c.stream_id
+         LEFT JOIN command_agents ca ON ca.command_id=c.id
+         WHERE s.project_id=$1 AND c.kind='run_agent' AND NOT COALESCE(ca.read_only,false)
+           AND c.rowid=(SELECT MAX(c2.rowid) FROM commands c2
+               LEFT JOIN command_agents ca2 ON ca2.command_id=c2.id
+               LEFT JOIN command_results cr2 ON cr2.command_id=c2.id
+               WHERE c2.stream_id=c.stream_id AND c2.kind='run_agent'
+                 AND NOT ((COALESCE(ca2.role,'')=$2 OR COALESCE(ca2.direct_merge_prompt,false))
+                     AND c2.state='succeeded' AND COALESCE(cr2.publication_confirmed_prefix,false)))
+           AND NOT (c.stream_id=ANY($3::text[]))
+           AND NOT ((c.stream_id || '/' || COALESCE(ca.continuation_root,c.id))=ANY($4::text[]))
+         ORDER BY c.rowid DESC NULLS LAST",
+        params![project.to_string(), APPROVED_PUBLICATION_ROLE, published, changed],
+    )
+}
+
+fn changed_locations(tx: &Transaction<'_>,project: ProjectId) -> Result<std::collections::BTreeSet<(StreamId,CommandId)>> {
+    let mut statement=tx.prepare("SELECT DISTINCT c.stream_id,COALESCE(ca.continuation_root,c.id)
+        FROM archive_messages a
+        JOIN commands c ON c.id=a.command_id
+        LEFT JOIN command_agents ca ON ca.command_id=c.id
+        JOIN streams s ON s.id=c.stream_id
+        WHERE s.project_id=$1 AND a.location_switched")?;
+    let mut changed=std::collections::BTreeSet::new();
+    for row in statement.query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
+        let (stream,root)=row?;
+        changed.insert((stream.parse().map_err(|_|StoreError::Internal)?,root.parse().map_err(|_|StoreError::Internal)?));
     }
-    Ok(result)
+    Ok(changed)
 }
 
 // An OpenCode location switch does not update Factory's pinned workspace.
 // Until the runner can attest a new binding, keep that session out of routing.
+#[cfg(test)]
 fn session_location_changed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
     let root = command.session_root().to_string();
     Ok(tx.query_row(
-        "SELECT EXISTS(
-            SELECT 1 FROM commands c JOIN archive_messages a ON a.command_id=c.id
+        "SELECT EXISTS(SELECT 1 FROM commands c
+            LEFT JOIN command_agents ca ON ca.command_id=c.id
+            JOIN archive_messages a ON a.command_id=c.id
             WHERE c.stream_id=$1
-              AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id)=$2
-              AND ((a.data)::jsonb #>> ARRAY['type'])='location-switched'
-              AND ((a.data)::jsonb #>> ARRAY['previous','location','directory']) IS NOT NULL
-              AND ((a.data)::jsonb #>> ARRAY['location','directory']) IS DISTINCT FROM
-                  ((a.data)::jsonb #>> ARRAY['previous','location','directory'])
-        )",
-        params![command.stream_id.to_string(), root], |row| row.get(0),
+              AND COALESCE(ca.continuation_root,c.id)=$2
+              AND a.location_switched)",
+        params![command.stream_id.to_string(), root],
+        |row| row.get(0),
     )?)
+}
+
+#[cfg(test)]
+mod native_archive_tests {
+    use super::*;
+
+    #[test]
+    fn location_routing_preserves_native_nuls_and_detects_real_location_changes() {
+        let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let mut db = store.0.get().unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+        let command = RunnerCommand {
+            id: CommandId::new(), stream_id: StreamId::new(), runner_id: RunnerId::new(),
+            intent_key: None, ownership_epoch: 1, kind: CommandKind::RunAgent,
+            state: CommandState::Succeeded, result: None, workspace_spec: None,
+            agent_spec: None, agent_progress: None, created_unix_ms: 1,
+        };
+        super::command_storage::save(&tx, &command).unwrap();
+        for (index, (message, changed)) in [
+            (serde_json::json!({"type":"assistant","content":[{"text":"U\u{0000}T\u{0000}F\u{0000}"}]}), false),
+            (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},
+                "location":{"directory":"C:\\work"},"note":"\u{0000}"}), false),
+            (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},
+                "location":{"directory":"C:\\other"},"note":"\u{0000}"}), true),
+        ].into_iter().enumerate() {
+            let raw = message.to_string();
+            let id = format!("message-{index}");
+            let seq = super::structured_storage::insert_archive_message(
+                &tx, command.id, &id, "test", 1, 1, &message, raw.len(),
+            ).unwrap();
+            assert_eq!(session_location_changed(&tx, &command).unwrap(), changed);
+            let retained = super::structured_storage::archive_messages_by_sequences(&tx, &[seq]).unwrap();
+            assert_eq!(retained.get(&seq), Some(&message));
+        }
+    }
 }
 
 fn cannot_continue(command: &RunnerCommand) -> bool {
@@ -276,7 +324,7 @@ pub(super) fn route(
         [t.id.to_string()], |row| row.get(0))?;
     if restart { return Ok(Route::New); }
     let fresh_retry: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM events e
-        WHERE e.aggregate_id=$1 AND e.kind='task.retried' AND (((e.payload)::jsonb #>> ARRAY['fresh_session'])::boolean::integer)=1
+        WHERE e.aggregate_id=$1 AND e.kind='task.retried' AND COALESCE(e.bool_flag,false)
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
             AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence))",
         [t.id.to_string()], |row| row.get(0))?;
@@ -304,21 +352,14 @@ pub(super) fn route(
 /// returns no title, ask separately without changing the execution decision.
 pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let now = super::super::unix_ms();
-    let mut stmt = tx.prepare("SELECT t.data FROM tickets t WHERE t.project_id=$1
-        AND ((t.data)::jsonb #>> ARRAY['prompt']) IS NOT NULL
-        AND ((t.data)::jsonb #>> ARRAY['draft']) IS DISTINCT FROM 'true'
-        AND ((t.data)::jsonb #>> ARRAY['intent_title']) IS NULL
+    let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1
+        AND t.prompt IS NOT NULL AND NOT t.draft AND t.intent_title IS NULL
         AND (NOT $3 OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id))
-        AND (t.data::jsonb ->> 'requested_session' IS NOT NULL OR
-             COALESCE(t.data::jsonb ->> 'intent_title_requested_unix_ms',
-                      t.data::jsonb ->> 'created_unix_ms')::bigint <= $4)
+        AND (t.requested_session IS NOT NULL OR COALESCE(t.intent_title_requested_ms,t.created_ms)<=$4)
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
         AND NOT EXISTS(SELECT 1 FROM task_edits e WHERE e.ticket_id=t.id AND e.expires_ms>$2)
-        ORDER BY t.rowid")?;
-    let candidates = stmt.query_map(params![p.project_id.to_string(), now, p.runner_ids.is_empty(), now.saturating_sub(10_000)],
-        |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-    for raw in candidates {
-        let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        ORDER BY t.rowid",params![p.project_id.to_string(),now,p.runner_ids.is_empty(),now.saturating_sub(10_000)])?;
+    for mut ticket in candidates {
         tx.execute_batch("SAVEPOINT intent_title")?;
         match evaluate(tx, p, &mut ticket, None, Vec::new(), true) {
             Ok(_) => {},
@@ -338,12 +379,7 @@ fn evaluate(
     let note = |tx: &Transaction<'_>, t: &mut Ticket, text: &str| {
         if title_only { Ok(()) } else { note(tx, t, text) }
     };
-    let project_data: String = tx.query_row(
-        "SELECT data FROM active_projects WHERE id=$1",
-        [t.project_id.to_string()],
-        |r| r.get(0),
-    )?;
-    let project: Project = serde_json::from_str(&project_data)?;
+    let project=super::relational::load_project(tx,t.project_id)?;
     let pins = super::models::ticket(tx, t.id)?;
     let repo_skills = super::skills::for_ticket(tx, t.id, t.project_id)?;
     let local_mcps = super::mcp::for_ticket(tx, t.id, t.project_id)?;
@@ -439,31 +475,15 @@ fn evaluate(
     let input = if title_only {
         format!("title-only:{}:{input}", t.intent_title_requested_unix_ms.unwrap_or_default())
     } else { format!("routing-v2:{input}") };
-    let context = serde_json::to_string(&(&catalog, p.max_parallel))?;
     let now = super::super::unix_ms();
-    let table = if title_only { "task_title_runs" } else { "task_routing" };
-    let raw: Option<String> = tx
-        .query_row(
-            &format!("SELECT data FROM {table} WHERE ticket_id=$1"),
-            [t.id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let mut previous = raw
-        .map(|s| serde_json::from_str::<Evaluation>(&s))
-        .transpose()?;
+    let mut previous = super::workflow_storage::load_routing_evaluation(tx, t.id, title_only)?;
     if previous.as_ref().is_some_and(|e| e.input != input) {
         if !title_only { close_clarification(tx, t.id)?; }
         previous = None;
     }
     let mut failed_workspace = None;
     if let Some(e) = &mut previous {
-        let data: String = tx.query_row(
-            "SELECT data FROM commands WHERE id=$1",
-            [e.command.to_string()],
-            |r| r.get(0),
-        )?;
-        let c: RunnerCommand = serde_json::from_str(&data)?;
+        let c=super::command_storage::load(tx,e.command)?;
         failed_workspace = matches!(&c.result, Some(CommandOutput::Agent { agent })
             if workspace_identity_failure(&agent.summary)).then_some(c.stream_id);
         if matches!(c.state, CommandState::Pending | CommandState::Accepted) {
@@ -631,20 +651,25 @@ fn evaluate(
         note(tx, t, "Wartet auf laufenden Orchestrator")?;
         return Ok(Route::Pending);
     }
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
     if !prepared {
         let last: Option<(String, u64, Option<String>)> = tx.query_row(
             "SELECT c.state, COALESCE(
-                (SELECT MAX(e.created_unix_ms) FROM events e
+                (SELECT MAX(e.created_unix_ms)::text FROM events e
                  WHERE e.aggregate_id=c.id AND e.kind='command.updated'),
-                (((c.data)::jsonb #>> ARRAY['created_unix_ms'])::bigint)),
-                ((c.data)::jsonb #>> ARRAY['result','workspace_error'])
-             FROM commands c WHERE c.stream_id=$1
-                AND ((c.data)::jsonb #>> ARRAY['kind'])='prepare_workspace'
-                AND (((c.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2
+                c.created_ms::text),
+                r.error_utf8
+             FROM commands c LEFT JOIN command_results r ON r.command_id=c.id AND r.kind='workspace_error'
+             WHERE c.stream_id=$1 AND c.kind='prepare_workspace' AND c.ownership_epoch=$2
              ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
             params![owner.id.to_string(), owner.ownership_epoch],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| {
+                let finished = r.get::<_, String>(1)?.parse::<u64>().map_err(|_| pg::Error::Conversion)?;
+                let error = r.get::<_, Option<Vec<u8>>>(2)?
+                    .map(|bytes| String::from_utf8(bytes).map_err(|_| pg::Error::Conversion))
+                    .transpose()?;
+                Ok((r.get(0)?, finished, error))
+            },
         ).optional()?;
         let path_denied = last.as_ref().is_some_and(|(state, _, error)| state == "failed"
             && error.as_deref().is_some_and(project_path_access_denied));
@@ -731,7 +756,7 @@ fn evaluate(
         &Evaluation {
             candidates: offered,
             input,
-            context,
+            max_parallel: p.max_parallel,
             command: c.id,
             decision: None,
             resolved: false,
@@ -748,9 +773,7 @@ fn evaluate(
 }
 
 pub(super) fn assigned_git(tx: &Transaction<'_>, id: TicketId) -> Result<Option<TargetGitPlan>> {
-    let raw: Option<String> = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
-        [id.to_string()], |r| r.get(0)).optional()?;
-    Ok(match raw.map(|s| serde_json::from_str::<Evaluation>(&s)).transpose()?.and_then(|e| e.decision) {
+    Ok(match super::workflow_storage::load_routing_evaluation(tx, id, false)?.and_then(|e| e.decision) {
         Some(Decision::TargetGit { git, worktree_prompt: Some(_), .. }) => Some(git),
         _ => None,
     })
@@ -761,17 +784,21 @@ pub(super) fn session_context(
 ) -> Result<Option<String>> {
     // Context transfer does not require a live OpenCode session or access to
     // the old checkout. Only read the last saved result in this project.
-    let report: Option<String> = tx.query_row(
-        "SELECT ((c.data)::jsonb #>> ARRAY['result','agent','summary'])
+    let report: Option<Vec<u8>> = tx.query_row(
+        "SELECT cr.agent_summary_utf8
          FROM commands c JOIN streams s ON s.id=c.stream_id
+         LEFT JOIN command_agents ca ON ca.command_id=c.id
+         JOIN command_results cr ON cr.command_id=c.id AND cr.kind='agent'
          WHERE s.project_id=$1 AND c.state='succeeded'
-           AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','continuation','root_command_id']),c.id)=$2
-           AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
-           AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')=''
-           AND ((c.data)::jsonb #>> ARRAY['result','agent','summary']) IS NOT NULL
+           AND COALESCE(ca.continuation_root,c.id)=$2
+           AND c.kind='run_agent'
+           AND COALESCE(ca.role,'')=''
          ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
         params![project.to_string(), root.to_string()], |row| row.get(0),
     ).optional()?;
+    let report = report
+        .map(|bytes| String::from_utf8(bytes).map_err(|_| StoreError::Internal))
+        .transpose()?;
     Ok(report.map(|report| report.chars().take(6000).collect()))
 }
 
@@ -845,7 +872,7 @@ pub(super) fn continue_task(
                 params![owner.id.to_string(), t.id.to_string()],
             )?;
             super::work::save_stream(tx, &mut owner, StreamState::Queued)?;
-            let prepare:String=tx.query_row("SELECT id FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' ORDER BY rowid DESC NULLS LAST LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
+            let prepare:String=tx.query_row("SELECT id FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' ORDER BY rowid DESC NULLS LAST LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
             tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES($1,$2,$3,$4,$5)",params![t.id.to_string(),owner.id.to_string(),prepare,prompt,c.id.to_string()])?;
             t.execution_command = Some(c.id);
             t.status = TicketState::InProgress;
@@ -870,7 +897,7 @@ pub(super) fn continue_task(
 fn retired_session(tx: &Transaction<'_>, root: CommandId, stream: StreamId) -> Result<bool> {
     Ok(super::sessions::closed(tx, root)? || super::draft_resets::retired(tx, stream)?
         || super::work::published_worktree(tx, stream)?
-        || tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['state'])='stopped')",
+        || tx.query_row("SELECT EXISTS(SELECT 1 FROM runtime_terminations WHERE stream_id=$1 AND state='stopped')",
             [stream.to_string()], |row| row.get(0))?)
 }
 

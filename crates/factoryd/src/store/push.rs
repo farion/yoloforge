@@ -24,7 +24,7 @@ impl Store {
         if now < next {
             return Ok(None);
         }
-        let latest:u64=tx.query_row("SELECT COALESCE(MAX(e.sequence),0) FROM events e JOIN questions q ON q.id=e.aggregate_id WHERE e.kind IN ('question.created','question.updated') AND e.sequence>$1 AND ((q.data)::jsonb #>> ARRAY['state']) IN ('pending','rejected') AND COALESCE(((q.data)::jsonb #>> ARRAY['orchestration_note']),'')<>$2 AND NOT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=q.command_id)",params![cursor,QUESTION_AUTOMATION_PENDING],|r|r.get(0))?;
+        let latest:u64=tx.query_row("SELECT COALESCE(MAX(e.sequence),0) FROM events e JOIN questions q ON q.id=e.aggregate_id WHERE e.kind IN ('question.created','question.updated') AND e.sequence>$1 AND q.state IN ('pending','rejected') AND q.orchestration_note<>$2 AND NOT EXISTS(SELECT 1 FROM commands c JOIN directs d ON d.stream_id=c.stream_id WHERE c.id=q.command_id)",params![cursor,QUESTION_AUTOMATION_PENDING],|r|r.get(0))?;
         if latest == 0 {
             // An answered question no longer needs a notification, even after an uncertain POST.
             tx.execute("UPDATE push_delivery SET cursor=GREATEST(cursor,pending),pending=0,attempts=0,next_attempt=0 WHERE id=1",[])?;
@@ -57,8 +57,12 @@ mod tests {
         // Minimal foreign-key parents; delivery only inspects the durable question state.
         {
             let db = store.0.get().unwrap();
-            db.execute_batch("INSERT INTO projects(id,data) VALUES('p','{}');
-                INSERT INTO streams(id,project_id,data) VALUES('s','p','{}');
+            db.execute_batch("INSERT INTO projects(id,revision,key,name,repository,base_branch,created_ms,
+                    deleted,paused,max_sessions,profile_toolchain,profile_start_command,profile_test_command,
+                    profile_provider_id,profile_model_id) VALUES('p',1,'P','Push','/repo','main',1,
+                    false,false,2,'','','','','');
+                INSERT INTO streams(id,project_id,revision,goal,runner_id,ownership_epoch,branch,status,created_ms)
+                    VALUES('s','p',1,'Push','r',1,'factory/s','completed',1);
                 INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES('c','s','r','succeeded','{}'); INSERT INTO questions(id,command_id,kind,external_id,data) VALUES('q','c','form','f','{\"state\":\"pending\"}'); INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES('question.created','q',1,'{}');").unwrap();
         }
         let sequence = store.claim_push("first", 1000).unwrap().unwrap();

@@ -35,6 +35,11 @@ pub enum Event {
     Access(Result<AccessView, String>),
     TaskPayload(TicketId, Revision, u64, Result<Ticket, String>),
     IntentArchivePage(u64, Result<IntentArchivePage, String>),
+    DesktopWindow(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>, Option<u64>,
+        Vec<factory_protocol::desktop_reads::IntentCounts>,std::collections::BTreeMap<TicketId,usize>,
+        std::collections::BTreeMap<CommandId,factory_protocol::desktop_reads::QuestionCounts>),
+    IntentContext(TicketId, Result<factory_protocol::desktop_reads::IntentContext,String>),
+    SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
 }
@@ -145,6 +150,8 @@ pub struct Backend {
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
     intent_archive_read: Option<AbortTask>,
+    desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
+    desktop_previous: Vec<factory_protocol::desktop_reads::ViewQuery>,
     pub generation: u64,
     storage_tx: tokio::sync::mpsc::UnboundedSender<StorageWrite>,
     #[cfg(test)]
@@ -153,6 +160,7 @@ pub struct Backend {
 impl Backend {
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
+        let (desktop_scope,_) = tokio::sync::watch::channel(factory_protocol::desktop_reads::ViewQuery::default());
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(3)
             .enable_all()
@@ -186,6 +194,8 @@ impl Backend {
             desktop_id: None,
             connection: None,
             intent_archive_read: None,
+            desktop_scope,
+            desktop_previous: Vec::new(),
             generation: 0,
             storage_tx,
             #[cfg(test)]
@@ -246,6 +256,7 @@ impl Backend {
             return Ok(());
         }
         let sender = self.sender();
+        let mut scope = self.desktop_scope.subscribe();
         self.connection = Some(self.runtime.spawn(async move {
             let mut cursor = None;
             let mut feed: Option<AbortTask> = None;
@@ -256,22 +267,49 @@ impl Backend {
             let mut online = false;
             let (dirty_tx, mut dirty_rx) = tokio::sync::watch::channel(0_u64);
             let mut first = true;
+            let mut project_details=std::collections::BTreeMap::<ProjectId,Project>::new();
             loop {
                 if !first {
-                    wait_for_snapshot(&mut dirty_rx, if online && live_presence {
+                    let delay = if online && live_presence {
                         Duration::from_secs(60)
                     } else if online {
                         Duration::from_secs(10)
                     } else {
                         Duration::from_secs(3)
-                    }, Duration::from_millis(250)).await;
+                    };
+                    tokio::select! {
+                        _ = scope.changed() => {},
+                        _ = wait_for_snapshot(&mut dirty_rx,delay,Duration::from_millis(250)) => {},
+                    }
                 }
                 first = false;
                 if !online {
                     sender.send(Event::ConnectionAttemptStarted);
                 }
-                match client.paged_desktop_snapshot().await {
-                    Ok((snapshot, peer)) => {
+                let query = scope.borrow_and_update().clone();
+                let result=client.desktop_view(&query).await;
+                if *scope.borrow()!=query { first=true; continue; }
+                match result {
+                    Ok((mut view, peer)) => {
+                        if *scope.borrow()!=query { first=true; continue; }
+                        if let Some(id)=query.project.or_else(||view.snapshot.projects.first().map(|p|p.id)) {
+                            if let Some(metadata)=view.snapshot.projects.iter_mut().find(|p|p.id==id) {
+                                if project_details.get(&id).is_none_or(|p|p.revision!=metadata.revision) {
+                                    if let Ok(project)=client.desktop_project_detail(id).await {
+                                        if project_details.len()>=8 { project_details.clear(); }
+                                        project_details.insert(id,project);
+                                    }
+                                }
+                                if let Some(project)=project_details.get(&id).filter(|p|p.revision==metadata.revision) {
+                                    *metadata=project.clone();
+                                }
+                            }
+                        }
+                        if *scope.borrow()!=query { first=true; continue; }
+                        let mut snapshot = view.snapshot;
+                        snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
+                        let attachments=view.rows.iter().map(|row|(row.id,row.attachment_count)).collect();
+                        sender.send(Event::DesktopWindow(query.clone(),view.next,view.next_sequence,view.counts,attachments,view.question_counts));
                         snapshots.succeeded();
                         online = true;
                         live_presence = snapshot.server_capabilities.iter()
@@ -311,6 +349,7 @@ impl Backend {
                         cursor = Some(snapshot.event_cursor);
                         if feed.as_ref().is_none_or(|t| t.0.is_finished()) {
                             let client = client.clone(); let dirty = dirty_tx.clone(); let mut after = snapshot.event_cursor;
+                            let selection=scope.clone();
                             feed = Some(AbortTask(tokio::spawn(async move {
                                 let mut reconnecting = false;
                                 loop {
@@ -320,7 +359,9 @@ impl Backend {
                                         if reconnecting { dirty.send_modify(|v| *v = v.wrapping_add(1)); }
                                         while let Ok(Some(e)) = stream.next().await {
                                             after = e.sequence;
-                                            dirty.send_modify(|v| *v = v.wrapping_add(1));
+                                            if desktop_event_relevant(&selection.borrow(),&e) {
+                                                dirty.send_modify(|v| *v = v.wrapping_add(1));
+                                            }
                                         }
                                     }
                                     reconnecting = true;
@@ -361,7 +402,44 @@ impl Backend {
     pub fn is_connected(&self) -> bool {
         self.client.is_some()
     }
+    pub fn set_desktop_scope(&mut self,query: factory_protocol::desktop_reads::ViewQuery) {
+        let mut current = self.desktop_scope.borrow().clone();
+        current.before_key=None; current.before_id=None; current.before_sequence=None;
+        if current!=query {
+            self.desktop_previous.clear();
+            self.desktop_scope.send_replace(query);
+        }
+    }
+    pub fn next_desktop_page(&mut self,next: Option<factory_protocol::desktop_reads::PageCursor>,sequence: Option<u64>) {
+        if next.is_none() && sequence.is_none() { return; }
+        let mut query = self.desktop_scope.borrow().clone();
+        self.desktop_previous.push(query.clone());
+        query.before_key=next.as_ref().map(|c| c.sort_key);
+        query.before_id=next.map(|c| c.id);
+        query.before_sequence=sequence;
+        self.desktop_scope.send_replace(query);
+    }
+    pub fn has_previous_desktop_page(&self) -> bool { !self.desktop_previous.is_empty() }
+    pub fn previous_desktop_page(&mut self) {
+        if let Some(query)=self.desktop_previous.pop() { self.desktop_scope.send_replace(query); }
+    }
+    pub fn intent_context(&self,id: TicketId,before: Option<u64>) {
+        let Some(client)=self.client.clone() else { return; };
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            sender.send(Event::IntentContext(id,client.intent_context(id,before).await.map_err(|e|e.to_string())));
+        });
+    }
+    pub fn session_context(&self,root: CommandId,before: Option<u64>) {
+        let Some(client)=self.client.clone() else { return; };
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            sender.send(Event::SessionContext(root,before,client.session_context(root,before).await.map_err(|e|e.to_string())));
+        });
+    }
     pub fn disconnect(&mut self) {
+        self.desktop_previous.clear();
+        self.desktop_scope.send_replace(Default::default());
         self.cancel_intent_archive_read();
         if let Some(task) = self.connection.take() {
             task.abort();
@@ -829,6 +907,178 @@ impl Backend {
     }
 }
 
+#[cfg(test)]
+mod indexed_reads_tests {
+    use super::*;
+    use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
+
+    #[test]
+    fn indexed_page_cursor_survives_frames_but_not_filter_or_server_changes() {
+        let mut backend=Backend::new(egui::Context::default());
+        let query=ViewQuery {project:Some(ProjectId::new()),view:"tasks".into(),..Default::default()};
+        backend.set_desktop_scope(query.clone());
+        let cursor=PageCursor {sort_key:42,id:TicketId::new().to_string()};
+        backend.next_desktop_page(Some(cursor.clone()),None);
+        backend.set_desktop_scope(query.clone());
+        assert_eq!(backend.desktop_scope.borrow().before_id,Some(cursor.id));
+        assert!(backend.has_previous_desktop_page());
+        backend.previous_desktop_page();
+        assert_eq!(*backend.desktop_scope.borrow(),query);
+        backend.next_desktop_page(None,Some(12));
+        let changed=ViewQuery {q:"different".into(),..query};
+        backend.set_desktop_scope(changed.clone());
+        assert_eq!(*backend.desktop_scope.borrow(),changed);
+        assert!(!backend.has_previous_desktop_page());
+        backend.disconnect();
+        assert_eq!(*backend.desktop_scope.borrow(),ViewQuery::default());
+    }
+
+    #[test]
+    fn indexed_changes_ignore_other_projects_and_other_open_sessions() {
+        let project=ProjectId::new();
+        let root=CommandId::new();
+        let query=ViewQuery {project:Some(project),session:Some(root),..Default::default()};
+        let mut event=FactoryEvent {sequence:1,kind:"command.updated".into(),
+            aggregate_id:CommandId::new().to_string(),created_unix_ms:1,
+            payload:serde_json::json!({"project_id":ProjectId::new(),"root_command_id":root})};
+        assert!(!desktop_event_relevant(&query,&event));
+        event.payload["project_id"]=serde_json::json!(project);
+        assert!(desktop_event_relevant(&query,&event));
+        event.payload["root_command_id"]=serde_json::json!(CommandId::new());
+        assert!(!desktop_event_relevant(&query,&event));
+        event.kind="project.updated".into();
+        assert!(desktop_event_relevant(&query,&event),"Project selection metadata must refresh");
+        event.kind="unknown".into();
+        event.payload=serde_json::Value::Null;
+        assert!(desktop_event_relevant(&query,&event),"Unknown scope is invalidated conservatively");
+    }
+
+    #[tokio::test]
+    async fn indexed_client_never_falls_back_to_full_snapshot_on_old_server() {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let server=std::thread::spawn(move || {
+            let (mut stream,_)=listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut request=Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte=[0];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            let header=String::from_utf8(request).unwrap();
+            assert!(header.starts_with("POST /v1/desktop/view HTTP/1.1\r\n"));
+            let length=header.lines().find_map(|line|line.to_ascii_lowercase()
+                .strip_prefix("content-length: ").and_then(|value|value.parse::<usize>().ok())).unwrap();
+            let mut body=vec![0;length];
+            stream.read_exact(&mut body).unwrap();
+            let query: ViewQuery=serde_json::from_slice(&body).unwrap();
+            assert_eq!(query.view,"tasks");
+            stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let client=FactoryClient::new_desktop(&endpoint,"indexed-test-token-at-least-32-bytes",RequestId::new()).unwrap();
+        let result=client.desktop_view(&ViewQuery {view:"tasks".into(),..Default::default()}).await;
+        assert!(matches!(result,Err(ClientError::Http {status,..}) if status.as_u16()==404));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn indexed_project_detail_uses_the_selected_resource_without_snapshot_fallback() {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let project=ProjectId::new();
+        let server=std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream,_)=listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut request=Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte=[0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                assert!(String::from_utf8(request).unwrap().starts_with(
+                    &format!("GET /v1/projects/{project} HTTP/1.1\r\n")));
+                stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        let client=FactoryClient::new_desktop(&endpoint,"indexed-test-token-at-least-32-bytes",RequestId::new()).unwrap();
+        assert!(matches!(client.project(project).await,Err(ClientError::Http {status,..}) if status.as_u16()==404));
+        assert!(matches!(client.desktop_project_detail(project).await,Err(ClientError::Http {status,..}) if status.as_u16()==404));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn indexed_runner_status_is_scoped_and_rejects_another_runners_response() {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let runner=RunnerId::new();
+        let server=std::thread::spawn(move || {
+            for returned in [runner,RunnerId::new()] {
+                let (mut stream,_)=listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut request=Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte=[0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let header=String::from_utf8(request).unwrap();
+                assert!(header.starts_with(&format!("GET /v1/desktop/runners/{runner}/work-status HTTP/1.1\r\n")));
+                let body=serde_json::to_string(&factory_protocol::RunnerWorkStatus {
+                    runner_id:returned,busy:true,ready:false,
+                }).unwrap();
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let client=FactoryClient::new_desktop(&endpoint,"indexed-test-token-at-least-32-bytes",RequestId::new()).unwrap();
+        let status=client.runner_work_status(runner).await.unwrap();
+        assert!(status.busy);
+        assert!(!status.ready);
+        assert!(matches!(client.runner_work_status(runner).await,Err(ClientError::InvalidResponse)));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn indexed_runner_status_never_uses_snapshot_when_endpoint_is_missing() {
+        use std::io::{Read,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint=format!("http://{}",listener.local_addr().unwrap());
+        let runner=RunnerId::new();
+        let server=std::thread::spawn(move || {
+            let (mut stream,_)=listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut request=Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                let mut byte=[0];
+                stream.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+            }
+            assert!(String::from_utf8(request).unwrap().starts_with(
+                &format!("GET /v1/desktop/runners/{runner}/work-status HTTP/1.1\r\n")));
+            stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let client=FactoryClient::new_desktop(&endpoint,"indexed-test-token-at-least-32-bytes",RequestId::new()).unwrap();
+        assert!(matches!(client.runner_work_status(runner).await,
+            Err(ClientError::Http {status,..}) if status.as_u16()==404));
+        server.join().unwrap();
+    }
+}
+
+fn desktop_event_relevant(query: &factory_protocol::desktop_reads::ViewQuery,event: &FactoryEvent) -> bool {
+    if event.kind.starts_with("project.") || event.payload.is_null() { return true; }
+    if let (Some(project),Some(owner))=(query.project,event.payload["project_id"].as_str()) {
+        if project.to_string()!=owner { return false; }
+    }
+    if let (Some(root),Some(owner))=(query.session,event.payload["root_command_id"].as_str()) {
+        if root.to_string()!=owner && query.intent.is_none_or(|id|event.aggregate_id!=id.to_string()) { return false; }
+    }
+    true
+}
+
 fn decode_preview(
     bytes: Vec<u8>,
     full: bool,
@@ -870,7 +1120,7 @@ impl SnapshotStatus {
             ClientError::Http { status, code, .. } =>
                 status.is_server_error() || status.as_u16() == 429
                     || (status.as_u16() == 404 && code.is_none()),
-            ClientError::InvalidResponse => false,
+            ClientError::InvalidResponse | ClientError::DesktopReadTooLarge => false,
         };
         // Only an already established connection gets a grace attempt.
         !std::mem::take(&mut self.can_retry) || !transient
@@ -1104,6 +1354,8 @@ pub(crate) fn journal_reconcilable(method: &str, path: &str, body: &Value) -> bo
     matches!(method, "LOCAL_SSH_SAVE" | "RUNNER_HELPER") ||
         matches!(method, "POST" | "PATCH" | "PUT" | "DELETE") && (
             body["request_id"].is_string() || body["task"]["request_id"].is_string()
+            || (method == "POST" && path == "/v1/tasks/submit-with-model"
+                && body["submission"]["task"]["request_id"].is_string())
             || oauth_completion_path(method, path)
             || (method == "POST" && path.starts_with("/v1/devices/") && path.ends_with("/revoke"))
             || (method == "DELETE" && path.starts_with("/v1/projects/") && path.contains("/releases/")))

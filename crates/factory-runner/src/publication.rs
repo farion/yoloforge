@@ -7,7 +7,6 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -40,37 +39,34 @@ impl std::fmt::Display for PublicationConflict {
 impl std::error::Error for PublicationConflict {}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Plan {
+pub(crate) struct Plan {
     /// Original execution snapshot, distinct from the combined publication commit.
     /// Older journals used commit for both.
     #[serde(default)]
-    snapshot: Option<String>,
+    pub(crate) snapshot: Option<String>,
     #[serde(default)]
-    merger_target: Option<String>,
+    pub(crate) merger_target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    recovery_failed_at: Option<String>,
+    pub(crate) recovery_failed_at: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    recovery_reported: bool,
+    pub(crate) recovery_reported: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    checkout_preview: Option<LocalLayers>,
-    stream: StreamId,
-    epoch: u64,
-    target: PathBuf,
-    repository: PathBuf,
-    branch: String,
-    parent: String,
-    commit: String,
-    published: bool,
+    pub(crate) checkout_preview: Option<LocalLayers>,
+    pub(crate) stream: StreamId,
+    pub(crate) epoch: u64,
+    pub(crate) target: PathBuf,
+    pub(crate) repository: PathBuf,
+    pub(crate) branch: String,
+    pub(crate) parent: String,
+    pub(crate) commit: String,
+    pub(crate) published: bool,
 }
 fn save(j: &Journal, id: CommandId, p: &Plan) -> Result<()> {
-    j.db.execute("INSERT INTO publications(command_id,data) VALUES(?1,?2) ON CONFLICT(command_id) DO UPDATE SET data=excluded.data",params![id.to_string(),serde_json::to_string(p)?])?;
-    Ok(())
+    j.save_publication(id, p)
 }
 
 fn load(j: &Journal, id: CommandId) -> Result<Option<Plan>> {
-    let raw: Option<String> = j.db.query_row("SELECT data FROM publications WHERE command_id=?1",
-        [id.to_string()], |row| row.get(0)).optional()?;
-    Ok(raw.map(|raw| serde_json::from_str(&raw)).transpose()?)
+    j.publication(id)
 }
 
 fn merger_parent(record: &Record) -> Result<Option<CommandId>> {
@@ -83,21 +79,13 @@ fn merger_parent(record: &Record) -> Result<Option<CommandId>> {
 // Conflict resolution now lives in the original worktree. A continuation
 // after a resolution must diff from the combined tree, not the old snapshot.
 fn previous_implementation(j: &Journal, record: &Record, managed: bool) -> Result<Option<String>> {
-    let previous: Option<(String, String)> = j.db.query_row(
-        "SELECT p.data,c.data FROM publications p JOIN commands c ON c.id=p.command_id
-         WHERE json_extract(p.data,'$.stream')=?1 AND json_extract(p.data,'$.epoch')=?2
-           AND json_extract(p.data,'$.published')=1
-            AND (?3=0 OR (json_extract(c.data,'$.command.agent_spec.role')=?4
-                AND (instr(json_extract(c.data,'$.command.agent_spec.prompt'),?5)>0
-                  OR instr(json_extract(c.data,'$.command.agent_spec.prompt'),?6)=1)))
-         ORDER BY p.rowid DESC LIMIT 1",
-        params![record.command.stream_id.to_string(), record.command.ownership_epoch,
-            managed, MERGER_ROLE, REVIEWED_MERGER_POLICY, DIRECT_MERGE_PREFIX],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    ).optional()?;
-    let Some((plan, command)) = previous else { return Ok(None); };
-    let plan: Plan = serde_json::from_str(&plan)?;
-    let command: Record = serde_json::from_str(&command)?;
+    let Some((plan, command)) = j.previous_published(
+        record.command.stream_id,
+        record.command.ownership_epoch,
+        managed,
+    )? else {
+        return Ok(None);
+    };
     if reviewed_merger(&command.command) {
         return Ok(Some(plan.commit));
     }
@@ -105,9 +93,7 @@ fn previous_implementation(j: &Journal, record: &Record, managed: bool) -> Resul
 }
 
 fn source_plan(j: &Journal, record: &Record, source: CommandId) -> Result<Plan> {
-    let raw: String = j.db.query_row("SELECT data FROM publications WHERE command_id=?1",
-        [source.to_string()], |r| r.get(0)).context("Original publication snapshot unavailable on this runner")?;
-    let plan: Plan = serde_json::from_str(&raw)?;
+    let plan: Plan = load(j, source)?.context("Original publication snapshot unavailable on this runner")?;
     ensure!(!plan.published && plan.stream == record.command.stream_id && plan.epoch == record.command.ownership_epoch,
         "Merger source no longer belongs to this execution");
     Ok(plan)
@@ -254,11 +240,11 @@ fn protect_local_edits(target: &Path, parent: &str, commit: &str) -> Result<()> 
 /// the working files. The reviewed commit must never contain either layer.
 /// The caller still needs a recoverable checkout update before publishing them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct LocalLayers {
-    original_index: String,
-    original_work: String,
-    staged: String,
-    unstaged: String,
+pub(crate) struct LocalLayers {
+    pub(crate) original_index: String,
+    pub(crate) original_work: String,
+    pub(crate) staged: String,
+    pub(crate) unstaged: String,
 }
 
 /// Describe the recoverable boundaries of a checkout update. Anything else
@@ -730,8 +716,7 @@ pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<(
         save(j, r.command.id, &confirmed)?;
         return Ok(());
     }
-    j.db.execute("INSERT OR IGNORE INTO publications(command_id,data) VALUES(?1,?2)",
-        params![r.command.id.to_string(), serde_json::to_string(&plan)?])?;
+    j.insert_publication_if_absent(r.command.id, &plan)?;
     publish_with_summary(j, r, args, "")?.context("Missing publication destination")?;
     Ok(())
 }
@@ -788,8 +773,7 @@ pub(crate) fn cleanup_merged_worktree(j: &Journal, r: &Record, args: &Args) -> R
 fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
     // Publication already journaled may be recovering after it advanced the
     // target. In that case the existing plan is the durable proof.
-    let already_planned: bool = j.db.query_row("SELECT EXISTS(SELECT 1 FROM publications WHERE command_id=?1)",
-        [r.command.id.to_string()], |row| row.get(0))?;
+    let already_planned: bool = j.has_publication(r.command.id)?;
     if !already_planned {
         verify_merger(j, r, args)?;
     }
@@ -1272,10 +1256,7 @@ fn promote_local(target: &Path, repository: &Path, plan: &Plan, reference: &str,
 }
 
 pub(crate) fn published_unchanged_tree(journal: &Journal, id: CommandId) -> Result<bool> {
-    let raw: Option<String> = journal.db.query_row("SELECT data FROM publications WHERE command_id=?1",
-        [id.to_string()], |row| row.get(0)).optional()?;
-    let Some(raw) = raw else { return Ok(false); };
-    let plan: Plan = serde_json::from_str(&raw)?;
+    let Some(plan) = load(journal, id)? else { return Ok(false); };
     let Some(snapshot) = plan.snapshot else { return Ok(false); };
     let tree = git(&plan.repository, &["rev-parse", &format!("{snapshot}^{{tree}}")])?;
     let parent_tree = git(&plan.repository, &["rev-parse", &format!("{snapshot}^1^{{tree}}")])?;
@@ -1301,39 +1282,11 @@ pub(crate) fn review_diff(journal: &Journal, id: CommandId) -> Result<String> {
 }
 
 pub(crate) fn recovery_candidate(journal: &Journal, position: usize) -> Result<Option<CommandId>> {
-    let candidates: i64 = journal.db.query_row(
-        &format!("SELECT COUNT(*) {RECOVERY_CANDIDATES}"), [], |row| row.get(0),
-    )?;
-    if candidates == 0 { return Ok(None); }
-    let id: String = journal.db.query_row(
-        &format!("SELECT p.command_id {RECOVERY_CANDIDATES} ORDER BY p.rowid LIMIT 1 OFFSET ?1"),
-        [position as u64 % candidates as u64], |row| row.get(0),
-    )?;
-    Ok(Some(id.parse()?))
+    journal.publication_recovery_candidate(position)
 }
 
 pub(crate) fn review_snapshot_candidate(journal: &Journal, position: usize) -> Result<Option<CommandId>> {
-    let mut statement = journal.db.prepare(
-        "SELECT id FROM commands
-         WHERE json_extract(data,'$.reported')=1
-           AND COALESCE(json_extract(data,'$.recovery_required'),0)=0
-           AND COALESCE(json_extract(data,'$.command.agent_spec.read_only'),0)=0
-         AND COALESCE(json_extract(data,'$.command.agent_spec.role'),'') IN ('','implementer')
-           AND json_extract(data,'$.result.agent.phase')='succeeded'
-           AND (instr(json_extract(data,'$.result.agent.summary'),?1)=1
-                OR instr(json_extract(data,'$.result.agent.summary'),?2)=1
-                OR instr(json_extract(data,'$.result.agent.summary'),?3)>0)
-           AND NOT EXISTS(SELECT 1 FROM publications p WHERE p.command_id=commands.id
-                            AND json_extract(p.data,'$.recovery_reported')=1)
-          ORDER BY rowid DESC",
-    )?;
-    let ids = statement.query_map(params![PUBLICATION_BLOCKED_PREFIX, PUBLICATION_CONFLICT_PREFIX,
-        "Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:"], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(ids[position % ids.len()].parse()?))
+    journal.review_snapshot_candidate(position)
 }
 
 pub(crate) fn recover_review_snapshot(
@@ -1352,9 +1305,7 @@ pub(crate) fn recover_review_snapshot(
     let report = agent.summary.split_once("\n\nAgentenergebnis:\n")
         .map_or(agent.summary.as_str(), |(_, report)| report);
     prepare_for_review(journal, &record, args, report)?.context("Missing review snapshot destination")?;
-    let raw: String = journal.db.query_row("SELECT data FROM publications WHERE command_id=?1",
-        [id.to_string()], |row| row.get(0))?;
-    let plan: Plan = serde_json::from_str(&raw)?;
+    let plan: Plan = load(journal, id)?.context("Missing review publication plan")?;
     ensure!(!plan.published, "Review snapshot was already published");
     Ok(factory_protocol::ReportRecoveredReviewSnapshot {
         request_id: RequestId::new(),
@@ -1365,21 +1316,8 @@ pub(crate) fn recover_review_snapshot(
     })
 }
 
-const RECOVERY_CANDIDATES: &str = "FROM publications p JOIN commands c ON c.id=p.command_id
-    WHERE json_extract(c.data,'$.reported')=1
-         AND COALESCE(json_extract(c.data,'$.recovery_required'),0)=0
-         AND COALESCE(json_extract(c.data,'$.command.agent_spec.defer_publication'),0)=0
-      AND COALESCE(json_extract(p.data,'$.recovery_reported'),0)=0
-      AND json_extract(c.data,'$.result.agent.phase')='succeeded'
-      AND json_extract(p.data,'$.snapshot') IS NOT NULL
-      AND (instr(json_extract(c.data,'$.result.agent.summary'),'[yoloforge:publication-blocked]')=1
-           OR instr(json_extract(c.data,'$.result.agent.summary'),
-              'Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:')>0)";
-
 pub(crate) fn acknowledge_recovery(journal: &Journal, id: CommandId) -> Result<()> {
-    journal.db.execute("UPDATE publications SET data=json_set(data,'$.recovery_reported',json('true'))
-        WHERE command_id=?1", [id.to_string()])?;
-    Ok(())
+    journal.acknowledge_publication_recovery(id)
 }
 
 pub(crate) fn recover_prepared(
@@ -1399,10 +1337,7 @@ pub(crate) fn recover_prepared(
     {
         return Ok(None);
     }
-    let raw: Option<String> = journal.db.query_row("SELECT data FROM publications WHERE command_id=?1",
-        [id.to_string()], |row| row.get(0)).optional()?;
-    let Some(raw) = raw else { return Ok(None); };
-    let mut plan: Plan = serde_json::from_str(&raw)?;
+    let Some(mut plan) = load(journal, id)? else { return Ok(None); };
     let Some(snapshot) = plan.snapshot.clone() else { return Ok(None); };
     ensure!(plan.stream == record.command.stream_id && plan.epoch == record.command.ownership_epoch
         && plan.branch == spec.base_branch && fs::canonicalize(&setup.repository_source)? == plan.target,
@@ -1464,9 +1399,7 @@ pub(crate) fn publication_sync_source(j: &Journal, id: CommandId) -> Result<(Pat
 }
 
 pub(crate) fn published_commit(j: &Journal, id: CommandId) -> Result<String> {
-    let raw: String = j.db.query_row("SELECT data FROM publications WHERE command_id=?1",
-        [id.to_string()], |row| row.get(0))?;
-    let plan: Plan = serde_json::from_str(&raw)?;
+    let plan: Plan = load(j, id)?.context("Bestätigter Veröffentlichungsplan fehlt")?;
     ensure!(plan.published, "Ergebnis wurde nicht übernommen");
     ensure!(git(&plan.target, &["rev-parse", &format!("{}^{{tree}}", plan.commit)])?
         != git(&plan.target, &["rev-parse", &format!("{}^{{tree}}", plan.parent)])?,
@@ -1477,15 +1410,9 @@ pub(crate) fn published_commit(j: &Journal, id: CommandId) -> Result<String> {
 /// The Merger publishes from a detached worktree, not from the stream's
 /// original workspace. Export the confirmed commit rather than that old HEAD.
 pub(crate) fn managed_export_commit(j: &Journal, command: &RunnerCommand, repository: &Path) -> Result<Option<String>> {
-    let raw: Option<String> = j.db.query_row(
-        "SELECT data FROM publications WHERE json_extract(data,'$.stream')=?1
-         AND json_extract(data,'$.epoch')=?2 AND json_extract(data,'$.published')=1
-         ORDER BY rowid DESC LIMIT 1",
-        params![command.stream_id.to_string(), command.ownership_epoch],
-        |row| row.get(0),
-    ).optional()?;
-    let Some(raw) = raw else { return Ok(None); };
-    let plan: Plan = serde_json::from_str(&raw)?;
+    let Some(plan) = j.latest_published_for_stream(command.stream_id, command.ownership_epoch)? else {
+        return Ok(None);
+    };
     let base = &command.workspace_spec.as_ref().context("Workspace specification missing")?.base_branch;
     ensure!(plan.branch == *base && workspace::common_dir(&plan.repository)? == repository,
         "Managed publication does not match the checkpoint repository");
@@ -2386,16 +2313,7 @@ mod tests {
     async fn resumes_pinned_snapshot_after_target_fast_forward_without_resnapshotting_new_edits() {
         let f = fixture().await;
         publish(&f.journal, &f.record, &f.args).unwrap();
-        let raw: String = f
-            .journal
-            .db
-            .query_row(
-                "SELECT data FROM publications WHERE command_id=?1",
-                [f.record.command.id.to_string()],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let mut plan: Plan = serde_json::from_str(&raw).unwrap();
+        let mut plan: Plan = load(&f.journal, f.record.command.id).unwrap().unwrap();
         plan.published = false;
         save(&f.journal, f.record.command.id, &plan).unwrap();
         git(

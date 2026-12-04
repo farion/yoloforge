@@ -1,0 +1,94 @@
+//! Sample off the async request/heartbeat path; readers only clone cached data.
+use factory_core::resources::ResourceUsage;
+use std::{collections::BTreeSet, sync::{Mutex, OnceLock}, time::{Duration, SystemTime, UNIX_EPOCH}};
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+
+static LATEST: OnceLock<Mutex<Option<ResourceUsage>>> = OnceLock::new();
+
+pub fn latest() -> Option<ResourceUsage> {
+    let cache = LATEST.get_or_init(|| {
+        let _ = std::thread::Builder::new().name("resource-sampler".into()).spawn(sample);
+        Mutex::new(None)
+    });
+    cache.lock().ok()?.clone().filter(|usage| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+        now.saturating_sub(usage.captured_unix_ms) < 30_000
+    })
+}
+
+fn descendants(root: Pid, parents: &[(Pid, Option<Pid>)]) -> BTreeSet<Pid> {
+    let mut selected = BTreeSet::from([root]);
+    loop {
+        let previous = selected.len();
+        for &(pid, parent) in parents {
+            if parent.is_some_and(|parent| selected.contains(&parent)) { selected.insert(pid); }
+        }
+        if selected.len() == previous { return selected; }
+    }
+}
+
+fn refresh_kind() -> ProcessRefreshKind {
+    // sysinfo includes Linux threads even for `nothing()`. Their RSS is the
+    // owning process's RSS, so counting tasks would multiply RAM by thread count.
+    ProcessRefreshKind::nothing().without_tasks().with_cpu().with_memory()
+}
+
+fn sample() {
+    // get_or_init installs the cache before this worker writes its first sample.
+    let mut system = System::new();
+    let mut primed = false;
+    loop {
+        system.refresh_cpu_usage();
+        system.refresh_memory();
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true,
+            refresh_kind());
+        let parents = system.processes().iter().map(|(pid, process)| (*pid, process.parent())).collect::<Vec<_>>();
+        let selected = descendants(Pid::from_u32(std::process::id()), &parents);
+        let mut cpu = 0.0;
+        let mut memory = 0u64;
+        for pid in selected {
+            if let Some(process) = system.process(pid) {
+                cpu += process.cpu_usage();
+                memory = memory.saturating_add(process.memory());
+            }
+        }
+        let usage = ResourceUsage {
+            captured_unix_ms: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
+            host_cpu_percent: primed.then(|| system.global_cpu_usage()),
+            host_memory_used_bytes: system.used_memory(),
+            host_memory_total_bytes: system.total_memory(),
+            process_cpu_percent: primed.then_some(cpu),
+            process_memory_bytes: memory,
+        };
+        if usage.valid() {
+            if let Some(cache) = LATEST.get() {
+                if let Ok(mut cache) = cache.lock() { *cache = Some(usage); }
+            }
+        }
+        primed = true;
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telemetry_does_not_count_threads_as_independent_processes() {
+        assert!(!refresh_kind().tasks());
+        let mut system = System::new();
+        let current = Pid::from_u32(std::process::id());
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[current]), true, refresh_kind());
+        assert_eq!(system.processes().len(), 1);
+        assert!(system.process(current).unwrap().memory() > 0);
+    }
+
+    #[test]
+    fn sums_only_the_service_tree_regardless_of_process_order() {
+        let pid = Pid::from_u32;
+        let parents = [(pid(4), Some(pid(3))), (pid(3), Some(pid(2))),
+            (pid(9), None), (pid(2), Some(pid(1))), (pid(1), None)];
+        assert_eq!(descendants(pid(2), &parents), BTreeSet::from([pid(2), pid(3), pid(4)]));
+    }
+}

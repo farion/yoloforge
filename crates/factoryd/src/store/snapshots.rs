@@ -1,47 +1,112 @@
 //! Defer attachment bytes before they cross the DB connection, not after
 //! allocating and deserializing every historical input in the HTTP worker.
-//! Keep array order, metadata and all other record fields unchanged.
+//! Keep array order and routing metadata. Long execution prompts are explicit
+//! previews; originals stay available through the command-payload endpoint.
 use super::*;
-
-macro_rules! ticket_without_input_bytes {
-    () => { "jsonb_set(jsonb_set(j.value, '{images}',
-        COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-            FROM jsonb_array_elements(j.value->'images') WITH ORDINALITY a(item,pos)), '[]'::jsonb)),
-        '{files}', COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-            FROM jsonb_array_elements(j.value->'files') WITH ORDINALITY a(item,pos)), '[]'::jsonb))" };
-}
 
 type ArchiveSummaries = std::collections::BTreeMap<ProjectId, IntentArchiveSummary>;
 
+const INTENT_ARCHIVE_SQL: &str = "
+    WITH page AS MATERIALIZED (
+        SELECT t.id,t.created_ms FROM tickets t
+        JOIN archived_intents a ON a.id=t.id AND a.project_id=$1
+        JOIN active_projects p ON p.id=t.project_id
+        WHERE t.project_id=$1
+            AND ($3::bigint IS NULL OR (t.created_ms,t.id)<($3::bigint,$4::text))
+            AND ($2='' OR EXISTS (
+                SELECT 1 FROM unnest(ARRAY[t.title,t.intent_title,t.key,t.description,t.prompt]) f(value)
+                WHERE strpos(factory_archive_lower(f.value),factory_archive_lower($2))>0))
+        ORDER BY t.created_ms DESC,t.id DESC LIMIT $5
+    ), input_counts AS (
+        SELECT a.ticket_id,count(*) AS attachment_count FROM ticket_attachments a
+        JOIN page ON page.id=a.ticket_id GROUP BY a.ticket_id
+    )
+    SELECT t.id,t.key,
+        CASE WHEN char_length(t.title)>160 THEN left(t.title,159)||'…' ELSE t.title END AS title,
+        CASE WHEN char_length(t.intent_title)>160 THEN left(t.intent_title,159)||'…'
+            ELSE t.intent_title END AS intent_title,
+        t.prompt IS NOT NULL AS has_prompt,
+        CASE WHEN char_length(text.preview)>320 THEN left(text.preview,319)||'…'
+            ELSE text.preview END AS preview,
+        t.status,t.execution_command,t.created_ms,COALESCE(inputs.attachment_count,0) AS attachment_count
+    FROM page JOIN tickets t ON t.id=page.id
+    LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN t.prompt ~ '[^[:space:]]' THEN t.prompt ELSE t.description END AS preview
+    ) text ORDER BY t.created_ms DESC,t.id DESC";
+
+fn archive_row(row: &pg::Row) -> pg::Result<IntentArchiveRow> {
+    Ok(IntentArchiveRow {
+        id:row.get::<_,String>("id")?.parse().map_err(|_|pg::Error::Conversion)?,
+        key:row.get("key")?,title:row.get("title")?,intent_title:row.get("intent_title")?,
+        has_prompt:row.get("has_prompt")?,preview:row.get("preview")?,
+        status:super::relational::read_status(&row.get::<_,String>("status")?).map_err(|_|pg::Error::Conversion)?,
+        execution_command:row.get::<_,Option<String>>("execution_command")?
+            .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+        created_unix_ms:row.get("created_ms")?,attachment_count:row.get("attachment_count")?,
+    })
+}
+
+fn archive_excerpt(s: &str) -> String {
+    if s.chars().count() > 480 {
+        let mut out: String = s.chars().take(479).collect();
+        out.push('…');
+        out
+    } else {
+        s.to_owned()
+    }
+}
+
+fn to_archive_context_ticket(mut t: Ticket) -> Ticket {
+    t.images.clear();
+    t.files.clear();
+    t.depends_on.clear();
+    t.acceptance_criteria.clear();
+    t.title = archive_excerpt(&t.title);
+    t.intent_title = t.intent_title.map(|s| archive_excerpt(&s));
+    t.prompt = t.prompt.map(|s| archive_excerpt(&s));
+    t.description = archive_excerpt(&t.description);
+    t.routing_note = archive_excerpt(&t.routing_note);
+    t
+}
+
 pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>, Vec<Ticket>, ArchiveSummaries)> {
-    let mut statement = tx.prepare(concat!("
-        WITH archived AS MATERIALIZED (SELECT * FROM archived_intents)
-        SELECT (CASE WHEN a.id IS NOT NULL THEN t.archive_metadata ELSE ", ticket_without_input_bytes!(), " END)::text,
-            NULL::text, NULL::bigint, NULL::bigint, t.rowid, a.id IS NOT NULL
-        FROM tickets t LEFT JOIN archived a ON a.id=t.id
-        CROSS JOIN LATERAL (SELECT CASE WHEN a.id IS NULL THEN t.data::jsonb END AS value OFFSET 0) j
-        WHERE (a.id IS NULL OR a.has_context OR (t.archive_metadata->>'status'<>'cancelled'
-                AND (t.archive_metadata->>'updated_unix_ms')::bigint >= $1::bigint))
-          AND NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-        UNION ALL
-        SELECT NULL::text, project_id, count(*), bit_xor(hashtextextended(id,revision)), NULL::bigint, false
-        FROM archived GROUP BY project_id ORDER BY 5 NULLS FIRST"))?;
+    let mut summaries = ArchiveSummaries::new();
+    {
+        let mut stmt = tx.prepare(
+            "SELECT project_id, count(*), COALESCE(bit_xor(hashtextextended(id,revision)),0)
+             FROM archived_intents GROUP BY project_id"
+        )?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, usize>(1)?, r.get::<_, i64>(2)?)))? {
+            let (project, count, version) = row?;
+            summaries.insert(project.parse().map_err(|_| StoreError::Internal)?, IntentArchiveSummary { count, version });
+        }
+    }
     // The Overview keeps recent successes visible for two minutes without
     // reintroducing older standalone archive records to the snapshot.
-    let rows = statement.query_map([crate::unix_ms().saturating_sub(120_000)], |row| Ok((row.get::<_, Option<String>>(0)?,
-        row.get::<_, Option<String>>(1)?, row.get::<_, Option<usize>>(2)?,
-        row.get::<_, Option<i64>>(3)?, row.get::<_, bool>(5)?)))?;
+    let mut statement = tx.prepare(
+        "WITH archived AS MATERIALIZED (SELECT * FROM archived_intents)
+         SELECT t.id, a.id IS NOT NULL
+         FROM tickets t LEFT JOIN archived a ON a.id=t.id
+         WHERE (a.id IS NULL OR a.has_context OR (t.status<>'cancelled' AND t.updated_ms >= $1::bigint))
+           AND NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+         ORDER BY t.rowid NULLS FIRST"
+    )?;
+    let selected = statement.query_map([crate::unix_ms().saturating_sub(120_000)], |row| {
+        Ok((
+            row.get::<_, String>(0)?.parse::<TicketId>().map_err(|_| pg::Error::Conversion)?,
+            row.get::<_, bool>(1)?,
+        ))
+    })?.collect::<pg::Result<Vec<_>>>()?;
+    let all_ids: Vec<TicketId> = selected.iter().map(|(id, _)| *id).collect();
+    let loaded = super::relational::tickets_without_blobs(tx, &all_ids)?;
     let mut tickets = Vec::new();
     let mut context = Vec::new();
-    let mut summaries = ArchiveSummaries::new();
-    for row in rows {
-        match row? {
-            (Some(data), None, None, None, true) => context.push(serde_json::from_str(&data)?),
-            (Some(data), None, None, None, false) => tickets.push(serde_json::from_str(&data)?),
-            (None, Some(project), Some(count), Some(version), false) => {
-                summaries.insert(project.parse().map_err(|_| StoreError::Internal)?, IntentArchiveSummary { count, version });
-            }
-            _ => return Err(StoreError::Internal),
+    for ((_, is_archived), ticket) in selected.into_iter().zip(loaded) {
+        if is_archived {
+            context.push(to_archive_context_ticket(ticket));
+        } else {
+            tickets.push(ticket);
         }
     }
     Ok((tickets, context, summaries))
@@ -60,37 +125,11 @@ impl Store {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
         let rows = {
-            let mut statement = tx.prepare("
-                WITH page AS MATERIALIZED (
-                    SELECT t.id, (t.archive_metadata->>'created_unix_ms')::bigint AS created
-                    FROM tickets t JOIN archived_intents a ON a.id=t.id AND a.project_id=$1
-                    JOIN active_projects p ON p.id=t.project_id
-                    WHERE t.project_id=$1
-                      AND ($3::bigint IS NULL OR ((t.archive_metadata->>'created_unix_ms')::bigint,t.id)<($3::bigint,$4::text))
-                      AND ($2='' OR EXISTS (
-                          SELECT FROM (SELECT t.data::jsonb AS doc OFFSET 0) j,
-                            unnest(ARRAY[j.doc->>'title',j.doc->>'intent_title',j.doc->>'key',
-                                j.doc->>'description',j.doc->>'prompt']) f(value)
-                          WHERE strpos(factory_archive_lower(f.value),factory_archive_lower($2))>0))
-                    ORDER BY created DESC,t.id DESC LIMIT $5
-                )
-                SELECT jsonb_build_object(
-                    'id', p.id, 'key', COALESCE(j.doc->>'key',''),
-                    'title', j.doc->>'title',
-                    'intent_title', j.doc->>'intent_title',
-                    'has_prompt', j.doc->>'prompt' IS NOT NULL,
-                    'preview', CASE WHEN j.doc->>'prompt' ~ '[^[:space:]]'
-                        THEN j.doc->>'prompt' ELSE j.doc->>'description' END,
-                    'status', j.doc->'status', 'execution_command', j.doc->'execution_command',
-                    'created_unix_ms', p.created,
-                    'attachment_count', j.doc->'attachment_count')::text
-                FROM page p JOIN tickets t ON t.id=p.id
-                CROSS JOIN LATERAL (SELECT t.archive_metadata AS doc) j
-                ORDER BY p.created DESC,p.id DESC")?;
+            let mut statement = tx.prepare(INTENT_ARCHIVE_SQL)?;
             let rows = statement.query_map(params![project.to_string(), query.q,
                 before.as_ref().map(|(time, _)| *time), before.as_ref().map(|(_, id)| id),
-                INTENT_ARCHIVE_PAGE_SIZE + 1], |row| row.get::<_, String>(0))?;
-            rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect::<Result<Vec<IntentArchiveRow>>>()?
+                INTENT_ARCHIVE_PAGE_SIZE + 1], archive_row)?;
+            rows.collect::<pg::Result<Vec<_>>>()?
         };
         tx.commit()?;
         let mut rows = rows;
@@ -102,27 +141,25 @@ impl Store {
     }
 }
 
-pub(super) const TICKETS: &str = concat!("SELECT ", ticket_without_input_bytes!(), "::text
-    FROM tickets t CROSS JOIN LATERAL (SELECT t.data::jsonb AS value OFFSET 0) j
-    WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-    ORDER BY t.rowid NULLS FIRST");
-
-pub(super) const COMMANDS: &str = "
-    SELECT (CASE WHEN jsonb_typeof(j.value->'agent_spec')='object' THEN
-        jsonb_set(j.value, '{agent_spec}', jsonb_set(jsonb_set(j.value->'agent_spec', '{images}',
-            COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-                FROM jsonb_array_elements(j.value->'agent_spec'->'images') WITH ORDINALITY a(item,pos)), '[]'::jsonb)),
-            '{files}', COALESCE((SELECT jsonb_agg(item || '{\"data\":\"\"}'::jsonb ORDER BY pos)
-                FROM jsonb_array_elements(j.value->'agent_spec'->'files') WITH ORDINALITY a(item,pos)), '[]'::jsonb)))
-        ELSE j.value END)::text
-    FROM commands c CROSS JOIN LATERAL (SELECT c.data::jsonb AS value OFFSET 0) j
-    ORDER BY c.rowid NULLS FIRST";
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{database::Connection, store::records};
-    use serde_json::{json, Value};
+    use crate::database::Connection;
+
+    #[test]
+    fn relational_archive_query_filters_before_limit_and_counts_only_page_inputs() {
+        let sql=INTENT_ARCHIVE_SQL;
+        for forbidden in ["json", "t.data", "archive_metadata", "desktop_metadata", "b.content"] {
+            assert!(!sql.contains(forbidden), "Archive reads must not use {forbidden}");
+        }
+        let limit=sql.find("LIMIT $5").unwrap();
+        assert!(sql.find("(t.created_ms,t.id)<").unwrap()<limit);
+        assert!(sql.find("strpos(factory_archive_lower").unwrap()<limit);
+        assert!(sql.contains("ORDER BY t.created_ms DESC,t.id DESC LIMIT $5"));
+        assert!(sql.contains("JOIN page ON page.id=a.ticket_id"));
+        assert!(sql.contains("WHEN t.prompt ~ '[^[:space:]]' THEN t.prompt ELSE t.description"));
+        assert!(sql.contains("char_length(text.preview)>320"));
+    }
 
     #[test]
     fn large_intent_archive_is_paged_searchable_and_absent_from_regular_ticket_data() {
@@ -155,8 +192,7 @@ mod tests {
         oldest.prompt = Some(format!("{} Prompt-Only Needle", "original ".repeat(900)));
         oldest.files.push(PromptFile { name: "old.txt".into(), mime: "text/plain".into(), data: "YQ==".repeat(8000) });
         let insert = |ticket: &Ticket| {
-            tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,$3,$4)",
-                params![ticket.id.to_string(), ticket.project_id.to_string(), ticket.revision.0, serde_json::to_string(ticket).unwrap()]).unwrap();
+            super::relational::save_ticket(&tx, ticket).unwrap();
         };
         insert(&oldest);
         expected.push((oldest.created_unix_ms, oldest.id));
@@ -252,24 +288,49 @@ mod tests {
             let id = TicketId::new();
             let stream = StreamId::new();
             let command = CommandId::new();
-            let ticket = json!({"id":id,"project_id":project,"revision":1,"key":format!("ARCH-{index}"),
+            let ticket: Ticket = serde_json::from_value(serde_json::json!({
+                "id":id,"project_id":project,"revision":1,"key":format!("ARCH-{index}"),
                 "title":"Archive classification","description":"","acceptance_criteria":"","priority":1,
                 "status":status,"created_unix_ms":1,"updated_unix_ms":1,
-                // First case verifies fallback to historical stream membership, without a current link.
-                "execution_command": (index != 0).then_some(command)});
-            let progress = json!({"phase":"succeeded","summary":summary,"session_id":agent_session_id(command),"message_id":agent_message_id(command)});
-            let run = json!({"id":command,"stream_id":stream,"runner_id":runner,"ownership_epoch":1,
+                "execution_command": (index != 0).then_some(command)
+            })).unwrap();
+            let progress = serde_json::json!({"phase":"succeeded","summary":summary,"session_id":agent_session_id(command),"message_id":agent_message_id(command)});
+            let run: RunnerCommand = serde_json::from_value(serde_json::json!({
+                "id":command,"stream_id":stream,"runner_id":runner,"ownership_epoch":1,
                 "kind":"run_agent","state":state,"result":{"agent":progress},"created_unix_ms":1,
-                "agent_spec":{"role":role,"read_only":false},"workspace_spec":{"setup":{}}});
-            tx.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,1,$3)",
-                params![id.to_string(), project.to_string(), ticket.to_string()]).unwrap();
-            tx.execute("INSERT INTO streams(id,project_id,data) VALUES($1,$2,$3)", params![stream.to_string(),
-                project.to_string(), json!({"ticket_ids":[id]}).to_string()]).unwrap();
-            tx.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,$4,$5)",
-                params![command.to_string(), stream.to_string(), runner.to_string(), state, run.to_string()]).unwrap();
-            if let Some(state) = question {
-                tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form','test',$3)",
-                    params![QuestionId::new().to_string(), command.to_string(), json!({"state":state}).to_string()]).unwrap();
+                "agent_spec":{
+                    "prompt":"work","role":role,"read_only":false,
+                    "profile":{"toolchain":"rust","start_command":"","test_command":"","provider_id":"p","model_id":"m"}
+                },
+                "workspace_spec":{
+                    "project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main",
+                    "setup":{"runner_id":runner,"repository_source":"factory:managed","repository_path":""}
+                }
+            })).unwrap();
+            super::relational::save_ticket(&tx, &ticket).unwrap();
+            super::relational::save_stream(&tx,&Workstream {
+                id:stream,project_id:project,revision:Revision(1),goal:"Archive classification".into(),
+                runner_id:runner,ownership_epoch:1,branch:format!("factory/{stream}"),
+                status:StreamState::Completed,created_unix_ms:1,checkpoint:None,ticket_ids:vec![id],
+            }).unwrap();
+            super::command_storage::save(&tx, &run).unwrap();
+            if let Some(qstate) = question {
+                let qid = QuestionId::new();
+                super::structured_storage::save_question(&tx, &Question {
+                    id: qid,
+                    command_id: command,
+                    session_id: agent_session_id(command),
+                    update_seq: Revision(1),
+                    external: ExternalQuestion {
+                        external_id: "test".into(),
+                        kind: QuestionKind::Form,
+                        payload: serde_json::json!({"id":"test","fields":[]}),
+                    },
+                    state: super::structured_storage::read_question_state(qstate).unwrap(),
+                    answer: None,
+                    answer_request: None,
+                    orchestration_note: String::new(),
+                }).unwrap();
             }
             if archived { expected.insert(id); }
         }
@@ -280,44 +341,42 @@ mod tests {
 
     #[test]
     fn database_projection_defers_only_bytes_preserving_order_metadata_and_full_records() {
-        let mut db = Connection::open_test(":memory:").unwrap();
-        db.execute_batch("CREATE TABLE tickets(id TEXT,data TEXT,rowid BIGINT);
-            CREATE TABLE deleted_intents(ticket_id TEXT);
-            CREATE TABLE commands(data TEXT,rowid BIGINT);").unwrap();
-        let inputs = json!({
-            "images":[{"name":"second","data":"x".repeat(1_000_000),"hash":"two"},
-                {"name":"first","data":"y".repeat(1_000_000),"hash":"one"}],
-            "files":[{"name":"notes","data":"z".repeat(1_000_000),"mime":"text/plain"}]
-        });
-        let ticket = json!({"title":"kept","images":inputs["images"],"files":inputs["files"]});
-        let command = json!({"id":"agent","agent_spec":{
-            "prompt":"unchanged","images":inputs["images"],"files":inputs["files"]},
-            "result":{"summary":"kept"}});
-        db.execute("INSERT INTO tickets VALUES($1,$2,1)", crate::pg_params!["visible", ticket.to_string()]).unwrap();
-        db.execute("INSERT INTO tickets VALUES($1,$2,2)", crate::pg_params!["deleted", ticket.to_string()]).unwrap();
-        db.execute("INSERT INTO deleted_intents VALUES($1)", ["deleted"]).unwrap();
-        for (i, value) in [json!({"id":"missing-spec"}), json!({"id":"null-spec","agent_spec":null}), command.clone()].iter().enumerate() {
-            db.execute("INSERT INTO commands VALUES($1,$2)", crate::pg_params![value.to_string(), i]).unwrap();
-        }
-        let tx = db.read_transaction().unwrap();
-        let projected: Vec<Value> = records(&tx, TICKETS).unwrap();
-        let commands: Vec<Value> = records(&tx, COMMANDS).unwrap();
-        let mut expected = ticket.clone();
-        for key in ["images","files"] {
-            for item in expected[key].as_array_mut().unwrap() { item["data"] = json!(""); }
-        }
-        assert_eq!(projected, vec![expected]);
-        assert_eq!(commands[0], json!({"id":"missing-spec"}));
-        assert_eq!(commands[1], json!({"id":"null-spec","agent_spec":null}));
-        let mut expected = command.clone();
-        for key in ["images","files"] {
-            for item in expected["agent_spec"][key].as_array_mut().unwrap() { item["data"] = json!(""); }
-        }
-        assert_eq!(commands[2], expected);
-        assert!(serde_json::to_string(&commands).unwrap().len() < 500);
-        let originals: Vec<Value> = records(&tx, "SELECT data FROM commands ORDER BY rowid").unwrap();
-        assert_eq!(originals[2], command, "Lazy input loading must still receive the original bytes");
-        let originals: Vec<Value> = records(&tx, "SELECT data FROM tickets ORDER BY rowid").unwrap();
-        assert_eq!(originals, vec![ticket.clone(), ticket]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("projection");
+        let store = Store::open_test(&path).unwrap();
+        let project = store.create_project(CreateProject {
+            name: "Projection".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+            request_id: RequestId::new(), key: None, logo: None, runner_mapping: None,
+        }).unwrap().id;
+        let mut db = Connection::open_test(&path).unwrap();
+        let tx = db.transaction().unwrap();
+        tx.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
+        let visible: Ticket = serde_json::from_value(serde_json::json!({
+            "id": TicketId::new(), "project_id": project, "revision": 1, "key": "PROJ-1",
+            "draft": false, "status": "backlog", "title": "kept", "description": "",
+            "acceptance_criteria": "", "priority": 1, "created_unix_ms": 1, "updated_unix_ms": 1,
+            "images": [
+                {"name": "second", "mime": "image/png", "data": "eA==".repeat(1000)},
+                {"name": "first", "mime": "image/png", "data": "eQ==".repeat(1000)}
+            ],
+            "files": [{"name": "notes", "mime": "text/plain", "data": "eg==".repeat(1000)}]
+        })).unwrap();
+        let mut deleted = visible.clone();
+        deleted.id = TicketId::new();
+        deleted.key = "PROJ-2".into();
+        super::relational::save_ticket(&tx, &visible).unwrap();
+        super::relational::save_ticket(&tx, &deleted).unwrap();
+        tx.execute("INSERT INTO deleted_intents(ticket_id) VALUES($1)", [deleted.id.to_string()]).unwrap();
+        let projected = super::relational::select_tickets_without_blobs(
+            &tx,
+            "SELECT t.id FROM tickets t WHERE NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id) ORDER BY t.rowid NULLS FIRST",
+            [],
+        ).unwrap();
+        assert_eq!(projected.len(), 1);
+        assert_eq!(projected[0].images[0].name, "second");
+        assert_eq!(projected[0].images[1].name, "first");
+        assert!(projected[0].images.iter().all(|i| i.data.is_empty()));
+        assert!(projected[0].files.iter().all(|f| f.data.is_empty()));
+        assert_eq!(super::relational::load_ticket(&tx, visible.id).unwrap(), visible);
     }
 }

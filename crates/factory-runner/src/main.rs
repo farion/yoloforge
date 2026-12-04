@@ -850,15 +850,11 @@ async fn run(mut args: Args) -> Result<()> {
         );
     }
     if let Some(id) = args.publish_result {
-        let snapshot = client.snapshot().await?;
         let record = journal
             .record(id)?
             .ok_or_else(|| anyhow::anyhow!("Command missing from local journal"))?;
-        let current = snapshot
-            .commands
-            .iter()
-            .find(|c| c.id == id)
-            .ok_or_else(|| anyhow::anyhow!("Command missing from Factory"))?;
+        let ctx = client.command_execution_context(id).await?;
+        let current = &ctx.command;
         anyhow::ensure!(
             current.kind == CommandKind::RunAgent
                 && current.state == CommandState::Succeeded
@@ -866,11 +862,7 @@ async fn run(mut args: Args) -> Result<()> {
                 && matches!(&record.result,Some(CommandOutput::Agent{agent}) if agent.phase==AgentPhase::Succeeded),
             "Only successful agent results can be published"
         );
-        let owner = snapshot
-            .streams
-            .iter()
-            .find(|s| s.id == current.stream_id)
-            .ok_or_else(|| anyhow::anyhow!("Stream missing"))?;
+        let owner = &ctx.stream;
         anyhow::ensure!(
             owner.runner_id == args.id
                 && owner.ownership_epoch == current.ownership_epoch
@@ -881,9 +873,7 @@ async fn run(mut args: Args) -> Result<()> {
             let (base_branch, target_commit) =
                 publication::verify_integrated_snapshot(&record, integrated)?;
             let mut matched = 0;
-            for ticket in snapshot.tickets.iter().filter(|ticket|
-                !ticket.draft && ticket.status != TicketState::Cancelled
-                    && ticket.execution_command == Some(id) && owner.ticket_ids.contains(&ticket.id))
+            for ticket in &ctx.tickets
             {
                 client.management_request(
                     "POST", &format!("/v1/tickets/{}/reconcile-publication", ticket.id),
@@ -900,20 +890,11 @@ async fn run(mut args: Args) -> Result<()> {
             return Ok(());
         }
         anyhow::ensure!(
-            !snapshot.commands.iter().any(|c| snapshot
-                .streams
-                .iter()
-                .any(|s| s.id == c.stream_id && s.project_id == owner.project_id)
-                && matches!(c.state, CommandState::Pending | CommandState::Accepted)),
+            !ctx.project_has_active_commands,
             "Project has unfinished work; publication deferred"
         );
         anyhow::ensure!(
-            snapshot
-                .commands
-                .iter()
-                .rev()
-                .find(|c| c.stream_id == owner.id && c.kind == CommandKind::RunAgent)
-                .is_some_and(|c| c.id == id),
+            ctx.is_latest_stream_agent,
             "A newer execution exists"
         );
         let target =
@@ -1249,7 +1230,8 @@ async fn run(mut args: Args) -> Result<()> {
             Err(ClientError::Http { status, .. }) if status.is_server_error() => {
                 delay = Duration::from_secs(3);
             }
-            Err(error @ ClientError::Http { .. }) | Err(error @ ClientError::InvalidResponse) => {
+            Err(error @ ClientError::Http { .. }) | Err(error @ ClientError::InvalidResponse)
+                | Err(error @ ClientError::DesktopReadTooLarge) => {
                 return Err(anyhow::Error::new(error).context(if registration.is_some() {
                     "Factory rejected the runner heartbeat"
                 } else {

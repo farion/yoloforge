@@ -348,6 +348,28 @@ nebeneinander im gemeinsamen Graphen, ohne zusätzliche Gruppierungsoption.
 Projektübergreifend genutzte Dienste erscheinen nur einmal in einer gemeinsam
 beschrifteten Gruppe; Instanzen ohne Zuordnung separat.
 
+Factory und Runner zeigen CPU und RAM direkt in ihrer Kachel: Dienst-CPU und
+residenten Speicher inklusive Kindprozessen, dazu Host-CPU und belegten/gesamten
+Host-RAM. 100 % Dienst-CPU entspricht einem logischen CPU-Kern; 100 % Host-CPU
+entspricht allen Kernen. Gemeinsam genutzte Speicherseiten können bei der
+Prozesssumme mehrfach gezählt werden. Separat betriebene Dienste wie der
+PostgreSQL-Container gehören nicht zum Factory-Prozessbaum, sind aber in den
+Hostwerten enthalten. Mehrere Runner auf demselben Host zeigen dieselben
+Hostwerte; diese nicht addieren. Die Messung läuft alle fünf Sekunden außerhalb
+der Anfrageverarbeitung und wird nur als flüchtige Präsenz übertragen.
+Offline-/fehlende Messungen werden ausdrücklich markiert, nicht als 0 angezeigt.
+Für die Anzeige GUI, Factory und Runner aktualisieren; neue Runner senden
+Ressourcenwerte nur, wenn der Server die Unterstützung bei der Registrierung
+bestätigt.
+
+Desktop-Snapshots übertragen lange technische Ausführungs-Prompts nur als
+Vorschau mit „…“. Die ursprüngliche Nutzereingabe bleibt vollständig. Vollständige
+Ausführungsprofile sind weiterhin über die Laufdetails abrufbar; Archiv, Runner
+und gespeicherte Originale werden nicht gekürzt. Die Anhangbereinigung läuft
+separat in wiederaufnehmbaren, begrenzten Schritten. Blockierte Löschaufträge
+werden höchstens einmal pro Minute neu geprüft; eine explizite Zuordnungsfreigabe
+wird beim nächsten Hintergrundlauf berücksichtigt.
+
 Client-Präsenz benötigt aktualisierte Clients und Server: Sie basiert auf
 authentifizierten HTTP-Kontakten, ist nach 30 Sekunden veraltet und wird nach
 fünf Minuten ausgeblendet. Sie wird nicht über einen Serverneustart hinweg als

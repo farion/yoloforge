@@ -534,7 +534,7 @@ fn print(value: &impl serde::Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }
-pub async fn execute(client: &FactoryClient, command: Command) -> Result<()> {
+ pub async fn execute(client: &FactoryClient, command: Command, before: Option<&str>) -> Result<()> {
     match command {
         Command::Scheduler { project } => print(&client.scheduler_policy(project).await?),
         Command::SchedulerSet {
@@ -1032,14 +1032,7 @@ pub async fn execute(client: &FactoryClient, command: Command) -> Result<()> {
         Command::Question {
             command: QuestionCommand::List { command },
         } => {
-            let values: Vec<_> = client
-                .snapshot()
-                .await?
-                .questions
-                .into_iter()
-                .filter(|q| command.is_none_or(|id| q.command_id == id))
-                .collect();
-            print(&values)
+            print(&client.list_questions(command,before).await?)
         }
         Command::Question {
             command:
@@ -1156,14 +1149,7 @@ pub async fn execute(client: &FactoryClient, command: Command) -> Result<()> {
         Command::Stream {
             command: StreamCommand::List { project },
         } => {
-            let values: Vec<_> = client
-                .snapshot()
-                .await?
-                .streams
-                .into_iter()
-                .filter(|s| project.is_none_or(|p| s.project_id == p))
-                .collect();
-            print(&values)
+            print(&client.list_streams(project,before).await?)
         }
         Command::Stream {
             command:
@@ -1206,18 +1192,11 @@ pub async fn execute(client: &FactoryClient, command: Command) -> Result<()> {
                 .await?,
         ),
         Command::Commands { stream } => {
-            let values: Vec<_> = client
-                .snapshot()
-                .await?
-                .commands
-                .into_iter()
-                .filter(|c| stream.is_none_or(|s| c.stream_id == s))
-                .collect();
-            print(&values)
+            print(&client.list_commands(stream,before).await?)
         }
         Command::Project {
             command: ProjectCommand::List,
-        } => print(&client.snapshot().await?.projects),
+        } => print(&client.list_projects(before).await?),
         Command::Project {
             command:
                 ProjectCommand::Create {
@@ -1242,14 +1221,7 @@ pub async fn execute(client: &FactoryClient, command: Command) -> Result<()> {
         Command::Ticket {
             command: TicketCommand::List { project },
         } => {
-            let tickets: Vec<_> = client
-                .snapshot()
-                .await?
-                .tickets
-                .into_iter()
-                .filter(|t| project.is_none_or(|p| p == t.project_id))
-                .collect();
-            print(&tickets)
+            print(&client.list_tickets(project,before).await?)
         }
         Command::Ticket {
             command:

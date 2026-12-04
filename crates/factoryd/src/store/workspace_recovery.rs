@@ -3,11 +3,11 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-struct Evaluation {
-    revision: Revision,
-    controller: CommandId,
-    repair: Option<TicketId>,
-    outcome: String,
+pub(super) struct Evaluation {
+    pub revision: Revision,
+    pub controller: CommandId,
+    pub repair: Option<TicketId>,
+    pub outcome: String,
 }
 
 #[derive(Deserialize)]
@@ -22,20 +22,11 @@ enum Decision {
 }
 
 fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    let raw: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=$1",
-        [id.to_string()],
-        |r| r.get(0),
-    )?;
-    Ok(serde_json::from_str(&raw)?)
+    super::command_storage::load(tx,id)
 }
 
 fn save(tx: &Transaction<'_>, c: CommandId, t: TicketId, e: &Evaluation) -> Result<()> {
-    tx.execute(
-        "INSERT INTO workspace_recoveries(command_id,ticket_id,data) VALUES($1,$2,$3)
-        ON CONFLICT(command_id) DO UPDATE SET data=excluded.data",
-        params![c.to_string(), t.to_string(), serde_json::to_string(e)?],
-    )?;
+    super::workflow_storage::save_workspace_recovery(tx, c, t, e)?;
     event(
         tx,
         "orchestrator.workspace_recovery",
@@ -47,11 +38,8 @@ fn save(tx: &Transaction<'_>, c: CommandId, t: TicketId, e: &Evaluation) -> Resu
 pub(super) fn resume_after_clarification(
     tx: &Transaction<'_>, ticket: &mut Ticket, source: CommandId, controller: CommandId,
 ) -> Result<()> {
-    let raw: String = tx.query_row(
-        "SELECT data FROM workspace_recoveries WHERE command_id=$1 AND ticket_id=$2",
-        params![source.to_string(), ticket.id.to_string()], |r| r.get(0),
-    ).optional()?.ok_or(StoreError::WorkConflict)?;
-    let mut e: Evaluation = serde_json::from_str(&raw)?;
+    let mut e = super::workflow_storage::load_workspace_recovery(tx, source, ticket.id)?
+        .ok_or(StoreError::WorkConflict)?;
     if e.controller != controller || e.outcome != "awaiting clarification" || e.revision != ticket.revision {
         return Err(StoreError::WorkConflict);
     }
@@ -80,24 +68,23 @@ fn report_blocker(tx: &Transaction<'_>, ticket: &mut Ticket, why: &str, solution
 impl Store {
     pub fn accept_intent_solution(&self, id: TicketId, body: AcceptIntentSolution) -> Result<Ticket> {
         let result = self.mutate(body.request_id, &format!("task.accept_solution/{id}"), &body, |tx| {
-            let raw: String = tx.query_row(
-                "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
+            let mut ticket=super::relational::select_tickets(tx,
+                "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
                  WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-                [id.to_string()], |row| row.get(0),
-            ).optional()?.ok_or(StoreError::NotFound)?;
-            let mut ticket: Ticket = serde_json::from_str(&raw)?;
+                [id.to_string()])?.pop().ok_or(StoreError::NotFound)?;
             if ticket.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
             if ticket.draft {
                 return Err(StoreError::WorkConflict);
             }
-            let raw: String = tx.query_row(
-                "SELECT payload FROM events WHERE kind=$1 AND aggregate_id=$2
-                    AND ((payload)::jsonb #>> ARRAY['command_id'])=$3 ORDER BY sequence DESC NULLS LAST LIMIT 1",
-                params![INTENT_ATTENTION_EVENT, id.to_string(), body.previous_command.to_string()], |row| row.get(0),
+            let problem = tx.query_row(
+                "SELECT COALESCE(ticket_id,aggregate_id) AS ticket_id,command_id,reason,solution,mcp_blocker_id,mcp_blocker_optional
+                 FROM events WHERE kind=$1 AND aggregate_id=$2 AND command_id=$3
+                 ORDER BY sequence DESC NULLS LAST LIMIT 1",
+                params![INTENT_ATTENTION_EVENT, id.to_string(), body.previous_command.to_string()],
+                super::structured_storage::problem_from_event_row,
             ).optional()?.ok_or(StoreError::WorkConflict)?;
-            let problem: IntentProblem = serde_json::from_str(&raw)?;
             if problem.solution == Some(IntentSolution::ReassignSession) {
                 if !matches!(ticket.status, TicketState::Backlog | TicketState::Ready)
                     || ticket.execution_command.is_some() || ticket.requested_session != Some(body.previous_command) {
@@ -211,35 +198,47 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         return Ok(());
     }
     let mut stmt = tx.prepare(
-        "SELECT t.data,c.data,e.data FROM tickets t
-         JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
+        "SELECT t.id,c.id,e.revision::text,e.controller_id,e.repair_ticket_id,e.outcome FROM tickets t
+         JOIN commands c ON c.id=t.execution_command
+         LEFT JOIN command_agents ca ON ca.command_id=c.id
+         LEFT JOIN command_results cr ON cr.command_id=c.id
          LEFT JOIN scheduler_runs r ON r.ticket_id=t.id
          LEFT JOIN workspace_recoveries e ON e.command_id=c.id
          WHERE t.project_id=$1 AND c.state='failed'
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          AND ((c.id=COALESCE(r.agent_id,r.prepare_id) AND (
-                ((c.data)::jsonb #>> ARRAY['kind'])='target_git' OR
-                (r.agent_id IS NULL AND ((c.data)::jsonb #>> ARRAY['kind'])='prepare_workspace')))
-           OR (((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
-               AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')=''
-               AND ((c.data)::jsonb #>> ARRAY['result','agent','phase'])='failed'
-               AND (((c.data)::jsonb #>> ARRAY['result','agent','summary']) IN ($2,$3)
+                c.kind='target_git' OR
+                (r.agent_id IS NULL AND c.kind='prepare_workspace')))
+           OR (c.kind='run_agent'
+               AND COALESCE(ca.role,'')=''
+               AND cr.agent_phase='failed'
+               AND (COALESCE(cr.workspace_identity_failed,false)
                     OR EXISTS(SELECT 1 FROM archive_status a WHERE a.command_id=c.id
-                    AND (((a.data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)))) ORDER BY c.rowid NULLS FIRST",
+                    AND a.final_scan_complete)))) ORDER BY c.rowid NULLS FIRST",
     )?;
     let rows = stmt
-        .query_map(params![p.project_id.to_string(), WORKSPACE_IDENTITY_FAILURE, WORKSPACE_SCRATCH_WRITE_FAILURE], |r| {
+        .query_map([p.project_id.to_string()], |r| {
+            let previous = match r.get::<_, Option<String>>(2)? {
+                Some(rev) => Some(Evaluation {
+                    revision: Revision(rev.parse().map_err(|_| pg::Error::Conversion)?),
+                    controller: r.get::<_, String>(3)?.parse().map_err(|_| pg::Error::Conversion)?,
+                    repair: r.get::<_, Option<String>>(4)?.map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
+                    outcome: r.get(5)?,
+                }),
+                None => None,
+            };
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, Option<String>>(2)?,
+                previous,
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     drop(stmt);
-    for (raw, failed, previous) in rows {
-        let mut t: Ticket = serde_json::from_str(&raw)?;
-        let failed: RunnerCommand = serde_json::from_str(&failed)?;
+    let ids=rows.iter().map(|(id,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+    let cmd_ids=rows.iter().map(|(_,id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
+    let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
+    for (((_,_,previous),failed),mut t) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         let agent = failed.kind == CommandKind::RunAgent;
         if t.draft
             || !(t.status == TicketState::InProgress || (agent && t.status == TicketState::Blocked))
@@ -274,7 +273,6 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         if latest != failed.id.to_string() {
             continue;
         }
-        let previous = previous.map(|raw| serde_json::from_str::<Evaluation>(&raw)).transpose()?;
         let clarified = previous.as_ref().is_some_and(|e| e.outcome == "clarified" && e.revision == t.revision);
         let clarification = super::questions::clarification_answer(tx, &t, "Recovery")?;
         if let Some(mut e) = previous.filter(|_| !clarified) {
@@ -287,12 +285,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 continue;
             }
             if let Some(id) = e.repair {
-                let raw: String = tx.query_row(
-                    "SELECT data FROM tickets WHERE id=$1",
-                    [id.to_string()],
-                    |r| r.get(0),
-                )?;
-                let repair: Ticket = serde_json::from_str(&raw)?;
+                let repair=super::relational::load_ticket(tx,id)?;
                 let execution = repair
                     .execution_command
                     .map(|id| command(tx, id))
@@ -367,8 +360,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         e.outcome = if applied {
                             format!("continued: {why}")
                         } else {
-                            let raw: String = tx.query_row("SELECT data FROM tickets WHERE id=$1", [t.id.to_string()], |r| r.get(0))?;
-                            t = serde_json::from_str(&raw)?;
+                            t=super::relational::load_ticket(tx,t.id)?;
                             escalate_agent(tx, &mut t, "Die bisherige Session kann nicht sicher fortgesetzt werden.")?;
                             "escalated: session continuation was not safe".into()
                         };
@@ -404,14 +396,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                             runner = owner.runner_id, evidence = serde_json::to_string(&failed.result)?, plan = prompt));
                         repair.created_unix_ms = super::super::unix_ms();
                         repair.updated_unix_ms = repair.created_unix_ms;
-                        tx.execute(
-                            "INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,1,$3)",
-                            params![
-                                repair.id.to_string(),
-                                repair.project_id.to_string(),
-                                serde_json::to_string(&repair)?
-                            ],
-                        )?;
+                        super::relational::save_ticket(tx,&repair)?;
                         // Preserve the original explicit model/skill/MCP scope.
                         for table in ["task_models", "task_skills", "task_local_mcps"] {
                             tx.execute(&format!("INSERT INTO {table}(ticket_id,data) SELECT $1,data FROM {table} WHERE ticket_id=$2"),
@@ -467,7 +452,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         let blocked: bool = tx.query_row(
             "SELECT
             (SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1)>=3 OR
-            EXISTS(SELECT 1 FROM workspace_recoveries WHERE ((data)::jsonb #>> ARRAY['repair'])=$1)",
+            EXISTS(SELECT 1 FROM workspace_recoveries WHERE repair_ticket_id=$1)",
             [t.id.to_string()],
             |r| r.get(0),
         )?;
@@ -491,10 +476,8 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
             "stream":owner,"prior_attempts":tx.query_row("SELECT COUNT(*) FROM workspace_recoveries WHERE ticket_id=$1",
              [t.id.to_string()], |r| r.get::<_,u32>(0))?});
         let prompt = if agent {
-            let excerpt: Option<String> = tx.query_row("SELECT data FROM excerpts WHERE command_id=$1", [failed.id.to_string()], |r| r.get(0)).optional()?;
-            let excerpt = excerpt.map(|raw| serde_json::from_str::<SessionExcerpt>(&raw)).transpose()?;
-            let recent: Vec<_> = excerpt.iter().flat_map(|e| e.messages.iter().rev()).take(4)
-                .map(|m| m.text.chars().take(750).collect::<String>()).collect();
+            let recent=super::excerpts::recovery_texts(tx,failed.id)?.iter()
+                .map(|text|text.chars().take(750).collect::<String>()).collect::<Vec<_>>();
             let knowledge = Store::select_knowledge(tx, t.project_id, &[t.id], Some(&owner.branch), 3000)?;
             let evidence = serde_json::json!({
                 "intent": t.prompt.as_deref().unwrap_or(&t.description).chars().take(3000).collect::<String>(),

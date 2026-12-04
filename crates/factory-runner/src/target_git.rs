@@ -6,27 +6,26 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use factory_core::*;
-use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 /// Write-ahead receipt: retries keep the exact commit, tag and destination.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct Execution {
-    spec: WorkspaceSpec,
-    path: std::path::PathBuf,
-    before: String,
-    commit: Option<String>,
-    tag: Option<String>,
-    push: Option<(String, String)>,
-    push_url: Option<String>,
-    expected: Option<String>,
+pub(crate) struct Execution {
+    pub(crate) spec: WorkspaceSpec,
+    pub(crate) path: std::path::PathBuf,
+    pub(crate) before: String,
+    pub(crate) commit: Option<String>,
+    pub(crate) tag: Option<String>,
+    pub(crate) push: Option<(String, String)>,
+    pub(crate) push_url: Option<String>,
+    pub(crate) expected: Option<String>,
     #[serde(default)]
-    publication: PushState,
+    pub(crate) publication: PushState,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-enum PushState {
+pub(crate) enum PushState {
     #[default]
     Unknown,
     Fresh,
@@ -487,37 +486,16 @@ pub fn execute(journal: &Journal, record: &mut Record, expected: Option<&str>) -
         } else {
             format!("command/{}", record.command.id)
         };
-        let raw: Option<String> = journal
-            .db
-            .query_row(
-                "SELECT data FROM target_git_executions WHERE id=?1",
-                [&key],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let mut saved: Option<Execution> = raw.map(|s| serde_json::from_str(&s)).transpose()?;
+        let mut saved: Option<Execution> = journal.target_git_execution(&key)?;
         if saved.is_none() {
             ensure!(!record.target_git_started,
                 "Git-Schritte ohne Ausführungsjournal unterbrochen; Ziel-Checkout und Remote prüfen");
             let mut proven_preflight = false;
-            let mut stmt = journal.db.prepare(
-                "SELECT data FROM commands WHERE id<>?1
-                AND json_extract(data,'$.command.stream_id')=?2
-                AND json_extract(data,'$.command.ownership_epoch')=?3
-                AND json_extract(data,'$.command.kind')='target_git'",
-            )?;
-            for raw in stmt.query_map(
-                params![
-                    record.command.id.to_string(),
-                    record.command.stream_id.to_string(),
-                    record.command.ownership_epoch
-                ],
-                |r| r.get::<_, String>(0),
+            for (previous, explicitly_unstarted) in journal.prior_target_git_records(
+                record.command.id,
+                record.command.stream_id,
+                record.command.ownership_epoch,
             )? {
-                let raw = raw?;
-                let metadata: serde_json::Value = serde_json::from_str(&raw)?;
-                let explicitly_unstarted = metadata["target_git_started"].as_bool() == Some(false);
-                let previous: Record = serde_json::from_str(&raw)?;
                 // The original v1 implementation emitted this exact pre-commit
                 // failure before any ref/push mutation. All other legacy
                 // outcomes lack sufficient evidence for automatic replay.
@@ -535,11 +513,7 @@ pub fn execute(journal: &Journal, record: &mut Record, expected: Option<&str>) -
         }
         let intent_key = record.command.intent_key.clone();
         execute_saved(&spec, intent_key.as_deref(), expected, &mut steps, &mut saved, |state| {
-            journal.db.execute(
-                "INSERT INTO target_git_executions(id,data) VALUES(?1,?2)
-                ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                params![key, serde_json::to_string(state)?],
-            )?;
+            journal.save_target_git_execution(&key, state)?;
             record.target_git_started = true;
             journal.save(record)?;
             Ok(())

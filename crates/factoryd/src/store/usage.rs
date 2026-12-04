@@ -21,27 +21,31 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
     }
     let mut stmt = tx.prepare("WITH command_usage AS MATERIALIZED (
             SELECT c.id,c.rowid,
-                COALESCE(NULLIF(j.data #>> ARRAY['agent_spec','role'],''),'work') AS role,
-                COALESCE(j.data #>> ARRAY['agent_spec','continuation','root_command_id'],c.id) AS root
+                COALESCE(NULLIF(a.role,''),'work') AS role,
+                COALESCE(a.continuation_root,c.id) AS root
             FROM commands c JOIN streams s ON s.id=c.stream_id
-            CROSS JOIN LATERAL (SELECT c.data::jsonb AS data OFFSET 0) j
+             LEFT JOIN command_agents a ON a.command_id=c.id
             WHERE s.project_id=$1
         ), samples AS (
             SELECT c.role,
-                ((m.data)::jsonb #>> ARRAY['model','providerID']) AS provider,
-                ((m.data)::jsonb #>> ARRAY['model','id']) AS model,
-                ((m.data)::jsonb #>> ARRAY['tokens']) AS tokens,
-                (CASE WHEN jsonb_typeof(((m.data)::jsonb #> ARRAY['cost']))='number'
-                      AND pg_input_is_valid(((m.data)::jsonb #>> ARRAY['cost']), 'double precision')
-                 THEN ((m.data)::jsonb #>> ARRAY['cost'])::double precision END) AS cost,
-                (((m.data)::jsonb #>> ARRAY['time','completed'])::bigint) IS NOT NULL AS completed,
-                CASE WHEN (CASE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((m.data)::jsonb #> ARRAY['time','created']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) END)='integer'
-                     THEN (((m.data)::jsonb #>> ARRAY['time','created'])::bigint) END AS created,
-                ((m.data)::jsonb #>> ARRAY['type']) AS message_type,
-                ROW_NUMBER() OVER (PARTITION BY c.root,a.message_id ORDER BY c.rowid DESC NULLS LAST,m.sequence DESC NULLS LAST) AS rank
-            FROM archive_messages a JOIN archive_message_usage m ON m.sequence=a.sequence
+                a.provider_id AS provider,
+                a.model_id AS model,
+                a.tokens_present,
+                a.tokens_input::text AS tokens_input,
+                a.tokens_output::text AS tokens_output,
+                a.tokens_reasoning::text AS tokens_reasoning,
+                a.tokens_cache_read::text AS tokens_cache_read,
+                a.tokens_cache_write::text AS tokens_cache_write,
+                a.cost_usd AS cost,
+                a.completed,
+                a.created_ms AS created,
+                a.message_type,
+                ROW_NUMBER() OVER (PARTITION BY c.root,a.message_id ORDER BY c.rowid DESC NULLS LAST,a.sequence DESC NULLS LAST) AS rank
+            FROM archive_messages a
             JOIN command_usage c ON c.id=a.command_id)
-            SELECT role,provider,model,tokens,cost,completed,created FROM samples WHERE rank=1 AND message_type='assistant'")?;
+            SELECT role,provider,model,tokens_present,tokens_input,tokens_output,tokens_reasoning,
+                tokens_cache_read,tokens_cache_write,cost,completed,created
+            FROM samples WHERE rank=1 AND message_type='assistant'")?;
     let mut rows = stmt.query([project.to_string()])?;
     let mut groups = std::collections::BTreeMap::new();
     let mut first_observed_unix_ms: Option<u64> = None;
@@ -58,12 +62,28 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
             ..Default::default()
         });
         group.assistant_messages += 1;
-        if !row.get::<_, bool>(5)? {
+        if !row.get::<_, bool>(10)? {
             group.unfinished_messages += 1;
         }
-        let raw = row.get::<_, Option<String>>(3).ok().flatten();
-        if let Some(tokens) = raw.and_then(|v| serde_json::from_str::<TokenUsage>(&v).ok()) {
-            if let Some(created) = row.get::<_, Option<i64>>(6)?.and_then(|ms| u64::try_from(ms).ok()) {
+        let tokens_present = row.get::<_, bool>(3)?;
+        let parse_tok = |idx: usize| -> Option<u64> {
+            row.get::<_, Option<String>>(idx).ok().flatten()?.parse().ok()
+        };
+        let tokens = if tokens_present {
+            Some(TokenUsage {
+                input: parse_tok(4).unwrap_or(0),
+                output: parse_tok(5).unwrap_or(0),
+                reasoning: parse_tok(6).unwrap_or(0),
+                cache: CacheUsage {
+                    read: parse_tok(7).unwrap_or(0),
+                    write: parse_tok(8).unwrap_or(0),
+                },
+            })
+        } else {
+            None
+        };
+        if let Some(tokens) = tokens {
+            if let Some(created) = row.get::<_, Option<i64>>(11)?.and_then(|ms| u64::try_from(ms).ok()) {
                 first_observed_unix_ms = Some(first_observed_unix_ms.map_or(created, |first| first.min(created)));
             }
             fn add(a: &mut u64, b: u64) -> Result<()> {
@@ -82,7 +102,7 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
         }
         // Archive content is untrusted. Non-numeric/negative values are unknown.
         let cost = row
-            .get::<_, Option<f64>>(4)
+            .get::<_, Option<f64>>(9)
             .ok()
             .flatten()
             .filter(|v| v.is_finite() && *v >= 0.0);
@@ -107,6 +127,9 @@ pub(super) fn observed_token_totals(
     commands: &[RunnerCommand],
 ) -> Result<ObservedTokenTotals> {
     use std::collections::BTreeMap;
+    if commands.is_empty() { return Ok(ObservedTokenTotals::default()); }
+    let roots = commands.iter().map(|c|c.session_root().to_string())
+        .collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
 
     let prompts: BTreeMap<_, _> = commands
         .iter()
@@ -114,30 +137,31 @@ pub(super) fn observed_token_totals(
         .map(|c| (agent_message_id(c.id), (c.session_root(), c.id)))
         .collect();
     let mut stmt = tx.prepare(
-         "WITH latest AS (
-            SELECT MAX(sequence) AS sequence FROM archive_messages GROUP BY command_id,message_id
-         ), command_roots AS MATERIALIZED (
-            SELECT id,rowid,
-                COALESCE(data::jsonb #>> ARRAY['agent_spec','continuation','root_command_id'],id) AS root
-            FROM commands
-         ), messages AS (
+          "WITH command_roots AS MATERIALIZED (
+            SELECT c.id,c.rowid,COALESCE(a.continuation_root,c.id) AS root
+              FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+              WHERE COALESCE(a.continuation_root,c.id)=ANY($1::text[])
+          ), latest AS (
+             SELECT MAX(a.sequence) AS sequence FROM archive_messages a
+             JOIN command_roots c ON c.id=a.command_id GROUP BY a.command_id,a.message_id
+          ), messages AS (
             SELECT c.root,
-                a.message_id,m.sequence,c.rowid AS command_order,
-                ((m.data)::jsonb #>> ARRAY['type']) AS kind,
-                CASE WHEN (CASE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((m.data)::jsonb #> ARRAY['time','created']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((m.data)::jsonb #> ARRAY['time','created'])) END)='integer'
-                     THEN (((m.data)::jsonb #>> ARRAY['time','created'])::bigint) END AS created,
-                ((m.data)::jsonb #>> ARRAY['tokens']) AS tokens
+                a.message_id,a.sequence,c.rowid AS command_order,
+                a.message_type AS kind,
+                a.created_ms AS created,
+                a.tokens_present,
+                a.tokens_input::text AS tokens_input,
+                a.tokens_output::text AS tokens_output
             FROM latest JOIN archive_messages a USING(sequence)
-            JOIN archive_message_usage m USING(sequence)
             JOIN command_roots c ON c.id=a.command_id
          ), samples AS (
             SELECT *, ROW_NUMBER() OVER (PARTITION BY root,message_id ORDER BY command_order DESC NULLS LAST,sequence DESC NULLS LAST) AS rank
             FROM messages WHERE kind IN ('user','assistant')
          )
-         SELECT root,message_id,kind,created,tokens FROM samples WHERE rank=1
+         SELECT root,message_id,kind,created,tokens_present,tokens_input,tokens_output FROM samples WHERE rank=1
          ORDER BY root NULLS FIRST,created NULLS FIRST,(kind!='user') NULLS FIRST,sequence NULLS FIRST",
     )?;
-    let mut rows = stmt.query([])?;
+    let mut rows = stmt.query([roots])?;
     let mut totals = ObservedTokenTotals::default();
     let mut session = None;
     let mut execution = None;
@@ -159,12 +183,14 @@ pub(super) fn observed_token_totals(
                 .map(|(_, command)| *command);
             continue;
         }
-        let Some(tokens) = row
-            .get::<_, Option<String>>(4)
-            .ok()
+        let tokens_present = row.get::<_, bool>(4)?;
+        let Some(tokens) = tokens_present
+            .then(|| {
+                let inp = row.get::<_, Option<String>>(5).ok().flatten()?.parse::<u64>().ok()?;
+                let out = row.get::<_, Option<String>>(6).ok().flatten()?.parse::<u64>().ok()?;
+                inp.checked_add(out)
+            })
             .flatten()
-            .and_then(|raw| serde_json::from_str::<TokenUsage>(&raw).ok())
-            .and_then(|tokens| tokens.input.checked_add(tokens.output))
         else {
             continue;
         };

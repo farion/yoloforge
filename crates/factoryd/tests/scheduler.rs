@@ -155,10 +155,9 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
     drop(s);
     {
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        db.execute_batch(
-            // PostgreSQL accepts only already upgraded stores (SQLite 59/60).
-            "UPDATE scheduler_policies SET data = (data::jsonb - 'remaining_starts')::text;",
-        ).unwrap();
+        let revision:u64=db.query_row("SELECT revision FROM scheduler_policies WHERE project_id=$1",
+            [p.id.to_string()],|row|row.get(0)).unwrap();
+        assert_eq!(revision,1,"Reopening must preserve the relational configuration");
     }
     let s = Store::open_test(&path).unwrap();
     s.scheduler_tick().unwrap();
@@ -232,7 +231,8 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
     assert_eq!(s.scheduler_policy(p.id).unwrap().unwrap().revision, Revision(1));
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let absent: bool = db.query_row(
-        "SELECT (CASE jsonb_typeof(((data)::jsonb #> ARRAY['remaining_starts'])) WHEN 'string' THEN 'text' WHEN 'number' THEN CASE WHEN (((data)::jsonb #> ARRAY['remaining_starts']))::text ~ '^-?[0-9]+$' THEN 'integer' ELSE 'real' END ELSE jsonb_typeof(((data)::jsonb #> ARRAY['remaining_starts'])) END) IS NULL FROM scheduler_policies", [],
+        "SELECT NOT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema()
+            AND table_name='scheduler_policies' AND column_name IN ('data','remaining_starts'))", [],
         |row| row.get(0),
     ).unwrap();
     assert!(absent);
