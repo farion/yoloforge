@@ -161,6 +161,23 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+// Bound encoded parameter bytes as well as row count. A node may contain a
+// complete native text/attachment; batching thousands of those by row count
+// alone exhausts PostgreSQL memory while parsing the UNNEST parameters.
+fn node_batch_len(rows: &[(String, FlatNode)]) -> usize {
+    let mut bytes=0usize;
+    let mut count=0;
+    for (owner,node) in rows.iter().take(256) {
+        let next=512usize.saturating_add(owner.len().saturating_mul(2))
+            .saturating_add(node.key_utf8.as_ref().map_or(0,|v|v.len()).saturating_mul(2))
+            .saturating_add(node.text_utf8.as_ref().map_or(0,|v|v.len()).saturating_mul(2));
+        if count>0&&bytes.saturating_add(next)>1_048_576 {break;}
+        bytes=bytes.saturating_add(next);
+        count+=1;
+    }
+    count
+}
+
 fn insert_nodes_batch(
     tx: &Transaction<'_>,
     table: &str,
@@ -168,7 +185,11 @@ fn insert_nodes_batch(
     owner_cast: &str,
     rows: &[(String, FlatNode)],
 ) -> Result<()> {
-    for chunk in rows.chunks(8192) {
+    let mut remaining=rows;
+    while !remaining.is_empty() {
+        // A single large scalar is written intact on its own, never truncated.
+        let (chunk,rest)=remaining.split_at(node_batch_len(remaining));
+        remaining=rest;
         let mut owners = Vec::with_capacity(chunk.len());
         let mut node_ids = Vec::with_capacity(chunk.len());
         let mut parent_ids = Vec::with_capacity(chunk.len());
@@ -1066,7 +1087,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
         let mut after = 0u64;
         loop {
             let mut stmt = tx.prepare(
-                "SELECT sequence,data FROM archive_messages WHERE sequence>$1 ORDER BY sequence LIMIT 128",
+                "SELECT sequence,data FROM archive_messages WHERE sequence>$1 ORDER BY sequence LIMIT 16",
             )?;
             let rows = stmt
                 .query_map([after], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
@@ -1113,7 +1134,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
         let mut after = 0u64;
         loop {
             let mut stmt = tx.prepare(
-                "SELECT sequence,kind,payload FROM events WHERE sequence>$1 ORDER BY sequence LIMIT 256",
+                "SELECT sequence,kind,payload FROM events WHERE sequence>$1 ORDER BY sequence LIMIT 16",
             )?;
             let rows = stmt
                 .query_map([after], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
@@ -1162,7 +1183,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
         let mut after = 0u64;
         loop {
             let mut stmt = tx.prepare(
-                "SELECT rowid,id,response FROM requests WHERE rowid>$1 ORDER BY rowid LIMIT 256",
+                "SELECT rowid,id,response FROM requests WHERE rowid>$1 ORDER BY rowid LIMIT 16",
             )?;
             let rows = stmt
                 .query_map([after], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
@@ -1210,6 +1231,28 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stateless_node_batches_bound_bytes_and_preserve_oversized_scalars() {
+        let value=serde_json::json!({"native":"x".repeat(300_000)});
+        let rows=(0..100).flat_map(|id|super::flatten_value(&value).into_iter()
+            .map(move |node|(id.to_string(),node))).collect::<Vec<_>>();
+        let mut rest=rows.as_slice();
+        let mut visited=0;
+        while !rest.is_empty() {
+            let count=super::node_batch_len(rest);
+            assert!(count>0&&count<=256);
+            let (batch,next)=rest.split_at(count);
+            let bytes=batch.iter().map(|(_,n)|n.text_utf8.as_ref().map_or(0,|v|v.len()*2)).sum::<usize>();
+            assert!(bytes<=1_048_576);
+            visited+=count;
+            rest=next;
+        }
+        assert_eq!(visited,rows.len());
+        let huge=super::flatten_value(&serde_json::json!("z".repeat(3_604_839)));
+        let scalar=vec![("event".to_owned(),huge[0].clone()),("other".to_owned(),huge[0].clone())];
+        assert_eq!(super::node_batch_len(&scalar),1);
+        assert_eq!(scalar[0].1.text_utf8.as_ref().unwrap().len(),3_604_839);
+    }
     use super::*;
 
     #[test]
