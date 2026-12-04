@@ -1137,6 +1137,7 @@ pub(super) fn tombstone_remote_mcp(tx: &Transaction<'_>, id: &str, revision: Rev
 // ---- Migration ----
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_catalogs.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
 
     // Devices
     {

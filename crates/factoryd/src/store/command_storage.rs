@@ -306,6 +306,7 @@ pub(super) fn validate_output(result: &serde_json::Value) -> anyhow::Result<()> 
 /// Do not register until all callers/views/purge paths agree on this schema.
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_commands.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after=0u64;
     loop {
         let mut statement=tx.prepare("SELECT rowid,id,stream_id,runner_id,state,data FROM commands

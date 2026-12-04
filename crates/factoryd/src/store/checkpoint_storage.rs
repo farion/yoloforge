@@ -159,6 +159,7 @@ fn legacy(raw: &str) -> anyhow::Result<CheckpointSpec> {
 // Activated only with the complete central Command conversion.
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_checkpoints.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after=0u64;
     loop {
         let mut statement=tx.prepare("SELECT rowid,command_id,data FROM checkpoints WHERE rowid>$1 ORDER BY rowid LIMIT 16")?;

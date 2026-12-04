@@ -140,7 +140,7 @@ impl Store {
             version = 70;
         }
         if version == 70 {
-            tx.execute_batch("DROP VIEW IF EXISTS archived_intents;")?;
+            tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE; DROP VIEW IF EXISTS archived_intents;")?;
             tx.execute_batch(include_str!("../postgres/071_relational_state.sql"))?;
             tx.execute_batch(include_str!("../postgres/071_relational_purges.sql"))?;
             tx.execute_batch(include_str!("../postgres/071_relational_bindings.sql"))?;

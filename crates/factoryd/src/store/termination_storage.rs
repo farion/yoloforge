@@ -139,6 +139,7 @@ fn legacy(raw: &str) -> anyhow::Result<RuntimeTermination> {
 // Deliberately not registered before the central Command conversion is complete.
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_terminations.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after=0u64;
     loop {
         let mut statement=tx.prepare("SELECT rowid,command_id,stream_id,state,data FROM runtime_terminations

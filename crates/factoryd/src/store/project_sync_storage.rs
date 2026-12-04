@@ -86,6 +86,7 @@ pub(super) fn save(tx: &Transaction<'_>,id: ProjectId,state: &wire::State) -> Re
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_project_sync.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after=0u64;
     loop {
         let mut statement=tx.prepare("SELECT rowid,project_id,data FROM project_sync

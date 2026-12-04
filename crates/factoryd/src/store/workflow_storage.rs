@@ -1137,6 +1137,7 @@ pub(super) fn save_workspace_recovery(tx: &Transaction<'_>, command_id: CommandI
 // ---- Migration ----
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_workflows.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
 
     // Directs
     {

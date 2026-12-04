@@ -96,6 +96,7 @@ fn legacy_project(raw: &str) -> anyhow::Result<Project> {
 pub(super) fn migrate_projects(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/relational_binary.sql"))?;
     tx.execute_batch(include_str!("../../postgres/071_relational_projects.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after = 0_u64;
     loop {
         let mut statement = tx
@@ -259,6 +260,7 @@ fn legacy_ticket(raw: &str) -> anyhow::Result<Ticket> {
 /// and writers still exist. Preparing a parallel projection is not a rollout.
 pub(super) fn migrate_tickets(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_tickets.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after = 0_u64;
     loop {
         let mut statement = tx.prepare(
@@ -1121,6 +1123,9 @@ fn legacy_stream(raw: &str) -> anyhow::Result<Workstream> {
 
 pub(super) fn migrate_streams(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_streams.sql"))?;
+    // Migration preserves parent identities. Check FKs as rows are written so
+    // deferred trigger events cannot block this or a later table's ALTER.
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after = 0_u64;
     loop {
         let mut statement = tx.prepare(

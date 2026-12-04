@@ -93,6 +93,7 @@ pub(super) fn insert_hosted(tx: &Transaction<'_>,value: &HostedReview) -> Result
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_reviews.sql"))?;
+    tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     for table in ["reviews","hosted_reviews"] {
         let mut after=0u64;
         loop {
