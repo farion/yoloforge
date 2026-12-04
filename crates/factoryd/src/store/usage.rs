@@ -203,3 +203,126 @@ pub(super) fn observed_token_totals(
     }
     Ok(totals)
 }
+
+// Archive lists need only totals for their selected executions, not a transfer
+// of every historical message followed by an application-side aggregation.
+// The lateral LIMIT 1 is deliberate: sequence is a primary key, and keeping
+// the lookup scoped prevents a hash join scanning the whole message archive.
+const EXECUTION_TOTALS_SQL: &str = "WITH selected AS MATERIALIZED (
+    SELECT c.id,COALESCE(a.continuation_root,c.id) AS root,p.prompt
+    FROM unnest($1::text[],$2::text[]) AS p(id,prompt)
+    JOIN commands c ON c.id=p.id LEFT JOIN command_agents a ON a.command_id=c.id
+    WHERE c.kind='run_agent'
+), roots AS (SELECT DISTINCT root FROM selected),
+command_roots AS MATERIALIZED (
+    SELECT c.id,c.rowid,r.root FROM roots r JOIN commands c ON c.id=r.root
+        LEFT JOIN command_agents a ON a.command_id=c.id
+        WHERE COALESCE(a.continuation_root,c.id)=r.root
+    UNION SELECT c.id,c.rowid,a.continuation_root FROM roots r
+        JOIN command_agents a ON a.continuation_root=r.root JOIN commands c ON c.id=a.command_id
+), latest AS MATERIALIZED (
+    SELECT c.root,c.rowid AS command_order,MAX(m.sequence) AS sequence
+    FROM archive_messages m JOIN command_roots c ON c.id=m.command_id
+    GROUP BY c.root,c.rowid,m.command_id,m.message_id
+), samples AS (
+    SELECT l.root,m.message_id,m.sequence,m.created_ms,m.message_type,m.tokens_present,
+        m.tokens_input,m.tokens_output,
+        ROW_NUMBER() OVER (PARTITION BY l.root,m.message_id ORDER BY l.command_order DESC,m.sequence DESC) AS rank
+    FROM latest l CROSS JOIN LATERAL (
+        SELECT message_id,sequence,created_ms,message_type,tokens_present,tokens_input,tokens_output
+        FROM archive_messages WHERE sequence=l.sequence LIMIT 1
+    ) m
+    WHERE m.message_type IN ('user','assistant')
+), ordered AS (
+    SELECT root,message_id,sequence,created_ms,message_type,tokens_present,tokens_input,tokens_output,
+        COUNT(*) FILTER(WHERE message_type='user') OVER (
+        PARTITION BY root ORDER BY created_ms NULLS FIRST,(message_type!='user'),sequence
+        ROWS UNBOUNDED PRECEDING) AS turn
+    FROM samples WHERE rank=1
+), turns AS (
+    SELECT o.root,o.turn,s.id FROM ordered o JOIN selected s ON s.root=o.root AND s.prompt=o.message_id
+    WHERE o.message_type='user' AND o.created_ms>=0
+)
+SELECT t.id,SUM(o.tokens_input+o.tokens_output)::text FROM turns t JOIN ordered o USING(root,turn)
+WHERE o.message_type='assistant' AND o.created_ms>=0 AND o.tokens_present
+    AND o.tokens_input>=0 AND o.tokens_output>=0
+    AND o.tokens_input+o.tokens_output<=18446744073709551615::numeric
+GROUP BY t.id";
+
+pub(super) fn execution_totals(db: &Connection, ids: &[CommandId]) -> Result<std::collections::BTreeMap<CommandId,u64>> {
+    let ids=ids.iter().copied().collect::<std::collections::BTreeSet<_>>();
+    if ids.is_empty() {return Ok(Default::default());}
+    let commands=ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let prompts=ids.iter().map(|id|agent_message_id(*id)).collect::<Vec<_>>();
+    let mut statement=db.prepare(EXECUTION_TOTALS_SQL)?;
+    Ok(statement.query_map(params![commands,prompts],|row|Ok((
+        row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+        row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
+    )))?.collect::<pg::Result<_>>()?)
+}
+
+#[cfg(test)]
+mod archive_total_tests {
+    use super::*;
+    #[test]
+    fn lazy_scroll_archive_transfers_only_sql_totals_for_selected_executions() {
+        assert!(EXECUTION_TOTALS_SQL.contains("FROM unnest($1::text[],$2::text[])"));
+        assert!(EXECUTION_TOTALS_SQL.contains("JOIN command_agents a ON a.continuation_root=r.root"));
+        assert!(EXECUTION_TOTALS_SQL.contains("COUNT(*) FILTER(WHERE message_type='user')"));
+        assert!(EXECUTION_TOTALS_SQL.contains("SUM(o.tokens_input+o.tokens_output)::text"));
+        assert!(EXECUTION_TOTALS_SQL.contains("o.created_ms>=0 AND o.tokens_present"));
+        assert!(EXECUTION_TOTALS_SQL.contains("GROUP BY t.id"));
+        assert!(EXECUTION_TOTALS_SQL.contains("latest AS MATERIALIZED"));
+        assert!(EXECUTION_TOTALS_SQL.contains("WHERE sequence=l.sequence LIMIT 1"));
+        assert!(!EXECUTION_TOTALS_SQL.contains("JOIN archive_messages m USING(sequence)"));
+        for forbidden in ["event_nodes","archive_message_nodes","json","data","prompt_utf8","SELECT *"] {
+            assert!(!EXECUTION_TOTALS_SQL.contains(forbidden));
+        }
+    }
+
+    // Compile-only until database tests are explicitly authorized.
+    #[test]
+    fn database_archive_totals_preserve_continuations_manual_turns_and_late_backfill() {
+        let mut db=Connection::open_test(":memory:").unwrap();
+        db.execute_batch("CREATE TABLE commands(id text PRIMARY KEY,rowid bigint,kind text);
+            CREATE TABLE command_agents(command_id text PRIMARY KEY,continuation_root text);
+            CREATE TABLE archive_messages(sequence bigint PRIMARY KEY,command_id text,message_id text,
+                message_type text,created_ms bigint,tokens_present boolean,tokens_input numeric,tokens_output numeric)").unwrap();
+        let root=CommandId::new();
+        let tail=CommandId::new();
+        db.execute("INSERT INTO commands VALUES($1,1,'run_agent'),($2,2,'run_agent')",
+            params![root.to_string(),tail.to_string()]).unwrap();
+        db.execute("INSERT INTO command_agents VALUES($1,NULL),($2,$1)",
+            params![root.to_string(),tail.to_string()]).unwrap();
+        let rows=[
+            (1,root,agent_message_id(root),"user",Some(1),None,None),
+            (2,root,"answer".into(),"assistant",Some(2),Some(10),Some(20)),
+            (3,root,"before".into(),"assistant",Some(0),Some(5),Some(5)),
+            (4,root,"manual".into(),"user",Some(3),None,None),
+            (5,root,"manual-answer".into(),"assistant",Some(4),Some(30),Some(40)),
+            (6,tail,agent_message_id(tail),"user",Some(5),None,None),
+            (7,tail,"tail-answer".into(),"assistant",Some(6),Some(100),Some(200)),
+            (8,tail,"answer".into(),"assistant",Some(2),Some(11),Some(22)),
+            (9,root,"answer".into(),"assistant",Some(2),Some(10000),Some(10000)),
+            (10,tail,"untimed".into(),"assistant",None,Some(1),Some(2)),
+            (11,tail,"missing-token".into(),"assistant",Some(7),None,Some(2)),
+            (12,tail,"overflow".into(),"assistant",Some(8),Some(u64::MAX),Some(1)),
+        ];
+        for (sequence,command,message,kind,time,input,output) in rows {
+            db.execute("INSERT INTO archive_messages VALUES($1,$2,$3,$4,$5,true,$6,$7)",
+                params![sequence,command.to_string(),message,kind,time,input,output]).unwrap();
+        }
+        let command=|id,continuation|serde_json::from_value::<RunnerCommand>(serde_json::json!({
+            "id":id,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),"ownership_epoch":1,
+            "kind":"run_agent","state":"succeeded","created_unix_ms":0,"result":null,"agent_progress":null,
+            "agent_spec":{"prompt":"","profile":ExecutionProfile::default(),"read_only":false,"continuation_root":continuation}
+        })).unwrap();
+        let commands=[command(root,None),command(tail,Some(root))];
+        let tx=db.read_transaction().unwrap();
+        let expected=observed_token_totals(&tx,&commands).unwrap().by_execution;
+        let actual=execution_totals(&tx,&[root,tail,root]).unwrap();
+        assert_eq!(actual,expected);
+        assert_eq!(actual.get(&root),Some(&33));
+        assert_eq!(actual.get(&tail),Some(&300));
+    }
+}

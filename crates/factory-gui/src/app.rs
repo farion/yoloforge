@@ -229,9 +229,12 @@ pub struct App {
     pub(crate) intent_archive: crate::intent_archive::Archive,
     pub(crate) intent_archive_refs: BTreeSet<TicketId>,
     pub(crate) desktop_window: Option<(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>,
-        Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>)>,
+        Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
     pub(crate) desktop_question_counts: BTreeMap<CommandId,desktop_reads::QuestionCounts>,
+    pub(crate) desktop_inbox_order: BTreeMap<String,usize>,
+    pub(crate) desktop_cached_pages: usize,
+    pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
     indexed_contexts: BTreeSet<TicketId>,
     pub(crate) intent_context_next: BTreeMap<TicketId,u64>,
     pub(crate) intent_context_pending: BTreeSet<TicketId>,
@@ -375,6 +378,9 @@ impl App {
             intent_archive: Default::default(),
             intent_archive_refs: BTreeSet::new(),
             desktop_window: None,
+            desktop_inbox_order: Default::default(),
+            desktop_cached_pages: 0,
+            desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
             desktop_question_counts: BTreeMap::new(),
             indexed_contexts: BTreeSet::new(),
@@ -552,6 +558,9 @@ impl App {
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();
         self.desktop_window=None;
+        self.desktop_inbox_order.clear();
+        self.desktop_cached_pages=0;
+        self.desktop_pages.clear();
         self.desktop_attachments.clear();
         self.desktop_question_counts.clear();
         self.indexed_contexts.clear();
@@ -1937,7 +1946,22 @@ impl App {
             if envelope.generation != self.backend.generation && envelope.generation != u64::MAX {
                 continue;
             }
-            match envelope.event {
+            let event=match envelope.event {
+                Event::DesktopView(query,view,pages)=>{
+                    if !self.backend.desktop_query_is_current(&query) {continue;}
+                    self.backend.desktop_loaded();
+                    self.desktop_cached_pages=pages.len();
+                    self.desktop_pages=pages;
+                    self.desktop_window=Some((query,view.next,view.next_sequence,view.counts,view.previous));
+                    self.desktop_attachments=view.rows.iter().map(|r|(r.id,r.attachment_count)).collect();
+                    self.desktop_question_counts=view.question_counts;
+                    self.desktop_inbox_order=view.inbox_order.into_iter().enumerate().map(|(index,row)|(row.id,index)).collect();
+                    Event::Snapshot(Ok(view.snapshot))
+                }
+                event=>event,
+            };
+            match event {
+                Event::DesktopView(..)=>continue, // normalized above
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
@@ -3212,11 +3236,6 @@ impl App {
                             self.task_errors.insert(id, (revision, error));
                         }
                     }
-                }
-                Event::DesktopWindow(query,next,sequence,counts,attachments,question_counts) => {
-                    self.desktop_window=Some((query,next,sequence,counts));
-                    self.desktop_attachments=attachments;
-                    self.desktop_question_counts=question_counts;
                 }
                 Event::IntentContext(id,result) => {
                     self.intent_context_pending.remove(&id);

@@ -124,15 +124,19 @@ async fn main() -> Result<()> {
         let store = store.clone();
         let stopping = stopping.clone();
         tokio::spawn(async move {
-            let delay = std::time::Duration::from_secs(5);
-            let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + delay, delay);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let idle_delay = std::time::Duration::from_secs(5);
+            let active_delay = std::time::Duration::from_millis(250);
+            let mut delay = idle_delay;
             loop {
-                interval.tick().await;
+                tokio::time::sleep(delay).await;
                 if stopping.load(std::sync::atomic::Ordering::Relaxed) { break; }
                 let store = store.clone();
-                if !matches!(tokio::task::spawn_blocking(move || store.advance_input_purges()).await, Ok(Ok(()))) {
-                    eprintln!("Attachment cleanup deferred; durable cursor retained for retry");
+                match tokio::task::spawn_blocking(move || store.advance_input_purges_step()).await {
+                    Ok(Ok(active)) => delay = if active { active_delay } else { idle_delay },
+                    _ => {
+                        delay = idle_delay;
+                        eprintln!("Attachment cleanup deferred; durable cursor retained for retry");
+                    }
                 }
             }
         })

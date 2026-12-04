@@ -96,9 +96,7 @@ Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
 - Keine Testdatenbanken starten, sofern der Nutzer dies nicht ausdrücklich
   wieder freigibt. Zustandslose Tests und reine Compile-Prüfungen sind möglich;
   nicht ausgeführte Datenbanktests klar benennen.
-- Bei Rollouts keine Datenbanksicherungen anlegen. Fehlende Testfreigaben
-  rechtfertigen weder ungeprüfte Produktivexperimente noch einen als fertig
-  gemeldeten Zwischenstand.
+- Bei Rollouts keine Datenbanksicherungen anlegen.
 
 ## Oberflächen
 
