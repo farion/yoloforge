@@ -276,6 +276,8 @@ pub fn command_status(c: &RunnerCommand) -> &'static str {
             AgentPhase::Running => crate::tr!("In Bearbeitung"),
             AgentPhase::WaitingInput => crate::tr!("Braucht Antwort"),
             AgentPhase::Finalizing => crate::tr!("Wird abgeschlossen"),
+            AgentPhase::Unknown if p.summary.starts_with(EXECUTION_JOURNAL_MISSING) =>
+                crate::tr!("Blockiert"),
             AgentPhase::Unknown if p.summary.contains("model") || p.summary.contains("provider") =>
                 crate::tr!("OpenCode-Modell prüfen"),
             AgentPhase::Unknown if p.summary.contains("registration") || p.summary.contains("service unavailable") =>
@@ -441,6 +443,12 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     let routing = intent_routing_command(s, t);
     if routing.into_iter().chain(command).any(|c| runner_offline_for_command(s, c)) {
         return crate::tr!("Runner offline");
+    }
+    if routing.into_iter().chain(command).any(|c| c.state == CommandState::Accepted
+        && c.agent_progress.as_ref().is_some_and(|p| p.phase == AgentPhase::Unknown
+            && p.summary.starts_with(EXECUTION_JOURNAL_MISSING)))
+    {
+        return crate::tr!("Blockiert");
     }
     if routing.into_iter().chain(command).any(|c| command_waits_for_answer(s, c)) {
         return crate::tr!("Braucht Antwort");

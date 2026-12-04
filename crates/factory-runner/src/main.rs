@@ -1188,6 +1188,13 @@ async fn run(mut args: Args) -> Result<()> {
                 }
                 if let Err(error) = command_result {
                     match error.downcast_ref::<ClientError>() {
+                        Some(error) if heartbeat::registration_lost(error) => {
+                            // Dispatch can discover an expired lease before the
+                            // independent heartbeat does. Keep the journal and
+                            // reacquire the lease before polling the same work.
+                            registration = None;
+                            delay = Duration::from_secs(3);
+                        }
                         Some(ClientError::Http {
                             code: Some(ErrorCode::WorkConflict),
                             ..
@@ -1198,13 +1205,6 @@ async fn run(mut args: Args) -> Result<()> {
                             delay = Duration::from_secs(3);
                         }
                         Some(ClientError::Http { status, .. }) if status.is_server_error() => {
-                            delay = Duration::from_secs(3);
-                        }
-                        Some(ClientError::Http {
-                            code: Some(ErrorCode::NotFound),
-                            ..
-                        }) => {
-                            registration = None;
                             delay = Duration::from_secs(3);
                         }
                         _ => return Err(error),
@@ -1228,10 +1228,7 @@ async fn run(mut args: Args) -> Result<()> {
                 registration = None;
                 delay = Duration::from_secs(3);
             }
-            Err(ClientError::Http {
-                code: Some(ErrorCode::NotFound),
-                ..
-            }) => {
+            Err(error) if heartbeat::registration_lost(&error) => {
                 registration = None;
                 delay = Duration::from_millis(100);
             }

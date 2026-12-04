@@ -1,7 +1,7 @@
 use factory_core::{RunnerId, HEARTBEAT_INTERVAL};
 use factory_protocol::{
     client::{ClientError, FactoryClient},
-    Heartbeat, Registration,
+    ErrorCode, Heartbeat, Registration,
 };
 use std::{path::PathBuf, time::Duration};
 use tokio::{
@@ -121,6 +121,12 @@ fn retryable(error: &ClientError) -> bool {
         ClientError::Http { status, .. } => status.is_server_error(),
         ClientError::InvalidResponse => false,
     }
+}
+
+pub(crate) fn registration_lost(error: &ClientError) -> bool {
+    matches!(error, ClientError::Http {
+        code: Some(ErrorCode::NotFound | ErrorCode::RegistrationExpired), ..
+    })
 }
 
 #[cfg(test)]

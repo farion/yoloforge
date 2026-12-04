@@ -14,7 +14,7 @@ pub async fn observe(record: &Record, args: &Args) -> AgentProgress {
         session_id: record.command.session_id(),
         message_id: agent_message_id(record.command.id),
         phase: AgentPhase::Unknown,
-        summary: format!("Execution journal missing; quarantined without external writes. {detail}. Restore the owning runner journal; observation alone cannot prove prior writes or authorize replay."),
+        summary: format!("{EXECUTION_JOURNAL_MISSING} quarantined without external writes. {detail}. Restore the owning runner journal; observation alone cannot prove prior writes or authorize replay."),
     }
 }
 

@@ -483,6 +483,7 @@ pub fn implementer_needs_review_snapshot(command: &RunnerCommand) -> bool {
 }
 pub const MERGER_RECOVERY_PROMPT_MARKER: &str = "factory_merge_recovery=workspace-preflight";
 pub const WORKSPACE_IDENTITY_FAILURE: &str = "Prepared workspace identity could not be verified";
+pub const EXECUTION_JOURNAL_MISSING: &str = "Execution journal missing;";
 pub const WORKSPACE_SCRATCH_WRITE_FAILURE: &str =
     "Prepared workspace identity could not be verified\nrunner-scratch-write-failed";
 pub fn workspace_identity_failure(summary: &str) -> bool {

@@ -70,7 +70,38 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
          ORDER BY e.sequence DESC NULLS LAST",
     )?;
     let rows = query.query_map([INTENT_ATTENTION_EVENT], |row| row.get::<_, String>(0))?;
-    rows.map(|raw| Ok(serde_json::from_str(&raw?)?)).collect()
+    let mut problems: Vec<IntentProblem> = rows.map(|raw| Ok(serde_json::from_str(&raw?)?))
+        .collect::<Result<_>>()?;
+
+    // This blocker is tied to current runner evidence, not a terminal failure.
+    // Project it even for commands quarantined before this version, and drop
+    // it automatically when the original runner journal resumes the command.
+    let mut quarantined = tx.prepare(
+        "SELECT t.id, c.id FROM tickets t
+         JOIN active_projects p ON p.id=t.project_id
+         JOIN commands c ON c.id=((t.data)::jsonb #>> ARRAY['execution_command'])
+         WHERE ((t.data)::jsonb #>> ARRAY['status']) IN ('in_progress','blocked')
+           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+           AND c.state='accepted' AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
+           AND ((c.data)::jsonb #>> ARRAY['agent_progress','phase'])='unknown'
+           AND strpos(((c.data)::jsonb #>> ARRAY['agent_progress','summary']),$1)=1
+         ORDER BY c.rowid NULLS FIRST",
+    )?;
+    for row in quarantined.query_map([EXECUTION_JOURNAL_MISSING], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (ticket, command) = row?;
+        let ticket_id = ticket.parse().map_err(|_| StoreError::Internal)?;
+        let command_id = command.parse().map_err(|_| StoreError::Internal)?;
+        if problems.iter().any(|p| p.ticket_id == ticket_id && p.command_id == command_id) {
+            continue;
+        }
+        problems.push(IntentProblem {
+            ticket_id, command_id, solution: None, mcp: None,
+            reason: "Das Ausführungsjournal fehlt auf dem zugeordneten Runner. Stelle dessen ursprüngliches Runner-Profil mit dem Journal aus einer Sicherung wieder her und starte den Runner neu. Der Prompt wird nicht erneut gesendet.".into(),
+        });
+    }
+    Ok(problems)
 }
 
 /// Preserve names/types and all nonbinary fields; raw bytes remain in the original event.
