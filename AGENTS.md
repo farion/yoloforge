@@ -14,6 +14,18 @@ Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
   Tabellenspalten speichern; Beziehungen als relationale Zuordnungen mit
   Schlüsseln und passenden Constraints modellieren. Das gilt insbesondere für
   Listenfelder, Status, Zuordnungen, Zeitstempel sowie Filter- und Sortierfelder.
+- **Zielzustand: kein JSON in der Datenbank.** Die Umstellung endet nicht bei
+  schneller gelesenen Listenfeldern neben unverändert weitergeschriebenen
+  JSON-Datensätzen. Auch die betroffenen Detaildaten, Schreibpfade, Journale
+  und Quittungen sind relational umzustellen. JSON nicht ersatzweise in TEXT,
+  BYTEA/BLOB, Nebenablagen oder generischen Payload-Spalten verstecken.
+  Notwendige Ausnahmen bleiben bis zur ausdrücklichen Nutzerfreigabe gesperrt.
+- **Saubere Lese- und Schreibzugriffe.** Parametrisierte `SELECT`, `INSERT`,
+  `UPDATE` und `DELETE` auf typisierten Spalten und Beziehungen verwenden.
+  Keine JSON-Operatoren, JSON-Zerlegung oder JSON-Zusammenbau in den regulären
+  SQL-Pfaden. JSON-Altbestände dürfen ausschließlich für die einmalige,
+  verlustfreie Migration ausgelesen werden. API-Antworten erst in der
+  Anwendung serialisieren.
 - **Keine JSON-Persistenz ohne ausdrückliche Freigabe.** Fachliche Datensätze
   nicht als JSON-/JSONB-Dokumente speichern, auch nicht als serialisiertes JSON
   in einer TEXT-Spalte. Eine technisch notwendige Ausnahme vorher konkret
