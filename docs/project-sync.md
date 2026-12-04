@@ -17,6 +17,10 @@ Git-Index werden vor dem Überschreiben unter
 neu angelegt; belegte Nicht-Git-Ordner werden zuvor vollständig als
 `.factory-sync-backup-<id>` daneben aufbewahrt. Aktive Feature-Branches bleiben
 unverändert, wenn nur ihre Basisbranch-Referenz abgeglichen werden muss.
+Checkouts, die Git nicht prüfen kann (z. B. wegen anderer Besitzverhältnisse
+oder defekter `.git`-Metadaten), werden dabei nicht verschoben. Die Inbox nennt
+den Blocker und einen nächsten Schritt. Unter Windows muss die Prüfung des
+Projektordners mit Git unter demselben Konto wie der Runner erfolgen.
 Ungetrackte Dateien, die dem Checkout nicht im Weg stehen, bleiben erhalten.
 Sie blockieren die Bestätigung eines bereits aktuellen Basisbranches nicht.
 

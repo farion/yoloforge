@@ -1,4 +1,4 @@
-use crate::{workspace::{git, git_bulk, git_env, git_network, git_path}, Args};
+use crate::{workspace::{git, git_bulk, git_checkout_root, git_env, git_network, git_path, CheckoutProbeFailure}, Args};
 use anyhow::{Context, Result, ensure};
 use factory_core::*;
 use factory_protocol::{client::FactoryClient, project_sync as wire};
@@ -62,12 +62,54 @@ fn import(path: &Path, oid: &str, bundle: &Path) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum LocalFolder {
+    Missing,
+    NotCheckout,
+    Checkout(PathBuf),
+}
+
+fn inspect_local(path: &Path) -> Result<LocalFolder> {
+    // Trailing separators and `.` must not make symlink_metadata follow a link.
+    let path: PathBuf = path.components().collect();
+    ensure!(path.is_absolute(), "Projektpfad ist nicht absolut. In der Projektzuordnung einen absoluten Pfad auf dem Runner wählen");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(LocalFolder::Missing),
+        Err(error) => return Err(error).context("Projektordner kann nicht gelesen werden. Zugriff für das Runner-Konto und Verfügbarkeit des Laufwerks prüfen"),
+    };
+    ensure!(metadata.is_dir(), "Projektpfad ist kein Verzeichnis oder ist ein Link. In der Projektzuordnung den tatsächlichen Checkout-Ordner wählen");
+    let path = fs::canonicalize(path)
+        .context("Projektpfad kann nicht aufgelöst werden. Ordner und Zugriff für das Runner-Konto prüfen")?;
+    let top = match git_checkout_root(&path) {
+        Ok(top) => top,
+        Err(error) if error.downcast_ref::<CheckoutProbeFailure>() == Some(&CheckoutProbeFailure::NotRepository) => {
+            // A broken .git directory or gitfile is not an ordinary non-Git folder.
+            return match fs::symlink_metadata(path.join(".git")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(LocalFolder::NotCheckout),
+                _ => anyhow::bail!("Der vorhandene Git-Checkout kann nicht gelesen werden. .git, Worktree-Zuordnung und Berechtigungen prüfen; der Ordner bleibt unverändert"),
+            };
+        }
+        Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {
+            return Err(error).context("Git konnte nicht gestartet werden. Git auf dem Runner installieren und den PATH des Runner-Kontos prüfen");
+        }
+        Err(error) if error.is::<CheckoutProbeFailure>() => return Err(error),
+        Err(error) => return Err(error).context(CheckoutProbeFailure::Unknown),
+    };
+    let top = fs::canonicalize(top).context("Git meldet einen nicht zugänglichen Checkout-Pfad. Projektzuordnung und Zugriff für das Runner-Konto prüfen")?;
+    ensure!(top == path, "Projektordner liegt unterhalb des Git-Checkouts {}. In der Projektzuordnung den Checkout-Hauptordner wählen", top.display());
+    Ok(LocalFolder::Checkout(path))
+}
+
 fn local_path(raw: &str) -> Result<PathBuf> {
     let path = Path::new(raw);
-    ensure!(path.is_absolute() && fs::symlink_metadata(path)?.is_dir(), "Lokaler Projektordner fehlt oder ist ein Link");
-    let path = fs::canonicalize(path)?;
-    ensure!(fs::canonicalize(git(&path, &["rev-parse", "--show-toplevel"])?)? == path, "Lokaler Projektordner ist kein eigener Git-Checkout");
-    Ok(path)
+    let result = match inspect_local(path) {
+        Ok(LocalFolder::Checkout(path)) => return Ok(path),
+        Ok(LocalFolder::NotCheckout) => Err(CheckoutProbeFailure::NotRepository.into()),
+        Ok(LocalFolder::Missing) => Err(anyhow::anyhow!("Ordner fehlt auf dem Runner. Ordner wiederherstellen oder den tatsächlichen Checkout-Ordner zuordnen")),
+        Err(error) => Err(error),
+    };
+    result.with_context(|| format!("Projektordner {}", path.display()))
 }
 
 fn verify_synced_checkout(path: &Path, branch: &str, head: &str) -> Result<()> {
@@ -320,8 +362,7 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     let mut locals = Vec::new();
     for (index, raw) in p.local.clone().iter().enumerate() {
         let key = format!("{runner}/local/{:x}", Sha256::digest(raw.as_bytes()));
-        let path = tokio::task::block_in_place(|| local_path(raw))
-            .with_context(|| format!("Projektordner {raw:?} nicht verfügbar. Ordner wiederherstellen oder Projektzuordnung korrigieren"))?;
+        let path = tokio::task::block_in_place(|| local_path(raw))?;
         if let Some(oid) = tokio::task::block_in_place(|| tip(&path, &reference)) {
             offer(client, runner, reg, &mut p, format!("local-{index}"), key.clone(), &path, oid).await?;
         }
@@ -426,6 +467,22 @@ mod tests {
         git(path, &["add", "--", name]).unwrap();
         git(path, &["commit", "-m", name]).unwrap();
         tip(path, "HEAD").unwrap()
+    }
+
+    #[test]
+    fn sync_project_folder_diagnostics_distinguish_missing_plain_and_nested_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("Projekt mit Leerzeichen");
+        let raw = path.to_str().unwrap();
+        assert!(format!("{:#}", local_path(raw).unwrap_err()).contains("Ordner fehlt auf dem Runner"));
+        fs::create_dir(&path).unwrap();
+        assert!(format!("{:#}", local_path(raw).unwrap_err()).contains("Git erkennt keinen Checkout"));
+        fs::remove_dir(&path).unwrap();
+        checkout(&path);
+        assert_eq!(local_path(raw).unwrap(), path.canonicalize().unwrap());
+        let nested = path.join("unterordner");
+        fs::create_dir(&nested).unwrap();
+        assert!(format!("{:#}", local_path(nested.to_str().unwrap()).unwrap_err()).contains("Checkout-Hauptordner"));
     }
 
     #[test]

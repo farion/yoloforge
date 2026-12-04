@@ -52,6 +52,72 @@ pub(crate) fn git_path(path: &Path) -> Result<Cow<'_, str>> {
 pub(crate) fn git(repository: &Path, args: &[&str]) -> Result<String> {
     git_env(repository, args, &[])
 }
+
+const CHECKOUT_ROOT_ARGS: &[&str] = &["rev-parse", "--show-toplevel"];
+
+pub(crate) fn git_checkout_root(repository: &Path) -> Result<String> {
+    git(repository, CHECKOUT_ROOT_ARGS)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CheckoutProbeFailure {
+    Ownership,
+    Access,
+    NotRepository,
+    PathTooLong,
+    Unknown,
+}
+
+impl CheckoutProbeFailure {
+    fn classify(stderr: &[u8]) -> Self {
+        // Only publish fixed categories; never forward raw Git diagnostics.
+        let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+        if text.contains("dubious ownership") || text.contains("not owned by current user") {
+            Self::Ownership
+        } else if ["permission denied", "access is denied", "access denied"]
+            .iter().any(|needle| text.contains(needle))
+        {
+            Self::Access
+        } else if text.contains("filename too long") || text.contains("file name too long") {
+            Self::PathTooLong
+        } else if text.lines().any(|line| line.starts_with("fatal: not a git repository")) {
+            Self::NotRepository
+        } else {
+            Self::Unknown
+        }
+    }
+}
+
+impl std::fmt::Display for CheckoutProbeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Ownership => "Git lehnt den Besitzer des Projektordners ab. Den Runner unter dem Besitzerkonto starten oder den geprüften Ordner unter dem Runner-Konto gezielt als vertrauenswürdig konfigurieren (Git safe.directory)",
+            Self::Access => "Git hat keinen Zugriff auf den Projektordner. Ordner- und Git-Berechtigungen für das Runner-Konto prüfen",
+            Self::NotRepository => "Git erkennt keinen Checkout. In der Projektzuordnung den Ordner eines vorhandenen Checkouts wählen oder das Repository dort klonen",
+            Self::PathTooLong => "Der Pfad ist für Git zu lang. Einen kürzeren Projektpfad wählen und die Projektzuordnung aktualisieren",
+            Self::Unknown => "Git konnte den Checkout nicht prüfen. Unter dem Runner-Konto im Projektordner `git rev-parse --show-toplevel` ausführen und die Git-Ausgabe prüfen",
+        })
+    }
+}
+impl std::error::Error for CheckoutProbeFailure {}
+
+#[cfg(test)]
+#[test]
+fn checkout_probe_reports_fixed_categories_without_git_stderr() {
+    use CheckoutProbeFailure::*;
+    for (diagnostic, expected) in [
+        ("fatal: detected dubious ownership in repository at 'C:/private/repo'", Ownership),
+        ("fatal: cannot change to 'C:/private/repo': Access is denied", Access),
+        ("fatal: cannot change to 'C:/private/repo': Filename too long", PathTooLong),
+        ("fatal: not a git repository (or any of the parent directories): .git", NotRepository),
+        ("fatal: unexpected detail C:/private/repo", Unknown),
+    ] {
+        let failure = CheckoutProbeFailure::classify(diagnostic.as_bytes());
+        assert_eq!(failure, expected);
+        assert!(!failure.to_string().contains("C:/private/repo"));
+    }
+}
+
 pub(crate) fn git_env(repository: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<String> {
     // Fixture Git operations can exceed five seconds on loaded CI disks, also
     // on Linux after a large bundle test. Keep production's timeout unchanged.
@@ -268,6 +334,10 @@ fn git_status_with_input(
                 if network {
                     return Err(if diagnostic.len() > 8192 { GitNetworkFailure::Unknown }
                         else { classify_git_failure(&String::from_utf8_lossy(&diagnostic)) }.into());
+                }
+                if args == CHECKOUT_ROOT_ARGS {
+                    return Err(if diagnostic.len() > 8192 { CheckoutProbeFailure::Unknown }
+                        else { CheckoutProbeFailure::classify(&diagnostic) }.into());
                 }
                 let diagnostic_text = String::from_utf8_lossy(&diagnostic);
                 for (text, kind) in [

@@ -28,11 +28,11 @@ fn restore_local(raw: &str, cache: &Path, protected_root: &Path, branch: &str, h
     let resolved = requested.canonicalize().unwrap_or_else(|_| requested.to_owned());
     ensure!(!protected_root.starts_with(&resolved) && resolved != cache,
         "Projektpfad enthält Runner-Speicher; einen eigenen Projektordner zuordnen");
-    if let Ok(path) = local_path(raw) {
-        if tip(&path, &format!("refs/heads/{branch}")).is_some() {
-            align_selected(&path, cache, branch, head)?;
-            return Ok(path);
-        }
+    let before = inspect_local(requested)?;
+    if let LocalFolder::Checkout(path) = before {
+        align_selected(&path, cache, branch, head)
+            .context("Vorhandenen Checkout prüfen und sicherstellen, dass der konfigurierte Basisbranch verfügbar ist")?;
+        return Ok(path);
     }
     let parent = requested.parent().context("Projektpfad hat kein übergeordnetes Verzeichnis")?;
     let name = requested.file_name().context("Projektpfad darf kein Dateisystemwurzelverzeichnis sein")?;
@@ -45,16 +45,16 @@ fn restore_local(raw: &str, cache: &Path, protected_root: &Path, branch: &str, h
     fetch(stage.path(), cache, head)?;
     git(stage.path(), &["checkout", "-B", branch, head])?;
     verify_synced_checkout(stage.path(), branch, head)?;
-    if fs::symlink_metadata(&path).is_ok() {
-        // A missing/non-Git source can be repaired too. Move the entire old entry
-        // beside it (including .git, ignored files or a symlink itself), never
-        // follow that entry and never recursively delete it.
+    ensure!(inspect_local(&path)? == before,
+        "Projektordner wurde während der Reparatur geändert. Ordner prüfen; die Reparatur wird automatisch erneut versucht");
+    if before == LocalFolder::NotCheckout {
+        // Back up an ordinary non-Git folder, not an inaccessible checkout.
         let backup = parent.join(format!(".factory-sync-backup-{}", RequestId::new()));
         fs::rename(&path, &backup)?;
         factory_platform::sync_dir(&parent)?;
         eprintln!("Sync-Reparatur: bisheriger Projektordner gesichert: {}", backup.display());
     }
-    fs::rename(stage.path(), &path)?;
+    factory_platform::rename_noreplace(stage.path(), &path)?;
     factory_platform::sync_dir(&parent)?;
     Ok(path)
 }
@@ -102,6 +102,24 @@ pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repair_leaves_a_checkout_with_broken_git_metadata_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let cache = root.join("cache");
+        let head = seed(&cache).unwrap();
+        let path = root.join("project");
+        fs::create_dir(&path).unwrap();
+        let gitfile = b"gitdir: ../missing-metadata\n";
+        fs::write(path.join(".git"), gitfile).unwrap();
+        fs::write(path.join("draft"), b"keep me").unwrap();
+
+        assert!(restore_local(path.to_str().unwrap(), &cache, &cache, "main", &head).is_err());
+        assert_eq!(fs::read(path.join(".git")).unwrap(), gitfile);
+        assert_eq!(fs::read(path.join("draft")).unwrap(), b"keep me");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+    }
 
     #[test]
     fn repair_restores_missing_sources_and_preserves_occupied_directories() {
