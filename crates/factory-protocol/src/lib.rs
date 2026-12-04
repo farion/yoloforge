@@ -272,6 +272,14 @@ pub struct RunnerRestartStatus {
     pub ready: bool,
 }
 
+/// Removal/setup safety check for exactly one runner, without task history.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RunnerWorkStatus {
+    pub runner_id: RunnerId,
+    pub busy: bool,
+    pub ready: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentProblem {
     pub ticket_id: TicketId,
@@ -420,6 +428,8 @@ pub struct Snapshot {
     pub controls: Vec<StreamControl>,
 }
 
+pub mod desktop_reads;
+
 pub const INTENT_ARCHIVE_PAGE_SIZE: usize = 50;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -522,6 +532,15 @@ pub struct DeleteFailedTask {
     pub request_id: RequestId,
     pub expected_revision: Revision,
     pub failed_command: CommandId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CommandExecutionContext {
+    pub command: RunnerCommand,
+    pub stream: Workstream,
+    pub tickets: Vec<Ticket>,
+    pub project_has_active_commands: bool,
+    pub is_latest_stream_agent: bool,
 }
 
 impl Snapshot {

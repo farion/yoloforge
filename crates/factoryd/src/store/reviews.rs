@@ -6,24 +6,18 @@ fn hash(s: &str) -> Result<()> {
     Ok(())
 }
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<ReviewJob> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM reviews WHERE command_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
+    super::review_storage::load(tx,id)?.ok_or(StoreError::NotFound)
 }
-fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<RunnerCommand> {
-    let data: Option<String> = tx
+fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<super::command_storage::Outcome> {
+    let selected: Option<String> = tx
         .query_row(
-            "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
+            "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",
             [id.to_string()],
             |r| r.get(0),
         )
         .optional()?;
-    let c: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::WorkConflict)?)?;
+    let selected=selected.ok_or(StoreError::WorkConflict)?;
+    let c=super::command_storage::outcome(tx,selected.parse().map_err(|_|StoreError::Internal)?)?;
     let owner = super::work::stream(tx, id)?;
     if c.id != expected
         || c.state != CommandState::Succeeded
@@ -35,10 +29,7 @@ fn latest(tx: &Transaction<'_>, id: StreamId, expected: CommandId) -> Result<Run
     Ok(c)
 }
 fn save(tx: &Transaction<'_>, c: &RunnerCommand, job: &ReviewJob) -> Result<()> {
-    tx.execute(
-        "INSERT INTO reviews(command_id,data) VALUES($1,$2)",
-        params![c.id.to_string(), serde_json::to_string(job)?],
-    )?;
+    super::review_storage::insert_job(tx,c.id,job)?;
     event(tx, "review.requested", c.id.to_string(), job)
 }
 impl Store {
@@ -52,15 +43,7 @@ impl Store {
             &format!("review.hosting/{id}"),
             &body,
             |tx| {
-                let raw: String = tx
-                    .query_row(
-                        "SELECT data FROM commands WHERE id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .ok_or(StoreError::NotFound)?;
-                let command: RunnerCommand = serde_json::from_str(&raw)?;
+                let command=super::command_storage::outcome(tx,id)?;
                 let owner = super::work::stream(tx, command.stream_id)?;
                 let Some(CommandOutput::Review { review }) = &command.result else {
                     return Err(StoreError::WorkConflict);
@@ -96,23 +79,14 @@ impl Store {
                 {
                     return Err(StoreError::Invalid("Invalid hosting URL"));
                 }
-                let previous: Option<String> = tx
-                    .query_row(
-                        "SELECT data FROM hosted_reviews WHERE command_id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
+                let previous=super::review_storage::load_hosted(tx,id)?;
                 if let Some(previous) = previous {
-                    if serde_json::from_str::<HostedReview>(&previous)? != *result {
+                    if previous != *result {
                         return Err(StoreError::WorkConflict);
                     }
                     return Ok(result.clone());
                 }
-                tx.execute(
-                    "INSERT INTO hosted_reviews(command_id,data) VALUES($1,$2)",
-                    params![id.to_string(), serde_json::to_string(result)?],
-                )?;
+                super::review_storage::insert_hosted(tx,result)?;
                 event(tx, "review.published", id.to_string(), result)?;
                 Ok(result.clone())
             },
@@ -131,12 +105,7 @@ impl Store {
                 };
                 super::checkpoints::verify_bundle(tx, source.id, &checkpoint)?;
                 let owner = super::work::stream(tx, id)?;
-                let data: String = tx.query_row(
-                    "SELECT data FROM active_projects WHERE id=$1",
-                    [owner.project_id.to_string()],
-                    |r| r.get(0),
-                )?;
-                let p: Project = serde_json::from_str(&data)?;
+                let p=super::relational::load_project(tx,owner.project_id)?;
                 if p.profile.test_command.trim().is_empty() {
                     return Err(StoreError::Invalid(
                         "Configure the project test command before review",

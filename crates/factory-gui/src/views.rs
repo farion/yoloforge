@@ -426,6 +426,66 @@ impl App {
         {
             self.session_sidebar(ctx);
         }
+        {
+            use factory_protocol::desktop_reads::{Bucket,ViewQuery};
+            self.retain_indexed_contexts();
+            let mut query=ViewQuery { project:self.settings.project,..Default::default() };
+            if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
+                query.view="intent".into();
+                query.intent=tab.intent;
+                query.session=Some(tab.root);
+            } else {
+                query.view=match self.page() {
+                    Page::Tasks=>"tasks",
+                    Page::Overview=>"overview",
+                    Page::Infrastructure=>"infrastructure",
+                    Page::Questions=>"questions",
+                    Page::Sessions|Page::ProjectActivity|Page::Orchestrator|Page::Reviewer|
+                        Page::Supervisor|Page::Memorizer|Page::Merger=>"sessions",
+                    _=>"metadata",
+                }.into();
+                if matches!(query.view.as_str(),"tasks"|"sessions"|"questions") { query.q=self.query.clone(); }
+                if query.view=="tasks" {
+                    query.bucket=match self.task_filter { 1=>Bucket::Draft,2=>Bucket::Archive,_=>Bucket::Active };
+                }
+                if query.view=="sessions" {
+                    query.closed=self.sessions_closed;
+                    query.archived=self.settings.archived_orchestrator_failures.iter().copied().collect();
+                    query.role=match self.page() {
+                        Page::Sessions=>"all",Page::ProjectActivity=>"activity",Page::Orchestrator=>"orchestrator",Page::Reviewer=>"reviewer",
+                        Page::Supervisor=>"supervisor",Page::Memorizer=>"memorizer",Page::Merger=>"merger",_=>"",
+                    }.into();
+                }
+                if query.view=="questions" {
+                    query.closed=self.show_answered;
+                    query.inbox=match self.inbox_filter {
+                        InboxFilter::All=>"all",InboxFilter::Questions=>"questions",InboxFilter::Problems=>"problems",
+                    }.into();
+                }
+                if query.view=="overview" && !self.factory_flow.project_only { query.project=None; }
+            }
+            self.backend.set_desktop_scope(query);
+        }
+        if self.active_tab==0 && self.snapshot.as_ref().is_some_and(|s|s.server_capabilities.iter()
+            .any(|c|c==factory_protocol::desktop_reads::CAPABILITY)) {
+            if let Some((_,next,sequence,_))=self.desktop_window.clone() {
+                let previous=self.backend.has_previous_desktop_page();
+                if previous || next.is_some() || sequence.is_some() {
+                    egui::TopBottomPanel::bottom("desktop-list-page").show(ctx,|ui| {
+                        ui.horizontal(|ui| {
+                            if design::button(ui,egui::Button::new(crate::tr!("Vorherige Seite")),
+                                (!previous).then_some(crate::tr!("Bereits auf der ersten Seite."))).clicked() {
+                                self.backend.previous_desktop_page();
+                            }
+                            if design::button(ui,egui::Button::new(crate::tr!("Nächste Seite")),
+                                (next.is_none()&&sequence.is_none()).then_some(crate::tr!("Keine weitere Seite."))).clicked() {
+                                self.backend.next_desktop_page(next,sequence);
+                            }
+                        });
+                    });
+                }
+            }
+        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -937,16 +997,22 @@ impl App {
             self.task_filter = 0;
         }
         let mut counts = [0; 3];
+        let indexed=s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY);
         let buckets = all
             .iter()
             .map(|ticket| {
-                let bucket = task_bucket(&s, ticket);
+                let bucket = if indexed { TaskBucket::ALL[self.task_filter] } else { task_bucket(&s,ticket) };
                 counts[bucket.index()] += 1;
                 (ticket.id, bucket)
             })
             .collect::<std::collections::BTreeMap<_, _>>();
         let archive = s.intent_archive.as_ref().map(|projects| projects.get(&project).copied().unwrap_or_default());
         if let Some(summary) = archive { counts[TaskBucket::Archive.index()] = summary.count; }
+        if indexed {
+            if let Some(count)=self.desktop_window.as_ref().and_then(|(_,_,_,counts)|counts.iter().find(|c|c.project_id==project)) {
+                counts=[count.active,count.draft,count.archive];
+            }
+        }
         let tabs = TaskBucket::ALL.map(|bucket| (bucket.title(), counts[bucket.index()]));
         design::section_toolbar(
             ui,
@@ -956,11 +1022,18 @@ impl App {
             &tabs,
             &mut self.task_filter,
         );
+        if indexed && self.desktop_window.as_ref().is_none_or(|(query,_,_,_)|
+            query.project!=Some(project) || query.bucket.as_str()!=match self.task_filter {
+                1=>"draft",2=>"archive",_=>"active"
+            } || query.q!=self.query) {
+            ui.spinner();
+            return;
+        }
         if let Some(summary) = archive.filter(|_| self.task_filter == TaskBucket::Archive.index()) {
             self.paged_intent_archive(ui, &s, project, summary);
             return;
         }
-        let needle = self.query.to_lowercase();
+        let needle = if indexed { String::new() } else { self.query.to_lowercase() };
         let mut tasks = all
             .into_iter()
             .filter(|t| {
@@ -1053,7 +1126,9 @@ impl App {
                                           && s.server_capabilities.iter().any(|cap| cap == DELETE_FAILED_TASK_CAPABILITY)
                                   };
                                   let show_delete = deletable || retryable && task_command(&s, t).is_some_and(|c| c.state == CommandState::Failed);
-                                let mut actions = |ui: &mut egui::Ui| {
+                                 let attachment_count=self.desktop_attachments.get(&t.id).copied()
+                                     .unwrap_or(t.images.len()+t.files.len());
+                                 let mut actions = |ui: &mut egui::Ui| {
                                          if retryable {
                                               let path = format!("/v1/tasks/{}/retry", t.id);
                                               let delete_path = format!("/v1/tasks/{}", t.id);
@@ -1156,7 +1231,7 @@ impl App {
                                     actions(ui);
                                     let size = egui::vec2(ui.available_width(), footer_size.y);
                                     ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                        let attachments = t.images.len() + t.files.len();
+                                         let attachments = attachment_count;
                                         let unit = if attachments == 1 { crate::tr!("Anhang") } else { crate::tr!("Anhänge") };
                                         let metadata = format!("{attachments} {unit} · {}", timestamp(t.created_unix_ms));
                                         let galley = ui.painter().layout_job(design::elided_text_job(
@@ -1439,7 +1514,9 @@ impl App {
             },
         );
         self.show_answered = selected == 1;
-        let needle = self.query.to_lowercase();
+        let needle = if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
+            String::new()
+        } else { self.query.to_lowercase() };
         let mut groups = if self.show_answered {
             archived
         } else {
@@ -1561,9 +1638,13 @@ impl App {
                 }
                 for group in groups {
                     let command = group.command;
-                    let (total, answered) = question_group_progress(&group);
-                    let (status, color) = if group.questions.iter().any(|q| q.state == QuestionState::AnswerQueued)
-                        && !group.questions.iter().any(needs_answer)
+                    let aggregate=self.desktop_question_counts.get(&command.id);
+                    let (total, answered) = aggregate.map(|count|(count.total,count.answered))
+                        .unwrap_or_else(||question_group_progress(&group));
+                    let queued=aggregate.map(|count|count.queued>0 && count.needs_answer==0)
+                        .unwrap_or_else(||group.questions.iter().any(|q|q.state==QuestionState::AnswerQueued)
+                            && !group.questions.iter().any(needs_answer));
+                    let (status, color) = if queued
                     {
                         (question_status(QuestionState::AnswerQueued), BLUE)
                     } else {
@@ -1862,7 +1943,9 @@ impl App {
                 ui.ctx().request_repaint();
             }
             self.sessions_closed = selected == 1;
-            let needle = self.query.to_lowercase();
+            let needle = if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
+                String::new()
+            } else { self.query.to_lowercase() };
             awaiting_review.retain(|t| !self.sessions_closed && task_summary(&s, t).to_lowercase().contains(&needle));
             sessions.retain(|c| {
                 session_archived_for_page(
@@ -2379,6 +2462,21 @@ impl App {
         if index >= self.tabs.len() {
             self.active_tab = 0;
             return;
+        }
+        let intent=self.tabs[index].intent;
+        let root=self.tabs[index].root;
+        if let Some((id,before))=intent.and_then(|id|self.intent_context_next.get(&id).map(|before|(id,*before))) {
+            if design::button(ui,egui::Button::new(crate::tr!("Ältere Läufe laden")),
+                self.intent_context_pending.contains(&id).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
+                self.intent_context_pending.insert(id);
+                self.backend.intent_context(id,Some(before));
+            }
+        } else if let Some(before)=self.session_context_next.get(&root).copied() {
+            if design::button(ui,egui::Button::new(crate::tr!("Ältere Läufe laden")),
+                self.session_context_loading.contains(&root).then_some(crate::tr!("Wird bereits geladen."))).clicked() {
+                self.session_context_loading.insert(root);
+                self.backend.session_context(root,Some(before));
+            }
         }
         self.session_body(ui, index, ui.available_height());
     }
@@ -3319,7 +3417,10 @@ impl App {
             }
         }
         if ui.button(crate::tr!("Arbeitsbereich-Metadaten")).clicked() {
-            self.read(crate::tr!("Arbeitsbereiche"), "/v1/snapshot".into());
+            self.read(
+                crate::tr!("Arbeitsbereiche"),
+                format!("/v1/desktop/sessions/{}/context", c.session_root()),
+            );
             ui.close();
         }
         for (label, action) in [

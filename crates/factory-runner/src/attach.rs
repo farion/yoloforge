@@ -170,7 +170,7 @@ pub(crate) fn read_record(
     let tx = db.transaction()?;
     let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        (1..=11).contains(&version),
+        version == 12,
         "Unsupported runner journal version"
     );
     let (origin, owner): (String, String) =
@@ -181,12 +181,8 @@ pub(crate) fn read_record(
         origin == server.trim_end_matches('/') && owner == runner.to_string(),
         "Journal belongs to a different Factory or runner"
     );
-    let raw: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=?1",
-        [id.to_string()],
-        |r| r.get(0),
-    )?;
-    let record: Record = serde_json::from_str(&raw)?;
+    let record: Record = crate::journal::Journal::read_record_from_conn(&tx, id)?
+        .context("Command missing from runner journal")?;
     ensure!(
         record.command.id == id
             && record.command.runner_id == runner

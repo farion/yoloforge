@@ -21,26 +21,21 @@ pub(super) fn unsent_discussion_reply(command: &RunnerCommand) -> bool {
 }
 
 pub(super) fn published_worktree(tx: &Connection, stream: StreamId) -> Result<bool> {
-    let mut stmt = tx.prepare("SELECT data FROM commands WHERE stream_id=$1 AND state='succeeded'
-        AND ((data)::jsonb #>> ARRAY['agent_spec','role'])=$2")?;
-    let rows = stmt.query_map(params![stream.to_string(), MERGER_ROLE], |r| r.get::<_, String>(0))?;
-    for row in rows {
-        if retired_worktree_after_publication(&serde_json::from_str(&row?)?) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+        JOIN command_results r ON r.command_id=c.id WHERE c.stream_id=$1 AND c.state='succeeded'
+        AND a.role=$2 AND r.kind='agent' AND r.publication_confirmed)",
+        params![stream.to_string(),MERGER_ROLE],|row|row.get(0))?)
+}
+pub(super) fn published_worktrees(tx: &Connection,project: ProjectId) -> Result<std::collections::BTreeSet<String>> {
+    let mut statement=tx.prepare("SELECT DISTINCT c.stream_id FROM commands c JOIN streams s ON s.id=c.stream_id
+        JOIN command_agents a ON a.command_id=c.id JOIN command_results r ON r.command_id=c.id
+        WHERE s.project_id=$1 AND c.state='succeeded' AND a.role=$2 AND r.kind='agent' AND r.publication_confirmed")?;
+    Ok(statement.query_map(params![project.to_string(),MERGER_ROLE],|row|row.get::<_,String>(0))?
+        .collect::<pg::Result<std::collections::BTreeSet<_>>>()?)
 }
 
 pub(super) fn stream(tx: &Transaction<'_>, id: StreamId) -> Result<Workstream> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM streams WHERE id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
+    super::relational::load_stream(tx,id)
 }
 pub(super) fn save_stream(
     tx: &Transaction<'_>,
@@ -54,10 +49,7 @@ pub(super) fn save_stream(
         .checked_add(1)
         .ok_or(StoreError::Internal)?;
     value.status = state;
-    tx.execute(
-        "UPDATE streams SET data=$1 WHERE id=$2",
-        params![serde_json::to_string(value)?, value.id.to_string()],
-    )?;
+    super::relational::save_stream(tx,value)?;
     event(tx, "stream.updated", value.id.to_string(), value)
 }
 pub(super) fn command(
@@ -66,14 +58,7 @@ pub(super) fn command(
     runner: RunnerId,
     epoch: u64,
 ) -> Result<RunnerCommand> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM commands WHERE id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    let value: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+    let value=super::command_storage::load(tx,id)?;
     if super::input_purges::requested(tx, value.session_root())? {
         return Err(StoreError::WorkConflict);
     }
@@ -88,10 +73,8 @@ pub(super) fn command(
     Ok(value)
 }
 pub(super) fn save_command(tx: &Transaction<'_>, value: &RunnerCommand, state: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE commands SET state=$1,data=$2 WHERE id=$3",
-        params![state, serde_json::to_string(value)?, value.id.to_string()],
-    )?;
+    if super::command_storage::state_name(value.state)!=state {return Err(StoreError::WorkConflict);}
+    super::command_storage::save(tx,value)?;
     event(tx, "command.updated", value.id.to_string(), value)
 }
 
@@ -171,14 +154,7 @@ impl Store {
                     line(&body.profile.provider_id, 120)?;
                     line(&body.profile.model_id, 200)?;
                 }
-                let data: Option<String> = tx
-                    .query_row(
-                        "SELECT data FROM active_projects WHERE id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let mut value: Project = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let mut value=super::relational::load_project(tx,id)?;
                 if value.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(value.revision));
                 }
@@ -188,10 +164,7 @@ impl Store {
                     .0
                     .checked_add(1)
                     .ok_or(StoreError::Internal)?;
-                tx.execute(
-                    "UPDATE projects SET data=$1 WHERE id=$2",
-                    params![serde_json::to_string(&value)?, id.to_string()],
-                )?;
+                super::relational::save_project(tx,&value)?;
                 event(tx, "project.updated", id.to_string(), &value)?;
                 Ok(value)
             },
@@ -233,7 +206,8 @@ impl Store {
                 _ => StreamState::Running,
             };
             value.agent_progress = Some(body.progress);
-            save_command(&tx, &value, "accepted")?;
+            super::command_storage::save_observation(&tx,&value)?;
+            event(&tx,"command.updated",value.id.to_string(),&value)?;
             let mut owner = stream(&tx, value.stream_id)?;
             save_stream(&tx, &mut owner, status)?;
         }
@@ -268,37 +242,31 @@ impl Store {
                 return Err(StoreError::Invalid("Duplicate ticket"));
             }
         }
+        let mut selected=std::collections::BTreeMap::new();
+        if !body.ticket_ids.is_empty() {
+            let placeholders=(1..=body.ticket_ids.len()).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
+            let values=body.ticket_ids.iter().map(|id|pg::ToValue::to_value(&id.to_string())).collect::<Vec<_>>();
+            let mut statement=tx.prepare(&format!("SELECT t.id,t.project_id,t.draft,
+                EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)
+                FROM tickets t WHERE t.id IN ({placeholders})
+                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)"))?;
+            for row in statement.query_map(values,|r|Ok((r.get::<_,String>(0)?,
+                r.get::<_,String>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?)))? {
+                let (id,project,draft,assigned)=row?;
+                selected.insert(id,(project,draft,assigned));
+            }
+        }
         for id in &body.ticket_ids {
-            let data: String = tx
-                .query_row(
-                    "SELECT t.data FROM tickets t WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-                    [id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .ok_or(StoreError::NotFound)?;
-            let ticket: Ticket = serde_json::from_str(&data)?;
-            if ticket.draft {
+            let (project,draft,assigned)=selected.get(&id.to_string()).ok_or(StoreError::NotFound)?;
+            if *draft {
                 return Err(StoreError::Invalid(
                     "Entwurf muss zuerst freigegeben werden",
                 ));
             }
-            let project: Option<String> = tx
-                .query_row(
-                    "SELECT project_id FROM tickets WHERE id=$1",
-                    [id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if project.as_deref() != Some(&body.project_id.to_string()) {
+            if project != &body.project_id.to_string() {
                 return Err(StoreError::Invalid("Ticket does not belong to project"));
             }
-            let assigned: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)",
-                [id.to_string()],
-                |r| r.get(0),
-            )?;
-            if assigned {
+            if *assigned {
                 return Err(StoreError::WorkConflict);
             }
         }
@@ -316,14 +284,7 @@ impl Store {
             status: StreamState::Idle,
             created_unix_ms: super::super::unix_ms(),
         };
-        tx.execute(
-            "INSERT INTO streams(id,project_id,data) VALUES($1,$2,$3)",
-            params![
-                id.to_string(),
-                value.project_id.to_string(),
-                serde_json::to_string(&value)?
-            ],
-        )?;
+        super::relational::save_stream(tx,&value)?;
         for ticket in &value.ticket_ids {
             tx.execute(
                 "INSERT INTO stream_tickets(ticket_id,stream_id) VALUES($1,$2)",
@@ -514,8 +475,9 @@ impl Store {
         }
         if matches!(role, MERGER_ROLE | APPROVED_PUBLICATION_ROLE) && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+             JOIN command_agents a ON a.command_id=c.id
              WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
-                AND ((c.data)::jsonb #>> ARRAY['agent_spec','role']) IN ($2,$3))",
+                 AND a.role IN ($2,$3))",
             params![owner.project_id.to_string(), MERGER_ROLE, APPROVED_PUBLICATION_ROLE],
             |r| r.get::<_, bool>(0),
         )? {
@@ -531,8 +493,8 @@ impl Store {
         )? {
             return Err(StoreError::WorkConflict);
         }
-        let return_stream: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands
-            WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$2)",
+        let return_stream: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c
+            JOIN command_workspaces w ON w.command_id=c.id WHERE c.stream_id=$1 AND w.setup_source=$2)",
             params![id.to_string(), CHECKPOINT_RETURN], |row| row.get(0))?;
         if return_stream {
             return Err(StoreError::WorkConflict);
@@ -549,7 +511,7 @@ impl Store {
             }
         }
         let paused: bool = tx.query_row(
-            "SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0) FROM active_projects WHERE id=$1",
+            "SELECT paused FROM active_projects WHERE id=$1",
             [owner.project_id.to_string()],
             |r| r.get(0),
         )?;
@@ -590,12 +552,7 @@ impl Store {
                 | CommandKind::IntegrateReview
                 | CommandKind::TargetGit
         ) {
-            let data: String = tx.query_row(
-                "SELECT data FROM active_projects WHERE id=$1",
-                [owner.project_id.to_string()],
-                |r| r.get(0),
-            )?;
-            let project: Project = serde_json::from_str(&data)?;
+            let project=super::relational::load_project(tx,owner.project_id)?;
             let synced = if body.kind == CommandKind::PrepareWorkspace && !release_agent && owner.checkpoint.is_none() {
                 super::project_sync::state(tx, project.id)?
             } else { None };
@@ -664,9 +621,10 @@ impl Store {
         // The Release Agent validates the live target checkout on every turn.
         // Copying a historical preparation here would silently undo a corrected binding.
         if !release_agent && reviewed_workspace.is_none() && workspace_spec.is_some() && body.kind != CommandKind::PrepareWorkspace {
-            let prepared:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",params![id.to_string(),owner.ownership_epoch],|r|r.get(0)).optional()?;
-            if let Some(data) = prepared {
-                let c: RunnerCommand = serde_json::from_str(&data)?;
+            let prepared=super::command_storage::select(tx,"SELECT id FROM commands WHERE stream_id=$1
+                AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2
+                ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",params![id.to_string(),owner.ownership_epoch])?.pop();
+            if let Some(c) = prepared {
                 if let Some(spec) = c.workspace_spec {
                     workspace_spec = Some(spec);
                 }
@@ -683,9 +641,9 @@ impl Store {
         }
         let agent_spec = if body.kind == CommandKind::RunAgent {
             let merged_stream: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['agent_spec','role'])=$2
-                 AND COALESCE(strpos(((data)::jsonb #>> ARRAY['agent_spec','prompt']),$3),0)<>1)",
-                params![id.to_string(), MERGER_ROLE, DIRECT_MERGE_PREFIX], |row| row.get(0),
+                "SELECT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                 WHERE c.stream_id=$1 AND a.role=$2 AND NOT a.direct_merge_prompt)",
+                params![id.to_string(), MERGER_ROLE], |row| row.get(0),
             )?;
             if merged_stream && !(role == MERGER_ROLE && body.prompt.as_ref().is_some_and(|prompt|
                 prompt.starts_with(DIRECT_MERGE_PREFIX) || prompt.lines().nth(1) == Some(MERGER_RECOVERY_PROMPT_MARKER))) {
@@ -702,22 +660,18 @@ impl Store {
             {
                 return Err(StoreError::Invalid("Invalid agent prompt"));
             }
-            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1
+                AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",
+                params![id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
             if !prepared {
                 return Err(StoreError::Invalid(
                     "Prepare workspace before starting an agent",
                 ));
             }
-            let data: String = tx.query_row(
-                "SELECT data FROM active_projects WHERE id=$1",
-                [owner.project_id.to_string()],
-                |r| r.get(0),
-            )?;
-            let mut project: Project = serde_json::from_str(&data)?;
+            let mut project=super::relational::load_project(tx,owner.project_id)?;
             if let Some(previous) = previous.filter(|_| direct || manual_turn) {
-                let data: String = tx.query_row("SELECT data FROM commands WHERE id=$1 AND stream_id=$2",
-                    params![previous.to_string(), id.to_string()], |row| row.get(0))?;
-                let previous: RunnerCommand = serde_json::from_str(&data)?;
+                let previous=super::command_storage::select(tx,"SELECT id FROM commands WHERE id=$1 AND stream_id=$2",
+                    params![previous.to_string(),id.to_string()])?.pop().ok_or(StoreError::WorkConflict)?;
                 project.profile = previous.agent_spec.ok_or(StoreError::WorkConflict)?.profile;
             }
             let (repo_skills, local_mcps) = if supervised {
@@ -764,13 +718,13 @@ impl Store {
                 embedded_prompt!("shared/project-knowledge.md", omitted = context.omitted, knowledge = context.text)
             };
             let continuation = if let Some(previous) = previous {
-                let data:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['kind'])='run_agent'
-                    AND NOT ((COALESCE(((data)::jsonb #>> ARRAY['agent_spec','role']),'')=$2
-                         OR COALESCE(strpos(((data)::jsonb #>> ARRAY['agent_spec','prompt']),$4),0)=1) AND state='succeeded'
-                             AND COALESCE(strpos(((data)::jsonb #>> ARRAY['result','agent','summary']),$3),0)=1)
-                    ORDER BY rowid DESC NULLS LAST LIMIT 1",params![id.to_string(), APPROVED_PUBLICATION_ROLE, PUBLICATION_CONFIRMED_PREFIX, DIRECT_MERGE_PREFIX],|r|r.get(0)).optional()?;
-                let parent: RunnerCommand =
-                    serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let parent=super::command_storage::select(tx,"SELECT c.id FROM commands c
+                    LEFT JOIN command_agents a ON a.command_id=c.id LEFT JOIN command_results r ON r.command_id=c.id
+                    WHERE c.stream_id=$1 AND c.kind='run_agent'
+                    AND NOT ((COALESCE(a.role,'')=$2 OR COALESCE(a.direct_merge_prompt,false))
+                        AND c.state='succeeded' AND COALESCE(r.publication_confirmed_prefix,false))
+                    ORDER BY c.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
+                    params![id.to_string(),APPROVED_PUBLICATION_ROLE])?.pop().ok_or(StoreError::NotFound)?;
                 if parent.id != previous {
                     return Err(StoreError::WorkConflict);
                 }
@@ -783,11 +737,10 @@ impl Store {
                     let Some(prior) = parent.agent_spec.as_ref().and_then(|s| s.continuation.as_ref()) else {
                         break;
                     };
-                    let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1 AND stream_id=$2
+                    let predecessor=super::command_storage::select(tx,"SELECT id FROM commands WHERE id=$1 AND stream_id=$2
                         AND rowid < (SELECT rowid FROM commands WHERE id=$3)",
-                        params![prior.previous_command_id.to_string(), id.to_string(), parent.id.to_string()],
-                        |row| row.get(0))?;
-                    let predecessor: RunnerCommand = serde_json::from_str(&raw)?;
+                        params![prior.previous_command_id.to_string(), id.to_string(), parent.id.to_string()])?
+                        .pop().ok_or(StoreError::WorkConflict)?;
                     if predecessor.session_root() != parent.session_root() {
                         return Err(StoreError::WorkConflict);
                     }
@@ -811,7 +764,7 @@ impl Store {
                 {
                     return Err(StoreError::WorkConflict);
                 }
-                let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[previous.to_string()],|r|r.get(0))?;
+                let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[previous.to_string()],|r|r.get(0))?;
                 let queued_discussion_reply = manual_turn && parent.state == CommandState::Succeeded
                     && parent.agent_spec.as_ref().is_some_and(|spec| spec.discussion);
                 if !archived && !queued_discussion_reply && !deferred {
@@ -860,13 +813,8 @@ impl Store {
             }
             let mut images = Vec::new();
             let mut files = Vec::new();
-            for ticket in owner.ticket_ids.iter().filter(|_| previous.is_none() && role != MERGER_ROLE && !publication) {
-                let data: String = tx.query_row(
-                    "SELECT data FROM tickets WHERE id=$1",
-                    [ticket.to_string()],
-                    |r| r.get(0),
-                )?;
-                let t: Ticket = serde_json::from_str(&data)?;
+            let input_ids=if previous.is_none() && role!=MERGER_ROLE && !publication {&owner.ticket_ids[..]} else {&[]};
+            for t in super::relational::tickets_for_ids(tx,input_ids)? {
                 if t.draft {
                     return Err(StoreError::Invalid(
                         "Entwurf muss zuerst freigegeben werden",
@@ -930,15 +878,8 @@ impl Store {
     }
 
     pub(super) fn queue_command(tx: &Transaction<'_>, owner: &mut Workstream, value: &RunnerCommand) -> Result<()> {
-        tx.execute(
-            "INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'pending',$4)",
-            params![
-                value.id.to_string(),
-                value.stream_id.to_string(),
-                value.runner_id.to_string(),
-                serde_json::to_string(value)?
-            ],
-        )?;
+        if value.state!=CommandState::Pending {return Err(StoreError::WorkConflict);}
+        super::command_storage::insert(tx,value)?;
         if value.kind == CommandKind::RunAgent {
             for ticket in &owner.ticket_ids { super::input_purges::remember(tx, *ticket, value.id)?; }
         }
@@ -952,14 +893,12 @@ impl Store {
 
     pub(crate) fn pending_with_direct_support(&self, runner: RunnerId, directs: bool) -> Result<Vec<RunnerCommand>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let mut stmt = db.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id WHERE c.runner_id=$1 AND (c.state='accepted' OR (c.state='pending' AND COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0)) AND ($2 OR NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))
-             ORDER BY CASE WHEN c.state='accepted' THEN 0 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id) THEN 1 ELSE 2 END NULLS FIRST, c.rowid NULLS FIRST LIMIT 16")?;
-        let rows = stmt.query_map(params![runner.to_string(), directs], |r| r.get::<_, String>(0))?;
-        let mut values = Vec::new();
-        for row in rows {
-            values.push(serde_json::from_str(&row?)?);
-        }
-        Ok(values)
+        super::command_storage::select(&db,"SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+             JOIN active_projects p ON p.id=s.project_id WHERE c.runner_id=$1
+             AND (c.state='accepted' OR (c.state='pending' AND NOT p.paused))
+             AND ($2 OR NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))
+             ORDER BY CASE WHEN c.state='accepted' THEN 0 WHEN EXISTS(SELECT 1 FROM validations v WHERE v.rework_id=c.id)
+                 THEN 1 ELSE 2 END NULLS FIRST,c.rowid NULLS FIRST,c.id LIMIT 16",params![runner.to_string(),directs])
     }
 
     pub fn acknowledge(
@@ -1017,28 +956,29 @@ impl Store {
                         super::token_budgets::admit(tx,owner.project_id,value.agent_spec.as_ref().map_or("",|a|a.role.as_str()))
                             .map_err(|e| match e { StoreError::Invalid(_) => StoreError::WorkConflict, other => other })?;
                     }
-                    let paused:bool=tx.query_row("SELECT COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0) FROM active_projects p JOIN streams s ON s.project_id=p.id WHERE s.id=$1",[value.stream_id.to_string()],|r|r.get(0))?;if paused{return Err(StoreError::WorkConflict);}
+                    let paused:bool=tx.query_row("SELECT p.paused FROM active_projects p JOIN streams s ON s.project_id=p.id WHERE s.id=$1",[value.stream_id.to_string()],|r|r.get(0))?;if paused{return Err(StoreError::WorkConflict);}
                     // Merger jobs already have their own serialized publication queue.
                     if value.kind == CommandKind::RunAgent
                         && value.agent_spec.as_ref().is_some_and(|a| !a.read_only && a.role != MERGER_ROLE)
                     {
                         let owner=stream(tx,value.stream_id)?;
                         let limit = tx.query_row(
-                            "SELECT (((data)::jsonb #>> ARRAY['max_sessions'])::bigint) FROM active_projects WHERE id=$1",
+                            "SELECT max_sessions FROM active_projects WHERE id=$1",
                             [owner.project_id.to_string()],
                             |r| r.get::<_, Option<u8>>(0),
                         )?.unwrap_or_else(default_session_limit);
                         let active: u64 = tx.query_row(
-                            "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
-                             WHERE s.project_id=$1 AND c.state='accepted' AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
-                               AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0
-                               AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')<>$2",
+                             "SELECT COUNT(DISTINCT c.stream_id) FROM commands c JOIN streams s ON s.id=c.stream_id
+                              LEFT JOIN command_agents a ON a.command_id=c.id
+                              WHERE s.project_id=$1 AND c.state='accepted' AND c.kind='run_agent'
+                                AND NOT COALESCE(a.read_only,false) AND COALESCE(a.role,'')<>$2",
                             params![owner.project_id.to_string(), MERGER_ROLE], |r| r.get(0),
                         )?;
                         if active>=u64::from(limit) {return Err(StoreError::WorkConflict);}
                     }
                     value.state = CommandState::Accepted;
-                    save_command(tx, &value, "accepted")?;
+                    super::command_storage::save_observation(tx,&value)?;
+                    event(tx,"command.updated",value.id.to_string(),&value)?;
                     let mut owner = stream(tx, value.stream_id)?;
                     save_stream(tx, &mut owner, StreamState::Running)?;
                 }
@@ -1203,7 +1143,8 @@ impl Store {
                 value.result = Some(body.result.clone());
                 super::controls::completed(tx, value.stream_id, id)?;
                 super::questions::close(tx, id)?;
-                save_command(tx, &value, if ok { "succeeded" } else { "failed" })?;
+                super::command_storage::save_result(tx,&value)?;
+                event(tx,"command.updated",value.id.to_string(),&value)?;
                 if ok {
                     super::validation::completed(tx, &value)?;
                 }

@@ -3,13 +3,62 @@ use factory_protocol::project_sync as wire;
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
 
 pub(crate) fn state(db: &Connection, id: ProjectId) -> Result<Option<wire::State>> {
-    db.query_row("SELECT data FROM project_sync WHERE project_id=$1", [id.to_string()], |r| r.get::<_, String>(0))
-        .optional()?.map(|raw| Ok(serde_json::from_str(&raw)?)).transpose()
+    Ok(super::project_sync_storage::query(db,"WHERE p.project_id=$1",[id.to_string()])?.remove(&id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_sync_readiness_selects_only_receipts_conflicts_and_runner_blockers() {
+        for forbidden in ["json","data","observed_oid","replaced_oid","SELECT *"] {
+            assert!(!READY_SQL.contains(forbidden),"Readiness must not load {forbidden}");
+        }
+        assert!(READY_SQL.contains("r.project_id=$1 AND r.oid=$2"));
+        assert!(READY_SQL.contains("r.seen_ms>=$3 AND a.seen_ms>=$3"));
+        assert!(READY_SQL.contains("project_sync_conflicts"));
+        assert!(READY_SQL.contains("s.blocked_reason IS NOT NULL OR s.repair_request IS NOT NULL"));
+        assert!(READY_SQL.contains("$4::text IS NULL OR r.runner_id=$4"));
+    }
+
+    // Compile-only without explicit database test permission.
+    #[test]
+    fn relational_sync_readiness_preserves_exact_oid_freshness_conflicts_and_pending_repairs() {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        let sql=format!("WITH cases AS (SELECT n FROM generate_series(0,63) n),
+            project_sync_ready AS (SELECT 'p'::text AS project_id,n::text AS runner_id,
+                CASE WHEN n&1=0 THEN 'tip' ELSE 'other' END AS oid,
+                CASE WHEN n&2=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
+            live_automatic_runners AS (SELECT n::text AS runner_id,
+                CASE WHEN n&4=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
+            project_sync_conflicts AS (SELECT 'p'::text AS project_id WHERE $5::boolean
+                UNION ALL SELECT 'unrelated'),
+            project_sync_runner_state AS (SELECT 'p'::text AS project_id,n::text AS runner_key,
+                CASE WHEN n&8<>0 THEN ''::text END AS blocked_reason,
+                CASE WHEN n&16<>0 THEN 'request'::text END AS repair_request FROM cases
+                UNION ALL SELECT 'unrelated','0','blocked','pending')
+            {READY_SQL}");
+        let mut statement=db.prepare(&sql).unwrap();
+        for conflict in [false,true] {
+            for runner in [None,Some("0"),Some("32"),Some("missing")] {
+                let actual=statement.query_map(params!["p","tip",100,runner,conflict],|row|row.get::<_,String>(0))
+                    .unwrap().collect::<pg::Result<Vec<_>>>().unwrap();
+                let expected=if conflict {Vec::new()} else {
+                    ["0","32"].into_iter().filter(|id|runner.is_none_or(|runner|runner==*id))
+                        .map(str::to_string).collect()
+                };
+                assert_eq!(actual,expected,"conflict={conflict}, runner={runner:?}");
+            }
+        }
+    }
+
+    fn save_fixture(store: &Store,id: ProjectId,state: &wire::State) {
+        let mut connection=store.0.get().unwrap();
+        let tx=connection.transaction().unwrap();
+        save(&tx,id,state).unwrap();
+        tx.commit().unwrap();
+    }
 
     fn history() -> (tempfile::TempDir, String, String, String) {
         let dir = tempfile::tempdir().unwrap();
@@ -107,10 +156,12 @@ mod tests {
         assert!(offer(&root).head.is_none());
         assert!(wake.notified().now_or_never().is_none());
         {
-            let db = store.0.get().unwrap();
+            let mut db = store.0.get().unwrap();
             let mut s = state(&db, project.id).unwrap().unwrap();
             s.bootstrap_ms = 1;
-            save(&db, project.id, &s).unwrap();
+            let tx=db.transaction().unwrap();
+            save(&tx, project.id, &s).unwrap();
+            tx.commit().unwrap();
         }
         assert_eq!(store.sync_projects(b).unwrap()[0].state.head.as_deref(), Some(root.as_str()));
         assert!(store.sync_download(project.id, &root, None).unwrap().2 > 0);
@@ -146,7 +197,7 @@ mod tests {
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().len(), 2);
         let mut conflict = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
         conflict.conflict = vec![root, left.clone()];
-        save(&store.0.get().unwrap(), project.id, &conflict).unwrap();
+        save_fixture(&store,project.id,&conflict);
         assert!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().is_empty(),
             "Previously acknowledged runners must not start fresh work on a conflicted main");
         assert!(store.sync_ack(a, project.id, &left).is_err());
@@ -175,7 +226,7 @@ mod tests {
             blocked: [(runners[0].to_string(), "Local conflict".into())].into(),
             ..Default::default()
         };
-        save(&store.0.get().unwrap(), project.id, &initial).unwrap();
+        save_fixture(&store,project.id,&initial);
         let request = RequestId::new();
         let repair = || wire::Repair { request_id: request, revision: 3, runners: runners.to_vec() };
         let queued = store.repair_sync(project.id, repair()).unwrap();
@@ -300,16 +351,16 @@ mod tests {
                 if role == "fresh" && runner_changed {
                     let mut sync = state(&store.0.get().unwrap(), project.id).unwrap().unwrap();
                     sync.blocked.insert(runner.to_string(), "Commit local edits; sync retries".into());
-                    save(&store.0.get().unwrap(), project.id, &sync).unwrap();
+                    save_fixture(&store,project.id,&sync);
                     assert!(store.acknowledge(runner, command.id, ack()).is_err(),
                         "A pending first turn must not bypass a newly reported checkout failure");
                     sync.blocked.clear();
                     sync.conflict = vec!["a".repeat(40), "b".repeat(40)];
-                    save(&store.0.get().unwrap(), project.id, &sync).unwrap();
+                    save_fixture(&store,project.id,&sync);
                     assert!(store.acknowledge(runner, command.id, ack()).is_err(),
                         "A pending first turn must not start after main histories conflict");
                     sync.conflict.clear();
-                    save(&store.0.get().unwrap(), project.id, &sync).unwrap();
+                    save_fixture(&store,project.id,&sync);
                 }
                 if role == "fresh" && !runner_changed {
                     assert!(store.acknowledge(runner, command.id, ack()).is_err(),
@@ -342,14 +393,10 @@ mod tests {
 }
 
 pub(super) fn states(db: &Connection) -> Result<BTreeMap<ProjectId, wire::State>> {
-    let mut stmt = db.prepare("SELECT p.project_id,p.data FROM project_sync p JOIN active_projects a ON a.id=p.project_id")?;
-    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    rows.map(|row| {
-        let (id, raw) = row?;
-        Ok((id.parse().map_err(|_| StoreError::Internal)?, serde_json::from_str(&raw)?))
-    }).collect()
+    super::project_sync_storage::query(db,"WHERE EXISTS(SELECT 1 FROM active_projects a WHERE a.id=p.project_id)",[])
 }
 
+#[derive(Default)]
 pub(crate) struct Overview {
     states: BTreeMap<ProjectId, wire::State>,
     confirmed: BTreeMap<(RunnerId, ProjectId), (String, u64)>,
@@ -405,26 +452,24 @@ impl Overview {
     }
 }
 
-pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
-    let sync = state(db, id)?;
-    if sync.as_ref().is_some_and(|s| !s.conflict.is_empty()) {
-        return Ok(Vec::new());
-    }
-    let mut stmt = db.prepare("SELECT r.runner_id FROM project_sync_ready r
+const READY_SQL: &str = "SELECT r.runner_id FROM project_sync_ready r
         JOIN live_automatic_runners a ON a.runner_id=r.runner_id
         WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>=$3 AND a.seen_ms>=$3
-         AND ($4::text IS NULL OR r.runner_id=$4) ORDER BY r.runner_id NULLS FIRST")?;
+         AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=r.project_id)
+         AND NOT EXISTS(SELECT 1 FROM project_sync_runner_state s
+             WHERE s.project_id=r.project_id AND s.runner_key=r.runner_id
+                 AND (s.blocked_reason IS NOT NULL OR s.repair_request IS NOT NULL))
+         AND ($4::text IS NULL OR r.runner_id=$4) ORDER BY r.runner_id NULLS FIRST";
+
+pub(super) fn ready(db: &Connection, id: ProjectId, runner: Option<RunnerId>, oid: &str) -> Result<Vec<RunnerId>> {
+    let mut stmt = db.prepare(READY_SQL)?;
     let rows = stmt.query_map(params![id.to_string(), oid, super::super::unix_ms().saturating_sub(30_000), runner.map(|r|r.to_string())], |r| r.get::<_, String>(0))?;
     let runners: Vec<RunnerId> = rows.map(|r| r?.parse().map_err(|_| StoreError::Internal)).collect::<Result<_>>()?;
-    Ok(runners.into_iter().filter(|runner|
-        sync.as_ref().is_none_or(|s| !s.repairs.contains_key(&runner.to_string())
-            && !s.blocked.contains_key(&runner.to_string()))).collect())
+    Ok(runners)
 }
 
-fn save(db: &Connection, id: ProjectId, s: &wire::State) -> Result<()> {
-    db.execute("INSERT INTO project_sync(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
-        params![id.to_string(), serde_json::to_string(s)?])?;
-    Ok(())
+fn save(db: &Transaction<'_>, id: ProjectId, s: &wire::State) -> Result<()> {
+    super::project_sync_storage::save(db,id,s)
 }
 
 fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
@@ -530,9 +575,7 @@ fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Option<String>
 }
 
 fn project(db: &Connection, id: ProjectId) -> Result<Project> {
-    let raw: String = db.query_row("SELECT data FROM active_projects WHERE id=$1", [id.to_string()], |r| r.get(0))
-        .optional()?.ok_or(StoreError::NotFound)?;
-    Ok(serde_json::from_str(&raw)?)
+    super::relational::load_project(db,id)
 }
 
 fn sources(p: &Project, runner: RunnerId, state: wire::State) -> wire::Project {
@@ -588,7 +631,7 @@ impl Store {
                 db.execute("DELETE FROM project_sync_ready WHERE project_id=$1 AND runner_id=$2",
                     params![id.to_string(), key])?;
             }
-            s.revision += 1;
+            s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
             save(db, id, &s)?;
             append_event(db, "project.sync", &id.to_string(), &s.revision)?;
             Ok(s)
@@ -612,7 +655,7 @@ impl Store {
             if *request != input.request_id { return Err(StoreError::WorkConflict); }
             s.repairs.remove(&runner.to_string());
             s.blocked.remove(&runner.to_string());
-            s.revision += 1;
+            s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
             save(&db, id, &s)?;
             append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
         }
@@ -638,19 +681,24 @@ impl Store {
     pub(crate) fn sync_projects(&self, runner: RunnerId) -> Result<Vec<wire::Project>> {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
-        let mut stmt = db.prepare("SELECT data FROM active_projects ORDER BY rowid NULLS FIRST")?;
-        let projects = stmt.query_map([], |r| r.get::<_, String>(0))?
-            .map(|raw| Ok(serde_json::from_str::<Project>(&raw?)?)).collect::<Result<Vec<_>>>()?;
+        let projects=super::relational::query_projects(&db,"WHERE NOT p.deleted AND (
+            EXISTS(SELECT 1 FROM project_setups s WHERE s.project_id=p.id)
+            OR p.repository='factory:managed' OR p.repository LIKE 'https://%'
+             OR p.repository LIKE 'ssh://%' OR p.repository LIKE 'git@%') ORDER BY p.rowid",[])?;
+        let mut current_states=super::project_sync_storage::query(&db,"WHERE p.project_id=ANY($1::text[])",
+            [projects.iter().map(|project|project.id.to_string()).collect::<Vec<_>>()])?;
         let now = super::super::unix_ms();
         let mut result = Vec::new();
-        for p in projects.into_iter().filter(|p| p.setup.is_some() || p.repository == "factory:managed" || valid_external(&p.repository)) {
-            let existing = state(&db, p.id)?;
+        for p in projects {
+            let existing = current_states.remove(&p.id);
             let mut s = existing.clone().unwrap_or_default();
             if !s.conflict.is_empty()
                 || s.head.is_none() && s.bootstrap_ms != 0 && now >= s.bootstrap_ms.saturating_add(5_000) {
                 if let Some(oid) = s.observed.values().next() {
                     evaluate(&self.sync_repo(p.id, oid)?, &mut s, now)?;
-                    if existing.as_ref() != Some(&s) { s.revision += 1; }
+                    if existing.as_ref() != Some(&s) {
+                        s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
+                    }
                 }
             }
             if existing.is_none_or(|before| before.revision != s.revision) {
@@ -660,8 +708,9 @@ impl Store {
             let mut spec = sources(&p, runner, s);
             if spec.initialize {
                 let preparing: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+                    JOIN command_workspaces w ON w.command_id=c.id
                     WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
-                    AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])='factory:managed')",
+                    AND w.setup_source='factory:managed')",
                     [p.id.to_string()], |r| r.get(0))?;
                 spec.initialize = !preparing;
             }
@@ -687,7 +736,7 @@ impl Store {
         if !valid_git_oid(&input.oid) {
             return Err(StoreError::Invalid("Ungültiges Git-Bundle"));
         }
-        let db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let p = project(&db, id)?;
         let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
         let key = source_key(&sources(&p, runner, s.clone()))?;
@@ -720,7 +769,7 @@ impl Store {
             let now = super::super::unix_ms();
             if s.bootstrap_ms == 0 { s.bootstrap_ms = now; }
             evaluate(&repo, &mut s, now)?;
-            s.revision += 1;
+            s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
             save(&db, id, &s)?;
             append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
         }
@@ -779,7 +828,7 @@ impl Store {
             None => { s.blocked.remove(&runner.to_string()); }
         }
         if s.blocked != before {
-            s.revision += 1;
+            s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
             save(&db, id, &s)?;
             append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
         }
@@ -833,7 +882,7 @@ impl Store {
         keep(&repo, &selected)?;
         s.head = Some(selected);
         s.conflict.clear();
-        s.revision += 1;
+        s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
         save(&db, id, &s)?;
         append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
         db.commit()?;

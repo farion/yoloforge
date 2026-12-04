@@ -263,7 +263,7 @@ public final class AppFlowTest {
         return false;
     }
 
-    private static final String SNAPSHOT="GET "+Api.SNAPSHOT_PATH, PROJECT="/v1/projects/demo",
+    private static final String SNAPSHOT="POST "+Api.VIEW_PATH, PROJECT="/v1/projects/demo",
         NOTICES="GET /v1/notifications", MARK_READ="POST /v1/notifications/read",
         ARCHIVE="GET /v1/commands/run/archive?after=";
 
@@ -2093,7 +2093,7 @@ public final class AppFlowTest {
             fill("Factory-Adresse (HTTPS)",endpoint);fill("Zugangsschlüssel",key);click("Anmelden");
             click("Navigation öffnen");selectProject("Projekt auswählen","Android acceptance");
             Api api=new Api(endpoint,key);
-            String project=api.request("GET","/v1/snapshot",null).getJSONArray("projects").getJSONObject(0).getString("id");
+            String project=api.view(new JSONObject().put("view","metadata")).getJSONArray("projects").getJSONObject(0).getString("id");
             String releasePath="/v1/projects/"+project+"/releases",taskPath="/v1/tasks/"+id;
             long initial=api.request("GET",taskPath,null).getLong("revision");
             click("Navigation öffnen");click("Intents");click("Entwurf");click("Draft lock fixture");click("Entwurf bearbeiten");
@@ -2132,7 +2132,7 @@ public final class AppFlowTest {
         Api api=new Api(endpoint,key);
         long deadline=System.nanoTime()+5_000_000_000L;
         while(System.nanoTime()<deadline){
-            if(api.request("GET","/v1/snapshot",null).getJSONArray("projects").getJSONObject(0).optBoolean("paused")==paused)return;
+            if(api.view(new JSONObject().put("view","metadata")).getJSONArray("projects").getJSONObject(0).optBoolean("paused")==paused)return;
             Thread.sleep(50);
         }
         fail("Project pause state not updated");
@@ -2202,7 +2202,7 @@ public final class AppFlowTest {
             instrument.runOnMainSync(()->assertEquals("Prompt from Android UI",rotated.getText().toString()));
             selectIntentMode("Einreihen");click("Senden");
             waitLabel("Intents");
-            JSONObject credential=vault.get("credentials");Api api=new Api(credential.getString("base"),credential.getString("token"));JSONObject snapshot=api.request("GET","/v1/snapshot",null);
+            JSONObject credential=vault.get("credentials");Api api=new Api(credential.getString("base"),credential.getString("token"));JSONObject snapshot=api.view(new JSONObject().put("view","overview"));
             boolean answered=false,created=false;
             for(int i=0;i<snapshot.getJSONArray("questions").length();i++){JSONObject q=snapshot.getJSONArray("questions").getJSONObject(i);if(q.optJSONObject("answer")!=null && "Android UI proof".equals(q.getJSONObject("answer").optString("name")))answered=true;}
             for(int i=0;i<snapshot.getJSONArray("tickets").length();i++){JSONObject t=snapshot.getJSONArray("tickets").getJSONObject(i);if("Prompt from Android UI".equals(t.optString("prompt"))){created=true;assertFalse("Fixed session must survive saved draft",t.isNull("requested_session"));}}

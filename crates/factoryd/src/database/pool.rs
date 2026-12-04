@@ -191,7 +191,9 @@ mod tests {
         let connection = Connection::open_test(":memory:").unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE projects(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+                "CREATE TABLE projects(id text PRIMARY KEY,rowid bigint,revision bigint,key text,name text,
+                    repository text,base_branch text,created_ms bigint,deleted boolean,paused boolean,
+                    max_sessions smallint,mapping_kind text,mapping_runner text);
              CREATE TABLE probe(id INTEGER PRIMARY KEY,value INTEGER NOT NULL);
              INSERT INTO probe VALUES(1,10);",
             )

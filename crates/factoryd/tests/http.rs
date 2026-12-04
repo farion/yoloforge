@@ -91,11 +91,11 @@ async fn desktop_versions_and_server_features_are_reported_without_inventing_leg
     let server = server().await;
     let id = RequestId::new();
     let client = factory_protocol::client::FactoryClient::new_desktop(&server.url, TOKEN, id).unwrap();
-    let snapshot = client.desktop_snapshot().await.unwrap();
+    let snapshot = client.desktop_view(&desktop_reads::ViewQuery {view:"metadata".into(),..Default::default()}).await.unwrap().0.snapshot;
     assert!(snapshot.server_capabilities.iter().any(|c| c == TARGET_GIT_CAPABILITY));
     assert!(snapshot.server_capabilities.iter().any(|c| c == RUNNER_RESTART_CAPABILITY));
     let legacy = RequestId::new();
-    let response = Client::new().get(format!("{}/v1/desktop/snapshot",server.url))
+    let response = Client::new().get(format!("{}/v1/desktop/view?view=metadata",server.url))
         .bearer_auth(TOKEN).header(VERSION_HEADER,"1")
         .header("x-factory-client-id",legacy.to_string()).header("x-factory-client-kind","desktop")
         .send().await.unwrap();
@@ -130,12 +130,14 @@ async fn desktop_intent_archive_is_opt_in_authenticated_and_searchable_over_http
         title: None, description: None, acceptance_criteria: None, priority: None, status: Some(TicketState::Cancelled),
     }).await.unwrap();
 
-    let legacy = client.desktop_snapshot().await.unwrap();
-    assert!(legacy.intent_archive.is_none());
-    assert_eq!(legacy.tickets[0].id, ticket.id);
-    let (compact, _) = client.paged_desktop_snapshot().await.unwrap();
-    assert!(compact.tickets.is_empty());
-    assert_eq!(compact.intent_archive.unwrap()[&project.id].count, 1);
+    assert!(client.desktop_snapshot().await.is_err());
+    let (compact, _) = client.desktop_view(&desktop_reads::ViewQuery {
+        view:"tasks".into(),project:Some(project.id),bucket:desktop_reads::Bucket::Archive,
+        ..Default::default()
+    }).await.unwrap();
+    assert!(compact.snapshot.tickets.is_empty());
+    assert_eq!(compact.counts[0].archive, 1);
+    assert_eq!(compact.rows[0].id,ticket.id);
     let query = IntentArchiveQuery { q: "& SEARCH?".into(), ..Default::default() };
     let page = client.intent_archive(project.id, &query).await.unwrap();
     assert_eq!(page.rows[0].id, ticket.id);
@@ -178,12 +180,12 @@ async fn task_edit_endpoint_reserves_full_payload_and_requires_owner_to_release(
             .unwrap(),
     )
     .unwrap();
-    let snapshot = client.desktop_snapshot().await.unwrap();
-    assert_eq!(
-        snapshot.editable_tasks.get(&ticket.id),
-        Some(&ticket.revision)
-    );
-    assert!(snapshot.tickets[0].files[0].data.is_empty());
+    let (view,_) = client.desktop_view(&desktop_reads::ViewQuery {
+        view:"intent".into(),intent:Some(ticket.id),..Default::default()
+    }).await.unwrap();
+    assert_eq!(view.rows[0].revision,ticket.revision);
+    assert_eq!(view.rows[0].attachment_count,1);
+    assert!(view.snapshot.tickets.is_empty());
     let body = BeginTaskEdit {
         keep_queued: false,
         request_id: RequestId::new(),
@@ -401,13 +403,13 @@ async fn overview_uses_trusted_client_addresses_except_for_server_runners() {
             .await
             .unwrap();
         let read_ip = || async {
-            request(&http, &srv, reqwest::Method::GET, "/v1/desktop/snapshot")
+            request(&http, &srv, reqwest::Method::GET, "/v1/desktop/presence")
                 .send()
                 .await
                 .unwrap()
                 .error_for_status()
                 .unwrap()
-                .json::<Snapshot>()
+                .json::<DesktopPresence>()
                 .await
                 .unwrap()
                 .runners
@@ -491,8 +493,7 @@ async fn project_deletion_management_client_is_confirmed_and_replayed() {
             .unwrap(),
         receipt
     );
-    let snapshot = client.snapshot().await.unwrap();
-    assert!(snapshot.projects.is_empty());
+    assert!(client.list_projects(None).await.unwrap().entries.is_empty());
 }
 
 #[tokio::test]
@@ -655,15 +656,15 @@ async fn project_ticket_routes_expose_revision_conflicts_and_durable_event_curso
     assert_eq!(error.code, ErrorCode::RevisionConflict);
     assert_eq!(error.current_revision, Some(Revision(2)));
     assert_eq!(error.request_id, stale_id);
-    let snapshot = request(&client, &server, reqwest::Method::GET, "/v1/snapshot")
+    let view = request(&client, &server, reqwest::Method::GET, "/v1/desktop/view?view=tasks")
         .send()
         .await
         .unwrap()
-        .json::<Snapshot>()
+        .json::<desktop_reads::ViewResponse>()
         .await
         .unwrap();
-    assert_eq!(snapshot.event_cursor, 3);
-    assert_eq!(snapshot.tickets[0].status, TicketState::Ready);
+    assert_eq!(view.snapshot.event_cursor, 3);
+    assert_eq!(view.rows[0].status, TicketState::Ready);
     let page = request(
         &client,
         &server,
@@ -853,11 +854,11 @@ async fn simultaneous_instances_cannot_steal_a_live_runner_and_stale_heartbeats_
         .await
         .unwrap();
     assert_eq!(ok.status(), StatusCode::OK);
-    let snapshot = request(&client, &server, reqwest::Method::GET, "/v1/snapshot")
+    let snapshot = request(&client, &server, reqwest::Method::GET, "/v1/desktop/presence")
         .send()
         .await
         .unwrap()
-        .json::<Snapshot>()
+        .json::<DesktopPresence>()
         .await
         .unwrap();
     assert_eq!(snapshot.runners.len(), 1);

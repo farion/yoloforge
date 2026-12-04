@@ -359,7 +359,7 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
                 .split(|b| *b == 0)
                 .any(|arg| arg == b"--managed-opencode");
             if !managed && runner.server != crate::persistence::LOCAL_FACTORY_URL {
-                ensure!(!busy(&client.desktop_snapshot().await?, runner.id),
+                ensure!(!client.runner_work_status(runner.id).await?.busy,
                 crate::tr!("Runner hat laufende oder ungeklärte Aufträge; automatische OpenCode-Einrichtung wartet bis zum nächsten Verbinden."));
                 stop(runner).await?;
             }
@@ -385,13 +385,11 @@ async fn start_and_confirm(client: &FactoryClient, runner: &LocalRunner) -> Resu
             "{}",
             startup_diagnostic(&root, &runner.name)
         );
-        let ready = if let Some(instance) = expected {
-            restart_confirmed(&client.runner_restart_status(runner.id).await?, instance)
-        } else { client.desktop_snapshot().await?.runners.iter().any(|r| {
-            r.id == runner.id
-                && r.connection == ConnectionState::Online
-                && matches!(r.opencode, OpenCodeStatus::Ready { .. })
-        }) };
+        let ready=if let Some(instance)=expected {
+            restart_confirmed(&client.runner_restart_status(runner.id).await?,instance)
+        } else {
+            client.runner_work_status(runner.id).await?.ready
+        };
         if ready {
             return Ok(());
         }
@@ -705,9 +703,8 @@ async fn remove(
     index: usize,
     catalog: &Path,
 ) -> Result<()> {
-    let snapshot = client.desktop_snapshot().await?;
     ensure!(
-        !busy(&snapshot, runners[index].id),
+        !client.runner_work_status(runners[index].id).await?.busy,
         crate::tr!("Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.")
     );
     // Persist removal intent before touching the process, so a GUI crash cannot

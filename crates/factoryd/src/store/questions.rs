@@ -19,34 +19,33 @@ pub(super) fn request_clarification(
         state: QuestionState::Pending, answer: None, answer_request: None,
         orchestration_note: String::new(),
     };
-    tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form',$3,$4)",
-        params![id.to_string(), controller.id.to_string(), value.external.external_id, serde_json::to_string(&value)?])?;
+    super::structured_storage::save_question(tx, &value)?;
     event(tx, "question.created", id.to_string(), &value)
 }
 
 pub(super) fn clarification_answer(
     tx: &Transaction<'_>, ticket: &Ticket, stage: &str,
 ) -> Result<Option<serde_json::Value>> {
-    let raw: Option<String> = tx.query_row(
-        "SELECT data FROM questions WHERE external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
-         AND ((data)::jsonb #>> ARRAY['external','payload','ticket_id'])=$1
-         AND ((data)::jsonb #>> ARRAY['external','payload','source_command_id'])=$2
-         AND ((data)::jsonb #>> ARRAY['external','payload','stage'])=$3
-         AND ((data)::jsonb #>> ARRAY['state'])='answered' ORDER BY rowid DESC NULLS LAST LIMIT 1",
+    let q = super::structured_storage::query_questions(
+        tx,
+        &format!(
+            "SELECT {} FROM questions q WHERE q.external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
+             AND q.clarification_ticket_id=$1
+             AND q.clarification_source_command=$2
+             AND q.clarification_stage=$3
+             AND q.state='answered' ORDER BY q.rowid DESC NULLS LAST LIMIT 1",
+            super::structured_storage::QUESTION_HEADER_COLS,
+        ),
         params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string()), stage],
-        |r| r.get(0),
-    ).optional()?;
-    raw.map(|raw| -> Result<_> {
-        let q: Question = serde_json::from_str(&raw)?;
-        Ok(serde_json::json!({"question":q.external.payload["fields"][0]["title"],"answer":q.answer}))
-    }).transpose()
+    )?.pop();
+    Ok(q.map(|q| serde_json::json!({"question":q.external.payload["fields"][0]["title"],"answer":q.answer})))
 }
 
 pub(super) fn close_intent_clarifications(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     let ids = tx.prepare(
         "SELECT id FROM questions WHERE external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
-         AND ((data)::jsonb #>> ARRAY['external','payload','ticket_id'])=$1
-         AND ((data)::jsonb #>> ARRAY['state'])='pending'",
+         AND clarification_ticket_id=$1
+         AND state='pending'",
     )?.query_map([ticket.to_string()], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     for id in ids {
@@ -71,12 +70,10 @@ pub(super) fn clarification_text(body: &AnswerQuestion) -> Result<&str> {
 
 fn answer_intent_clarification(tx: &Transaction<'_>, value: &mut Question, body: &AnswerQuestion) -> Result<()> {
     let payload = &value.external.payload;
-    let raw: String = tx.query_row(
-        "SELECT t.data FROM tickets t JOIN active_projects p ON t.project_id=p.id
+    let mut ticket=super::relational::select_tickets(tx,
+        "SELECT t.id FROM tickets t JOIN active_projects p ON t.project_id=p.id
          WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        [payload["ticket_id"].as_str()], |r| r.get(0),
-    ).optional()?.ok_or(StoreError::WorkConflict)?;
-    let mut ticket: Ticket = serde_json::from_str(&raw)?;
+        [payload["ticket_id"].as_str()])?.pop().ok_or(StoreError::WorkConflict)?;
     let source = ticket.execution_command.ok_or(StoreError::WorkConflict)?;
     if value.state != QuestionState::Pending || ticket.draft || ticket.status != TicketState::Blocked
         || payload["source_command_id"] != source.to_string()
@@ -101,30 +98,21 @@ pub(super) fn save(tx: &Transaction<'_>, question: &mut Question) -> Result<()> 
         .0
         .checked_add(1)
         .ok_or(StoreError::Internal)?;
-    tx.execute(
-        "UPDATE questions SET data=$1 WHERE id=$2",
-        params![serde_json::to_string(question)?, question.id.to_string()],
-    )?;
+    super::structured_storage::save_question(tx, question)?;
     event(tx, "question.updated", question.id.to_string(), question)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: QuestionId) -> Result<Question> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM questions WHERE id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?)
+    super::structured_storage::load_question(tx, id)
 }
 fn list(tx: &Transaction<'_>, id: CommandId) -> Result<Vec<Question>> {
-    let mut stmt = tx.prepare("SELECT data FROM questions WHERE command_id=$1 ORDER BY rowid NULLS FIRST")?;
-    let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
-    let mut values = Vec::new();
-    for row in rows {
-        values.push(serde_json::from_str(&row?)?);
-    }
-    Ok(values)
+    super::structured_storage::query_questions(
+        tx,
+        &format!(
+            "SELECT {} FROM questions q WHERE q.command_id=$1 ORDER BY q.rowid NULLS FIRST",
+            super::structured_storage::QUESTION_HEADER_COLS,
+        ),
+        [id.to_string()],
+    )
 }
 pub(super) fn close(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
     for mut value in list(tx, id)? {
@@ -224,7 +212,7 @@ impl Store {
                     answer: None,
                     answer_request: None,
                 };
-                tx.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,$3,$4,$5)",params![value.id.to_string(),id.to_string(),kind,external.external_id,serde_json::to_string(&value)?])?;
+                super::structured_storage::save_question(&tx, &value)?;
                 let sequence = append_event(&tx, "question.created", &value.id.to_string(), &value)?;
                 if handoff {
                     let (decision, note) = match super::agent_handoff::request(&tx, &command, external) {
@@ -312,12 +300,7 @@ impl Store {
         {
             return Ok(value);
         }
-        let data: String = tx.query_row(
-            "SELECT data FROM commands WHERE id=$1",
-            [value.command_id.to_string()],
-            |r| r.get(0),
-        )?;
-        let command: RunnerCommand = serde_json::from_str(&data)?;
+        let command=super::command_storage::load(tx,value.command_id)?;
         if super::agent_handoff::is_request(&value.external) {
             return Err(StoreError::Invalid("Die Factory prüft diese Übergabe selbst. Blocker beheben und das Übergabe-Tool erneut ausführen."));
         }

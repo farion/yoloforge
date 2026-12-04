@@ -17,6 +17,7 @@ pub struct FactoryClient {
 pub enum ClientError {
     Transport,
     DesktopSnapshotTimeout,
+    DesktopReadTooLarge,
     Http {
         status: StatusCode,
         code: Option<ErrorCode>,
@@ -29,6 +30,7 @@ impl fmt::Display for ClientError {
         match self {
             Self::Transport => write!(f, "Factory nicht erreichbar"),
             Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
+            Self::DesktopReadTooLarge => write!(f,"Scoped desktop response exceeds 200,000 bytes"),
             Self::Http {
                 status,
                 code,
@@ -76,6 +78,13 @@ impl FactoryClient {
             .send().await).await;
         if result.is_ok() { self.record_ping(started); }
         result
+    }
+
+    pub async fn runner_work_status(&self, runner: RunnerId) -> Result<RunnerWorkStatus, ClientError> {
+        let status:RunnerWorkStatus=Self::decode(self.http.get(format!("{}/v1/desktop/runners/{runner}/work-status",self.base))
+            .send().await).await?;
+        if status.runner_id!=runner { return Err(ClientError::InvalidResponse); }
+        Ok(status)
     }
 
     pub async fn sync_projects(&self, runner: RunnerId, reg: RegistrationId) -> Result<Vec<project_sync::Project>, ClientError> {
@@ -227,6 +236,51 @@ impl FactoryClient {
     pub async fn intent_archive(&self, project: ProjectId, query: &IntentArchiveQuery) -> Result<IntentArchivePage, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/desktop/projects/{project}/intent-archive", self.base))
             .query(query).timeout(Duration::from_secs(15)).send().await).await
+    }
+    pub async fn intent_list(&self, project: ProjectId, query: &desktop_reads::IntentQuery) -> Result<desktop_reads::IntentPage, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/desktop/projects/{project}/intents", self.base))
+            .query(query).send().await).await
+    }
+    pub async fn intent_list_counts(&self, project: ProjectId) -> Result<desktop_reads::IntentCounts, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/desktop/projects/{project}/intent-counts", self.base))
+            .send().await).await
+    }
+    pub async fn intent_context(&self, ticket: TicketId, before: Option<u64>) -> Result<desktop_reads::IntentContext, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/desktop/intents/{ticket}/context",self.base))
+            .query(&before.map(|before| [("before",before)]).into_iter().flatten().collect::<Vec<_>>())
+            .send().await).await
+    }
+    pub async fn desktop_view(&self, query: &desktop_reads::ViewQuery) -> Result<(desktop_reads::ViewResponse,Option<std::net::IpAddr>),ClientError> {
+        // Never fall back to the legacy full snapshot.
+        let response = self.http.post(format!("{}/v1/desktop/view",self.base)).json(query).send().await;
+        let peer = response.as_ref().ok().and_then(reqwest::Response::remote_addr).map(|addr| addr.ip());
+        let mut response=match response {
+            Ok(response) if response.status().is_success()=>response,
+            other=>return Self::decode(other).await.map(|view|(view,peer)),
+        };
+        if response.content_length().is_some_and(|size|size>desktop_reads::RESPONSE_LIMIT as u64) {
+            return Err(ClientError::DesktopReadTooLarge);
+        }
+        let mut body=Vec::new();
+        while let Some(chunk)=response.chunk().await.map_err(|_|ClientError::Transport)? {
+            if chunk.len()>desktop_reads::RESPONSE_LIMIT.saturating_sub(body.len()) {
+                return Err(ClientError::DesktopReadTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let view=serde_json::from_slice(&body).map_err(|_|ClientError::InvalidResponse)?;
+        Ok((view,peer))
+    }
+    pub async fn desktop_project_detail(&self,id: ProjectId) -> Result<Project,ClientError> {
+        self.project(id).await
+    }
+    pub async fn project(&self,id: ProjectId) -> Result<Project,ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/projects/{id}",self.base)).send().await).await
+    }
+    pub async fn session_context(&self,root: CommandId,before: Option<u64>) -> Result<desktop_reads::SessionContext,ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/desktop/sessions/{root}/context",self.base))
+            .query(&before.map(|before|[("before",before)]).into_iter().flatten().collect::<Vec<_>>())
+            .send().await).await
     }
     pub async fn task_payload(&self, id: TicketId) -> Result<Ticket, ClientError> {
         Self::decode(
@@ -1684,6 +1738,45 @@ impl FactoryClient {
     /// Read-only runtime context scoped to a runner credential.
     pub async fn runner_snapshot(&self, runner: RunnerId) -> Result<Snapshot, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/snapshot", self.base)).send().await).await
+    }
+    /// Bounded presence candidates scoped to a runner credential.
+    pub async fn runner_presence_candidates(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/presence-candidates", self.base)).send().await).await
+    }
+    pub async fn command_execution_context(&self, id: CommandId) -> Result<CommandExecutionContext, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/commands/{id}/execution-context", self.base)).send().await).await
+    }
+    pub async fn hosting_candidates(&self, project: ProjectId, runner: RunnerId) -> Result<Vec<CommandId>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/projects/{project}/hosting-candidates/{runner}", self.base)).send().await).await
+    }
+    pub async fn list_projects(&self, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+        let mut req=self.http.get(format!("{}/v1/projects", self.base));
+        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        Self::decode(req.send().await).await
+    }
+    pub async fn list_streams(&self, project: Option<ProjectId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+        let mut req = self.http.get(format!("{}/v1/streams", self.base));
+        if let Some(p) = project { req = req.query(&[("project", p.to_string())]); }
+        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        Self::decode(req.send().await).await
+    }
+    pub async fn list_commands(&self, stream: Option<StreamId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+        let mut req = self.http.get(format!("{}/v1/commands", self.base));
+        if let Some(s) = stream { req = req.query(&[("stream", s.to_string())]); }
+        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        Self::decode(req.send().await).await
+    }
+    pub async fn list_questions(&self, command: Option<CommandId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+        let mut req = self.http.get(format!("{}/v1/questions", self.base));
+        if let Some(c) = command { req = req.query(&[("command", c.to_string())]); }
+        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        Self::decode(req.send().await).await
+    }
+    pub async fn list_tickets(&self, project: Option<ProjectId>, before: Option<&str>) -> Result<desktop_reads::ResourceListPage, ClientError> {
+        let mut req = self.http.get(format!("{}/v1/tickets", self.base));
+        if let Some(p) = project { req = req.query(&[("project", p.to_string())]); }
+        if let Some(id)=before {req=req.query(&[("before",id)]);}
+        Self::decode(req.send().await).await
     }
     pub async fn create_project(&self, body: &CreateProject) -> Result<Project, ClientError> {
         Self::decode(

@@ -4,141 +4,112 @@ use factoryd::store::{Store, StoreError};
 use std::sync::{Arc, Barrier};
 
 #[test]
-fn schema_61_upgrades_scheduler_indexes_and_accepts_online_hotfix() {
+fn schema_61_to_71_upgrades_all_legacy_json_records_losslessly_to_zero_json() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("scheduler-upgrade");
-    let store = Store::open_test(&path).unwrap();
-    let project = store.create_project(project()).unwrap();
-    drop(store);
-    let db = factoryd::database::Connection::open_test(&path).unwrap();
     for existing_online_index in [false, true] {
-        db.execute_batch("DROP VIEW archived_intents;
-            DROP INDEX tickets_archive_order;
-            DROP INDEX streams_archive_ticket_ids;
-            ALTER TABLE tickets DROP COLUMN archive_metadata;
-            DROP FUNCTION factory_archive_metadata(jsonb);
-            DROP FUNCTION factory_archive_lower(text);
-            DROP FUNCTION factory_archive_excerpt(text);").unwrap();
-        db.execute_batch("ALTER TABLE excerpts DROP COLUMN snapshot_metadata;
-            DROP FUNCTION factory_excerpt_metadata(jsonb);").unwrap();
-        db.execute_batch("DROP TRIGGER archive_message_usage_update ON archive_messages;
-            DROP TABLE archive_message_usage;
-            DROP FUNCTION factory_update_archive_usage();
-            DROP FUNCTION factory_archive_usage(jsonb);").unwrap();
-        db.execute_batch("UPDATE factory_schema SET version=61").unwrap();
-        if !existing_online_index {
-            db.execute_batch("DROP INDEX commands_agent_stream_order; DROP INDEX supervisor_target_order").unwrap();
+        let subpath = path.with_extension(if existing_online_index { "online" } else { "fresh" });
+        let db = factoryd::database::Connection::open_test(&subpath).unwrap();
+        db.execute_batch(include_str!("../postgres/001_initial.sql")).unwrap();
+        db.execute_batch(include_str!("../postgres/061_read_indexes.sql")).unwrap();
+        if existing_online_index {
+            db.execute_batch(include_str!("../postgres/062_scheduler_indexes.sql")).unwrap();
+            db.execute_batch("UPDATE factory_schema SET version=61").unwrap();
         }
-        let store = Store::open_test(&path).unwrap();
-        assert_eq!(store.snapshot().unwrap().projects, vec![project.clone()]);
+        let pid = ProjectId::new();
+        let p = Project {
+            id: pid, revision: Revision(1), key: "FAC".into(), name: "Factory".into(),
+            repository: "git@github.com:example/factory.git".into(), base_branch: "main".into(),
+            created_unix_ms: 1, profile: ExecutionProfile::default(), deleted: false,
+            max_sessions: 2, paused: false, logo: None, runner_mapping: None, setup: None,
+            runner_bindings: Default::default(), mirrors: Default::default(),
+        };
+        db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
+            factoryd::database::params![pid.to_string(), serde_json::to_string(&p).unwrap()]).unwrap();
+        let store = Store::open_test(&subpath).unwrap();
+        assert_eq!(store.snapshot().unwrap().projects, vec![p]);
         let version: u32 = db.query_row("SELECT version FROM factory_schema", [], |row| row.get(0)).unwrap();
         assert_eq!(version, factoryd::store::SCHEMA_VERSION);
-        let indexes: i64 = db.query_row(
-            "SELECT count(*) FROM pg_indexes WHERE schemaname=current_schema() AND indexname IN ('commands_agent_stream_order','supervisor_target_order')",
+        let json_cols: i64 = db.query_row(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND data_type IN ('json','jsonb')",
             [], |row| row.get(0),
         ).unwrap();
-        assert_eq!(indexes, 2);
-        drop(store);
+        assert_eq!(json_cols, 0);
     }
 }
 
 #[test]
-fn legacy_archive_backfill_preserves_json_escaped_nuls() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("archive-unicode-backfill");
-    drop(Store::open_test(&path).unwrap());
-    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
-    let db = connection.transaction().unwrap();
-    db.execute_batch("SET CONSTRAINTS ALL DEFERRED;
-        DROP TRIGGER archive_message_usage_update ON archive_messages;
-        DROP TABLE archive_message_usage;").unwrap();
-    let raw = serde_json::json!({
-        "type": "assistant", "tokens": {"input": 42},
-        "content": [{"text": "U\u{0000}T\u{0000}F\u{0000}"}],
-    }).to_string();
-    db.execute("INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
-        VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw]).unwrap();
-    db.execute_batch("DROP FUNCTION factory_archive_usage(jsonb);
-        DROP FUNCTION factory_update_archive_usage();").unwrap();
-    db.execute_batch(include_str!("../postgres/063_snapshot_metadata.sql")).unwrap();
-    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
-    assert_eq!(retained, raw);
-    let usage: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&usage).unwrap()["tokens"]["input"], 42);
-    // Drop rolls back the synthetic row and the simulated migration.
-}
-
-#[test]
-fn schema_68_replaces_the_full_message_jsonb_archive_trigger() {
+fn schema_70_archive_messages_with_native_nuls_migrate_losslessly_without_json_columns() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("archive-unicode-upgrade");
-    drop(Store::open_test(&path).unwrap());
-    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
-    connection.execute_batch("CREATE OR REPLACE FUNCTION factory_update_archive_usage() RETURNS trigger
-        LANGUAGE plpgsql AS $$ BEGIN
-            INSERT INTO archive_message_usage(sequence,data)
-            VALUES(NEW.sequence,factory_archive_usage(NEW.data::jsonb))
-            ON CONFLICT(sequence) DO UPDATE SET data=excluded.data;
-            RETURN NEW;
-        END $$;
-        UPDATE factory_schema SET version=68;").unwrap();
-    drop(Store::open_test(&path).unwrap());
-    let version: u32 = connection.query_row("SELECT version FROM factory_schema", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, factoryd::store::SCHEMA_VERSION);
-    let db = connection.transaction().unwrap();
-    db.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
-    let raw = serde_json::json!({
-        "type": "assistant", "tokens": {"output": 7},
-        "content": [{"text": "\u{0000}"}],
-    }).to_string();
-    db.execute("INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
-        VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw]).unwrap();
-    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
-    assert_eq!(retained, raw);
-    let usage: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&usage).unwrap()["tokens"]["output"], 7);
-}
-
-#[test]
-fn archive_usage_metadata_tracks_updates_rollbacks_and_deletion() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("archive-metadata");
-    drop(Store::open_test(&path).unwrap());
-    let mut connection = factoryd::database::Connection::open_test(&path).unwrap();
-    let db = connection.transaction().unwrap();
-    db.execute_batch("SET CONSTRAINTS ALL DEFERRED").unwrap();
-    let raw = serde_json::json!({
-        "type": "assistant", "tokens": {"input": 42, "output": 7},
-        "time": {"created": 123, "completed": 456}, "cost": "untrusted",
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    for sql in [
+        include_str!("../postgres/001_initial.sql"),
+        include_str!("../postgres/061_read_indexes.sql"),
+        include_str!("../postgres/062_scheduler_indexes.sql"),
+        include_str!("../postgres/063_snapshot_metadata.sql"),
+        include_str!("../postgres/064_snapshot_reads.sql"),
+        include_str!("../postgres/065_idle_memory_index.sql"),
+        include_str!("../postgres/066_input_purges.sql"),
+        include_str!("../postgres/067_intent_titles.sql"),
+        include_str!("../postgres/068_intent_archive.sql"),
+        include_str!("../postgres/069_archive_unicode.sql"),
+        include_str!("../postgres/070_hot_path_metadata.sql"),
+    ] {
+        db.execute_batch(sql).unwrap();
+    }
+    let pid = ProjectId::new();
+    let sid = StreamId::new();
+    let cid = CommandId::new();
+    let rid = RunnerId::new();
+    let p = Project {
+        id: pid, revision: Revision(1), key: "FAC".into(), name: "Factory".into(),
+        repository: "factory:managed".into(), base_branch: "main".into(),
+        created_unix_ms: 1, profile: ExecutionProfile::default(), deleted: false,
+        max_sessions: 2, paused: false, logo: None, runner_mapping: None, setup: None,
+        runner_bindings: Default::default(), mirrors: Default::default(),
+    };
+    let s = Workstream {
+        id: sid, project_id: pid, revision: Revision(1), goal: "Test".into(),
+        runner_id: rid, ownership_epoch: 1, branch: "factory/test".into(),
+        status: StreamState::Running, created_unix_ms: 1, checkpoint: None, ticket_ids: vec![],
+    };
+    let c = RunnerCommand {
+        id: cid, stream_id: sid, runner_id: rid, intent_key: None, ownership_epoch: 1,
+        kind: CommandKind::RunAgent, state: CommandState::Accepted, result: None,
+        workspace_spec: None, agent_spec: None, agent_progress: None, created_unix_ms: 1,
+    };
+    let msg = serde_json::json!({
+        "id": "msg_nul",
+        "type": "assistant",
+        "tokens": {"input": 42, "output": 7, "reasoning": 0, "cache": {"read": 0, "write": 0}},
+        "time": {"created": 123, "completed": 456},
         "model": {"providerID": r"literal\u0000", "id": "\\\u{0000}"},
         "content": [{"text": "U\u{0000}T\u{0000}F\u{0000}-16 Windows output 🦀"}],
-        "irrelevant_large_body": "x".repeat(1024 * 1024),
-    }).to_string();
-    db.execute(
-        "INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
-         VALUES(1,'pending-fk','message','hash',1,456,$1)", [&raw],
-    ).unwrap();
-    let read = || -> serde_json::Value {
-        let value: String = db.query_row("SELECT data::text FROM archive_message_usage WHERE sequence=1", [], |r| r.get(0)).unwrap();
-        assert!(value.len() < 1024);
-        serde_json::from_str(&value).unwrap()
-    };
-    assert_eq!(read()["tokens"]["input"], 42);
-    assert_eq!(read()["cost"], "untrusted");
-    assert_eq!(read()["model"]["providerID"], r"literal\u0000");
-    assert_eq!(read()["model"]["id"], "\\\u{fffd}");
-    let retained: String = db.query_row("SELECT data FROM archive_messages WHERE sequence=1", [], |r| r.get(0)).unwrap();
-    assert_eq!(retained, raw);
-    db.execute_batch("SAVEPOINT edit;
-        UPDATE archive_messages SET data='{\"type\":\"user\",\"time\":{\"created\":\"invalid\"}}' WHERE sequence=1;").unwrap();
-    assert_eq!(read()["type"], "user");
-    assert_eq!(read()["time"]["created"], "invalid");
-    db.execute_batch("ROLLBACK TO edit").unwrap();
-    assert_eq!(read()["tokens"]["input"], 42);
-    db.execute_batch("DELETE FROM archive_messages WHERE sequence=1").unwrap();
-    db.commit().unwrap();
-    let count: i64 = connection.query_row("SELECT count(*) FROM archive_message_usage", [], |r| r.get(0)).unwrap();
-    assert_eq!(count, 0);
+    });
+    db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
+        factoryd::database::params![pid.to_string(), serde_json::to_string(&p).unwrap()]).unwrap();
+    db.execute("INSERT INTO streams(id,project_id,data) VALUES($1,$2,$3)",
+        factoryd::database::params![sid.to_string(), pid.to_string(), serde_json::to_string(&s).unwrap()]).unwrap();
+    db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'accepted',$4)",
+        factoryd::database::params![cid.to_string(), sid.to_string(), rid.to_string(), serde_json::to_string(&c).unwrap()]).unwrap();
+    db.execute("INSERT INTO archive_messages(sequence,command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
+        VALUES(1,$1,'msg_nul','hash',1,456,$2)",
+        factoryd::database::params![cid.to_string(), msg.to_string()]).unwrap();
+    let status = ArchiveStatus { session_id: c.session_id(), revision: 1, captured_unix_ms: 456, final_scan_complete: true };
+    db.execute("INSERT INTO archive_status(command_id,fingerprint,data) VALUES($1,'fp',$2)",
+        factoryd::database::params![cid.to_string(), serde_json::to_string(&status).unwrap()]).unwrap();
+    drop(db);
+
+    let store = Store::open_test(&path).unwrap();
+    let page = store.archive(cid, 0, None).unwrap();
+    assert_eq!(page.entries.len(), 1);
+    assert_eq!(page.entries[0].message, msg);
+    let usage = store.project_usage(pid).unwrap();
+    assert_eq!(usage.groups.len(), 1);
+    assert_eq!(usage.groups[0].tokens.input, 42);
+    assert_eq!(usage.groups[0].tokens.output, 7);
+    assert_eq!(usage.groups[0].model_id.as_deref(), Some("\\\u{0000}"));
 }
 
 fn project() -> CreateProject {

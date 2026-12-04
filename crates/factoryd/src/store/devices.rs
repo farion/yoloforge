@@ -12,16 +12,7 @@ fn secret() -> String {
 impl Store {
     pub fn authenticate_device(&self, token: &str) -> Result<Option<Device>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let value: Option<String> = db
-            .query_row(
-                "SELECT data FROM devices WHERE token_hash=$1 AND revoked=0",
-                [digest(token)],
-                |r| r.get(0),
-            )
-            .optional()?;
-        value
-            .map(|s| serde_json::from_str(&s).map_err(Into::into))
-            .transpose()
+        super::catalog_storage::device_by_token(&db, &digest(token))
     }
     pub fn create_device(&self, body: CreateDevice) -> Result<DeviceCredential> {
         line(&body.name, 80)?;
@@ -39,14 +30,7 @@ impl Store {
             revoked: false,
         };
         let token = secret();
-        tx.execute(
-            "INSERT INTO devices(id,token_hash,data) VALUES($1,$2,$3)",
-            params![
-                device.id.to_string(),
-                digest(&token),
-                serde_json::to_string(&device)?
-            ],
-        )?;
+        super::catalog_storage::insert_device(&tx, &digest(&token), &device)?;
         event(&tx, "device.created", device.id.to_string(), &device)?;
         tx.commit()?;
         Ok(DeviceCredential { device, token })
@@ -54,25 +38,15 @@ impl Store {
     pub fn devices(&self) -> Result<Vec<Device>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        records(&tx, "SELECT data FROM devices ORDER BY rowid NULLS FIRST")
+        super::catalog_storage::all_devices(&tx)
     }
     pub fn revoke_device(&self, id: DeviceId) -> Result<Device> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let data: Option<String> = tx
-            .query_row(
-                "SELECT data FROM devices WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let mut device: Device = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+        let mut device = super::catalog_storage::device_by_id(&tx, id)?.ok_or(StoreError::NotFound)?;
         if !device.revoked {
             device.revoked = true;
-            tx.execute(
-                "UPDATE devices SET revoked=1,data=$1 WHERE id=$2",
-                params![serde_json::to_string(&device)?, id.to_string()],
-            )?;
+            tx.execute("UPDATE devices SET revoked=1 WHERE id=$1", [id.to_string()])?;
             event(&tx, "device.revoked", id.to_string(), &device)?;
         }
         tx.commit()?;

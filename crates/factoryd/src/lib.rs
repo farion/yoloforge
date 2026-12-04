@@ -136,12 +136,20 @@ pub fn router_with_shutdown(
         snapshot_work: Default::default(),
     };
     Router::new()
+        .route("/v1/desktop/projects/{id}/intents", get(indexed_intents))
+        .route("/v1/desktop/projects/{id}/intent-counts", get(indexed_intent_counts))
+        .route("/v1/desktop/intents/{id}/context", get(indexed_intent_context))
+        .route("/v1/desktop/view", get(indexed_desktop_view).post(indexed_desktop_view_json))
+        .route("/v1/desktop/activity-count", get(activity_count))
+        .route("/v1/desktop/projects/{id}/detail", get(indexed_project_detail))
+        .route("/v1/desktop/sessions/{id}/context", get(indexed_session_context))
         .route("/v1/android-push/settings", get(android_push::settings).put(android_push::save))
         .route("/v1/android-push/config", get(android_push::config))
         .route("/v1/android-push/devices/{id}", axum::routing::put(android_push::register).delete(android_push::unregister))
         .route("/v1/instances", get(desktop::instances))
         .route("/v1/me", get(desktop::me))
         .route("/v1/desktop/snapshot", get(desktop_snapshot))
+        .route("/v1/desktop/runners/{id}/work-status", get(desktop::runner_work_status))
         .route("/v1/desktop/projects/{id}/intent-archive", get(desktop::intent_archive))
         .route("/v1/desktop/presence", get(desktop::presence))
         .route("/v1/desktop/clients", get(desktop::clients))
@@ -386,7 +394,11 @@ pub fn router_with_shutdown(
         )
         .route("/v1/devices/{id}/revoke", post(revoke))
         .route("/v1/snapshot", get(snapshot))
-        .route("/v1/projects", post(create_project))
+        .route("/v1/projects", get(scoped_projects).post(create_project))
+        .route("/v1/commands", get(scoped_commands))
+        .route("/v1/commands/{id}/execution-context", get(scoped_command_execution_context))
+        .route("/v1/projects/{project}/hosting-candidates/{runner}", get(scoped_hosting_candidates))
+        .route("/v1/questions", get(scoped_questions))
         .route("/v1/commands/{id}/excerpt", get(command_excerpt))
         .route(
             "/v1/runners/{runner}/commands/{command}/excerpt",
@@ -394,10 +406,11 @@ pub fn router_with_shutdown(
         )
         .route(
             "/v1/projects/{id}",
-            patch(update_project).delete(review_routes::delete_project),
+            get(indexed_project_detail).patch(update_project).delete(review_routes::delete_project),
         )
         .route("/v1/projects/{id}/mirror", axum::routing::put(set_project_mirror))
         .route("/v1/questions/{id}/answer", post(answer_question))
+        .route("/v1/questions/{id}", get(scoped_question_detail))
         .route(
             "/v1/runners/{runner}/commands/{command}/questions",
             post(sync_questions),
@@ -408,10 +421,10 @@ pub fn router_with_shutdown(
         )
         .route("/v1/projects/{id}/profile", patch(update_profile))
         .route("/v1/commands/{id}/hosting", post(review_routes::hosted))
-        .route("/v1/tickets", post(create_ticket))
+        .route("/v1/tickets", get(scoped_tickets).post(create_ticket))
         .route("/v1/tickets/{id}", patch(update_ticket))
         .route("/v1/tickets/{id}/reconcile-publication", post(reconcile_publication))
-        .route("/v1/streams", post(create_stream))
+        .route("/v1/streams", get(scoped_streams).post(create_stream))
         .route("/v1/streams/{id}/control", post(set_control))
         .route("/v1/projects/setup", post(review_routes::setup))
         .route(
@@ -526,6 +539,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/register", post(register))
         .route("/v1/runners/{id}/heartbeat", post(heartbeat))
         .route("/v1/runners/{id}/snapshot", get(runner_snapshot))
+        .route("/v1/runners/{id}/presence-candidates", get(runner_presence_candidates))
         .route(
             "/v1/commands/{root}/prompt",
             post(review_routes::prompt_session)
@@ -951,61 +965,142 @@ async fn heartbeat(
     }
     registration(&app, body.registration_id).into_response()
 }
-async fn snapshot(State(app): State<App>) -> Response {
-    snapshot_response(app, false, false).await
+async fn snapshot() -> Response {
+    retired_snapshot()
 }
-
-async fn runner_snapshot(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
-    let boot = app.boot_id;
-    db_call(RequestId::new(), move || {
-        let (projects, streams, commands) = app.store.runner_snapshot(id)?;
-        Ok(serde_json::json!({
-            "protocol_version": PROTOCOL_VERSION, "server_version": env!("CARGO_PKG_VERSION"),
-            "server_capabilities": [DISCUSSION_CAPABILITY, DISCUSSION_PROMPT_CAPABILITY, MANUAL_SESSION_CAPABILITY, SESSION_CHAT_CAPABILITY, SESSION_PROMPT_QUEUE_CAPABILITY, SESSION_PROMPT_STEERING_CAPABILITY, TARGET_GIT_CAPABILITY, RUNNER_RESTART_CAPABILITY, factory_protocol::directs::CAPABILITY, DELETE_FAILED_TASK_CAPABILITY, DELETE_INACTIVE_TASK_CAPABILITY, DELETE_TASK_CAPABILITY, INTENT_ACTION_CAPABILITY],
-            "boot_id": boot, "revision": 0, "runners": [],
-            "projects": projects, "streams": streams, "commands": commands,
-        }))
-    }).await
+fn retired_snapshot() -> Response {
+    error(StatusCode::GONE, ErrorCode::InvalidRequest,
+        "Full snapshots were retired. Update the client and use /v1/desktop/view or scoped paginated resource endpoints.")
+}
+async fn runner_snapshot() -> Response {
+    retired_snapshot()
+}
+async fn runner_presence_candidates(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
+    db_call(RequestId::new(), move || app.store.runner_presence_candidates(id)).await
+}
+async fn activity_count(State(app): State<App>) -> Response {
+    let online=app.registry.read().await.entries.iter()
+        .filter(|(_,entry)|ConnectionState::from_age(entry.seen.elapsed())==ConnectionState::Online)
+        .map(|(id,_)|id.to_string()).collect::<Vec<_>>();
+    db_call(RequestId::new(),move ||app.store.running_agent_count(online)
+        .map(|count|serde_json::json!({"running":count}))).await
+}
+#[derive(serde::Deserialize, Default)]
+struct ScopedProjectFilter {
+    project: Option<ProjectId>,
+    before: Option<String>,
+}
+#[derive(serde::Deserialize, Default)]
+struct ScopedStreamFilter {
+    stream: Option<StreamId>,
+    before: Option<String>,
+}
+#[derive(serde::Deserialize, Default)]
+struct ScopedCommandFilter {
+    command: Option<CommandId>,
+    before: Option<String>,
+}
+async fn scoped_projects(State(app): State<App>, Query(q): Query<ScopedProjectFilter>) -> Response {
+    db_call(RequestId::new(), move || app.store.resource_page("projects",None,q.before)).await
+}
+async fn scoped_streams(State(app): State<App>, Query(q): Query<ScopedProjectFilter>) -> Response {
+    db_call(RequestId::new(), move || app.store.resource_page("streams",q.project.map(|id|id.to_string()),q.before)).await
+}
+async fn scoped_commands(State(app): State<App>, Query(q): Query<ScopedStreamFilter>) -> Response {
+    db_call(RequestId::new(), move || app.store.resource_page("commands",q.stream.map(|id|id.to_string()),q.before)).await
+}
+async fn scoped_questions(State(app): State<App>, Query(q): Query<ScopedCommandFilter>) -> Response {
+    db_call(RequestId::new(), move || app.store.resource_page("questions",q.command.map(|id|id.to_string()),q.before)).await
+}
+async fn scoped_question_detail(State(app): State<App>, Path(id): Path<QuestionId>) -> Response {
+    db_call(RequestId::new(), move || app.store.question_payload(id)).await
+}
+async fn scoped_tickets(State(app): State<App>, Query(q): Query<ScopedProjectFilter>) -> Response {
+    db_call(RequestId::new(), move || app.store.resource_page("tickets",q.project.map(|id|id.to_string()),q.before)).await
+}
+async fn scoped_command_execution_context(State(app): State<App>, Path(id): Path<CommandId>) -> Response {
+    db_call(RequestId::new(), move || app.store.command_execution_context(id)).await
+}
+async fn scoped_hosting_candidates(
+    State(app): State<App>,
+    Path((project, runner)): Path<(ProjectId, RunnerId)>,
+) -> Response {
+    db_call(RequestId::new(), move || app.store.hosting_candidates(project, runner)).await
+}
+async fn indexed_intents(
+    State(app): State<App>, Path(project): Path<ProjectId>,
+    Query(query): Query<factory_protocol::desktop_reads::IntentQuery>,
+) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_list(project, query)).await
+}
+async fn indexed_intent_counts(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_list_counts(project)).await
+}
+async fn indexed_project_detail(State(app): State<App>,Path(project): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(),move ||app.store.desktop_project_detail(project)).await
 }
 #[derive(serde::Deserialize)]
-struct DesktopSnapshotQuery {
-    #[serde(default)]
-    paged_intents: bool,
+#[serde(deny_unknown_fields)]
+struct ContextQuery { before: Option<u64> }
+async fn indexed_intent_context(
+    State(app): State<App>, Path(ticket): Path<TicketId>, Query(query): Query<ContextQuery>,
+) -> Response {
+    db_call(RequestId::new(), move || app.store.intent_context(ticket,query.before)).await
 }
-async fn desktop_snapshot(State(app): State<App>, Query(query): Query<DesktopSnapshotQuery>) -> Response {
-    snapshot_response(app, true, query.paged_intents).await
+async fn indexed_session_context(
+    State(app): State<App>,Path(root): Path<CommandId>,Query(query): Query<ContextQuery>,
+) -> Response {
+    db_call(RequestId::new(),move ||app.store.session_context(root,query.before)).await
 }
-async fn snapshot_response(app: App, compact: bool, paged_intents: bool) -> Response {
+async fn indexed_desktop_view(
+    State(app): State<App>, Query(query): Query<factory_protocol::desktop_reads::ViewQuery>,
+) -> Response {
+    indexed_desktop_response(app,query).await
+}
+async fn indexed_desktop_view_json(
+    State(app): State<App>,Json(query): Json<factory_protocol::desktop_reads::ViewQuery>,
+) -> Response {
+    indexed_desktop_response(app,query).await
+}
+async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_reads::ViewQuery) -> Response {
     let gate = app.snapshot_work.clone();
-    let queued = Instant::now();
-    match gate.run(move || build_snapshot(app, compact, paged_intents, queued)).await {
-        Ok(response) => response,
-        Err(snapshot_work::Error::Busy) => {
-            let mut response = error(StatusCode::SERVICE_UNAVAILABLE, ErrorCode::Internal,
-                "Snapshot capacity busy; retry shortly");
-            response.headers_mut().insert("retry-after", axum::http::HeaderValue::from_static("2"));
-            response
+    match gate.run(move || {
+        let mut query=query;
+        loop {
+        let read = match app.store.desktop_view(&query) {
+            Ok(value) => value, Err(error) => return db_error(error,RequestId::new()),
+        };
+        let mut snapshot = snapshot_value(&app,read.snapshot,true);
+        snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+        let response = factory_protocol::desktop_reads::ViewResponse { snapshot,rows:read.rows,next:read.next,
+            next_sequence:read.next_sequence,counts:read.counts,question_counts:read.question_counts };
+        match factory_protocol::desktop_reads::encode_view_response(&response) {
+            Ok(body) =>
+                return ([(axum::http::header::CONTENT_TYPE,"application/json")],body).into_response(),
+            Err(factory_protocol::desktop_reads::ResponseEncodingError::TooLarge(_)) => {
+                let limit=query.page_size.unwrap_or(factory_protocol::desktop_reads::PAGE_SIZE);
+                if limit<=1 {
+                    return error(StatusCode::INTERNAL_SERVER_ERROR,ErrorCode::Internal,
+                        "Desktop metadata exceeds its byte budget; no detail payload was returned");
+                }
+                // Retry a smaller SQL page with the same keyset cursor. The
+                // returned cursor follows its actual last row, so no rows vanish.
+                query.page_size=Some(limit/2);
+                continue;
+            }
+            Err(_) => return db_error(StoreError::Internal,RequestId::new()),
         }
-        Err(snapshot_work::Error::Worker) => db_error(StoreError::Internal, RequestId::new()),
+        }
+    }).await {
+        Ok(response) => response,
+        Err(_) => error(StatusCode::SERVICE_UNAVAILABLE,ErrorCode::Internal,"Desktop read capacity busy"),
     }
+}
+async fn desktop_snapshot() -> Response {
+    retired_snapshot()
 }
 
-fn build_snapshot(app: App, compact: bool, paged_intents: bool, queued: Instant) -> Response {
-    let queue_ms = queued.elapsed().as_millis();
-    if queue_ms >= 500 {
-        eprintln!("factory_db_timing operation=snapshot compact={compact} blocking_queue_ms={queue_ms}");
-    }
-    let durable = if paged_intents {
-        app.store.desktop_snapshot_with_intent_archive()
-    } else if compact {
-        app.store.desktop_snapshot()
-    } else {
-        app.store.snapshot()
-    };
-    let durable = match durable {
-        Ok(value) => value,
-        Err(error) => return db_error(error, RequestId::new()),
-    };
+fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> Snapshot {
     // Keep the registry lock only for the small transient projection, never
     // while serializing the historical command list.
     let (revision, runners) = {
@@ -1013,7 +1108,7 @@ fn build_snapshot(app: App, compact: bool, paged_intents: bool, queued: Instant)
         (registry.revision, registry.entries.iter()
             .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview))).collect())
     };
-    Json(Snapshot {
+    Snapshot {
         server_resources: factory_platform::resources::latest(),
         intent_archive: durable.intent_archive,
         intent_archive_context: durable.intent_archive_context,
@@ -1050,8 +1145,7 @@ fn build_snapshot(app: App, compact: bool, paged_intents: bool, queued: Instant)
         commands: durable.commands,
         questions: durable.questions,
         controls: durable.controls,
-    })
-    .into_response()
+    }
 }
 
 fn db_error(error: StoreError, request_id: RequestId) -> Response {

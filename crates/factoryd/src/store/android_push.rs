@@ -114,13 +114,17 @@ impl Store {
             tx.commit()?;
             return Ok(Vec::new());
         }
-        let questions: Vec<Question> = records(
+        let questions: Vec<Question> = super::structured_storage::query_questions(
             &tx,
-            "SELECT q.data FROM questions q JOIN commands c ON c.id=q.command_id
-             JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
-             WHERE ((q.data)::jsonb #>> ARRAY['state']) IN ('pending','rejected')
-             AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
-             ORDER BY q.rowid NULLS FIRST",
+            &format!(
+                "SELECT {} FROM questions q JOIN commands c ON c.id=q.command_id
+                 JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+                 WHERE q.state IN ('pending','rejected')
+                 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+                 ORDER BY q.rowid NULLS FIRST",
+                super::structured_storage::QUESTION_HEADER_COLS,
+            ),
+            [],
         )?;
         let mut entries: Vec<Entry> = questions
             .into_iter()
@@ -135,17 +139,23 @@ impl Store {
             })
             .collect();
         let problems = desktop::intent_problems(&tx)?;
-        let resets: Vec<DraftReset> =
-            records(&tx, "SELECT data FROM draft_resets WHERE completed=0")?;
+        let resets: Vec<DraftReset> = workflow_storage::query_draft_resets(
+            &tx,
+            "SELECT request_id,ticket_id,command_id,root_id,stream_id,ownership_epoch::text AS ownership_epoch,completed<>0 AS is_completed
+             FROM draft_resets WHERE completed=0",
+            [],
+        )?.into_iter().map(|(d, _)| d).collect();
+        let problem_ids: Vec<String> = problems.iter().map(|p| p.ticket_id.to_string()).collect();
+        let active_tickets: std::collections::BTreeMap<TicketId, Ticket> = relational::select_tickets_without_blobs(
+            &tx,
+            "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
+             WHERE t.id=ANY($1::text[]) AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+            [problem_ids],
+        )?.into_iter().map(|t| (t.id, t)).collect();
         for problem in problems {
-            let ticket: Option<String> = tx.query_row(
-                "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
-                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-                [problem.ticket_id.to_string()], |r| r.get(0)).optional()?;
-            let Some(ticket) = ticket else { continue };
-            let t: Ticket = serde_json::from_str(&ticket)?;
+            let Some(t) = active_tickets.get(&problem.ticket_id) else { continue };
             if !t.draft
-                && !delivery_retry_pending(&t)
+                && !delivery_retry_pending(t)
                 && !resets
                     .iter()
                     .any(|r| r.ticket_id == t.id && r.command_id == problem.command_id)

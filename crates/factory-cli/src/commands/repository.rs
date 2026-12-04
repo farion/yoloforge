@@ -47,13 +47,7 @@ pub async fn execute(client: &FactoryClient, command: RepositoryCommand) -> Resu
         | RepositoryCommand::Register { project, .. }
         | RepositoryCommand::Fetch { project, .. } => *project,
     };
-    let project = client
-        .snapshot()
-        .await?
-        .projects
-        .into_iter()
-        .find(|p| p.id == id)
-        .context("Project not found")?;
+    let project = client.project(id).await?;
     let path = tokio::task::spawn_blocking(move || {
         setup(command, &project.repository, &project.base_branch)
     })

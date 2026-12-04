@@ -1,17 +1,134 @@
 use super::*;
+
+fn legacy(raw: &str) -> anyhow::Result<StreamControl> {
+    let value:serde_json::Value=serde_json::from_str(raw)?;
+    for (object,allowed) in [
+        (Some(&value),&["stream_id","request_id","command_id","action","state","summary","previous_status","proof","retry"][..]),
+        (value.get("proof"),&["container_id","started_at","frozen","observed_unix_ms"][..]),
+        (value.get("retry"),&["previous_request","reason"][..]),
+    ] {
+        if let Some(object)=object.filter(|value|!value.is_null()) {
+            let object=object.as_object().ok_or_else(||anyhow::anyhow!("Expected a stream control object"))?;
+            anyhow::ensure!(object.keys().all(|key|allowed.contains(&key.as_str())),
+                "Legacy stream control contains unmodeled attributes; migration would lose data");
+        }
+    }
+    Ok(serde_json::from_value(value)?)
+}
+
+fn pause_state(state: PauseState) -> &'static str {
+    match state {
+        PauseState::Requested=>"requested",
+        PauseState::HeldBeforeExecution=>"held_before_execution",
+        PauseState::InterruptUnverified=>"interrupt_unverified",
+        PauseState::SessionInterrupted=>"session_interrupted",
+        PauseState::Frozen=>"frozen",
+        PauseState::ResumeRequested=>"resume_requested",
+        PauseState::Released=>"released",
+    }
+}
+
+fn read_pause_state(raw: &str) -> pg::Result<PauseState> {
+    Ok(match raw {
+        "requested"=>PauseState::Requested,
+        "held_before_execution"=>PauseState::HeldBeforeExecution,
+        "interrupt_unverified"=>PauseState::InterruptUnverified,
+        "session_interrupted"=>PauseState::SessionInterrupted,
+        "frozen"=>PauseState::Frozen,
+        "resume_requested"=>PauseState::ResumeRequested,
+        "released"=>PauseState::Released,
+        _=>return Err(pg::Error::Conversion),
+    })
+}
+
+fn control_row(row: &pg::Row) -> pg::Result<StreamControl> {
+    let proof=if let Some(container_id)=row.get::<_,Option<String>>("proof_container_id")? {
+        Some(ContainmentProof {container_id,started_at:row.get("proof_started_at")?,
+            frozen:row.get("proof_frozen")?,
+            observed_unix_ms:row.get::<_,String>("proof_observed_ms")?.parse().map_err(|_|pg::Error::Conversion)?})
+    } else {None};
+    let retry=if let Some(previous)=row.get::<_,Option<String>>("retry_previous_request")? {
+        Some(ControlRetry {previous_request:previous.parse().map_err(|_|pg::Error::Conversion)?,
+            reason:row.get("retry_reason")?})
+    } else {None};
+    Ok(StreamControl {
+        stream_id:row.get::<_,String>("stream_id")?.parse().map_err(|_|pg::Error::Conversion)?,
+        request_id:row.get::<_,String>("request_id")?.parse().map_err(|_|pg::Error::Conversion)?,
+        command_id:row.get::<_,Option<String>>("command_id")?
+            .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
+        action:match row.get::<_,String>("action")?.as_str() {
+            "pause"=>ControlAction::Pause,"resume"=>ControlAction::Resume,_=>return Err(pg::Error::Conversion),
+        },
+        state:read_pause_state(&row.get::<_,String>("state")?)?,
+        summary:row.get("summary")?,
+        previous_status:super::relational::read_stream_status(&row.get::<_,String>("previous_status")?)
+            .map_err(|_|pg::Error::Conversion)?,
+        proof,retry,
+    })
+}
+
+pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<Vec<StreamControl>> {
+    let mut statement=db.prepare(&format!("SELECT stream_id,request_id,command_id,action,state,summary,
+        previous_status,proof_container_id,proof_started_at,proof_frozen,proof_observed_ms::text AS proof_observed_ms,
+        retry_previous_request,retry_reason FROM controls {suffix}"))?;
+    Ok(statement.query_map(values,control_row)?.collect::<pg::Result<Vec<_>>>()?)
+}
+
 pub(super) fn load(tx: &Transaction<'_>, id: StreamId) -> Result<Option<StreamControl>> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM controls WHERE stream_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    data.map(|s| serde_json::from_str(&s).map_err(Into::into))
-        .transpose()
+    Ok(query(tx,"WHERE stream_id=$1",[id.to_string()])?.pop())
+}
+
+fn write(tx: &Transaction<'_>,control: &StreamControl) -> Result<()> {
+    tx.execute("INSERT INTO controls(stream_id,request_id,command_id,action,state,summary,previous_status,
+        proof_container_id,proof_started_at,proof_frozen,proof_observed_ms,retry_previous_request,retry_reason)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(stream_id) DO UPDATE SET
+        request_id=EXCLUDED.request_id,command_id=EXCLUDED.command_id,action=EXCLUDED.action,
+        state=EXCLUDED.state,summary=EXCLUDED.summary,previous_status=EXCLUDED.previous_status,
+        proof_container_id=EXCLUDED.proof_container_id,proof_started_at=EXCLUDED.proof_started_at,
+        proof_frozen=EXCLUDED.proof_frozen,proof_observed_ms=EXCLUDED.proof_observed_ms,
+        retry_previous_request=EXCLUDED.retry_previous_request,retry_reason=EXCLUDED.retry_reason",
+        params![control.stream_id.to_string(),control.request_id.to_string(),control.command_id.map(|id|id.to_string()),
+            match control.action {ControlAction::Pause=>"pause",ControlAction::Resume=>"resume"},
+            pause_state(control.state),control.summary,super::relational::stream_status(control.previous_status),
+            control.proof.as_ref().map(|proof|proof.container_id.clone()),
+            control.proof.as_ref().map(|proof|proof.started_at.clone()),
+            control.proof.as_ref().map(|proof|proof.frozen),
+            control.proof.as_ref().map(|proof|proof.observed_unix_ms),
+            control.retry.as_ref().map(|retry|retry.previous_request.to_string()),
+            control.retry.as_ref().map(|retry|retry.reason.clone())])?;
+    Ok(())
+}
+
+pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
+    tx.execute_batch(include_str!("../../postgres/071_relational_controls.sql"))?;
+    let mut after=0u64;
+    loop {
+        let mut statement=tx.prepare("SELECT rowid,stream_id,data FROM controls
+            WHERE rowid>$1 ORDER BY rowid LIMIT 64")?;
+        let rows=statement.query_map([after],|row|Ok((row.get::<_,u64>(0)?,
+            row.get::<_,String>(1)?,row.get::<_,String>(2)?)))?.collect::<pg::Result<Vec<_>>>()?;
+        if rows.is_empty() {break;}
+        for (rowid,stream,raw) in rows {
+            let control=legacy(&raw).map_err(|error|
+                anyhow::anyhow!("Stream control migration blocked at row {rowid}: {error}"))?;
+            anyhow::ensure!(control.stream_id.to_string()==stream,
+                "Stream control migration blocked: identity mismatch at row {rowid}");
+            write(tx,&control).map_err(|error|
+                anyhow::anyhow!("Stream control migration write failed at row {rowid}: {error:?}"))?;
+            let restored=load(tx,control.stream_id).map_err(|error|
+                anyhow::anyhow!("Stream control migration readback failed at row {rowid}: {error:?}"))?;
+            anyhow::ensure!(restored==Some(control),
+                "Stream control migration blocked: relational round-trip differs at row {rowid}");
+            after=rowid;
+        }
+    }
+    tx.execute_batch("ALTER TABLE controls ALTER COLUMN request_id SET NOT NULL,
+        ALTER COLUMN action SET NOT NULL,ALTER COLUMN state SET NOT NULL,ALTER COLUMN summary SET NOT NULL,
+        ALTER COLUMN previous_status SET NOT NULL,DROP COLUMN data")?;
+    Ok(())
 }
 fn save(tx: &Transaction<'_>, control: &StreamControl) -> Result<()> {
-    tx.execute("INSERT INTO controls(stream_id,data) VALUES($1,$2) ON CONFLICT(stream_id) DO UPDATE SET data=excluded.data",params![control.stream_id.to_string(),serde_json::to_string(control)?])?;
+    write(tx,control)?;
     event(tx, "stream.control", control.stream_id.to_string(), control)
 }
 
@@ -108,8 +225,9 @@ impl Store {
             let mut owner=super::work::stream(tx,id)?;
             if owner.revision!=body.expected_revision {return Err(StoreError::RevisionConflict(owner.revision));}
             let previous=load(tx,id)?;
-            let active:Option<String>=tx.query_row("SELECT data FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')",[id.to_string()],|r|r.get(0)).optional()?;
-            let active:Option<RunnerCommand>=active.map(|s|serde_json::from_str(&s)).transpose()?;
+            let active=super::command_storage::select(tx,
+                "SELECT id FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted') LIMIT 1",
+                [id.to_string()])?.pop();
             let control=match body.action {
                 ControlAction::Pause=>{
                     if let Some(previous)=previous.filter(|c|c.state!=PauseState::Released) {return Ok(previous);}
@@ -276,5 +394,122 @@ impl Store {
         }
         tx.commit()?;
         Ok(control)
+    }
+}
+
+#[cfg(test)]
+mod relational_tests {
+    use super::*;
+
+    fn example() -> StreamControl {
+        StreamControl {
+            retry:Some(ControlRetry {previous_request:RequestId::new(),reason:"Retry — same runtime\\n".into()}),
+            action:ControlAction::Resume,
+            proof:Some(ContainmentProof {container_id:"a".repeat(64),started_at:"2026-12-04T10:00:00Z".into(),
+                frozen:false,observed_unix_ms:u64::MAX}),
+            stream_id:StreamId::new(),request_id:RequestId::new(),command_id:Some(CommandId::new()),
+            state:PauseState::ResumeRequested,summary:"Awaiting thaw verification — keep reservation".into(),
+            previous_status:StreamState::WaitingInput,
+        }
+    }
+
+    #[test]
+    fn stateless_controls_preserve_pause_states_and_legacy_defaults() {
+        for state in [PauseState::Requested,PauseState::HeldBeforeExecution,PauseState::InterruptUnverified,
+            PauseState::SessionInterrupted,PauseState::Frozen,PauseState::ResumeRequested,PauseState::Released] {
+            assert_eq!(read_pause_state(pause_state(state)).unwrap(),state);
+        }
+        assert!(read_pause_state("unknown").is_err());
+        let control=example();
+        let mut raw=serde_json::to_value(&control).unwrap();
+        assert_eq!(legacy(&raw.to_string()).unwrap(),control);
+        for key in ["proof","retry","action"] {raw.as_object_mut().unwrap().remove(key);}
+        let decoded=legacy(&raw.to_string()).unwrap();
+        assert_eq!(decoded.action,ControlAction::Pause);
+        assert_eq!(decoded.proof,None);
+        assert_eq!(decoded.retry,None);
+    }
+
+    #[test]
+    fn stateless_controls_reject_unmodeled_primary_proof_and_retry_attributes() {
+        let control=example();
+        for path in ["root","proof","retry"] {
+            let mut raw=serde_json::to_value(&control).unwrap();
+            let object=if path=="root" {&mut raw} else {&mut raw[path]};
+            object["unmodeled"]=serde_json::json!({"retain":"original"});
+            let original=raw.to_string();
+            assert!(legacy(&original).is_err(),"path={path}");
+            assert_eq!(raw.to_string(),original);
+        }
+    }
+
+    fn legacy_database() -> Connection {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        db.execute_batch("CREATE TABLE commands(id text PRIMARY KEY);
+            CREATE TABLE controls(rowid bigint GENERATED BY DEFAULT AS IDENTITY UNIQUE,
+                stream_id text PRIMARY KEY,data text NOT NULL CONSTRAINT controls_data_check CHECK(data IS JSON))").unwrap();
+        db
+    }
+
+    // Compile-only without explicit database test permission.
+    #[test]
+    fn relational_controls_migration_retains_proof_retry_identity_and_optional_groups() {
+        let mut db=legacy_database();
+        let control=example();
+        let mut empty=control.clone();
+        empty.stream_id=StreamId::new();
+        empty.command_id=None;
+        empty.proof=None;
+        empty.retry=None;
+        empty.action=ControlAction::Pause;
+        empty.state=PauseState::HeldBeforeExecution;
+        db.execute("INSERT INTO commands(id) VALUES($1)",[control.command_id.unwrap().to_string()]).unwrap();
+        for (index,value) in [&control,&empty].into_iter().enumerate() {
+            db.execute("INSERT INTO controls(rowid,stream_id,data) VALUES($1,$2,$3)",
+                params![index+21,value.stream_id.to_string(),serde_json::to_string(value).unwrap()]).unwrap();
+        }
+        let tx=db.transaction().unwrap();
+        migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(query(&db,"ORDER BY rowid",[]).unwrap(),vec![control.clone(),empty.clone()]);
+        let rowid:u64=db.query_row("SELECT rowid FROM controls WHERE stream_id=$1",
+            [control.stream_id.to_string()],|r|r.get(0)).unwrap();
+        assert_eq!(rowid,21);
+        let legacy_columns:u64=db.query_row("SELECT count(*) FROM information_schema.columns
+            WHERE table_schema=current_schema() AND table_name='controls' AND column_name='data'",[],|r|r.get(0)).unwrap();
+        assert_eq!(legacy_columns,0);
+        let mut changed=control;
+        changed.proof=None;
+        changed.retry=None;
+        changed.state=PauseState::Released;
+        let tx=db.transaction().unwrap();
+        write(&tx,&changed).unwrap();
+        assert_eq!(load(&tx,changed.stream_id).unwrap(),Some(changed.clone()));
+        assert_eq!(load(&tx,empty.stream_id).unwrap(),Some(empty));
+        assert!(tx.execute("UPDATE controls SET proof_frozen=true WHERE stream_id=$1",
+            [changed.stream_id.to_string()]).is_err(),"A partial containment proof must never be readable");
+        // The rejected partial proof intentionally aborts this test transaction.
+    }
+
+    #[test]
+    fn relational_controls_migration_rolls_back_unknown_nested_attributes_and_wrong_identity() {
+        for wrong_identity in [false,true] {
+            let mut db=legacy_database();
+            let control=example();
+            db.execute("INSERT INTO commands(id) VALUES($1)",[control.command_id.unwrap().to_string()]).unwrap();
+            let mut raw=serde_json::to_value(&control).unwrap();
+            if wrong_identity {raw["stream_id"]=serde_json::json!(StreamId::new());}
+            else {raw["proof"]["extra"]=serde_json::json!({"must":"survive"});}
+            let original=raw.to_string();
+            db.execute("INSERT INTO controls(stream_id,data) VALUES($1,$2)",
+                params![control.stream_id.to_string(),original]).unwrap();
+            {
+                let tx=db.transaction().unwrap();
+                assert!(migrate(&tx).is_err());
+            }
+            let restored:String=db.query_row("SELECT data FROM controls WHERE stream_id=$1",
+                [control.stream_id.to_string()],|r|r.get(0)).unwrap();
+            assert_eq!(restored,original);
+        }
     }
 }

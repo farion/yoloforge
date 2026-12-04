@@ -13,7 +13,7 @@ fn input_cleanup_retains_files_through_review_and_is_runner_fenced() {
     finish_agent(&store, &c, "Task completed".into());
     // Unassociated sessions are not implicitly disposable.
     assert!(!store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap());
-    let mut ticket = store.create_ticket(CreateTicket {
+    let ticket = store.create_ticket(CreateTicket {
         request_id: RequestId::new(), project_id: c.workspace_spec.as_ref().unwrap().project_id,
         title: "Input lifetime".into(), description: String::new(),
         acceptance_criteria: String::new(), priority: 1,
@@ -21,11 +21,10 @@ fn input_cleanup_retains_files_through_review_and_is_runner_fenced() {
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute("INSERT INTO stream_tickets(stream_id,ticket_id) VALUES($1,$2)",
         factoryd::database::params![c.stream_id.to_string(), ticket.id.to_string()]).unwrap();
-    for (state, allowed) in [(TicketState::InProgress, false), (TicketState::Review, false),
-        (TicketState::Blocked, false), (TicketState::Done, true), (TicketState::Cancelled, true)] {
-        ticket.status = state;
-        db.execute("UPDATE tickets SET data=$1 WHERE id=$2",
-            factoryd::database::params![serde_json::to_string(&ticket).unwrap(), ticket.id.to_string()]).unwrap();
+    for (state, allowed) in [("in_progress", false), ("review", false),
+        ("blocked", false), ("done", true), ("cancelled", true)] {
+        db.execute("UPDATE tickets SET status=$1 WHERE id=$2",
+            factoryd::database::params![state, ticket.id.to_string()]).unwrap();
         assert_eq!(store.input_cleanup_allowed(c.runner_id, c.id, c.ownership_epoch).unwrap(), allowed);
     }
     assert!(matches!(store.input_cleanup_allowed(RunnerId::new(), c.id, c.ownership_epoch), Err(StoreError::WorkConflict)));
@@ -53,7 +52,7 @@ fn snapshot_uses_the_durable_failure_event_for_archive_age() {
     let failed_at = c.created_unix_ms + 7_200_000;
     assert_eq!(db.execute(
         "UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2
-         AND kind='command.updated' AND ((payload)::jsonb #>> ARRAY['state'])='failed'",
+         AND kind='command.updated' AND entity_state='failed'",
         factoryd::database::params![failed_at, c.id.to_string()],
     ).unwrap(), 1);
     assert_eq!(store.desktop_snapshot().unwrap().command_failed_unix_ms[&c.id], failed_at);
@@ -443,12 +442,10 @@ fn imported_retired_supervisor_observations_keep_their_provenance() {
     drop(store);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute(
-        "UPDATE knowledge SET data=((data)::jsonb #- ARRAY['branch'])::text WHERE id=$1",
+        "UPDATE knowledge SET branch=NULL,retired=1,revision=2 WHERE id=$1",
         [note.id.to_string()],
     )
     .unwrap();
-    // Fixture represents an externally imported, already upgraded record.
-    db.execute("UPDATE knowledge SET retired=1,data=(data::jsonb || '{\"retired\":true,\"revision\":2}'::jsonb)::text WHERE id=$1", [note.id.to_string()]).unwrap();
     drop(db);
     let store = Store::open_test(&path).unwrap();
     let retired = store.knowledge(p.project_id).unwrap().pop().unwrap();
@@ -930,20 +927,18 @@ fn autonomous_supervisor_applies_once_with_memory_and_durable_budget() {
         let target = command(&store);
         let image =
             PromptImage::from_bytes("evidence.png".into(), b"\x89PNG\r\n\x1a\nfixture").unwrap();
-        // Seed the persisted target as an image-bearing task; exercise the actual
-        // supervisor transaction and subsequent runner acknowledgement.
-        let mut persisted_target = target.clone();
-        persisted_target.agent_spec.as_mut().unwrap().images = vec![image.clone()];
-        factoryd::database::Connection::open_test(&path)
-            .unwrap()
-            .execute(
-                "UPDATE commands SET data=$1 WHERE id=$2",
-                factoryd::database::params![
-                    serde_json::to_string(&persisted_target).unwrap(),
-                    target.id.to_string()
-                ],
-            )
-            .unwrap();
+        {
+            use sha2::{Digest, Sha256};
+            let decoded = b"\x89PNG\r\n\x1a\nfixture".to_vec();
+            let blob_digest = format!("{:x}", Sha256::digest(&decoded));
+            let enc_hash = format!("{:x}", Sha256::digest(image.data.as_bytes()));
+            let conn = factoryd::database::Connection::open_test(&path).unwrap();
+            conn.execute("INSERT INTO input_blobs(digest,content) VALUES($1,$2) ON CONFLICT DO NOTHING",
+                factoryd::database::params![blob_digest, decoded]).unwrap();
+            conn.execute("INSERT INTO command_attachments(command_id,kind,position,name,mime,blob_digest,encoded_sha256)
+                VALUES($1,'image',0,$2,$3,$4,$5)",
+                factoryd::database::params![target.id.to_string(), image.name, image.mime, blob_digest, enc_hash]).unwrap();
+        }
         if matches!(action, "terminate" | "close") {
             store
                 .report_runtime_binding(
@@ -1091,9 +1086,9 @@ fn supervisor_followup_is_once_in_same_session_and_yields_to_budget_and_intervie
             factoryd::database::Connection::open_test(&path)
                 .unwrap()
                 .execute(
-                    "UPDATE commands SET data=$1 WHERE id=$2",
+                    "UPDATE command_agents SET prompt_utf8=$1 WHERE command_id=$2",
                     factoryd::database::params![
-                        serde_json::to_string(&target).unwrap(),
+                        b"Grill me before implementing".to_vec(),
                         target.id.to_string()
                     ],
                 )
@@ -1270,7 +1265,8 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
             })
             .unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        db.execute("UPDATE tickets SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['execution_command'],COALESCE(to_jsonb($2::text),'null'::jsonb),true),ARRAY['status'],COALESCE(to_jsonb('in_progress'::text),'null'::jsonb),true))::text WHERE id=$1",factoryd::database::params![ticket.id.to_string(),target.id.to_string()]).unwrap();
+        db.execute("UPDATE tickets SET execution_command=$2,status='in_progress' WHERE id=$1",
+            factoryd::database::params![ticket.id.to_string(),target.id.to_string()]).unwrap();
         db.execute(
             "INSERT INTO stream_tickets(ticket_id,stream_id) VALUES($1,$2)",
             factoryd::database::params![ticket.id.to_string(), target.stream_id.to_string()],
@@ -1344,7 +1340,7 @@ fn reallocation_requires_stopped_runtime_and_preserves_fixed_session_and_task_pr
             .unwrap();
         if mode == "fixed" {
             db.execute(
-                "UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['requested_session'],COALESCE(to_jsonb($2::text),'null'::jsonb),true))::text WHERE id=$1",
+                "UPDATE tickets SET requested_session=$2 WHERE id=$1",
                 factoryd::database::params![ticket.id.to_string(), target.id.to_string()],
             )
             .unwrap();

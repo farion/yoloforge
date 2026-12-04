@@ -50,7 +50,7 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
         StatusCode::FORBIDDEN
     );
     assert_eq!(
-        request(Method::GET, "/v1/snapshot", &credential.token)
+        request(Method::GET, "/v1/desktop/view?view=metadata", &credential.token)
             .send()
             .await
             .unwrap()
@@ -91,7 +91,7 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
     .await
     .unwrap();
     assert_eq!(
-        request(Method::GET, "/v1/snapshot", &credential.token)
+        request(Method::GET, "/v1/desktop/view?view=metadata", &credential.token)
             .send()
             .await
             .unwrap()
@@ -108,7 +108,7 @@ async fn admin_issues_scoped_keys_and_can_revoke_them_live() {
         .unwrap()
         .token;
     assert_eq!(
-        request(Method::GET, "/v1/snapshot", &token)
+        request(Method::GET, "/v1/desktop/view?view=metadata", &token)
             .send()
             .await
             .unwrap()
@@ -196,7 +196,7 @@ fn restart_preserves_device_keys_without_legacy_enrollment_table() {
         Some(credential.device)
     );
     let stored: String = db
-        .query_row("SELECT token_hash || data FROM devices", [], |r| r.get(0))
+        .query_row("SELECT token_hash || name || role FROM devices", [], |r| r.get(0))
         .unwrap();
     assert!(!stored.contains(&credential.token));
     assert_eq!(

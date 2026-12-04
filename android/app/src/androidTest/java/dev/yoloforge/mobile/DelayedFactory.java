@@ -92,7 +92,15 @@ final class DelayedFactory implements AutoCloseable {
                 if(!gate.release.await(16,TimeUnit.SECONDS))throw new IOException("Unreleased response: "+route);
                 reply=gate.reply;
             }else reply=replies.getOrDefault(route,new Reply(404,"{}"));
-            byte[] bytes=reply.json.getBytes(StandardCharsets.UTF_8);
+            String json=reply.json;
+            if(route.equals("POST "+Api.VIEW_PATH)&&reply.status==200){
+                org.json.JSONObject value=new org.json.JSONObject(json);
+                // Existing domain fixtures remain reusable; the wire contract is a ViewResponse.
+                if(!value.has("snapshot"))json=new org.json.JSONObject().put("snapshot",value)
+                    .put("rows",new org.json.JSONArray()).put("counts",new org.json.JSONArray())
+                    .put("next",org.json.JSONObject.NULL).put("next_sequence",org.json.JSONObject.NULL).toString();
+            }
+            byte[] bytes=json.getBytes(StandardCharsets.UTF_8);
             var out=socket.getOutputStream();
             out.write(("HTTP/1.1 "+reply.status+" Fixture\r\nContent-Type: application/json\r\nContent-Length: "+bytes.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             out.write(bytes);out.flush();

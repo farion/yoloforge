@@ -1,18 +1,10 @@
 use super::*;
 
 fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SupervisorPolicy>> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM supervisor_policies WHERE project_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    data.map(|v| serde_json::from_str(&v).map_err(Into::into))
-        .transpose()
+    super::supervisor_policy::load(tx,id)
 }
 fn save_policy(tx: &Transaction<'_>, p: &SupervisorPolicy) -> Result<()> {
-    tx.execute("INSERT INTO supervisor_policies(project_id,stream_id,data) VALUES($1,$2,$3) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![p.project_id.to_string(),p.stream_id.to_string(),serde_json::to_string(p)?])?;
+    super::supervisor_policy::save(tx,p)?;
     event(tx, "supervisor.policy", p.project_id.to_string(), p)
 }
 pub(super) fn ensure_automatic(
@@ -37,26 +29,20 @@ pub(super) fn ensure_automatic(
     Ok(())
 }
 fn waiting_work(tx: &Transaction<'_>, project: ProjectId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND ((t.data)::jsonb #>> ARRAY['status']) IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND ((q.data)::jsonb #>> ARRAY['state'])='pending' AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND t.status IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id LEFT JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND q.state='pending' AND NOT COALESCE(a.read_only,false) AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
 }
 fn load_command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    let data: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=$1",
-        [id.to_string()],
-        |r| r.get(0),
-    )?;
-    Ok(serde_json::from_str(&data)?)
+    super::command_storage::load(tx,id)
 }
 fn save_evaluation(tx: &Transaction<'_>, e: &SupervisorEvaluation) -> Result<()> {
-    tx.execute("INSERT INTO supervisor_evaluations(command_id,project_id,target_command_id,resolved,data) VALUES($1,$2,$3,$4,$5) ON CONFLICT(command_id) DO UPDATE SET resolved=excluded.resolved,data=excluded.data",params![e.command_id.to_string(),e.project_id.to_string(),e.target_command_id.to_string(),e.resolved,serde_json::to_string(e)?])?;
+    super::workflow_storage::save_supervisor_evaluation(tx, e)?;
     event(tx, "supervisor.evaluation", e.command_id.to_string(), e)
 }
 impl Store {
     pub fn set_supervisor(&self, id: ProjectId, body: SetSupervisor) -> Result<SupervisorPolicy> {
         self.mutate(body.request_id,&format!("supervisor.configure/{id}"),&body,|tx| {
             let stream=super::work::stream(tx,body.stream_id)?;
-            let data:String=tx.query_row("SELECT data FROM active_projects WHERE id=$1",[id.to_string()],|r|r.get(0))?;
-            let project:Project=serde_json::from_str(&data)?;
+            let project=super::relational::load_project(tx,id)?;
             if body.enabled {
                 if let Some(model) = super::models::role_selection(tx, id, "supervisor")? {
                     super::models::require_available(tx, &model)?;
@@ -69,9 +55,11 @@ impl Store {
             let old=policy(tx,id)?;let revision=old.as_ref().map_or(Revision(0),|p|p.revision);
             if revision!=body.expected_revision {return Err(StoreError::RevisionConflict(revision));}
             if old.as_ref().is_some_and(|p|p.stream_id!=body.stream_id) {return Err(StoreError::Invalid("Supervisor stream cannot be retargeted"));}
-            let manual:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['kind'])='run_agent' AND COALESCE((((data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0)",[stream.id.to_string()],|r|r.get(0))?;
+            let manual:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+                WHERE c.stream_id=$1 AND c.kind='run_agent' AND NOT COALESCE(a.read_only,false))",
+                [stream.id.to_string()],|r|r.get(0))?;
             if manual {return Err(StoreError::WorkConflict);}
-            let p=SupervisorPolicy {project_id:id,stream_id:stream.id,revision:Revision(revision.0+1),enabled:body.enabled,remaining_evaluations:body.evaluation_budget,interval_seconds:body.interval_seconds,next_unix_ms:super::super::unix_ms()};
+            let p=SupervisorPolicy {project_id:id,stream_id:stream.id,revision:Revision(revision.0.checked_add(1).ok_or(StoreError::Internal)?),enabled:body.enabled,remaining_evaluations:body.evaluation_budget,interval_seconds:body.interval_seconds,next_unix_ms:super::super::unix_ms()};
             save_policy(tx,&p)?;Ok(p)
         })
     }
@@ -82,24 +70,24 @@ impl Store {
     }
     pub fn supervisor_evaluations(&self, id: ProjectId) -> Result<Vec<SupervisorEvaluation>> {
         let db = self.0.get().map_err(|_| StoreError::Internal)?;
-        let mut stmt=db.prepare("SELECT data FROM supervisor_evaluations WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 100")?;
-        let rows = stmt.query_map([id.to_string()], |r| r.get::<_, String>(0))?;
-        rows.map(|r| Ok(serde_json::from_str(&r?)?)).collect()
+        super::workflow_storage::query_supervisor_evaluations(
+            &db,
+            "WHERE project_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 100",
+            [id.to_string()],
+        )
     }
     /// One transaction covers observation, knowledge, decision, and action enqueueing.
     pub fn supervisor_tick(&self, now: u64) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mut stmt = tx.prepare("SELECT data FROM supervisor_policies ORDER BY rowid NULLS FIRST")?;
-        let policies = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop(stmt);
-        for data in policies {
-            let mut p: SupervisorPolicy = serde_json::from_str(&data)?;
-            let pending:Option<String>=tx.query_row("SELECT data FROM supervisor_evaluations WHERE project_id=$1 AND resolved=0 ORDER BY rowid NULLS FIRST LIMIT 1",[p.project_id.to_string()],|r|r.get(0)).optional()?;
-            if let Some(data) = pending {
-                let mut e: SupervisorEvaluation = serde_json::from_str(&data)?;
+        let policies=super::supervisor_policy::query(&tx,super::supervisor_policy::ACTIONABLE,[now])?;
+        for mut p in policies {
+            let pending = super::workflow_storage::query_supervisor_evaluations(
+                &tx,
+                "WHERE project_id=$1 AND resolved=0 ORDER BY rowid NULLS FIRST LIMIT 1",
+                [p.project_id.to_string()],
+            )?.pop();
+            if let Some(mut e) = pending {
                 let command = load_command(&tx, e.command_id)?;
                 if matches!(
                     command.state,
@@ -129,7 +117,7 @@ impl Store {
             {
                 continue;
             }
-            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace')",[p.stream_id.to_string()],|r|r.get(0))?;
+            let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace')",[p.stream_id.to_string()],|r|r.get(0))?;
             if !prepared {
                 let attempted: bool = tx.query_row(
                     "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1)",
@@ -155,14 +143,8 @@ impl Store {
             let Some((target, target_stream)) = candidate(&tx, &p)? else {
                 continue;
             };
-            let excerpt: Option<String> = tx
-                .query_row(
-                    "SELECT data FROM excerpts WHERE command_id=$1",
-                    [target.id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            let excerpt = excerpt.unwrap_or_default();
+            let excerpt=super::excerpts::load(&tx,target.id)?
+                .map(|value|serde_json::to_string(&value)).transpose()?.unwrap_or_default();
             let mut end = excerpt.len().min(2000);
             while !excerpt.is_char_boundary(end) {
                 end -= 1;
@@ -257,13 +239,17 @@ fn candidate(
     tx: &Transaction<'_>,
     p: &SupervisorPolicy,
 ) -> Result<Option<(RunnerCommand, Workstream)>> {
-    let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND c.stream_id!=$2 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent' AND c.rowid=(SELECT MAX(x.rowid) FROM commands x WHERE x.stream_id=c.stream_id AND ((x.data)::jsonb #>> ARRAY['kind'])='run_agent') ORDER BY COALESCE((SELECT MAX(e.rowid) FROM supervisor_evaluations e WHERE e.target_command_id=c.id),0) NULLS FIRST,c.rowid NULLS FIRST LIMIT 256")?;
-    let rows = stmt.query_map(
+    let candidates = super::command_storage::select(
+        tx,
+        "SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id
+         WHERE s.project_id=$1 AND c.stream_id!=$2
+           AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+           AND c.kind='run_agent'
+           AND c.rowid=(SELECT MAX(x.rowid) FROM commands x WHERE x.stream_id=c.stream_id AND x.kind='run_agent')
+         ORDER BY COALESCE((SELECT MAX(e.rowid) FROM supervisor_evaluations e WHERE e.target_command_id=c.id),0) NULLS FIRST,c.rowid NULLS FIRST LIMIT 256",
         params![p.project_id.to_string(), p.stream_id.to_string()],
-        |r| r.get::<_, String>(0),
     )?;
-    for row in rows {
-        let c: RunnerCommand = serde_json::from_str(&row?)?;
+    for c in candidates {
         if c.agent_spec.as_ref().is_some_and(|s| s.read_only || s.role == MERGER_ROLE)
             || super::sessions::closed(tx, c.session_root())?
         {
@@ -301,16 +287,13 @@ fn candidate(
                 params![p.project_id.to_string(), p.stream_id.to_string()],
                 |r| r.get(0),
             )?;
+            let archive = super::archive_state_storage::status(tx, c.id)?;
             if automatic {
-                let captured:Option<u64>=tx.query_row("SELECT (((data)::jsonb #>> ARRAY['captured_unix_ms'])::bigint) FROM archive_status WHERE command_id=$1",[c.id.to_string()],|r|r.get(0)).optional()?;
-                if captured
-                    .is_none_or(|time| super::super::unix_ms().saturating_sub(time) < 900_000)
-                {
+                if archive.as_ref().is_none_or(|st| super::super::unix_ms().saturating_sub(st.captured_unix_ms) < 900_000) {
                     continue;
                 }
             }
-            let archived:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[c.id.to_string()],|r|r.get(0))?;
-            if !archived {
+            if !archive.is_some_and(|st| st.final_scan_complete) {
                 continue;
             }
         }
@@ -396,7 +379,7 @@ fn resolve(
         return Ok(());
     }
     let waiting_for_answer: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND ((data)::jsonb #>> ARRAY['state']) IN ('pending','answer_queued','rejected'))",
+        "SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1 AND state IN ('pending','answer_queued','rejected'))",
         [target.id.to_string()],
         |r| r.get(0),
     )?;
@@ -430,7 +413,7 @@ fn resolve(
     }
     let request_id = RequestId::new();
     let paused: bool = tx.query_row(
-        "SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0) FROM active_projects WHERE id=$1",
+        "SELECT paused FROM active_projects WHERE id=$1",
         [p.project_id.to_string()],
         |r| r.get(0),
     )?;
@@ -552,26 +535,12 @@ fn resolve(
     Ok(())
 }
 
+const REALLOCATION_TICKETS: &str = " FROM tickets t JOIN stream_tickets st ON st.ticket_id=t.id
+    WHERE st.stream_id=$1 AND t.execution_command=$2
+        AND t.requested_session IS NULL AND t.prompt IS NOT NULL AND t.status IN ('in_progress','blocked')";
 fn reallocation_tickets(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<Vec<Ticket>> {
-    let mut statement=tx.prepare("SELECT t.data FROM tickets t JOIN stream_tickets st ON st.ticket_id=t.id WHERE st.stream_id=$1 AND ((t.data)::jsonb #>> ARRAY['execution_command'])=$2")?;
-    let rows = statement.query_map(
-        params![target.stream_id.to_string(), target.id.to_string()],
-        |r| r.get::<_, String>(0),
-    )?;
-    let mut tickets = Vec::new();
-    for row in rows {
-        let ticket: Ticket = serde_json::from_str(&row?)?;
-        if ticket.requested_session.is_none()
-            && ticket.prompt.is_some()
-            && matches!(
-                ticket.status,
-                TicketState::InProgress | TicketState::Blocked
-            )
-        {
-            tickets.push(ticket);
-        }
-    }
-    Ok(tickets)
+    super::relational::select_tickets(tx,&format!("SELECT t.id{REALLOCATION_TICKETS} ORDER BY t.rowid"),
+        params![target.stream_id.to_string(),target.id.to_string()])
 }
 fn can_reallocate(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<bool> {
     if target.kind != CommandKind::RunAgent
@@ -597,7 +566,8 @@ fn can_reallocate(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<bool> 
     {
         return Ok(false);
     }
-    Ok(!reallocation_tickets(tx, target)?.is_empty())
+    Ok(tx.query_row(&format!("SELECT EXISTS(SELECT 1{REALLOCATION_TICKETS})"),
+        params![target.stream_id.to_string(),target.id.to_string()],|r|r.get(0))?)
 }
 fn reallocate(
     tx: &Transaction<'_>,
@@ -622,14 +592,7 @@ fn reallocate(
         );
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
-        tx.execute(
-            "UPDATE tickets SET revision=$2,data=$3 WHERE id=$1",
-            params![
-                ticket.id.to_string(),
-                ticket.revision.0,
-                serde_json::to_string(&ticket)?
-            ],
-        )?;
+        super::relational::save_ticket_header(tx,&ticket)?;
         tx.execute(
             "DELETE FROM stream_tickets WHERE ticket_id=$1",
             [ticket.id.to_string()],

@@ -59,10 +59,11 @@ try:
         project_id=project["id"]
         runner=rid();registration=api("POST","/v1/runners/register",{"id":runner,"instance_id":rid(),"name":"Capture-only fixture","location":"local","version":"test","capabilities":["project-releases-v1"],"opencode":{"status":"not_configured"}})["registration_id"]
         checkout={"project":project_id,"branch":"main","path":"/synthetic-not-a-checkout"}
-        # Only the isolated database gets a synthetic binding. No Git checkout or runner process exists.
-        with sqlite3.connect(directory/"db") as db:
-            project["runner_bindings"]={runner:{"repository_path":checkout["path"],"service_registration":""}}
-            db.execute("UPDATE projects SET data=? WHERE id=?",(json.dumps(project),project_id))
+        # Use the normal transactional writer, not a legacy JSON database edit.
+        # Mapping alone creates neither a Git checkout nor an execution.
+        project=api("PATCH","/v1/projects/"+project_id,{"request_id":rid(),
+            "expected_revision":project["revision"],"repository":checkout["path"],
+            "runner_mapping":{"runner":runner}})
         definition={"script":"a"*40,"manifest_blob":"b"*40,"manifest":{"runner_selection":True,"attributes":[
             {"key":"PUBLISH","label":"Publizieren","kind":"checkbox","required":True,"default":None,"options":[]},
             {"key":"COUNT","label":"Anzahl","kind":"number","required":True,"default":None,"options":[]},

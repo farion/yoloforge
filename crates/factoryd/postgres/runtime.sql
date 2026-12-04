@@ -1,7 +1,9 @@
 -- Instance-local live state, shared across every pooled connection. The owning
 -- pool creates a unique schema and drops it when the last lease is released.
 CREATE VIEW active_projects AS
-SELECT * FROM projects WHERE COALESCE((data::jsonb->>'deleted')::boolean,false)=false;
+SELECT id,rowid,revision,key,name,repository,base_branch,created_ms,deleted,
+    paused,max_sessions,mapping_kind,mapping_runner
+FROM projects WHERE NOT deleted;
 
 CREATE UNLOGGED TABLE live_mcp_runners(
     runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL, remote BIGINT NOT NULL
@@ -14,7 +16,7 @@ CREATE UNLOGGED TABLE automatic_runner_contacts(
     runner_id TEXT COLLATE "C" PRIMARY KEY, seen_ms BIGINT NOT NULL
 );
 CREATE UNLOGGED TABLE native_runner_boots(
-    runner_id TEXT COLLATE "C" PRIMARY KEY, data TEXT COLLATE "C" NOT NULL
+    runner_id TEXT COLLATE "C" PRIMARY KEY, machine TEXT COLLATE "C" NOT NULL, boot TEXT COLLATE "C" NOT NULL
 );
 CREATE UNLOGGED TABLE project_sync_ready(
     project_id TEXT COLLATE "C", runner_id TEXT COLLATE "C", oid TEXT COLLATE "C",

@@ -1,25 +1,21 @@
 use super::*;
 pub(super) fn binding(tx: &Transaction<'_>, id: CommandId) -> Result<Option<RuntimeBinding>> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM runtime_bindings WHERE command_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    data.map(|s| serde_json::from_str(&s).map_err(Into::into))
-        .transpose()
+    Ok(tx.query_row(
+        "SELECT command_id,stream_id,runner_id,ownership_epoch,container_id,
+            started_at,daemon_id,endpoint,workspace FROM runtime_bindings WHERE command_id=$1",
+        [id.to_string()],
+        |r| Ok(RuntimeBinding {
+            command_id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+            stream_id:r.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
+            runner_id:r.get::<_,String>(2)?.parse().map_err(|_|pg::Error::Conversion)?,
+            ownership_epoch:r.get(3)?,
+            runtime:RuntimeRef {container_id:r.get(4)?,started_at:r.get(5)?},
+            daemon_id:r.get(6)?,endpoint:r.get(7)?,workspace:r.get(8)?,
+        }),
+    ).optional()?)
 }
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<RuntimeTermination>> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM runtime_terminations WHERE command_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    data.map(|s| serde_json::from_str(&s).map_err(Into::into))
-        .transpose()
+    super::termination_storage::load(tx,id)
 }
 pub(super) fn active(tx: &Transaction<'_>, id: StreamId) -> Result<bool> {
     Ok(tx.query_row(
@@ -29,12 +25,7 @@ pub(super) fn active(tx: &Transaction<'_>, id: StreamId) -> Result<bool> {
     )?)
 }
 fn save(tx: &Transaction<'_>, value: &RuntimeTermination) -> Result<()> {
-    let state = match value.state {
-        TerminationState::Requested => "requested",
-        TerminationState::Unknown => "unknown",
-        TerminationState::Stopped => "stopped",
-    };
-    tx.execute("INSERT INTO runtime_terminations(command_id,stream_id,state,data) VALUES($1,$2,$3,$4) ON CONFLICT(command_id) DO UPDATE SET state=excluded.state,data=excluded.data",params![value.command_id.to_string(),value.stream_id.to_string(),state,serde_json::to_string(value)?])?;
+    super::termination_storage::save(tx,value)?;
     event(
         tx,
         "runtime.termination",
@@ -48,25 +39,28 @@ impl Store {
     pub fn input_cleanup_allowed(&self, runner: RunnerId, id: CommandId, epoch: u64) -> Result<bool> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [id.to_string()], |row| row.get(0))?;
-        let command: RunnerCommand = serde_json::from_str(&raw)?;
-        if command.runner_id != runner || command.ownership_epoch != epoch {
+        let (command_runner,command_epoch,state,stream,owner_runner,owner_epoch):(String,u64,String,String,String,u64)=tx.query_row(
+            "SELECT c.runner_id,c.ownership_epoch::text,c.state,c.stream_id,s.runner_id,s.ownership_epoch
+             FROM commands c JOIN streams s ON s.id=c.stream_id WHERE c.id=$1",[id.to_string()],|row|Ok((
+                row.get(0)?,row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
+                row.get(2)?,row.get(3)?,row.get(4)?,row.get(5)?,
+             ))).optional()?.ok_or(StoreError::NotFound)?;
+        if command_runner != runner.to_string() || command_epoch != epoch {
             return Err(StoreError::WorkConflict);
         }
-        if !matches!(command.state, CommandState::Succeeded | CommandState::Failed) {
+        if !matches!(state.as_str(),"succeeded"|"failed") {
             return Ok(false);
         }
-        let owner = super::work::stream(&tx, command.stream_id)?;
-        if owner.runner_id != runner || owner.ownership_epoch != epoch {
+        if owner_runner != runner.to_string() || owner_epoch != epoch {
             return Ok(true); // Old, terminal execution: the new owner has its own transferred originals.
         }
         Ok(tx.query_row(
             "SELECT
              EXISTS(SELECT 1 FROM stream_tickets WHERE stream_id=$1)
              AND NOT EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
-                 WHERE st.stream_id=$1 AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('done','cancelled'))
+                 WHERE st.stream_id=$1 AND t.status NOT IN ('done','cancelled'))
              AND NOT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
-            [command.stream_id.to_string()], |row| row.get(0))?)
+            [stream], |row| row.get(0))?)
     }
 
     pub fn runtime_binding(&self, id: CommandId) -> Result<Option<RuntimeBinding>> {
@@ -77,9 +71,11 @@ impl Store {
     pub fn terminal_cleanup_commands(&self, runner: RunnerId) -> Result<Vec<RunnerCommand>> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
-        let mut stmt=tx.prepare("SELECT c.data FROM commands c JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE c.runner_id=$1 AND c.state IN ('succeeded','failed') AND t.state!='stopped' AND ((s.data)::jsonb #>> ARRAY['runner_id'])=c.runner_id AND (((s.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=(((c.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint) ORDER BY t.rowid NULLS FIRST LIMIT 100")?;
-        let rows = stmt.query_map([runner.to_string()], |r| r.get::<_, String>(0))?;
-        rows.map(|v| Ok(serde_json::from_str(&v?)?)).collect()
+        super::command_storage::select(&tx,"SELECT c.id FROM commands c
+            JOIN runtime_terminations t ON t.command_id=c.id JOIN streams s ON s.id=c.stream_id
+            WHERE c.runner_id=$1 AND c.state IN ('succeeded','failed') AND t.state!='stopped'
+            AND s.runner_id=c.runner_id AND s.ownership_epoch=c.ownership_epoch
+            ORDER BY t.rowid NULLS FIRST,c.id LIMIT 100",[runner.to_string()])
     }
     pub fn report_runtime_binding(
         &self,
@@ -134,8 +130,11 @@ impl Store {
             ));
         }
         tx.execute(
-            "INSERT INTO runtime_bindings(command_id,data) VALUES($1,$2)",
-            params![id.to_string(), serde_json::to_string(&body)?],
+            "INSERT INTO runtime_bindings(command_id,stream_id,runner_id,ownership_epoch,
+                container_id,started_at,daemon_id,endpoint,workspace) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            params![id.to_string(),body.stream_id.to_string(),body.runner_id.to_string(),
+                body.ownership_epoch,body.runtime.container_id,body.runtime.started_at,
+                body.daemon_id,body.endpoint,body.workspace],
         )?;
         event(&tx, "runtime.bound", id.to_string(), &body)?;
         if super::tasks::deletion_stop_requested(&tx, id)? {
@@ -211,14 +210,7 @@ impl Store {
         automatic_failover: bool,
     ) -> Result<RuntimeTermination> {
         line(&body.reason, 512)?;
-        let data: Option<String> = tx
-            .query_row(
-                "SELECT data FROM commands WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let cmd: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+        let cmd=super::command_storage::outcome(tx,id)?;
         let mut owner = super::work::stream(tx, cmd.stream_id)?;
         if owner.revision != body.expected_stream_revision {
             return Err(StoreError::RevisionConflict(owner.revision));
@@ -276,7 +268,7 @@ impl Store {
             summary: "Removal requested; process quiescence not yet confirmed".into(),
             proof: None,
             result: None,
-            archive_may_be_incomplete: cmd.state==CommandState::Accepted || !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",[id.to_string()],|r|r.get::<_,bool>(0))?,
+            archive_may_be_incomplete: cmd.state==CommandState::Accepted || !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1 AND final_scan_complete)",[id.to_string()],|r|r.get::<_,bool>(0))?,
         };
         save(tx, &v)?;
         super::controls::termination(tx, cmd.stream_id, false)?;

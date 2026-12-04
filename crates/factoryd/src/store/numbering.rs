@@ -28,7 +28,7 @@ pub(super) fn project_key(
             format!("{}{}", &base[..base.len().min(10-tail.len())], tail)
         };
         let taken: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE ((data)::jsonb #>> ARRAY['key'])=$1 AND id<>$2)
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE key=$1 AND id<>$2)
              OR EXISTS(SELECT 1 FROM project_key_aliases WHERE key=$1 AND project_id<>$2)",
             params![key, own.map(|id|id.to_string()).unwrap_or_default()], |row|row.get(0),
         )?;
@@ -45,7 +45,7 @@ pub(super) fn reserve_key(tx:&Transaction<'_>,project:ProjectId,key:&str)->Resul
 }
 
 pub(super) fn next_reference(tx: &Transaction<'_>, project: ProjectId) -> Result<String> {
-    let prefix: String = tx.query_row("SELECT ((data)::jsonb #>> ARRAY['key']) FROM projects WHERE id=$1",
+    let prefix: String = tx.query_row("SELECT key FROM projects WHERE id=$1",
         [project.to_string()],|row|row.get(0))?;
     tx.execute("INSERT INTO ticket_counters(project_id) VALUES($1) ON CONFLICT DO NOTHING",[project.to_string()])?;
     let next: i64 = tx.query_row(
@@ -58,15 +58,13 @@ pub(super) fn next_reference(tx: &Transaction<'_>, project: ProjectId) -> Result
 /// Renaming the prefix preserves sequence numbers and never resets the counter.
 pub(super) fn rename(tx: &Transaction<'_>, project: ProjectId, key: &str) -> Result<()> {
     reserve_key(tx,project,key)?;
-    let mut statement=tx.prepare("SELECT data FROM tickets WHERE project_id=$1 ORDER BY rowid NULLS FIRST")?;
-    let rows=statement.query_map([project.to_string()],|row|row.get::<_,String>(0))?;
-    let tickets:Vec<Ticket>=rows.map(|raw|Ok(serde_json::from_str(&raw?)?)).collect::<Result<_>>()?;
+    let tickets=super::relational::select_tickets(tx,
+        "SELECT id FROM tickets WHERE project_id=$1 ORDER BY rowid",[project.to_string()])?;
     for mut ticket in tickets {
         let suffix=ticket.key.rsplit_once('-').ok_or(StoreError::Internal)?.1;
         ticket.key=format!("{key}-{suffix}");
         ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-        tx.execute("UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
-            params![ticket.revision.0,serde_json::to_string(&ticket)?,ticket.id.to_string()])?;
+        super::relational::save_ticket_header(tx,&ticket)?;
         event(tx,"ticket.updated",ticket.id.to_string(),&ticket)?;
     }
     Ok(())

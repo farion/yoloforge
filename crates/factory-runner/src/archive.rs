@@ -19,7 +19,7 @@ pub struct Cursor {
     #[serde(default)]
     pub(crate) supplement_after: u64,
     #[serde(default)]
-    retry_after_ms: u64,
+    pub(crate) retry_after_ms: u64,
     #[serde(default)]
     backfill_failures: u8,
     #[serde(default)]

@@ -14,12 +14,10 @@ pub(super) fn require_not_resetting(tx: &Connection, ticket: TicketId) -> Result
 }
 
 fn load_ticket(tx: &Transaction<'_>, id: TicketId) -> Result<Ticket> {
-    let raw: String = tx.query_row(
-        "SELECT t.data FROM tickets t JOIN active_projects p ON p.id=t.project_id
+    super::relational::select_tickets(tx,
+        "SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
          WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-        [id.to_string()], |row| row.get(0),
-    ).optional()?.ok_or(StoreError::NotFound)?;
-    Ok(serde_json::from_str(&raw)?)
+        [id.to_string()])?.pop().ok_or(StoreError::NotFound)
 }
 
 impl Store {
@@ -39,8 +37,7 @@ impl Store {
             }
             require_not_resetting(tx, id)?;
             super::tasks::require_no_publication_recovery(tx, ticket.project_id)?;
-            let raw: String = tx.query_row("SELECT data FROM commands WHERE id=$1", [body.previous_command.to_string()], |row| row.get(0))?;
-            let command: RunnerCommand = serde_json::from_str(&raw)?;
+            let command=super::command_storage::load(tx,body.previous_command)?;
             let mut owner = super::work::stream(tx, command.stream_id)?;
             let root = command.session_root();
             if command.kind != CommandKind::RunAgent
@@ -61,28 +58,25 @@ impl Store {
             }
             let merger_commands = later_mergers(tx, &command, supported)?;
             if !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
-                    AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)",
+                    AND final_scan_complete)",
                     [command.id.to_string()], |row| row.get::<_, bool>(0))?
                 || tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
                     [owner.id.to_string()], |row| row.get::<_, bool>(0))?
                  || tx.query_row("SELECT EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id WHERE c.stream_id=$1
-                     AND ((q.data)::jsonb #>> ARRAY['state']) IN ('pending','rejected','answer_queued'))",
+                     AND q.state IN ('pending','rejected','answer_queued'))",
                      [owner.id.to_string()], |row| row.get::<_, bool>(0))?
             {
                 return Err(StoreError::WorkConflict);
             }
             let related = {
-                let mut query = tx.prepare("SELECT t.data FROM tickets t WHERE t.project_id=$1 AND t.id<>$2
-                    AND (((t.data)::jsonb #>> ARRAY['requested_session'])=$3
+                super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1 AND t.id<>$2
+                    AND (t.requested_session=$3
                         OR EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id AND st.stream_id=$4))
-                    AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('done','cancelled')
-                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?;
-                let rows = query.query_map(params![ticket.project_id.to_string(), id.to_string(), root.to_string(), owner.id.to_string()],
-                    |row| row.get::<_, String>(0))?;
-                rows.collect::<pg::Result<Vec<_>>>()?
+                    AND t.status NOT IN ('done','cancelled')
+                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+                    params![ticket.project_id.to_string(),id.to_string(),root.to_string(),owner.id.to_string()])?
             };
-            for raw in related {
-                let mut other: Ticket = serde_json::from_str(&raw)?;
+            for mut other in related {
                 if other.execution_command.is_some() || !matches!(other.status, TicketState::Backlog | TicketState::Ready) {
                     return Err(StoreError::Invalid("Eine andere Ausführung nutzt den Worktree noch"));
                 }
@@ -97,9 +91,7 @@ impl Store {
                 request_id: body.request_id, ticket_id: id, command_id: command.id, root_id: root,
                 stream_id: owner.id, ownership_epoch: owner.ownership_epoch, merger_commands,
             };
-            tx.execute("INSERT INTO draft_resets(request_id,ticket_id,stream_id,root_id,runner_id,data) VALUES($1,$2,$3,$4,$5,$6)",
-                params![body.request_id.to_string(), id.to_string(), owner.id.to_string(), root.to_string(),
-                    owner.runner_id.to_string(), serde_json::to_string(&reset)?])?;
+            super::workflow_storage::save_draft_reset(tx, owner.runner_id, &reset)?;
             let closure = SessionClosure {
                 request_id: body.request_id, root_command_id: root, last_command_id: command.id,
                 session_id: command.session_id(), reason: DISCARDED_SESSION_REASON.into(),
@@ -125,14 +117,16 @@ impl Store {
 
     pub fn pending_draft_reset(&self, runner: RunnerId) -> Result<Option<DraftReset>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let raw: Option<String> = db.query_row(
-            "SELECT d.data FROM draft_resets d JOIN streams s ON s.id=d.stream_id
-             WHERE d.runner_id=$1 AND d.completed=0 AND ((s.data)::jsonb #>> ARRAY['runner_id'])=$1
-               AND (((s.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=(((d.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)
+        Ok(super::workflow_storage::query_draft_resets(
+            &db,
+            "SELECT d.request_id,d.ticket_id,d.command_id,d.root_id,d.stream_id,
+                d.ownership_epoch::text AS ownership_epoch,d.completed<>0 AS is_completed
+             FROM draft_resets d JOIN streams s ON s.id=d.stream_id
+             WHERE d.runner_id=$1 AND d.completed=0 AND s.runner_id=$1
+               AND s.ownership_epoch=d.ownership_epoch
              ORDER BY d.rowid NULLS FIRST LIMIT 1",
-            [runner.to_string()], |row| row.get(0),
-        ).optional()?;
-        raw.map(|raw| serde_json::from_str(&raw).map_err(Into::into)).transpose()
+            [runner.to_string()],
+        )?.pop().map(|(d, _)| d))
     }
 
     pub fn confirm_draft_reset(&self, runner: RunnerId, request: RequestId) -> Result<Ticket> {
@@ -142,11 +136,13 @@ impl Store {
     pub(crate) fn confirm_draft_reset_with_mergers(&self, runner: RunnerId, request: RequestId, mergers: bool) -> Result<Ticket> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (raw, completed): (String, bool) = tx.query_row(
-            "SELECT data,completed FROM draft_resets WHERE request_id=$1 AND runner_id=$2",
-            params![request.to_string(), runner.to_string()], |row| Ok((row.get(0)?, row.get(1)?)),
-        ).optional()?.ok_or(StoreError::NotFound)?;
-        let reset: DraftReset = serde_json::from_str(&raw)?;
+        let (reset, completed) = super::workflow_storage::query_draft_resets(
+            &tx,
+            "SELECT request_id,ticket_id,command_id,root_id,stream_id,
+                ownership_epoch::text AS ownership_epoch,completed<>0 AS is_completed
+             FROM draft_resets WHERE request_id=$1 AND runner_id=$2",
+            params![request.to_string(), runner.to_string()],
+        )?.pop().ok_or(StoreError::NotFound)?;
         if !mergers && !reset.merger_commands.is_empty() { return Err(StoreError::WorkConflict); }
         let mut ticket = load_ticket(&tx, reset.ticket_id)?;
         if !completed {
@@ -174,21 +170,18 @@ impl Store {
 }
 
 fn save_closure(tx: &Transaction<'_>, closure: &SessionClosure) -> Result<()> {
-    tx.execute("INSERT INTO session_closures(root_command_id,data) VALUES($1,$2)
-        ON CONFLICT(root_command_id) DO UPDATE SET data=excluded.data",
-        params![closure.root_command_id.to_string(), serde_json::to_string(closure)?])?;
+    super::sessions::write_closure(tx, closure, super::sessions::ClosureConflict::Replace)?;
     Ok(())
 }
 
 fn later_mergers(tx: &Transaction<'_>, original: &RunnerCommand, supported: &[RunnerId]) -> Result<Vec<CommandId>> {
-    let mut query = tx.prepare("SELECT data FROM commands WHERE stream_id=$1
-        AND rowid>(SELECT rowid FROM commands WHERE id=$2) ORDER BY rowid NULLS FIRST")?;
-    let mut rows = query.query(params![original.stream_id.to_string(), original.id.to_string()])?;
+    let later = super::command_storage::select(tx, "SELECT id FROM commands WHERE stream_id=$1
+        AND rowid>(SELECT rowid FROM commands WHERE id=$2) ORDER BY rowid NULLS FIRST,id",
+        params![original.stream_id.to_string(), original.id.to_string()])?;
     let mut sources = std::collections::BTreeSet::from([original.id]);
     let mut mergers = Vec::new();
-    while let Some(row) = rows.next()? {
+    for command in later {
         if !supported.contains(&original.runner_id) { return Err(StoreError::WorkConflict); }
-        let command: RunnerCommand = serde_json::from_str(&row.get::<_, String>(0)?)?;
         if command.kind != CommandKind::RunAgent || !matches!(command.state, CommandState::Failed | CommandState::Succeeded)
             || command.runner_id != original.runner_id || command.ownership_epoch != original.ownership_epoch
         {
@@ -203,7 +196,7 @@ fn later_mergers(tx: &Transaction<'_>, original: &RunnerCommand, supported: &[Ru
         } else if mergers.is_empty() && spec.role.is_empty() && !spec.read_only && !command.requires_target_git()
             && command.session_root() == original.session_root()
             && tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
-                AND (((data)::jsonb #>> ARRAY['final_scan_complete'])::boolean::integer)=1)", [command.id.to_string()], |r| r.get::<_, bool>(0))?
+                AND final_scan_complete)", [command.id.to_string()], |r| r.get::<_, bool>(0))?
         {
             sources.insert(command.id);
         } else {

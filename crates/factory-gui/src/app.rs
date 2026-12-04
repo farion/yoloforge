@@ -21,6 +21,56 @@ pub const RED: Color32 = Color32::from_rgb(248, 116, 107);
 pub const MUTED: Color32 = Color32::from_rgb(173, 180, 192);
 pub(crate) const WINDOW_TITLE: &str = "YoloForge";
 
+#[cfg(test)]
+mod indexed_context_tests {
+    use super::*;
+
+    #[test]
+    fn indexed_intent_opens_only_after_targeted_context_and_survives_small_state_updates() {
+        let mut app=crate::tests::fixture();
+        let original=app.snapshot.as_ref().unwrap().as_ref().clone();
+        let id=original.tickets[0].id;
+        let root=original.commands[0].session_root();
+        let mut list=original.clone();
+        list.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        list.payloads_deferred=true;
+        list.tickets[0].description="Only a list preview".into();
+        list.commands.clear();list.streams.clear();list.questions.clear();
+        app.tabs.clear();app.active_tab=0;
+        app.snapshot=Some(std::sync::Arc::new(list.clone()));
+        app.view_intent(id);
+        assert_eq!(app.opening_indexed_intent,Some((id,None)));
+        assert!(app.tabs.is_empty(),"A list row must not be mistaken for loaded details");
+        app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            intent:desktop_reads::IntentRow::from_ticket(&original.tickets[0]),commands:original.commands,
+            streams:original.streams,questions:original.questions,next_before:Some(100),
+        })));
+        app.receive();
+        assert_eq!(app.tabs.len(),1);
+        assert_eq!(app.tabs[0].intent,Some(id));
+        assert_eq!(app.tabs[0].root,root);
+        assert_eq!(app.intent_context_next.get(&id),Some(&100));
+        list.tickets.clear();
+        app.backend.emit_for_test(Event::Snapshot(Ok(list)));
+        app.receive();
+        let snapshot=app.snapshot.as_ref().unwrap();
+        assert!(snapshot.tickets.iter().any(|ticket|ticket.id==id));
+        assert!(snapshot.commands.iter().any(|command|command.session_root()==root));
+    }
+
+    #[test]
+    fn indexed_list_preview_without_attachments_still_requires_full_intent_read() {
+        let mut app=crate::tests::fixture();
+        let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        snapshot.payloads_deferred=true;
+        let ticket=snapshot.tickets[0].clone();
+        assert!(app.task_data(&ticket).is_none());
+        assert!(app.task_loading.contains_key(&ticket.id));
+        assert!(!app.task_payloads.contains_key(&ticket.id));
+    }
+}
+
 fn session_prompt_target(request: &PendingWrite) -> Option<(CommandId, bool)> {
     if request.method != "POST" { return None; }
     let (path, direct) = if let Some(path) = request.path.strip_prefix("/v1/commands/") {
@@ -178,6 +228,17 @@ pub struct App {
     pub task_payloads: BTreeMap<TicketId, std::sync::Arc<Ticket>>,
     pub(crate) intent_archive: crate::intent_archive::Archive,
     pub(crate) intent_archive_refs: BTreeSet<TicketId>,
+    pub(crate) desktop_window: Option<(factory_protocol::desktop_reads::ViewQuery, Option<factory_protocol::desktop_reads::PageCursor>,
+        Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>)>,
+    pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
+    pub(crate) desktop_question_counts: BTreeMap<CommandId,desktop_reads::QuestionCounts>,
+    indexed_contexts: BTreeSet<TicketId>,
+    pub(crate) intent_context_next: BTreeMap<TicketId,u64>,
+    pub(crate) intent_context_pending: BTreeSet<TicketId>,
+    opening_indexed_intent: Option<(TicketId,Option<CommandId>)>,
+    pub(crate) session_context_next: BTreeMap<CommandId,u64>,
+    pub(crate) session_context_loading: BTreeSet<CommandId>,
+    session_context_loaded: BTreeSet<CommandId>,
     pub(crate) opening_archived_intent: Option<(u64, TicketId, ProjectId, u64)>,
     pub task_loading: BTreeMap<TicketId, u64>,
     pub task_errors: BTreeMap<TicketId, (Revision, String)>,
@@ -313,6 +374,16 @@ impl App {
             task_payloads: BTreeMap::new(),
             intent_archive: Default::default(),
             intent_archive_refs: BTreeSet::new(),
+            desktop_window: None,
+            desktop_attachments: BTreeMap::new(),
+            desktop_question_counts: BTreeMap::new(),
+            indexed_contexts: BTreeSet::new(),
+            intent_context_next: BTreeMap::new(),
+            intent_context_pending: BTreeSet::new(),
+            opening_indexed_intent: None,
+            session_context_next: BTreeMap::new(),
+            session_context_loading: BTreeSet::new(),
+            session_context_loaded: BTreeSet::new(),
             opening_archived_intent: None,
             task_loading: BTreeMap::new(),
             task_errors: BTreeMap::new(),
@@ -480,6 +551,16 @@ impl App {
         self.task_payloads.clear();
         self.intent_archive = Default::default();
         self.intent_archive_refs.clear();
+        self.desktop_window=None;
+        self.desktop_attachments.clear();
+        self.desktop_question_counts.clear();
+        self.indexed_contexts.clear();
+        self.intent_context_next.clear();
+        self.intent_context_pending.clear();
+        self.opening_indexed_intent=None;
+        self.session_context_next.clear();
+        self.session_context_loading.clear();
+        self.session_context_loaded.clear();
         self.opening_archived_intent = None;
         self.confirmed_intent_deletions.clear();
         self.task_loading.clear();
@@ -832,6 +913,10 @@ impl App {
     }
 
     fn open_session_view(&mut self, project: ProjectId, root: CommandId, execution: Option<CommandId>) {
+        if self.snapshot.as_ref().is_some_and(|s|s.server_capabilities.iter()
+            .any(|c|c==factory_protocol::desktop_reads::CAPABILITY)) && self.session_context_loading.insert(root) {
+            self.backend.session_context(root,None);
+        }
         if !self.online { return; }
         if let Some(direct) = self.snapshot.as_ref().and_then(|s|
             s.directs.iter().find(|d| d.project_id == project && d.root_command_id == Some(root))).cloned()
@@ -1133,7 +1218,9 @@ impl App {
         }
         if self.snapshot.as_ref().is_none_or(|s| !s.payloads_deferred)
             || (ticket.images.is_empty() && ticket.files.is_empty()
-                && !self.intent_archive_refs.contains(&ticket.id))
+                && !self.intent_archive_refs.contains(&ticket.id)
+                && self.snapshot.as_ref().is_none_or(|s| !s.server_capabilities.iter()
+                    .any(|c| c==factory_protocol::desktop_reads::CAPABILITY)))
         {
             return Some(std::sync::Arc::new(ticket.clone()));
         }
@@ -1171,7 +1258,8 @@ impl App {
 
     pub(crate) fn ticket_for_view<'a>(&'a self, snapshot: &'a Snapshot, id: TicketId) -> Option<&'a Ticket> {
         let current = snapshot.tickets.iter().find(|ticket| ticket.id == id);
-        if current.is_some() && !self.intent_archive_refs.contains(&id) { return current; }
+        if current.is_some() && !self.intent_archive_refs.contains(&id)
+            && !snapshot.server_capabilities.iter().any(|c|c==desktop_reads::CAPABILITY) { return current; }
         self.task_payloads.get(&id).filter(|full| current.is_none_or(|ticket| full.revision.0 >= ticket.revision.0))
             .map(|ticket| ticket.as_ref()).or(current)
     }
@@ -1348,8 +1436,23 @@ impl App {
     pub(crate) fn view_intent(&mut self, id: TicketId) {
         self.view_intent_run(id, None);
     }
+    pub(crate) fn retain_indexed_contexts(&mut self) {
+        self.indexed_contexts.retain(|id|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.intent_context_next.retain(|id,_|self.tabs.iter().any(|tab|tab.intent==Some(*id)));
+        self.session_context_next.retain(|root,_|self.tabs.iter().any(|tab|tab.root==*root));
+        self.session_context_loaded.retain(|root|self.tabs.iter().any(|tab|tab.root==*root));
+    }
 
     pub(crate) fn view_intent_run(&mut self, id: TicketId, execution: Option<CommandId>) {
+        if self.snapshot.as_ref().is_some_and(|s| s.server_capabilities.iter()
+            .any(|c| c==factory_protocol::desktop_reads::CAPABILITY)) && !self.indexed_contexts.contains(&id) {
+            if self.opening_indexed_intent.is_none() {
+                self.opening_indexed_intent=Some((id,execution));
+                self.intent_context_pending.insert(id);
+                self.backend.intent_context(id,None);
+            }
+            return;
+        }
         if self.select_intent_tab(id, execution) {
             self.dialog = None;
         }
@@ -1411,6 +1514,11 @@ impl App {
     fn activate_intent_tab(&mut self, project: ProjectId, intent: TicketId, root: CommandId, title: String,
         execution: Option<CommandId>, awaiting_session: bool, source: Option<usize>) -> usize
     {
+        if !awaiting_session && self.snapshot.as_ref().is_some_and(|s|s.server_capabilities.iter()
+            .any(|c|c==desktop_reads::CAPABILITY)) && !self.session_context_loaded.contains(&root)
+            && self.session_context_loading.insert(root) {
+            self.backend.session_context(root,None);
+        }
         let by_intent = self.tabs.iter().position(|tab| tab.project == project && tab.intent == Some(intent));
         let by_root = self.tabs.iter().position(|tab| tab.project == project && tab.root == root);
         let index = if let Some(existing) = by_root {
@@ -1833,6 +1941,35 @@ impl App {
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    if s.server_capabilities.iter().any(|c| c==factory_protocol::desktop_reads::CAPABILITY) {
+                        if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
+                            if let Some(old)=&self.snapshot {
+                                for ticket in old.tickets.iter().filter(|t| Some(t.id)==tab.intent) {
+                                    if !s.tickets.iter().any(|t| t.id==ticket.id) { s.tickets.push(ticket.clone()); }
+                                }
+                                for command in old.commands.iter().filter(|c| c.session_root()==tab.root) {
+                                    if !s.commands.iter().any(|c| c.id==command.id) { s.commands.push(command.clone()); }
+                                }
+                                for stream in old.streams.iter().filter(|stream| s.commands.iter().any(|c| c.stream_id==stream.id)) {
+                                    if !s.streams.iter().any(|w| w.id==stream.id) { s.streams.push(stream.clone()); }
+                                }
+                                for question in &mut s.questions {
+                                    if let Some(full)=old.questions.iter().find(|q|q.id==question.id
+                                        && q.update_seq==question.update_seq && q.state==question.state) {
+                                        *question=full.clone();
+                                    } else if self.session_context_loading.insert(tab.root) {
+                                        self.backend.session_context(tab.root,None);
+                                    }
+                                }
+                                if old.questions.iter().any(|q|q.state!=QuestionState::Answered
+                                    && old.commands.iter().any(|c|c.id==q.command_id && c.session_root()==tab.root)
+                                    && !s.questions.iter().any(|new|new.id==q.id))
+                                    && self.session_context_loading.insert(tab.root) {
+                                    self.backend.session_context(tab.root,None);
+                                }
+                            }
+                        }
+                    }
                     s.intent_archive_context.retain(|ticket| !self.confirmed_intent_deletions.contains(&ticket.id));
                     self.intent_archive_refs = s.intent_archive_context.iter().map(|ticket| ticket.id).collect();
                     s.tickets.append(&mut s.intent_archive_context);
@@ -3073,6 +3210,83 @@ impl App {
                         }
                         Err(error) => {
                             self.task_errors.insert(id, (revision, error));
+                        }
+                    }
+                }
+                Event::DesktopWindow(query,next,sequence,counts,attachments,question_counts) => {
+                    self.desktop_window=Some((query,next,sequence,counts));
+                    self.desktop_attachments=attachments;
+                    self.desktop_question_counts=question_counts;
+                }
+                Event::IntentContext(id,result) => {
+                    self.intent_context_pending.remove(&id);
+                    match result {
+                        Ok(context) => {
+                            self.session_context_loaded.extend(context.commands.iter().map(RunnerCommand::session_root));
+                            if let Some(next)=context.next_before { self.intent_context_next.insert(id,next); }
+                            else { self.intent_context_next.remove(&id); }
+                            if let Some(snapshot)=&mut self.snapshot {
+                                let snapshot=std::sync::Arc::make_mut(snapshot);
+                                snapshot.tickets.retain(|t| t.id!=context.intent.id);
+                                snapshot.tickets.push(context.intent.list_ticket());
+                                for command in context.commands {
+                                    snapshot.commands.retain(|c| c.id!=command.id);
+                                    snapshot.commands.push(command);
+                                }
+                                snapshot.commands.sort_by_key(|c|(c.created_unix_ms,c.id));
+                                for stream in context.streams {
+                                    snapshot.streams.retain(|w| w.id!=stream.id);
+                                    snapshot.streams.push(stream);
+                                }
+                                for question in context.questions {
+                                    snapshot.questions.retain(|q| q.id!=question.id);
+                                    snapshot.questions.push(question);
+                                }
+                            }
+                            self.indexed_contexts.insert(id);
+                            if let Some((_,execution))=self.opening_indexed_intent.filter(|(ticket,_)| *ticket==id) {
+                                self.opening_indexed_intent=None;
+                                self.view_intent_run(id,execution);
+                            }
+                        }
+                        Err(error) => {
+                            if self.opening_indexed_intent.is_some_and(|(ticket,_)|ticket==id) {
+                                self.opening_indexed_intent=None;
+                            }
+                            self.record_connection_log(format!("Intent context {id}: {error}"));
+                            self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
+                        }
+                    }
+                }
+                Event::SessionContext(root,before,result) => {
+                    self.session_context_loading.remove(&root);
+                    match result {
+                        Ok(context) => {
+                            self.session_context_loaded.insert(root);
+                            if let Some(next)=context.next_before { self.session_context_next.insert(root,next); }
+                            else { self.session_context_next.remove(&root); }
+                            if let Some(snapshot)=&mut self.snapshot {
+                                let snapshot=std::sync::Arc::make_mut(snapshot);
+                                let ids=context.commands.iter().map(|c|c.id).collect::<BTreeSet<_>>();
+                                if before.is_none() { snapshot.questions.retain(|q|!ids.contains(&q.command_id)); }
+                                for command in context.commands {
+                                    snapshot.commands.retain(|c|c.id!=command.id);
+                                    snapshot.commands.push(command);
+                                }
+                                snapshot.commands.sort_by_key(|c|(c.created_unix_ms,c.id));
+                                for stream in context.streams {
+                                    snapshot.streams.retain(|w|w.id!=stream.id);
+                                    snapshot.streams.push(stream);
+                                }
+                                for question in context.questions {
+                                    snapshot.questions.retain(|q|q.id!=question.id);
+                                    snapshot.questions.push(question);
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            self.record_connection_log(format!("Session context {root}: {error}"));
+                            self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }
                 }

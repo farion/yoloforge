@@ -1,53 +1,55 @@
 use super::*;
 pub(super) fn load(tx: &Transaction<'_>, id: CommandId) -> Result<Option<CheckpointSpec>> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM checkpoints WHERE command_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    data.map(|s| serde_json::from_str(&s).map_err(Into::into))
-        .transpose()
+    super::checkpoint_storage::load(tx,id)
 }
 pub(super) fn create(
     tx: &Transaction<'_>, cmd: &RunnerCommand, owner: &Workstream,
     project_result: Option<ProjectCheckpointOrigin>,
 ) -> Result<()> {
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded'
+        AND kind='prepare_workspace' AND ownership_epoch=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
     if !prepared {
         return Err(StoreError::WorkConflict);
     }
-    let mut stmt=tx.prepare("SELECT data FROM commands WHERE stream_id=$1 AND ((data)::jsonb #>> ARRAY['kind'])='run_agent' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2 ORDER BY rowid NULLS FIRST")?;
-    let commands = stmt
-        .query_map(params![owner.id.to_string(), owner.ownership_epoch], |r| {
-            r.get::<_, String>(0)
-        })?
-        .map(|v| Ok(serde_json::from_str::<RunnerCommand>(&v?)?))
-        .collect::<Result<Vec<_>>>()?;
+    // This proof check needs IDs, state and pinned runtime identities only.
+    // Do not load historical prompts, attachments or complete result documents.
+    let mut stmt=tx.prepare("SELECT c.id,c.state,
+        (a.command_id IS NOT NULL AND NOT a.read_only AND a.continuation_root IS NULL) AS eligible_completed,
+        COALESCE(t.state='stopped',false) AS stopped,t.proof_container,t.proof_started_at,
+        t.proof_daemon,t.proof_observed_ms::text AS proof_observed_ms,
+        b.container_id AS bound_container,b.started_at AS bound_started_at,b.daemon_id AS bound_daemon
+        FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN runtime_terminations t ON t.command_id=c.id LEFT JOIN runtime_bindings b ON b.command_id=c.id
+        WHERE c.stream_id=$1 AND c.kind='run_agent' AND c.ownership_epoch=$2 ORDER BY c.rowid NULLS FIRST,c.id")?;
+    let commands=stmt.query_map(params![owner.id.to_string(),owner.ownership_epoch],|row| {
+        let proof=row.get::<_,Option<String>>("proof_container")?.map(|container|Ok::<_,pg::Error>(RemovalProof {
+            runtime:RuntimeRef {container_id:container,started_at:row.get("proof_started_at")?},
+            daemon_id:row.get("proof_daemon")?,observed_unix_ms:row.get::<_,String>("proof_observed_ms")?
+                .parse().map_err(|_|pg::Error::Conversion)?,
+        })).transpose()?;
+        let bound=row.get::<_,Option<String>>("bound_container")?.map(|container|Ok::<_,pg::Error>((
+            RuntimeRef {container_id:container,started_at:row.get("bound_started_at")?},row.get::<_,String>("bound_daemon")?,
+        ))).transpose()?;
+        Ok((row.get::<_,String>("id")?.parse::<CommandId>().map_err(|_|pg::Error::Conversion)?,
+            row.get::<_,String>("state")?,row.get::<_,bool>("eligible_completed")?,row.get::<_,bool>("stopped")?,proof,bound))
+    })?.collect::<pg::Result<Vec<_>>>()?;
     let mut proofs = Vec::new();
-    for c in &commands {
-        if let Some(t) =
-            super::termination::load(tx, c.id)?.filter(|t| t.state == TerminationState::Stopped)
-        {
-            let proof = t.proof.ok_or(StoreError::WorkConflict)?;
-            if !proofs.contains(&proof) {
-                proofs.push(proof);
+    for (_,_,_,stopped,proof,_) in &commands {
+        if *stopped {
+            let proof=proof.as_ref().ok_or(StoreError::WorkConflict)?;
+            if !proofs.contains(proof) {
+                proofs.push(proof.clone());
             }
         }
     }
-    for c in &commands {
-        let own_stop = super::termination::load(tx, c.id)?
-            .is_some_and(|t| t.state == TerminationState::Stopped);
-        let bound = super::termination::binding(tx, c.id)?;
+    for (_,state,eligible,own_stop,_,bound) in &commands {
         let completed_result = project_result.is_some()
-            && commands.len() == 1 && c.state == CommandState::Succeeded
-            && c.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.continuation.is_none());
-        if !own_stop && !completed_result
-            && !bound.is_some_and(|b| {
+            && commands.len() == 1 && state=="succeeded" && *eligible;
+        if !*own_stop && !completed_result
+            && !bound.as_ref().is_some_and(|(runtime,daemon)| {
                 proofs
                     .iter()
-                    .any(|p| p.runtime == b.runtime && p.daemon_id == b.daemon_id)
+                    .any(|p| &p.runtime == runtime && &p.daemon_id == daemon)
             })
         {
             return Err(StoreError::WorkConflict);
@@ -60,38 +62,27 @@ pub(super) fn create(
         Some(&owner.branch),
         8192,
     )?;
-    let data: String = tx.query_row(
-        "SELECT data FROM active_projects WHERE id=$1",
-        [owner.project_id.to_string()],
-        |r| r.get(0),
-    )?;
-    let project: Project = serde_json::from_str(&data)?;
-    let spec=CheckpointSpec {command_id:cmd.id,committed_only:project_result.is_some(),project_result,source_commands:commands.iter().map(|c|c.id).collect(),stopped_runtimes:proofs,context:serde_json::json!({"project_id":owner.project_id,"stream_id":owner.id,"goal":owner.goal,"ticket_ids":owner.ticket_ids,"branch":owner.branch,"predecessor_checkpoint":owner.checkpoint,"profile":project.profile,"knowledge":knowledge.text,"archives_may_be_incomplete":!commands.is_empty()}).to_string()};
-    tx.execute(
-        "INSERT INTO checkpoints(command_id,data) VALUES($1,$2)",
-        params![cmd.id.to_string(), serde_json::to_string(&spec)?],
-    )?;
+    let project=super::relational::load_project(tx,owner.project_id)?;
+    let spec=CheckpointSpec {command_id:cmd.id,committed_only:project_result.is_some(),project_result,source_commands:commands.iter().map(|c|c.0).collect(),stopped_runtimes:proofs,context:serde_json::json!({"project_id":owner.project_id,"stream_id":owner.id,"goal":owner.goal,"ticket_ids":owner.ticket_ids,"branch":owner.branch,"predecessor_checkpoint":owner.checkpoint,"profile":project.profile,"knowledge":knowledge.text,"archives_may_be_incomplete":!commands.is_empty()}).to_string()};
+    super::checkpoint_storage::save(tx,&spec)?;
     event(tx, "checkpoint.requested", cmd.id.to_string(), &spec)
 }
 pub(super) fn mark_committed_only(tx: &Transaction<'_>, id: CommandId) -> Result<()> {
-    let mut spec = load(tx, id)?.ok_or(StoreError::Internal)?;
-    spec.committed_only = true;
-    tx.execute("UPDATE checkpoints SET data=$1 WHERE command_id=$2",
-        params![serde_json::to_string(&spec)?, id.to_string()])?;
+    if tx.execute("UPDATE checkpoints SET committed_only=true WHERE command_id=$1",[id.to_string()])?!=1 {
+        return Err(StoreError::Internal);
+    }
     Ok(())
 }
 
 pub(super) fn automatic_baseline(
     tx: &Transaction<'_>, owner: &Workstream,
 ) -> Result<Option<RunnerCommand>> {
-    let raw: Option<String> = tx.query_row("SELECT c.data FROM commands c
+    Ok(super::command_storage::select(tx,"SELECT c.id FROM commands c
         JOIN checkpoints p ON p.command_id=c.id
         WHERE c.stream_id=$1 AND c.state='succeeded'
-        AND (((c.data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2
-        AND (((p.data)::jsonb #>> ARRAY['committed_only'])::boolean::integer)=1
-        AND ((p.data)::jsonb #>> ARRAY['project_result']) IS NULL ORDER BY c.rowid DESC NULLS LAST LIMIT 1",
-        params![owner.id.to_string(), owner.ownership_epoch], |row| row.get(0)).optional()?;
-    raw.map(|value| serde_json::from_str(&value).map_err(Into::into)).transpose()
+        AND c.ownership_epoch=$2 AND p.committed_only AND p.origin_runner IS NULL
+        ORDER BY c.rowid DESC NULLS LAST,c.id DESC LIMIT 1",
+        params![owner.id.to_string(), owner.ownership_epoch])?.pop())
 }
 
 /// Only reuse a project snapshot from its pinned source checkout. A newer
@@ -106,29 +97,24 @@ fn offline_project_seed_except(
     tx: &Transaction<'_>, project: &Project, source: &ProjectSetup, completed: Option<CommandId>,
 ) -> Result<Option<CheckpointImport>> {
     let raw: Option<String> = tx.query_row(
-        "SELECT c.data FROM commands c
+        "SELECT c.id FROM commands c
          JOIN streams s ON s.id=c.stream_id
-         JOIN checkpoints spec ON spec.command_id=c.id
+          JOIN checkpoints spec ON spec.command_id=c.id
+          LEFT JOIN command_workspaces w ON w.command_id=c.id
          JOIN checkpoint_bundles BYTEA ON BYTEA.command_id=c.id
          JOIN events uploaded ON uploaded.aggregate_id=c.id AND uploaded.kind='checkpoint.bundle'
          WHERE s.project_id=$1 AND c.state='succeeded'
-           AND (((spec.data)::jsonb #>> ARRAY['committed_only'])::boolean::integer)=1
+            AND spec.committed_only
            AND (
-               (c.runner_id=$2 AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
-                AND ((c.data)::jsonb #>> ARRAY['workspace_spec','base_branch'])=$4
-                AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_path'])=$5)
-               OR (((spec.data)::jsonb #>> ARRAY['project_result','runner_id'])=$2
-                   AND ((spec.data)::jsonb #>> ARRAY['project_result','repository'])=$3
-                   AND ((spec.data)::jsonb #>> ARRAY['project_result','base_branch'])=$4
-                   AND ((spec.data)::jsonb #>> ARRAY['project_result','repository_path'])=$5)
+                (c.runner_id=$2 AND w.setup_source=$3 AND w.base_branch=$4 AND w.setup_path=$5)
+                OR (spec.origin_runner=$2 AND spec.origin_repository=$3 AND spec.origin_base_branch=$4 AND spec.origin_path=$5)
            )
            AND NOT EXISTS(
-               SELECT 1 FROM commands writer JOIN streams w ON w.id=writer.stream_id
-                WHERE w.project_id=s.project_id AND writer.id<>$6
+                SELECT 1 FROM commands writer JOIN streams ws ON ws.id=writer.stream_id
+                LEFT JOIN command_agents wa ON wa.command_id=writer.id
+                 WHERE ws.project_id=s.project_id AND writer.id<>$6
                AND (
-                   ((writer.data)::jsonb #>> ARRAY['kind'])='target_git'
-                   OR (((writer.data)::jsonb #>> ARRAY['kind'])='run_agent'
-                       AND COALESCE((((writer.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0)
+                    writer.kind='target_git' OR (writer.kind='run_agent' AND NOT COALESCE(wa.read_only,false))
                )
                AND (writer.state='accepted' OR (writer.state='succeeded' AND EXISTS(
                    SELECT 1 FROM events changed
@@ -141,7 +127,7 @@ fn offline_project_seed_except(
             project.base_branch, source.repository_path, completed.map_or_else(String::new, |id| id.to_string())], |row| row.get(0),
     ).optional()?;
     let Some(raw) = raw else { return Ok(None); };
-    let command: RunnerCommand = serde_json::from_str(&raw)?;
+    let command=super::command_storage::outcome(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
     let Some(CommandOutput::Checkpoint { checkpoint }) = command.result else {
         return Err(StoreError::Internal);
     };
@@ -182,9 +168,7 @@ pub(super) fn portable_result_origin(
     {
         return Ok(None);
     }
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [owner.project_id.to_string()], |row| row.get(0))?;
-    let project: Project = serde_json::from_str(&raw)?;
+    let project=super::relational::load_project(tx,owner.project_id)?;
     let Some(source) = &project.setup else { return Ok(None); };
     if project.runner_mapping != Some(ProjectRunnerMapping::Automatic)
         || offline_project_seed_except(tx, &project, source, Some(completed.id))?.as_ref() != Some(&base)
@@ -201,16 +185,12 @@ pub(super) fn has_unreturned_portable_result(
     tx: &Transaction<'_>, project: &Project, source: &ProjectSetup,
 ) -> Result<bool> {
     Ok(tx.query_row("SELECT COALESCE((
-        SELECT NOT EXISTS(SELECT 1 FROM commands returned
+        SELECT NOT EXISTS(SELECT 1 FROM commands returned JOIN command_workspaces rw ON rw.command_id=returned.id
             WHERE returned.runner_id=$2 AND returned.state='succeeded'
-              AND ((returned.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])=c.id
-              AND ((returned.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$6)
+               AND rw.checkpoint_command=c.id AND rw.setup_source=$6)
         FROM checkpoints cp JOIN commands c ON c.id=cp.command_id
         JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1
-          AND ((cp.data)::jsonb #>> ARRAY['project_result','runner_id'])=$2
-          AND ((cp.data)::jsonb #>> ARRAY['project_result','repository'])=$3
-          AND ((cp.data)::jsonb #>> ARRAY['project_result','base_branch'])=$4
-          AND ((cp.data)::jsonb #>> ARRAY['project_result','repository_path'])=$5
+           AND cp.origin_runner=$2 AND cp.origin_repository=$3 AND cp.origin_base_branch=$4 AND cp.origin_path=$5
         ORDER BY c.rowid DESC NULLS LAST LIMIT 1
     ),false)", params![project.id.to_string(), source.runner_id.to_string(),
         source.repository_source, project.base_branch, source.repository_path, CHECKPOINT_RETURN], |row| row.get(0))?)
@@ -229,18 +209,14 @@ pub(super) fn offline_seed_is_current(tx: &Transaction<'_>, owner: &Workstream) 
         // A same-stream ownership transfer intentionally resumes its own checkpoint.
         return Ok(true);
     };
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [owner.project_id.to_string()], |row| row.get(0))?;
-    let project: Project = serde_json::from_str(&raw)?;
+    let project=super::relational::load_project(tx,owner.project_id)?;
     let Some(source) = &project.setup else { return Ok(false); };
     Ok(project.runner_mapping == Some(ProjectRunnerMapping::Automatic)
         && offline_project_seed(tx, &project, source)?.as_ref() == Some(seed))
 }
 
 pub(super) fn portable_return_is_current(tx: &Transaction<'_>, owner: &Workstream, path: &str) -> Result<bool> {
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [owner.project_id.to_string()], |row| row.get(0))?;
-    let project: Project = serde_json::from_str(&raw)?;
+    let project=super::relational::load_project(tx,owner.project_id)?;
     if project.repository == "factory:managed" {
         let configured = project.mirrors.get(&owner.runner_id)
             .is_some_and(|mirror| mirror.path == path);
@@ -257,9 +233,8 @@ pub(super) fn portable_return_is_current(tx: &Transaction<'_>, owner: &Workstrea
 }
 
 fn native_boot(tx: &Transaction<'_>, runner: RunnerId) -> Result<Option<NativeRunnerBoot>> {
-    let raw: Option<String> = tx.query_row("SELECT data FROM native_runner_boots WHERE runner_id=$1",
-        [runner.to_string()], |row| row.get(0)).optional()?;
-    raw.map(|value| serde_json::from_str(&value).map_err(Into::into)).transpose()
+    Ok(tx.query_row("SELECT machine,boot FROM native_runner_boots WHERE runner_id=$1",
+        [runner.to_string()], |row| Ok(NativeRunnerBoot { machine: row.get(0)?, boot: row.get(1)? })).optional()?)
 }
 
 pub(super) fn pin_native_start(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
@@ -306,9 +281,9 @@ impl Store {
     pub(crate) fn observe_native_runner_boot(&self, runner: RunnerId, boot: Option<NativeRunnerBoot>) -> Result<()> {
         let db = self.0.get().map_err(|_| StoreError::Internal)?;
         if let Some(boot) = boot {
-            db.execute("INSERT INTO native_runner_boots VALUES($1,$2)
-                ON CONFLICT(runner_id) DO UPDATE SET data=excluded.data",
-                params![runner.to_string(), serde_json::to_string(&boot)?])?;
+            db.execute("INSERT INTO native_runner_boots(runner_id,machine,boot) VALUES($1,$2,$3)
+                ON CONFLICT(runner_id) DO UPDATE SET machine=EXCLUDED.machine,boot=EXCLUDED.boot",
+                params![runner.to_string(), boot.machine, boot.boot])?;
         } else {
             db.execute("DELETE FROM native_runner_boots WHERE runner_id=$1", [runner.to_string()])?;
         }
@@ -329,7 +304,7 @@ impl Store {
         let command = super::work::command(&tx, id, runner, epoch)?;
         if native_reboot_stopped(&tx, &command)? {
             let owner = super::work::stream(&tx, command.stream_id)?;
-            let automatic_project: bool = tx.query_row("SELECT COALESCE(((data)::jsonb #>> ARRAY['runner_mapping'])='automatic',false)
+            let automatic_project: bool = tx.query_row("SELECT COALESCE(mapping_kind='automatic',false)
                 FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |row| row.get(0))?;
             if automatic_project && automatic_baseline(&tx, &owner)?.is_some() {
                 return Err(StoreError::WorkConflict);
@@ -371,14 +346,7 @@ impl Store {
         };
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let data: Option<String> = tx
-            .query_row(
-                "SELECT data FROM commands WHERE id=$1",
-                [id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let c: RunnerCommand = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+        let c=super::command_storage::outcome(&tx,id)?;
         if c.runner_id != runner
             || c.ownership_epoch != epoch
             || c.kind != CommandKind::Checkpoint
@@ -478,15 +446,15 @@ impl Store {
                 if fixed_runner {
                     return Err(StoreError::WorkConflict);
                 }
-                let data: Option<String> = tx
+                let selected: Option<String> = tx
                     .query_row(
-                        "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
+                        "SELECT id FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",
                         [id.to_string()],
                         |r| r.get(0),
                     )
                     .optional()?;
-                let c: RunnerCommand =
-                    serde_json::from_str(&data.ok_or(StoreError::WorkConflict)?)?;
+                let selected=selected.ok_or(StoreError::WorkConflict)?;
+                let c=super::command_storage::outcome(tx,selected.parse().map_err(|_|StoreError::Internal)?)?;
                 if c.id != body.checkpoint_command
                     || c.kind != CommandKind::Checkpoint
                     || c.state != CommandState::Succeeded

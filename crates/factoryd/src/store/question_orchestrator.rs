@@ -3,11 +3,11 @@ use super::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-struct Evaluation {
-    question_id: QuestionId,
-    command_id: CommandId,
-    request_id: RequestId,
-    outcome: String,
+pub(super) struct Evaluation {
+    pub question_id: QuestionId,
+    pub command_id: CommandId,
+    pub request_id: RequestId,
+    pub outcome: String,
 }
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -21,7 +21,7 @@ enum Decision {
     },
 }
 fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
-    tx.execute("INSERT INTO question_evaluations(question_id,data) VALUES($1,$2) ON CONFLICT(question_id) DO UPDATE SET data=excluded.data",params![e.question_id.to_string(),serde_json::to_string(e)?])?;
+    super::workflow_storage::save_question_evaluation(tx, e)?;
     if e.outcome != "pending" {
         let mut q = super::questions::load(tx, e.question_id)?;
         q.orchestration_note = e.outcome.clone();
@@ -30,12 +30,7 @@ fn save(tx: &Transaction<'_>, e: &Evaluation) -> Result<()> {
     event(tx, "orchestrator.question", e.question_id.to_string(), e)
 }
 fn command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
-    let raw: String = tx.query_row(
-        "SELECT data FROM commands WHERE id=$1",
-        [id.to_string()],
-        |r| r.get(0),
-    )?;
-    Ok(serde_json::from_str(&raw)?)
+    super::command_storage::load(tx,id)
 }
 
 const APPROVED_FAQ_SOURCE: &str = "orchestrator-approved-faq";
@@ -86,8 +81,8 @@ pub(super) fn can_check(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<
     let enabled = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM streams s JOIN active_projects p ON p.id=s.project_id
             JOIN scheduler_policies policy ON policy.project_id=p.id
-            WHERE s.id=$1 AND (((policy.data)::jsonb #>> ARRAY['enabled'])::boolean::integer)=1
-            AND COALESCE((((p.data)::jsonb #>> ARRAY['paused'])::boolean::integer),0)=0
+            WHERE s.id=$1 AND policy.enabled
+            AND NOT p.paused
             AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id))",
         [target.stream_id.to_string()], |row| row.get::<_, bool>(0),
     )?;
@@ -100,15 +95,16 @@ pub(super) fn can_check_form(target: &RunnerCommand, payload: &serde_json::Value
 }
 
 pub(super) fn expire_checks(tx: &Transaction<'_>, now: u64) -> Result<()> {
-    let mut query = tx.prepare(
-        "SELECT q.data FROM questions q JOIN events e ON e.kind='question.created' AND e.aggregate_id=q.id
-          WHERE ((q.data)::jsonb #>> ARRAY['state'])='pending' AND ((q.data)::jsonb #>> ARRAY['orchestration_note'])=$1
-            AND e.created_unix_ms<=$2",
+    let rows = super::structured_storage::query_questions(
+        tx,
+        &format!(
+            "SELECT {} FROM questions q JOIN events e ON e.kind='question.created' AND e.aggregate_id=q.id
+             WHERE q.state='pending' AND q.orchestration_note=$1 AND e.created_unix_ms<=$2",
+            super::structured_storage::QUESTION_HEADER_COLS,
+        ),
+        params![QUESTION_AUTOMATION_PENDING, now.saturating_sub(120_000)],
     )?;
-    let rows = query.query_map(params![QUESTION_AUTOMATION_PENDING, now.saturating_sub(120_000)],
-        |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-    for raw in rows {
-        let mut q: Question = serde_json::from_str(&raw)?;
+    for mut q in rows {
         q.orchestration_note = "human: automatic question evaluation timed out".into();
         super::questions::save(tx, &mut q)?;
     }
@@ -128,32 +124,34 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
     {
         return Ok(());
     }
-    let mut active = tx.prepare("SELECT data FROM tickets WHERE project_id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$2")?;
-    let tickets = active.query_map(params![owner.project_id.to_string(), target.id.to_string()], |row| row.get::<_, String>(0))?;
-    for row in tickets {
-        let ticket: Ticket = serde_json::from_str(&row?)?;
-        if requests_interview(ticket.prompt.as_deref().unwrap_or(&ticket.description)) {
+    let mut active=tx.prepare("SELECT COALESCE(prompt,description) FROM tickets
+        WHERE project_id=$1 AND execution_command=$2")?;
+    for prompt in active.query_map(params![owner.project_id.to_string(),target.id.to_string()],|r|r.get::<_,String>(0))? {
+        if requests_interview(&prompt?) {
             return Ok(());
         }
     }
-    let mut query = tx.prepare(
-        "SELECT data FROM knowledge WHERE project_id=$1 AND retired=0
-            AND ((data)::jsonb #>> ARRAY['source'])=$2
-            AND ((data)::jsonb #>> ARRAY['source_command']) IS NULL
-            AND (((data)::jsonb #>> ARRAY['branch']) IS NULL OR ((data)::jsonb #>> ARRAY['branch'])=$3)
-            AND (ticket_id IS NULL OR ticket_id IN (
-                SELECT id FROM tickets WHERE project_id=$1 AND ((data)::jsonb #>> ARRAY['execution_command'])=$4
+    let notes = super::catalog_storage::query_knowledge(
+        tx,
+        "WHERE k.project_id=$1 AND k.retired=0
+            AND k.source=$2
+            AND k.source_command IS NULL
+            AND (k.branch IS NULL OR k.branch=$3)
+            AND (k.ticket_id IS NULL OR k.ticket_id IN (
+                SELECT id FROM tickets WHERE project_id=$1 AND execution_command=$4
             )) LIMIT 65",
+        params![
+            owner.project_id.to_string(),
+            APPROVED_FAQ_SOURCE,
+            target.workspace_spec.as_ref().map(|s| s.base_branch.as_str()).unwrap_or(&owner.branch),
+            target.id.to_string(),
+        ],
     )?;
-    let rows = query.query_map(params![owner.project_id.to_string(), APPROVED_FAQ_SOURCE,
-        target.workspace_spec.as_ref().map(|s| s.base_branch.as_str()).unwrap_or(&owner.branch),
-        target.id.to_string()], |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
-    if rows.len() > 64 {
+    if notes.len() > 64 {
         return Ok(());
     }
     let mut selected = None;
-    for row in rows {
-        let note: KnowledgeNote = serde_json::from_str(&row)?;
+    for note in notes {
         if let Some(answer) = approved_form_answer(&schema, &note.content) {
             match &selected {
                 Some((_, _, prior)) if prior != &answer => return Ok(()),
@@ -177,15 +175,42 @@ pub(super) fn try_documented_form(tx: &Transaction<'_>, q: &Question) -> Result<
 }
 
 pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
-    let mut stmt=tx.prepare("SELECT q.data,e.data FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id LEFT JOIN question_evaluations e ON e.question_id=q.id WHERE s.project_id=$1 AND COALESCE((((c.data)::jsonb #>> ARRAY['agent_spec','read_only'])::boolean::integer),0)=0 AND COALESCE(((c.data)::jsonb #>> ARRAY['agent_spec','role']),'')<>'merger' AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id) ORDER BY q.rowid NULLS FIRST")?;
-    let rows = stmt
-        .query_map([p.project_id.to_string()], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    drop(stmt);
-    for (raw, previous) in rows {
-        let q: Question = serde_json::from_str(&raw)?;
+    let questions = super::structured_storage::query_questions(
+        tx,
+        &format!(
+            "SELECT {} FROM questions q JOIN commands c ON c.id=q.command_id
+             LEFT JOIN command_agents ca ON ca.command_id=c.id JOIN streams s ON s.id=c.stream_id
+             WHERE s.project_id=$1 AND NOT COALESCE(ca.read_only,false) AND COALESCE(ca.role,'')<>'merger'
+               AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
+             ORDER BY q.rowid NULLS FIRST",
+            super::structured_storage::QUESTION_HEADER_COLS,
+        ),
+        [p.project_id.to_string()],
+    )?;
+    let qids = questions.iter().map(|q| q.id.to_string()).collect::<Vec<_>>();
+    let mut evals = std::collections::BTreeMap::new();
+    if !qids.is_empty() {
+        let mut stmt = tx.prepare(
+            "SELECT question_id,command_id,request_id,outcome FROM question_evaluations WHERE question_id=ANY($1::text[])"
+        )?;
+        for row in stmt.query_map([qids], |r| {
+            let qid: String = r.get(0)?;
+            Ok((
+                qid.clone(),
+                Evaluation {
+                    question_id: qid.parse().map_err(|_| pg::Error::Conversion)?,
+                    command_id: r.get::<_, String>(1)?.parse().map_err(|_| pg::Error::Conversion)?,
+                    request_id: r.get::<_, String>(2)?.parse().map_err(|_| pg::Error::Conversion)?,
+                    outcome: r.get(3)?,
+                },
+            ))
+        })? {
+            let (qid, ev) = row?;
+            evals.insert(qid, ev);
+        }
+    }
+    for q in questions {
+        let previous = evals.remove(&q.id.to_string());
         if super::agent_handoff::is_request(&q.external) { continue; }
         if q.orchestration_note == "human: automatic question evaluation timed out" {
             continue;
@@ -201,8 +226,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                 }
             }
         }
-        if let Some(raw) = previous {
-            let mut e: Evaluation = serde_json::from_str(&raw)?;
+        if let Some(mut e) = previous {
             if e.outcome != "pending" {
                 continue;
             }
@@ -376,7 +400,7 @@ pub(super) fn controller(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<Op
     if busy {
         return Ok(None);
     }
-    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND ((data)::jsonb #>> ARRAY['kind'])='prepare_workspace' AND (((data)::jsonb #>> ARRAY['ownership_epoch'])::bigint)=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
+    let prepared:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' AND ownership_epoch=$2)",params![owner.id.to_string(),owner.ownership_epoch],|r|r.get(0))?;
     if prepared {
         return Ok(Some(owner));
     }

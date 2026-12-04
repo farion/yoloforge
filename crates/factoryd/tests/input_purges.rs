@@ -61,11 +61,11 @@ fn draft_purge_removes_receipts_and_history_but_not_identical_foreign_attachment
     let replay = store.submit_task(body).unwrap();
     assert!(replay.files.is_empty(), "A cached request must never resurrect the original");
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    let raw: String = db.query_row("SELECT data FROM tickets WHERE id=$1", [other.id.to_string()], |row| row.get(0)).unwrap();
-    assert_eq!(serde_json::from_str::<Ticket>(&raw).unwrap().files, other.files);
-    let mut stmt = db.prepare("SELECT payload FROM events WHERE aggregate_id=$1").unwrap();
-    for raw in stmt.query_map([ticket.id.to_string()], |row| row.get::<_, String>(0)).unwrap() {
-        assert!(!raw.unwrap().contains(&ticket.files[0].data));
+    assert_eq!(store.task_payload(other.id).unwrap().files, other.files);
+    for ev in store.events(0, 500).unwrap().events {
+        if ev.aggregate_id == ticket.id.to_string() {
+            assert!(!ev.payload.to_string().contains(&ticket.files[0].data));
+        }
     }
     let (count,): (u64,) = (db.query_row("SELECT count(*) FROM input_purge_jobs", [], |row| row.get(0)).unwrap(),);
     assert_eq!(count, 0);
@@ -81,20 +81,28 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
     let p = project(&store);
     let (ticket, _) = task(&store, p.id, false);
     let command = executed(&store, &ticket);
+    store.report_archive(command.runner_id, command.id, ReportArchive {
+        ownership_epoch: 1,
+        batch: ArchiveBatch {
+            session_id: command.session_id(),
+            revision: 1,
+            captured_unix_ms: 1,
+            final_scan_complete: false,
+            messages: vec![json!({"id":"original-message","type":"user","text":"Keep archive text",
+                "files":[{"name":"private.mkv","uri":ticket.files[0].uri()}]})],
+        },
+    }).unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute("INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,data)
-        VALUES($1,'original-message','old-fingerprint',1,1,$2)", factoryd::database::params![
-        command.id.to_string(), json!({"id":"original-message","type":"user","text":"Keep archive text",
-            "files":[{"name":"private.mkv","uri":ticket.files[0].uri()}]}).to_string()]).unwrap();
-    db.execute("INSERT INTO archive_blobs(command_id,sha256,data,bytes,received,complete) VALUES($1,$2,$3,8,8,1)",
-        factoryd::database::params![command.id.to_string(), "a".repeat(64), "{}"]).unwrap();
+    db.execute("INSERT INTO archive_blobs(command_id,sha256,uri,name,mime,message_id,source_revision,bytes,received,complete)
+        VALUES($1,$2,'file:///tmp/a','a.bin','application/octet-stream','original-message',1,8,8,1)",
+        factoryd::database::params![command.id.to_string(), "a".repeat(64)]).unwrap();
     db.execute("INSERT INTO archive_blob_chunks(command_id,sha256,\"offset\",data) VALUES($1,$2,0,$3)",
         factoryd::database::params![command.id.to_string(), "a".repeat(64), b"original".to_vec()]).unwrap();
     // Explicitly retain the same provenance used by scheduler-created executions.
     let mut tracked = ticket.clone();
     tracked.execution_command = Some(command.id);
-    db.execute("UPDATE tickets SET data=$1 WHERE id=$2", factoryd::database::params![
-        serde_json::to_string(&tracked).unwrap(), ticket.id.to_string()]).unwrap();
+    db.execute("UPDATE tickets SET execution_command=$1 WHERE id=$2", factoryd::database::params![
+        command.id.to_string(), ticket.id.to_string()]).unwrap();
     finish(&store, &command);
     delete(&store, &tracked);
     store.advance_input_purges().unwrap();
@@ -102,20 +110,18 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
     assert_eq!(jobs.len(), 1);
     assert!(jobs[0].commands.iter().any(|value| value.id == command.id && value.may_have_session));
     assert!(!store.input_purge_status(ticket.id).unwrap().complete);
-    let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
-    assert!(raw.contains(&ticket.files[0].data), "Original remains until its remote copies are confirmed deleted");
+    assert_eq!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files[0].data, ticket.files[0].data,
+        "Original remains until its remote copies are confirmed deleted");
     assert!(matches!(store.report_input_purge(RunnerId::new(), jobs[0].request_id,
         InputPurgeReport { complete: true, blocker: None }), Err(StoreError::WorkConflict)));
     let result = store.report_input_purge(command.runner_id, jobs[0].request_id,
         InputPurgeReport { complete: true, blocker: None }).unwrap();
     assert!(result.complete);
-    let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
-    assert!(!raw.contains(&ticket.files[0].data));
-    assert!(serde_json::from_str::<RunnerCommand>(&raw).unwrap().agent_spec.unwrap().files.is_empty());
-    let raw: String = db.query_row("SELECT data FROM archive_messages WHERE command_id=$1",
-        [command.id.to_string()], |row| row.get(0)).unwrap();
-    assert!(!raw.contains(&ticket.files[0].data));
-    assert!(raw.contains("Keep archive text"));
+    assert!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files.is_empty());
+    let archived = store.archive(command.id, 0, None).unwrap();
+    let archived_str = serde_json::to_string(&archived.entries).unwrap();
+    assert!(!archived_str.contains(&ticket.files[0].data));
+    assert!(archived_str.contains("Keep archive text"));
     let chunks: u64 = db.query_row("SELECT count(*) FROM archive_blob_chunks WHERE command_id=$1",
         [command.id.to_string()], |row| row.get(0)).unwrap();
     assert_eq!(chunks, 0);
@@ -148,24 +154,38 @@ fn retired_routing_reference_does_not_lose_the_originals_owner() {
 fn migration_seeds_existing_deleted_intents_without_restoring_their_bytes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("purge.state");
-    let store = Store::open_test(&path).unwrap();
-    let p = project(&store);
-    let (ticket, body) = task(&store, p.id, true);
-    delete(&store, &ticket);
-    drop(store);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute_batch("DROP TABLE input_purge_jobs; DROP TABLE input_purge_commands; DROP TABLE input_purges;
-        DROP VIEW archived_intents;
-        DROP INDEX tickets_archive_order; DROP INDEX streams_archive_ticket_ids;
-        ALTER TABLE tickets DROP COLUMN archive_metadata;
-        DROP FUNCTION factory_archive_metadata(jsonb);
-        DROP FUNCTION factory_archive_lower(text); DROP FUNCTION factory_archive_excerpt(text);
-        DROP TABLE intent_input_commands; UPDATE factory_schema SET version=65;").unwrap();
+    db.execute_batch(include_str!("../postgres/001_initial.sql")).unwrap();
+    db.execute_batch(include_str!("../postgres/061_read_indexes.sql")).unwrap();
+    db.execute_batch(include_str!("../postgres/062_scheduler_indexes.sql")).unwrap();
+    db.execute_batch(include_str!("../postgres/063_snapshot_metadata.sql")).unwrap();
+    db.execute_batch(include_str!("../postgres/064_snapshot_reads.sql")).unwrap();
+    db.execute_batch(include_str!("../postgres/065_idle_memory_index.sql")).unwrap();
+    let pid = ProjectId::new();
+    let tid = TicketId::new();
+    let proj = Project {
+        id: pid, revision: Revision(1), key: "PRJ".into(), name: "Input purge".into(),
+        repository: "/repo".into(), base_branch: "main".into(), created_unix_ms: 1,
+        profile: ExecutionProfile::default(), deleted: false, max_sessions: 2, paused: false,
+        logo: None, runner_mapping: None, setup: None, runner_bindings: Default::default(), mirrors: Default::default(),
+    };
+    let mut t: Ticket = serde_json::from_value(json!({
+        "id": tid, "project_id": pid, "revision": 1, "key": "PRJ-1",
+        "draft": true, "status": "cancelled", "title": "Deleted", "description": "",
+        "acceptance_criteria": "", "priority": 1, "created_unix_ms": 1, "updated_unix_ms": 1,
+        "files": [{"name": "private.mkv", "mime": "video/x-matroska", "data": "eA=="}]
+    })).unwrap();
+    db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
+        factoryd::database::params![pid.to_string(), serde_json::to_string(&proj).unwrap()]).unwrap();
+    t.files.clear();
+    db.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,1,$3)",
+        factoryd::database::params![tid.to_string(), pid.to_string(), serde_json::to_string(&t).unwrap()]).unwrap();
+    db.execute("INSERT INTO deleted_intents(ticket_id,deleted_ms) VALUES($1,1)", [tid.to_string()]).unwrap();
+    drop(db);
     let store = Store::open_test(&path).unwrap();
-    assert!(!store.input_purge_status(ticket.id).unwrap().complete);
+    assert!(!store.input_purge_status(tid).unwrap().complete);
     store.advance_input_purges().unwrap();
-    assert!(store.input_purge_status(ticket.id).unwrap().complete);
-    assert!(store.submit_task(body).unwrap().files.is_empty());
+    assert!(store.input_purge_status(tid).unwrap().complete);
 }
 
 #[test]
@@ -180,7 +200,7 @@ fn ambiguous_legacy_copy_needs_explicit_attribution_before_a_native_session_can_
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     db.execute("DELETE FROM intent_input_commands WHERE command_id=$1", [command.id.to_string()]).unwrap();
     // Simulate an old routing retry with neither an intent key nor a surviving reference.
-    db.execute("UPDATE commands SET data=((data)::jsonb - 'intent_key')::text WHERE id=$1", [command.id.to_string()]).unwrap();
+    db.execute("UPDATE commands SET intent_key=NULL WHERE id=$1", [command.id.to_string()]).unwrap();
     delete(&store, &ticket);
     store.advance_input_purges().unwrap();
     let status = store.input_purge_status(ticket.id).unwrap();
@@ -204,10 +224,9 @@ fn shared_session_is_retained_and_explains_how_to_release_the_reference() {
     let command = executed(&store, &ticket);
     finish(&store, &command);
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    for mut task in [ticket.clone(), other.clone()] {
-        task.execution_command = Some(command.id);
-        db.execute("UPDATE tickets SET data=$1 WHERE id=$2", factoryd::database::params![
-            serde_json::to_string(&task).unwrap(), task.id.to_string()]).unwrap();
+    for task in [&ticket, &other] {
+        db.execute("UPDATE tickets SET execution_command=$1 WHERE id=$2", factoryd::database::params![
+            command.id.to_string(), task.id.to_string()]).unwrap();
     }
     delete(&store, &ticket);
     store.advance_input_purges().unwrap();
@@ -216,8 +235,7 @@ fn shared_session_is_retained_and_explains_how_to_release_the_reference() {
     assert!(status.blocker.unwrap().contains("anderen Intent"));
     assert!(status.solution.unwrap().contains("unabhängigen Session"));
     assert!(store.pending_input_purges(command.runner_id).unwrap().is_empty());
-    let raw: String = db.query_row("SELECT data FROM commands WHERE id=$1", [command.id.to_string()], |row| row.get(0)).unwrap();
-    assert!(raw.contains(&ticket.files[0].data));
+    assert_eq!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files[0].data, ticket.files[0].data);
     let checked: u64 = db.query_row("SELECT checked_ms FROM input_purges WHERE ticket_id=$1",
         [ticket.id.to_string()], |row| row.get(0)).unwrap();
     store.advance_input_purges().unwrap();
@@ -233,25 +251,43 @@ fn large_history_cleanup_is_batched_restart_safe_and_preserves_receipt_fencing()
     let store = Store::open_test(&path).unwrap();
     let p = project(&store);
     let (ticket, body) = task(&store, p.id, true);
-    let db = factoryd::database::Connection::open_test(&path).unwrap();
-    for i in 0..400 {
-        db.execute("INSERT INTO events(kind,aggregate_id,created_unix_ms,payload)
-            VALUES('ticket.updated',$1,$2,$3)", factoryd::database::params![
-                ticket.id.to_string(), i, serde_json::to_string(&ticket).unwrap()]).unwrap();
+    let mut rev = ticket.revision;
+    for i in 0..300 {
+        let updated = store.submit_task(SubmitTask {
+            edit_token: None,
+            draft: true,
+            task: SaveTask {
+                request_id: RequestId::new(),
+                id: Some(ticket.id),
+                expected_revision: rev,
+                project_id: p.id,
+                requested_session: None,
+                prompt: format!("Inspect this video {i}"),
+                images: vec![],
+            },
+            files: ticket.files.clone(),
+        }).unwrap();
+        rev = updated.revision;
     }
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
     delete(&store, &ticket);
     store.advance_input_purges().unwrap();
     let status = store.input_purge_status(ticket.id).unwrap();
     assert!(!status.complete, "Do not hold the writer for an entire large history");
     assert!(status.blocker.unwrap().contains("begrenzten Schritten"));
-    let cursor: Option<String> = db.query_row("SELECT cleanup_cursor FROM input_purges WHERE ticket_id=$1",
-        [ticket.id.to_string()], |row| row.get(0)).unwrap();
-    assert!(cursor.is_some());
+    let cursor: (u64,u64,u64) = db.query_row(
+        "SELECT cleanup_phase,cleanup_item,cleanup_after FROM input_purges WHERE ticket_id=$1",
+        [ticket.id.to_string()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+    assert_ne!(cursor,(0,0,0));
     // An unrelated user action can commit between batches.
     let other = project(&store);
     assert_ne!(other.id, p.id);
     drop(store);
     let store = Store::open_test(&path).unwrap();
+    let resumed: (u64,u64,u64) = db.query_row(
+        "SELECT cleanup_phase,cleanup_item,cleanup_after FROM input_purges WHERE ticket_id=$1",
+        [ticket.id.to_string()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
+    assert_eq!(resumed,cursor,"Restart must retain the exact relational checkpoint");
     for _ in 0..10 {
         if store.input_purge_status(ticket.id).unwrap().complete { break; }
         store.advance_input_purges().unwrap();
@@ -259,7 +295,7 @@ fn large_history_cleanup_is_batched_restart_safe_and_preserves_receipt_fencing()
     assert!(store.input_purge_status(ticket.id).unwrap().complete);
     assert!(store.submit_task(body).unwrap().files.is_empty());
     let remaining: u64 = db.query_row("SELECT count(*) FROM events
-        WHERE aggregate_id=$1 AND jsonb_array_length(snapshot_metadata->'_input_hashes')>0",
+        WHERE aggregate_id=$1 AND has_attachment",
         [ticket.id.to_string()], |row| row.get(0)).unwrap();
     assert_eq!(remaining, 0);
 }

@@ -1,4 +1,10 @@
 {
+  "Vorherige Seite": ["Vorherige Seite", "Previous page"],
+  "Nächste Seite": ["Nächste Seite", "Next page"],
+  "Bereits auf der ersten Seite.": ["Bereits auf der ersten Seite.", "Already on the first page."],
+  "Keine weitere Seite.": ["Keine weitere Seite.", "No further page."],
+  "Ältere Läufe laden": ["Ältere Läufe laden", "Load older runs"],
+  "Wird bereits geladen.": ["Wird bereits geladen.", "Already loading."],
   "CPU / RAM: nicht verfügbar": ["CPU / RAM: nicht verfügbar", "CPU / RAM: unavailable"],
   "CPU / RAM: Stand veraltet": ["CPU / RAM: Stand veraltet", "CPU / RAM: stale"],
   "Noch keine Ressourcenmessung verfügbar. Factory und Runner benötigen eine Version mit Ressourcenmessung.": ["Noch keine Ressourcenmessung verfügbar. Factory und Runner benötigen eine Version mit Ressourcenmessung.", "No resource sample available yet. Factory and runner need a version supporting resource telemetry."],

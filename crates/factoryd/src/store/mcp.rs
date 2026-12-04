@@ -1,50 +1,13 @@
 use super::*;
 use factory_protocol::mcp::*;
-use serde::Deserialize;
 use std::collections::BTreeSet;
 
 pub(super) fn catalog(db: &Connection) -> Result<LocalMcpCatalog> {
-    let raw: Option<String> = db
-        .query_row("SELECT data FROM local_mcp_catalog WHERE id=1", [], |r| {
-            r.get(0)
-        })
-        .optional()?;
-    Ok(raw
-        .map(|s| {
-            let mut value: serde_json::Value = serde_json::from_str(&s)?;
-            // Upgrade the mutable catalog, not already-pinned execution profiles.
-            if let Some(entries) = value["entries"].as_array_mut() {
-                for entry in entries {
-                    if entry.get("all_runners").is_none() {
-                        entry["all_runners"] = serde_json::json!(true);
-                    }
-                }
-            }
-            serde_json::from_value(value)
-        })
-        .transpose()?
-        .unwrap_or(LocalMcpCatalog {
-            revision: Revision(0),
-            entries: Vec::new(),
-        }))
+    super::catalog_storage::load_local_mcp_catalog(db)
 }
 
 pub(super) fn project(db: &Connection, id: ProjectId) -> Result<ProjectLocalMcps> {
-    let raw: Option<String> = db
-        .query_row(
-            "SELECT data FROM project_local_mcps WHERE project_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(raw
-        .map(|s| serde_json::from_str(&s))
-        .transpose()?
-        .unwrap_or(ProjectLocalMcps {
-            revision: Revision(0),
-            required: Vec::new(),
-            optional: Vec::new(),
-        }))
+    super::catalog_storage::load_project_mcps(db, id)
 }
 
 fn clean(value: &str, max: usize) -> bool {
@@ -87,18 +50,19 @@ impl Store {
                 return Err(StoreError::Invalid("Diese MCP-ID ist bereits als Remote-MCP vergeben"));
             }
             ids.extend(remote.into_iter().map(|m| m.reference.id));
-            let mut statement = tx.prepare("SELECT m.data FROM project_local_mcps m JOIN active_projects p ON p.id=m.project_id")?;
-            let used = statement.query_map([], |r| r.get::<_, String>(0))?;
-            for row in used {
-                let settings: ProjectLocalMcps = serde_json::from_str(&row?)?;
-                if settings.required.iter().chain(&settings.optional).any(|id| !ids.contains(id)) {
-                    return Err(StoreError::Invalid("MCP zuerst in allen Projekten entfernen"));
-                }
+            let allowed_ids = ids.into_iter().collect::<Vec<_>>();
+            let in_use: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM project_mcp_grants g JOIN active_projects p ON p.id=g.project_id
+                 WHERE NOT (g.mcp_id=ANY($1::text[])))",
+                [allowed_ids],
+                |r| r.get(0),
+            )?;
+            if in_use {
+                return Err(StoreError::Invalid("MCP zuerst in allen Projekten entfernen"));
             }
             saved.entries.sort_by(|a, b| a.id.cmp(&b.id));
             saved.revision.0 += 1;
-            tx.execute("INSERT INTO local_mcp_catalog(id,data) VALUES(1,$1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-                       [serde_json::to_string(&saved)?])?;
+            super::catalog_storage::save_local_mcp_catalog(tx, &saved)?;
             // Do not send commands or arguments through the general event feed.
             event(tx, "mcp.catalog", "local".into(), &saved.revision)?;
             Ok(saved)
@@ -135,8 +99,7 @@ impl Store {
                 return Err(StoreError::Invalid("Maximal acht unterschiedliche MCPs aus dem Factory-Katalog wählen"));
             }
             saved.revision.0 += 1;
-            tx.execute("INSERT INTO project_local_mcps(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",
-                       params![id.to_string(), serde_json::to_string(&saved)?])?;
+            super::catalog_storage::save_project_mcps(tx, id, &saved)?;
             event(tx, "project.mcp.local", id.to_string(), &saved)?;
             Ok(saved)
         })
@@ -245,34 +208,13 @@ pub(super) fn resolve(db: &Connection, id: ProjectId, optional: &[String]) -> Re
     Ok(result)
 }
 
-#[derive(Serialize, Deserialize)]
-struct TaskMcps {
-    entries: Vec<LocalMcp>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    remote: Vec<RemoteMcpRef>,
-    optional: Vec<String>,
-}
-
 pub(super) fn pin(
     tx: &Transaction<'_>,
     ticket: TicketId,
     profile: McpProfile,
     optional: Vec<String>,
 ) -> Result<()> {
-    tx.execute("INSERT INTO task_local_mcps(ticket_id,data) VALUES($1,$2) ON CONFLICT(ticket_id) DO UPDATE SET data=excluded.data",
-               params![ticket.to_string(), serde_json::to_string(&TaskMcps {entries:profile.local, remote:profile.remote, optional})?])?;
-    Ok(())
-}
-
-fn task(db: &Connection, ticket: TicketId) -> Result<Option<TaskMcps>> {
-    let raw: Option<String> = db
-        .query_row(
-            "SELECT data FROM task_local_mcps WHERE ticket_id=$1",
-            [ticket.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    Ok(raw.map(|s| serde_json::from_str(&s)).transpose()?)
+    super::catalog_storage::save_task_mcps(tx, ticket, &profile, &optional)
 }
 
 pub(super) fn for_ticket(
@@ -280,17 +222,14 @@ pub(super) fn for_ticket(
     ticket: TicketId,
     project_id: ProjectId,
 ) -> Result<McpProfile> {
-    match task(db, ticket)? {
-        Some(s) => Ok(McpProfile {
-            local: s.entries,
-            remote: s.remote,
-        }),
+    match super::catalog_storage::load_task_mcps(db, ticket)? {
+        Some((profile, _)) => Ok(profile),
         None => selected(db, project_id),
     }
 }
 
 pub(super) fn task_optional(db: &Connection, ticket: TicketId) -> Result<Vec<String>> {
-    Ok(task(db, ticket)?.map_or_else(Vec::new, |s| s.optional))
+    Ok(super::catalog_storage::load_task_mcps(db, ticket)?.map_or_else(Vec::new, |(_, opt)| opt))
 }
 
 pub(super) fn default_optional(db: &Connection, project_id: ProjectId) -> Result<Vec<String>> {
@@ -358,9 +297,15 @@ mod tests {
             "revision": 0,
             "entries": [{"id":"test","name":"Test","command":[fixture_program()],"runners":[first]}]
         });
-        store.0.get().unwrap().execute(
-            "INSERT INTO local_mcp_catalog(id,data) VALUES(1,$1)", [old.to_string()]
-        ).unwrap();
+        let mut val = old.clone();
+        val["entries"][0]["all_runners"] = serde_json::json!(true);
+        let legacy_upgraded: LocalMcpCatalog = serde_json::from_value(val).unwrap();
+        {
+            let mut db = store.0.get().unwrap();
+            let tx = db.transaction().unwrap();
+            super::super::catalog_storage::save_local_mcp_catalog(&tx, &legacy_upgraded).unwrap();
+            tx.commit().unwrap();
+        }
         let mut catalog = store.local_mcp_catalog().unwrap();
         assert!(catalog.entries[0].enabled_on(first));
         assert!(catalog.entries[0].enabled_on(future));

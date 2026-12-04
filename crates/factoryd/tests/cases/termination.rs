@@ -372,7 +372,7 @@ fn removal_is_atomic_fenced_and_retains_archive_but_never_claims_success() {
     wrong.proof.as_mut().unwrap().runtime.started_at = "new incarnation".into();
     assert!(store.report_termination(runner, cmd.id, wrong).is_err());
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute_batch("CREATE FUNCTION fail_termination_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER fail_termination BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='runtime.termination' AND ((NEW.payload)::jsonb #>> ARRAY['state'])='stopped') EXECUTE FUNCTION fail_termination_fn();").unwrap();
+    db.execute_batch("CREATE FUNCTION fail_termination_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$; CREATE TRIGGER fail_termination BEFORE INSERT ON events FOR EACH ROW WHEN (NEW.kind='runtime.termination' AND NEW.entity_state='stopped') EXECUTE FUNCTION fail_termination_fn();").unwrap();
     assert!(store
         .report_termination(runner, cmd.id, report.clone())
         .is_err());

@@ -166,7 +166,7 @@ fn excerpts_survive_restart_and_reject_stale_foreign_and_oversized_samples() {
             messages: vec![ExcerptMessage {
                 id: "msg_test".into(),
                 kind: "assistant".into(),
-                text: "tool output".into(),
+                text: "tool output: U\u{0000}T\u{0000}F\u{0000} · literal \\\\u0000".into(),
                 truncated: false,
             }],
         },

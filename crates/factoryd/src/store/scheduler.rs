@@ -1,27 +1,210 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
-fn tickets(tx: &Transaction<'_>, project: ProjectId) -> Result<BTreeMap<TicketId, Ticket>> {
-    let mut stmt = tx.prepare("SELECT data FROM tickets WHERE project_id=$1 ORDER BY rowid NULLS FIRST")?;
-    let rows = stmt.query_map([project.to_string()], |r| r.get::<_, String>(0))?;
-    rows.map(|r| {
-        let t: Ticket = serde_json::from_str(&r?)?;
-        Ok((t.id, t))
+
+// Follow only the proposed dependency closure. UNION (not UNION ALL) also
+// terminates for an already-corrupt cycle without loading historical inputs.
+const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
+    SELECT unnest($1::text[])
+    UNION
+    SELECT d.dependency_id FROM reachable r JOIN tickets t ON t.id=r.id
+        JOIN ticket_dependencies d ON d.ticket_id=t.id
+        WHERE t.project_id=$2 AND t.id<>$3
+    )
+    SELECT EXISTS(SELECT 1 FROM reachable WHERE id=$3) AS cycle,
+        EXISTS(SELECT 1 FROM reachable r LEFT JOIN tickets t ON t.id=r.id
+            WHERE t.id IS NULL OR t.project_id<>$2) AS foreign_dependency";
+
+// Capacity is a property of the current assignment and outstanding commands,
+// not the amount of historical intent data. Count a stream at most once.
+const CAPACITY_SQL: &str = "WITH eligible AS (
+    SELECT s.id,s.runner_id FROM streams s WHERE s.project_id=$1
+        AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)
+        AND NOT EXISTS(SELECT 1 FROM orchestrators o WHERE o.stream_id=s.id)
+        AND NOT EXISTS(SELECT 1 FROM supervisor_policies p WHERE p.stream_id=s.id)
+        AND NOT EXISTS(SELECT 1 FROM validation_controllers v WHERE v.stream_id=s.id)
+    ), active AS (
+    SELECT s.runner_id FROM eligible s WHERE
+        EXISTS(SELECT 1 FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
+            WHERE c.stream_id=s.id AND c.state IN ('pending','accepted') AND COALESCE(a.role,'')<>$2)
+        OR (
+            NOT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
+                WHERE c.stream_id=s.id AND c.state IN ('pending','accepted') AND a.role=$2)
+            AND NOT EXISTS(SELECT 1 FROM scheduler_runs r
+                JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
+                WHERE r.stream_id=s.id AND (c.state IN ('failed','cancelled')
+                    OR (r.agent_id IS NOT NULL AND c.state='succeeded')))
+            AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
+                WHERE st.stream_id=s.id AND t.project_id=$1 AND t.status NOT IN ('done','cancelled'))
+        )
+    ) SELECT runner_id,count(*) AS active FROM active GROUP BY runner_id";
+
+fn capacity(tx: &Transaction<'_>, project: ProjectId, runners: &[RunnerId]) -> Result<(usize,BTreeMap<RunnerId,usize>)> {
+    let mut counts=runners.iter().map(|id|(*id,0)).collect::<BTreeMap<_,_>>();
+    let mut active=0;
+    let mut statement=tx.prepare(CAPACITY_SQL)?;
+    for row in statement.query_map(params![project.to_string(),MERGER_ROLE],|row| {
+        Ok((row.get::<_,String>("runner_id")?,row.get::<_,usize>("active")?))
+    })? {
+        let (runner,count)=row?;
+        counts.insert(runner.parse().map_err(|_|StoreError::Internal)?,count);
+        active+=count;
+    }
+    Ok((active,counts))
+}
+
+const DEPENDENCIES_READY_SQL: &str = "NOT EXISTS(
+    SELECT 1 FROM ticket_dependencies d LEFT JOIN tickets dependency ON dependency.id=d.dependency_id
+    WHERE d.ticket_id=t.id AND (dependency.id IS NULL OR dependency.project_id<>t.project_id OR dependency.status<>'done'))";
+const WORK_PAGE_SIZE: usize = 32;
+
+#[derive(Clone,Debug)]
+struct ReadyIntent {
+    id: TicketId,
+    ordinary: bool,
+    inverse_priority: i32,
+    created_ms: u64,
+    assigned: bool,
+}
+
+fn ready_page_sql() -> String {
+    format!("SELECT t.id,NOT (t.id=ANY($2::text[])) AS ordinary,-t.priority AS inverse_priority,t.created_ms,
+        EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id) AS assigned
+        FROM tickets t WHERE t.project_id=$1 AND NOT t.draft AND t.status IN ('backlog','ready')
+            AND {DEPENDENCIES_READY_SQL}
+            AND (($8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id))
+                OR (t.execution_command IS NULL AND t.requested_session IS NOT NULL AND t.session_prompt_request IS NOT NULL))
+            AND ($3::boolean IS NULL OR (NOT (t.id=ANY($2::text[])),-t.priority,t.created_ms,t.id)
+                >($3::boolean,$4::smallint,$5::bigint,$6::text))
+        ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7")
+}
+
+fn ready_intent_row(row: &pg::Row) -> pg::Result<ReadyIntent> {
+    Ok(ReadyIntent {
+        id:row.get::<_,String>("id")?.parse().map_err(|_|pg::Error::Conversion)?,
+        ordinary:row.get("ordinary")?,inverse_priority:row.get("inverse_priority")?,
+        created_ms:row.get("created_ms")?,assigned:row.get("assigned")?,
     })
-    .collect()
+}
+
+fn ready_page(tx: &Transaction<'_>, project: ProjectId, priority: &BTreeSet<TicketId>, before: Option<&ReadyIntent>, slots: usize) -> Result<Vec<ReadyIntent>> {
+    let mut statement=tx.prepare(&ready_page_sql())?;
+    Ok(statement.query_map(params![project.to_string(),priority.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        before.map(|c|c.ordinary),before.map(|c|c.inverse_priority),before.map(|c|c.created_ms),
+        before.map(|c|c.id.to_string()),slots.clamp(1,WORK_PAGE_SIZE),slots>0],ready_intent_row)?
+        .collect::<pg::Result<Vec<_>>>()?)
+}
+
+#[cfg(test)]
+mod relational_scheduler_query_tests {
+    use super::*;
+
+    #[test]
+    fn stateless_scheduler_candidate_query_is_bounded_and_metadata_only() {
+        let sql=ready_page_sql();
+        for forbidden in ["json", "t.data", "prompt,", "b.content", "SELECT *"] {
+            assert!(!sql.contains(forbidden),"Candidates must not read {forbidden}");
+        }
+        assert!(sql.contains(DEPENDENCIES_READY_SQL));
+        assert!(sql.contains("ORDER BY ordinary,inverse_priority,t.created_ms,t.id LIMIT $7"));
+        assert!(sql.contains(">($3::boolean,$4::smallint,$5::bigint,$6::text)"));
+        assert!(sql.contains("$8::boolean AND NOT EXISTS(SELECT 1 FROM stream_tickets"));
+        assert!(sql.contains("t.session_prompt_request IS NOT NULL"));
+        assert!(CAPACITY_SQL.contains("count(*) AS active FROM active GROUP BY runner_id"));
+        assert!(!CAPACITY_SQL.contains("t.data"));
+        for excluded in ["directs","orchestrators","supervisor_policies","validation_controllers"] {
+            assert!(CAPACITY_SQL.contains(excluded));
+        }
+    }
+
+    // Database-backed regression: compile-checked, not run without permission
+    // to start test databases. Fixtures are query-local, not persisted JSON.
+    #[test]
+    fn relational_scheduler_capacity_preserves_previous_decision_matrix() {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        let fixtures="WITH cases AS (SELECT n FROM generate_series(0,511) n),
+            streams AS (SELECT 's'||n AS id,CASE WHEN n&128=0 THEN 'p' ELSE 'foreign' END AS project_id,
+                n::text AS runner_id FROM cases),
+            directs AS (SELECT 's'||n AS stream_id FROM cases WHERE n&64<>0),
+            orchestrators AS (SELECT 's'||n AS stream_id FROM cases WHERE n&32<>0 AND n%3=0),
+            supervisor_policies AS (SELECT 's'||n AS stream_id FROM cases WHERE n&32<>0 AND n%3=1),
+            validation_controllers AS (SELECT 's'||n AS stream_id FROM cases WHERE n&32<>0 AND n%3=2),
+            tickets AS (SELECT 't'||n AS id,CASE WHEN n&128=0 THEN 'p' ELSE 'foreign' END AS project_id,
+                CASE WHEN n&16=0 THEN 'in_progress' WHEN n&256=0 THEN 'done' ELSE 'cancelled' END AS status FROM cases),
+            stream_tickets AS (SELECT 's'||n AS stream_id,'t'||n AS ticket_id FROM cases WHERE n&8<>0
+                UNION ALL SELECT 's'||n,'t'||n FROM cases WHERE n&8<>0),
+            commands AS (
+                SELECT 'busy'||n AS id,'s'||n AS stream_id,'pending' AS state FROM cases WHERE n&1<>0
+                UNION ALL SELECT 'merger'||n,'s'||n,'accepted'
+                    FROM cases WHERE n&2<>0
+                UNION ALL SELECT 'finished'||n,'s'||n,CASE WHEN n&256=0 THEN 'failed' ELSE 'succeeded' END
+                    FROM cases WHERE n&4<>0),
+            command_agents AS (SELECT 'merger'||n AS command_id,$2::text AS role FROM cases WHERE n&2<>0),
+            scheduler_runs AS (SELECT 's'||n AS stream_id,'finished'||n AS agent_id,NULL::text AS prepare_id
+                FROM cases WHERE n&4<>0), eligible AS (";
+        let sql=CAPACITY_SQL.replacen("WITH eligible AS (",fixtures,1);
+        let mut statement=db.prepare(&sql).unwrap();
+        let actual=statement.query_map(params!["p",MERGER_ROLE],|row| {
+            Ok((row.get::<_,String>("runner_id")?.parse::<u16>().unwrap(),row.get::<_,usize>("active")?))
+        }).unwrap().collect::<pg::Result<BTreeMap<_,_>>>().unwrap();
+        for n in 0u16..512 {
+            let busy=n&1!=0;
+            let merging=n&2!=0;
+            let finished=n&4!=0;
+            let assigned=n&8!=0 && n&16==0;
+            let excluded=n&(32|64|128)!=0;
+            let expected=!excluded && (busy || (!finished && !merging && assigned));
+            assert_eq!(actual.get(&n).copied().unwrap_or(0),usize::from(expected),"case {n}");
+        }
+    }
+
+    #[test]
+    fn relational_scheduler_pages_preserve_priority_dependencies_and_fixed_session_checks() {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        let id=|n:usize|format!("00000000-0000-0000-0000-{n:012}").parse::<TicketId>().unwrap();
+        let priority=[id(1),id(13),id(22),id(41)].into_iter().collect::<BTreeSet<_>>();
+        let fixtures="WITH tickets AS (
+            SELECT '00000000-0000-0000-0000-'||lpad(n::text,12,'0') AS id,'p'::text AS project_id,
+                (n%4)::smallint AS priority,n%11=0 AS draft,'ready'::text AS status,(n/3)::bigint AS created_ms,
+                NULL::text AS execution_command,
+                CASE WHEN n%13=0 THEN 'root' END AS requested_session,
+                CASE WHEN n%13=0 THEN 'request' END AS session_prompt_request FROM generate_series(1,80) n
+            UNION ALL SELECT 'done','p',0,false,'done',0,NULL,NULL,NULL
+            UNION ALL SELECT 'cancelled','p',0,false,'cancelled',0,NULL,NULL,NULL),
+            ticket_dependencies AS (
+                SELECT '00000000-0000-0000-0000-'||lpad(n::text,12,'0') AS ticket_id,
+                    CASE WHEN n%10=0 THEN 'done' ELSE 'cancelled' END AS dependency_id
+                FROM generate_series(1,80) n WHERE n%5=0),
+            stream_tickets AS (
+                SELECT '00000000-0000-0000-0000-'||lpad(n::text,12,'0') AS ticket_id
+                FROM generate_series(1,80) n WHERE n%17=0) ";
+        let sql=format!("{fixtures}{}",ready_page_sql());
+        let mut statement=db.prepare(&sql).unwrap();
+        for slots in [0,1,7,32] {
+            let mut cursor:Option<ReadyIntent>=None;
+            let mut actual=Vec::new();
+            loop {
+                let page=statement.query_map(params!["p",priority.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    cursor.as_ref().map(|c|c.ordinary),cursor.as_ref().map(|c|c.inverse_priority),
+                    cursor.as_ref().map(|c|c.created_ms),cursor.as_ref().map(|c|c.id.to_string()),
+                    slots.clamp(1,WORK_PAGE_SIZE),slots>0],ready_intent_row).unwrap()
+                    .collect::<pg::Result<Vec<_>>>().unwrap();
+                assert!(page.len()<=slots.clamp(1,WORK_PAGE_SIZE));
+                let Some(last)=page.last() else {break;};
+                cursor=Some(last.clone());
+                actual.extend(page.into_iter().map(|row|row.id));
+            }
+            let mut expected=(1..=80).filter(|n|n%11!=0 && (n%5!=0 || n%10==0)
+                && ((slots>0 && n%17!=0) || n%13==0)).collect::<Vec<_>>();
+            expected.sort_by_key(|n|(!priority.contains(&id(*n)),-((*n%4) as i32),n/3,id(*n)));
+            assert_eq!(actual,expected.into_iter().map(id).collect::<Vec<_>>(),"slots={slots}");
+        }
+    }
 }
 fn policy(tx: &Transaction<'_>, id: ProjectId) -> Result<Option<SchedulerPolicy>> {
-    let data: Option<String> = tx
-        .query_row(
-            "SELECT data FROM scheduler_policies WHERE project_id=$1",
-            [id.to_string()],
-            |r| r.get(0),
-        )
-        .optional()?;
-    data.map(|s| serde_json::from_str(&s).map_err(Into::into))
-        .transpose()
+    super::scheduler_policy::load(tx,id)
 }
 fn save_policy(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
-    tx.execute("INSERT INTO scheduler_policies(project_id,data) VALUES($1,$2) ON CONFLICT(project_id) DO UPDATE SET data=excluded.data",params![p.project_id.to_string(),serde_json::to_string(p)?])?;
+    super::scheduler_policy::save(tx,p)?;
     event(tx, "scheduler.policy", p.project_id.to_string(), p)
 }
 fn bind_project_runner(project: &mut Project, runner: RunnerId) {
@@ -76,22 +259,12 @@ pub(super) fn activate_prompts(tx: &Transaction<'_>, id: ProjectId) -> Result<()
 pub(super) fn save_ticket(tx: &Transaction<'_>, t: &mut Ticket) -> Result<()> {
     t.revision.0 += 1;
     t.updated_unix_ms = super::super::unix_ms();
-    tx.execute(
-        "UPDATE tickets SET revision=$1,data=$2 WHERE id=$3",
-        params![t.revision.0, serde_json::to_string(t)?, t.id.to_string()],
-    )?;
+    super::relational::save_ticket_header(tx,t)?;
     event(tx, "ticket.updated", t.id.to_string(), t)
 }
-fn done(t: &Ticket) -> bool {
-    matches!(t.status, TicketState::Done | TicketState::Cancelled)
-}
-
 fn latest_command(tx: &Transaction<'_>, stream: StreamId) -> Result<RunnerCommand> {
-    let data: String = tx.query_row(
-        "SELECT data FROM commands WHERE stream_id=$1 ORDER BY rowid DESC NULLS LAST LIMIT 1",
-        [stream.to_string()], |row| row.get(0),
-    )?;
-    Ok(serde_json::from_str(&data)?)
+    super::command_storage::select(tx,"SELECT id FROM commands WHERE stream_id=$1
+        ORDER BY rowid DESC NULLS LAST,id DESC LIMIT 1",[stream.to_string()])?.pop().ok_or(StoreError::NotFound)
 }
 
 fn checkpoint_runner_ready(tx: &Transaction<'_>, runner: RunnerId, since: u64) -> Result<bool> {
@@ -214,19 +387,18 @@ fn reassign_checkpoint_to(
 }
 
 fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<()> {
-    let mut stmt = tx.prepare("SELECT c.data,t.data FROM scheduler_runs r
+    let mut stmt = tx.prepare("SELECT c.id,t.id FROM scheduler_runs r
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
         WHERE t.project_id=$1
           AND (c.state IN ('pending','accepted') OR
             (c.state='failed' AND EXISTS(SELECT 1 FROM runtime_terminations rt
-              WHERE rt.command_id=c.id AND rt.state='stopped'
-                AND (((rt.data)::jsonb #>> ARRAY['automatic_failover'])::boolean::integer)=1)))
-          AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'")?;
+              WHERE rt.command_id=c.id AND rt.state='stopped' AND rt.automatic_failover)))
+          AND c.kind='run_agent'")?;
     let rows = stmt.query_map([project.to_string()], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
-    for (raw_command, raw_ticket) in rows {
-        let command: RunnerCommand = serde_json::from_str(&raw_command)?;
-        let ticket: Ticket = serde_json::from_str(&raw_ticket)?;
+    let cmd_ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
+    let ids=rows.iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+    for (command,ticket) in super::command_storage::for_ids(tx,&cmd_ids)?.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
         let owner = super::work::stream(tx, command.stream_id)?;
         if ticket.status != TicketState::InProgress || latest_command(tx, owner.id)?.id != command.id
             || ticket.execution_command != Some(command.id)
@@ -292,18 +464,17 @@ fn move_automatic_work(tx: &Transaction<'_>, project: ProjectId, since: u64) -> 
 }
 
 fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<()> {
-    let mut stmt = tx.prepare("SELECT c.data FROM scheduler_runs r
+    let completed_commands = super::command_storage::select(tx, "SELECT c.id FROM scheduler_runs r
         JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=r.agent_id
+        JOIN command_workspaces w ON w.command_id=c.id
         WHERE t.project_id=$1 AND c.state='succeeded'
-          AND ((t.data)::jsonb #>> ARRAY['status']) NOT IN ('validating','rework_queued','blocked','cancelled')
-          AND ((c.data)::jsonb #>> ARRAY['kind'])='run_agent'
-          AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source']) IN ($2,$3)
+          AND t.status NOT IN ('validating','rework_queued','blocked','cancelled')
+          AND c.kind='run_agent'
+          AND w.setup_source IN ($2,$3)
           AND c.rowid=(SELECT MAX(latest.rowid) FROM commands latest WHERE latest.stream_id=c.stream_id)
-        ORDER BY c.rowid NULLS FIRST")?;
-    let rows = stmt.query_map(params![project.to_string(), CHECKPOINT_REPOSITORY, "factory:managed"], |row| row.get::<_, String>(0))?
-        .collect::<pg::Result<Vec<_>>>()?;
-    for raw in rows {
-        let completed: RunnerCommand = serde_json::from_str(&raw)?;
+        ORDER BY c.rowid NULLS FIRST",
+        params![project.to_string(), CHECKPOINT_REPOSITORY, "factory:managed"])?;
+    for completed in completed_commands {
         let owner = super::work::stream(tx, completed.stream_id)?;
         if !checkpoint_runner_ready(tx, owner.runner_id, since)?
             || completed.runner_id != owner.runner_id || completed.ownership_epoch != owner.ownership_epoch
@@ -325,9 +496,7 @@ fn export_portable_results(tx: &Transaction<'_>, project: ProjectId, since: u64)
 }
 
 fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u64) -> Result<()> {
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [project_id.to_string()], |row| row.get(0))?;
-    let project: Project = serde_json::from_str(&raw)?;
+    let project=super::relational::load_project(tx,project_id)?;
     let Some(source) = &project.setup else { return Ok(()); };
     if !checkpoint_runner_ready(tx, source.runner_id, since)? {
         return Ok(());
@@ -341,16 +510,13 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
         return Ok(());
     }
     let now = super::super::unix_ms();
-    let mut stale = tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id
+    let obsolete = super::command_storage::select(tx, "SELECT c.id FROM commands c
+        JOIN streams s ON s.id=c.stream_id JOIN command_workspaces w ON w.command_id=c.id
         WHERE s.project_id=$1 AND c.runner_id=$2 AND c.state='pending'
-          AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
-          AND ((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])<>$4")?;
-    let obsolete = stale.query_map(params![project.id.to_string(), source.runner_id.to_string(),
-        CHECKPOINT_RETURN, seed.command_id.to_string()], |row| row.get::<_, String>(0))?
-        .collect::<pg::Result<Vec<_>>>()?;
-    drop(stale);
-    for raw in obsolete {
-        let mut command: RunnerCommand = serde_json::from_str(&raw)?;
+          AND w.setup_source=$3 AND w.checkpoint_command<>$4",
+        params![project.id.to_string(), source.runner_id.to_string(),
+            CHECKPOINT_RETURN, seed.command_id.to_string()])?;
+    for mut command in obsolete {
         command.state = CommandState::Failed;
         super::work::save_command(tx, &command, "failed")?;
         let mut stream = super::work::stream(tx, command.stream_id)?;
@@ -358,10 +524,11 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     }
     let already_scheduled: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+           JOIN command_workspaces w ON w.command_id=c.id
            WHERE s.project_id=$1 AND c.runner_id=$2
-             AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
+             AND w.setup_source=$3
              AND (c.state IN ('pending','accepted') OR
-                  (((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])=$4
+                  (w.checkpoint_command=$4
                    AND (c.state='succeeded' OR EXISTS(SELECT 1 FROM events e
                       WHERE e.aggregate_id=c.id AND e.kind='command.updated' AND e.created_unix_ms>$5)))))",
         params![project.id.to_string(), source.runner_id.to_string(), CHECKPOINT_RETURN,
@@ -379,9 +546,7 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     event(tx, "scheduler.project_return", project.id.to_string(), &command)
 }
 fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u64) -> Result<()> {
-    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [project_id.to_string()], |row| row.get(0))?;
-    let project: Project = serde_json::from_str(&raw)?;
+    let project=super::relational::load_project(tx,project_id)?;
     if project.repository != "factory:managed" || project.mirrors.is_empty() {
         return Ok(());
     }
@@ -400,17 +565,13 @@ fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u6
         if !ready || !super::work::absolute_runner_path(&mirror.path) {
             continue;
         }
-        let mut stale = tx.prepare("SELECT c.data FROM commands c JOIN streams s ON s.id=c.stream_id
+        let obsolete = super::command_storage::select(tx, "SELECT c.id FROM commands c
+            JOIN streams s ON s.id=c.stream_id JOIN command_workspaces w ON w.command_id=c.id
             WHERE s.project_id=$1 AND c.runner_id=$2 AND c.state='pending'
-              AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
-              AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_path'])=$4
-              AND ((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])<>$5")?;
-        let obsolete = stale.query_map(params![project.id.to_string(), runner.to_string(),
-            CHECKPOINT_RETURN, mirror.path, seed.command_id.to_string()], |row| row.get::<_, String>(0))?
-            .collect::<pg::Result<Vec<_>>>()?;
-        drop(stale);
-        for raw in obsolete {
-            let mut command: RunnerCommand = serde_json::from_str(&raw)?;
+              AND w.setup_source=$3 AND w.setup_path=$4 AND w.checkpoint_command<>$5",
+            params![project.id.to_string(), runner.to_string(),
+                CHECKPOINT_RETURN, mirror.path, seed.command_id.to_string()])?;
+        for mut command in obsolete {
             command.state = CommandState::Failed;
             super::work::save_command(tx, &command, "failed")?;
             let mut stream = super::work::stream(tx, command.stream_id)?;
@@ -418,12 +579,11 @@ fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u6
         }
         let scheduled: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+             JOIN command_workspaces w ON w.command_id=c.id
              WHERE s.project_id=$1 AND c.runner_id=$2
-               AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source'])=$3
-               AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_path'])=$4
-               AND ((c.data)::jsonb #>> ARRAY['workspace_spec','checkpoint','command_id'])=$5
+               AND w.setup_source=$3 AND w.setup_path=$4 AND w.checkpoint_command=$5
                AND (c.state IN ('pending','accepted','succeeded')
-                    OR (c.state='failed' AND (((c.data)::jsonb #>> ARRAY['created_unix_ms'])::bigint)>$6)))",
+                    OR (c.state='failed' AND c.created_ms>$6)))",
             params![project.id.to_string(), runner.to_string(), CHECKPOINT_RETURN,
                 mirror.path, seed.command_id.to_string(), now.saturating_sub(300_000)],
             |row| row.get(0),
@@ -476,12 +636,8 @@ pub(super) fn has_runner_repository_source(
     })
 }
 
-fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, ticket: &Ticket) -> Result<()> {
-    let data: String = tx.query_row(
-        "SELECT data FROM active_projects WHERE id=$1",
-        [policy.project_id.to_string()], |row| row.get(0),
-    )?;
-    let mut project: Project = serde_json::from_str(&data)?;
+fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, ticket: TicketId) -> Result<()> {
+    let mut project=super::relational::load_project(tx,policy.project_id)?;
     match project.runner_mapping {
         Some(ProjectRunnerMapping::Runner(_)) => return Ok(()),
         // Legacy projects displayed as Automatic retained their initial host in setup.
@@ -495,7 +651,7 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     let candidates = query.query_map([now], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)))?
         .collect::<pg::Result<Vec<_>>>()?;
     let local_repository = is_local_repository(&project.repository);
-    let mcps = super::mcp::for_ticket(tx, ticket.id, project.id)?;
+    let mcps = super::mcp::for_ticket(tx, ticket, project.id)?;
     if !super::mcp::allowed(tx, project.id, &mcps)? {
         return Ok(());
     }
@@ -518,8 +674,7 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
     bind_project_runner(&mut project, id);
     project.runner_mapping = Some(ProjectRunnerMapping::Automatic);
     project.revision.0 += 1;
-    tx.execute("UPDATE projects SET data=$1 WHERE id=$2",
-        params![serde_json::to_string(&project)?, project.id.to_string()])?;
+    super::relational::save_project(tx,&project)?;
     event(tx, "project.automatic_setup", project.id.to_string(), &project)?;
     policy.runner_ids = vec![id];
     policy.revision.0 += 1;
@@ -527,9 +682,7 @@ fn refresh_automatic_runner(tx: &Transaction<'_>, policy: &mut SchedulerPolicy, 
 }
 
 fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Result<Option<(Project, ProjectSetup, bool)>> {
-    let data: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-        [project.to_string()], |row| row.get(0))?;
-    let project: Project = serde_json::from_str(&data)?;
+    let project=super::relational::load_project(tx,project)?;
     let Some(source) = project.setup.clone().filter(|source| {
         source.repository_source == project.repository && super::work::absolute_runner_path(&project.repository)
     }) else { return Ok(None); };
@@ -539,7 +692,7 @@ fn portable_source(tx: &Transaction<'_>, project: ProjectId, since: u64) -> Resu
                 OR EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
                           JOIN checkpoints cp ON cp.command_id=c.id
                           WHERE s.project_id=$3 AND c.runner_id=$1
-                          AND (((cp.data)::jsonb #>> ARRAY['committed_only'])::boolean::integer)=1))",
+                          AND cp.committed_only))",
         params![source.runner_id.to_string(), since, project.id.to_string()], |row| row.get(0),
     )?;
     if offline || super::checkpoints::has_unreturned_portable_result(tx, &project, &source)? {
@@ -1135,12 +1288,9 @@ impl Store {
     pub fn recover_local_projects(&self, runner: RunnerId) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let commands: Vec<RunnerCommand> = {
-            let mut stmt=tx.prepare("SELECT c.data FROM local_project_recovery r JOIN commands c ON c.id=r.command_id WHERE r.replacement_id IS NULL AND c.runner_id=$1")?;
-            let rows = stmt.query_map([runner.to_string()], |r| r.get::<_, String>(0))?;
-            rows.map(|r| Ok(serde_json::from_str(&r?)?))
-                .collect::<Result<Vec<_>>>()?
-        };
+        let commands = super::command_storage::select(&tx,
+            "SELECT c.id FROM local_project_recovery r JOIN commands c ON c.id=r.command_id WHERE r.replacement_id IS NULL AND c.runner_id=$1",
+            [runner.to_string()])?;
         for old in commands {
             let owner = super::work::stream(&tx, old.stream_id)?;
             let latest: String = tx.query_row(
@@ -1203,12 +1353,12 @@ impl Store {
     pub(crate) fn autostart_runner_at(&self, runner: RunnerId, server_runner: bool) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let projects: Vec<Project> = records(&tx, "SELECT p.data FROM active_projects p
-            LEFT JOIN scheduler_policies s ON s.project_id=p.id
-            WHERE s.project_id IS NULL OR (
-                ((p.data)::jsonb #>> ARRAY['runner_mapping'])='automatic'
-                AND jsonb_array_length(((s.data)::jsonb #> ARRAY['runner_ids']))=0
-            ) ORDER BY p.rowid NULLS FIRST")?;
+        let projects=super::relational::query_projects(&tx,"WHERE NOT p.deleted AND (
+            NOT EXISTS(SELECT 1 FROM scheduler_policies policy WHERE policy.project_id=p.id)
+            OR (p.mapping_kind='automatic' AND EXISTS(SELECT 1 FROM scheduler_policies policy
+                WHERE policy.project_id=p.id AND NOT EXISTS(
+                    SELECT 1 FROM scheduler_policy_runners r WHERE r.project_id=policy.project_id))))
+            ORDER BY p.rowid",[])?;
         for mut p in projects {
             let target = if let Some(ProjectRunnerMapping::Runner(target)) = p.runner_mapping {
                 target
@@ -1240,10 +1390,7 @@ impl Store {
                 }
                 bind_project_runner(&mut p, runner);
                 p.revision.0 += 1;
-                tx.execute(
-                    "UPDATE projects SET data=$1 WHERE id=$2",
-                    params![serde_json::to_string(&p)?, p.id.to_string()],
-                )?;
+                super::relational::save_project(&tx,&p)?;
                 event(&tx, "project.automatic_setup", p.id.to_string(), &p)?;
                 runner
             };
@@ -1288,12 +1435,7 @@ impl Store {
                     return Err(StoreError::NotFound);
                 }
                 if b.enabled {
-                    let data: String = tx.query_row(
-                        "SELECT data FROM active_projects WHERE id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )?;
-                    let project: Project = serde_json::from_str(&data)?;
+                    let project=super::relational::load_project(tx,id)?;
                     if let Some(model) = super::models::role_selection(tx, id, "implementer")? {
                         super::models::require_available(tx, &model)?;
                     } else if project.setup.is_none()
@@ -1325,19 +1467,11 @@ impl Store {
                     max_parallel: b.max_parallel,
                 };
                 save_policy(tx, &p)?;
-                let raw: String = tx.query_row(
-                    "SELECT data FROM active_projects WHERE id=$1",
-                    [id.to_string()],
-                    |r| r.get(0),
-                )?;
-                let mut project: Project = serde_json::from_str(&raw)?;
+                let mut project=super::relational::load_project(tx,id)?;
                 if project.max_sessions != p.max_parallel {
                     project.max_sessions = p.max_parallel;
                     project.revision.0 += 1;
-                    tx.execute(
-                        "UPDATE projects SET data=$1 WHERE id=$2",
-                        params![serde_json::to_string(&project)?, id.to_string()],
-                    )?;
+                    super::relational::save_project(tx,&project)?;
                     event(tx, "project.session_limit", id.to_string(), &project)?;
                 }
                 Ok(p)
@@ -1350,14 +1484,7 @@ impl Store {
             &format!("ticket.dependencies/{id}"),
             &b,
             |tx| {
-                let data: Option<String> = tx
-                    .query_row(
-                        "SELECT data FROM tickets WHERE id=$1",
-                        [id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let mut t: Ticket = serde_json::from_str(&data.ok_or(StoreError::NotFound)?)?;
+                let mut t=super::relational::load_ticket(tx,id)?;
                 if t.revision != b.expected_revision {
                     return Err(StoreError::RevisionConflict(t.revision));
                 }
@@ -1374,22 +1501,14 @@ impl Store {
                 if assigned {
                     return Err(StoreError::WorkConflict);
                 }
-                let all = tickets(tx, t.project_id)?;
-                let mut seen = BTreeSet::new();
-                let mut stack = b.depends_on.clone();
-                while let Some(next) = stack.pop() {
-                    if next == id {
-                        return Err(StoreError::Invalid("Dependency cycle"));
-                    }
-                    if !seen.insert(next) {
-                        continue;
-                    }
-                    let dep = all.get(&next).ok_or(StoreError::Invalid(
-                        "Dependencies must belong to the same project",
-                    ))?;
-                    stack.extend(&dep.depends_on);
-                }
+                let (cycle,foreign_dependency):(bool,bool)=tx.query_row(DEPENDENCY_CHECK_SQL,
+                    params![b.depends_on.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        t.project_id.to_string(),id.to_string()],|r|Ok((r.get(0)?,r.get(1)?)))?;
+                if cycle {return Err(StoreError::Invalid("Dependency cycle"));}
+                if foreign_dependency {return Err(StoreError::Invalid(
+                    "Dependencies must belong to the same project"));}
                 t.depends_on = b.depends_on.clone();
+                super::relational::replace_ticket_dependencies(tx,&t)?;
                 save_ticket(tx, &mut t)?;
                 Ok(t)
             },
@@ -1401,19 +1520,14 @@ impl Store {
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
         super::manual_sessions::advance_deferred(&tx)?;
         super::agent_handoff::advance(&tx)?;
-        let mut stmt = tx.prepare("SELECT data FROM scheduler_policies ORDER BY rowid NULLS FIRST")?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        drop(stmt);
-        for raw in rows {
-            let mut p: SchedulerPolicy = serde_json::from_str(&raw)?;
+        let policies=super::scheduler_policy::query(&tx,"WHERE p.enabled ORDER BY p.rowid NULLS FIRST",[])?;
+        for mut p in policies {
             if !p.enabled || super::releases::locked(&tx, p.project_id)? {
                 continue;
             }
             let (paused, mapped, automatic): (bool, bool, bool) = tx.query_row(
-                "SELECT COALESCE((((data)::jsonb #>> ARRAY['paused'])::boolean::integer),0), ((data)::jsonb #>> ARRAY['runner_mapping']) IS NOT NULL,
-                 COALESCE(((data)::jsonb #>> ARRAY['runner_mapping'])='automatic',false) FROM active_projects WHERE id=$1",
+                "SELECT paused,mapping_kind IS NOT NULL,
+                 COALESCE(mapping_kind='automatic',false) FROM active_projects WHERE id=$1",
                 [p.project_id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )?;
@@ -1428,16 +1542,18 @@ impl Store {
                 } else { Vec::new() };
                 // Retract only first turns that have not been accepted. A late
                 // acknowledgement is fenced in work::acknowledge.
-                let mut stmt = tx.prepare("SELECT t.data,c.data,r.prompt FROM scheduler_runs r
+                let mut stmt = tx.prepare("SELECT t.id,c.id,r.prompt FROM scheduler_runs r
                     JOIN tickets t ON t.id=r.ticket_id JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
+                    JOIN command_workspaces w ON w.command_id=c.id
                     WHERE t.project_id=$1 AND c.state='pending'
-                      AND ((c.data)::jsonb #>> ARRAY['workspace_spec','setup','repository_source']) COLLATE \"C\" ILIKE 'factory:sync:%'")?;
+                      AND w.setup_source COLLATE \"C\" ILIKE 'factory:sync:%'")?;
                 let rows = stmt.query_map([p.project_id.to_string()], |row| Ok((
                     row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)))?
                     .collect::<pg::Result<Vec<_>>>()?;
-                for (ticket, command, prompt) in rows {
-                    let mut ticket: Ticket = serde_json::from_str(&ticket)?;
-                    let mut command: RunnerCommand = serde_json::from_str(&command)?;
+                let ids=rows.iter().map(|(id,_,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+                let cmd_ids=rows.iter().map(|(_,id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
+                let commands=super::command_storage::for_ids(&tx,&cmd_ids)?;
+                for (((_,_,prompt),mut command),mut ticket) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(&tx,&ids)?) {
                     if !super::work::sync_first_turn(&command) { continue; }
                     let spec = command.workspace_spec.as_ref().ok_or(StoreError::Internal)?;
                     let pinned = spec.setup.as_ref().and_then(|s| sync_commit(&s.repository_source));
@@ -1476,14 +1592,17 @@ impl Store {
                 Err(error) => return Err(error),
             }
             tx.execute_batch("RELEASE validation_start")?;
-            let mut all = tickets(&tx, p.project_id)?;
             let priority = super::intent_actions::priority_implementations(&tx, p.project_id)?;
-            if let Some(ticket) = all.values().filter(|t| sync.is_none() && !t.draft && t.requested_session.is_none()
-                && matches!(t.status, TicketState::Backlog | TicketState::Ready)
-                && t.depends_on.iter().all(|id| all.get(id).is_some_and(|t| t.status == TicketState::Done)))
-                .min_by_key(|t| (!priority.contains(&t.id), std::cmp::Reverse(t.priority), t.created_unix_ms, t.id))
-            {
-                refresh_automatic_runner(&tx, &mut p, ticket)?;
+            if sync.is_none() {
+                let ticket:Option<String>=tx.query_row(&format!("SELECT t.id FROM tickets t
+                    WHERE t.project_id=$1 AND NOT t.draft AND t.requested_session IS NULL
+                        AND t.status IN ('backlog','ready') AND {DEPENDENCIES_READY_SQL}
+                    ORDER BY NOT (t.id=ANY($2::text[])),t.priority DESC,t.created_ms,t.id LIMIT 1"),
+                    params![p.project_id.to_string(),priority.iter().map(ToString::to_string).collect::<Vec<_>>()],
+                    |row|row.get(0)).optional()?;
+                if let Some(ticket)=ticket {
+                    refresh_automatic_runner(&tx,&mut p,ticket.parse().map_err(|_|StoreError::Internal)?)?;
+                }
             }
             tx.execute_batch("SAVEPOINT question_orchestration")?;
             match super::question_orchestrator::tick(&tx, &p) {
@@ -1519,35 +1638,38 @@ impl Store {
                 return_project_mirrors(&tx, p.project_id, since)?;
             }
             // Recovery may update the execution command or commission a repair.
-            all = tickets(&tx, p.project_id)?;
             // Advance only our own prepared streams; never adopt a manual assignment.
-            let mut stmt=tx.prepare("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE t.project_id=$1 AND r.agent_id IS NULL ORDER BY r.rowid NULLS FIRST")?;
+            let mut preparing_cursor:Option<(i64,String)>=None;
+            loop {
+            let mut stmt=tx.prepare(&format!("SELECT r.ticket_id,r.stream_id,r.prepare_id,r.prompt,r.discussion,
+                COALESCE(r.rowid,-1) AS run_order FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
+                WHERE t.project_id=$1 AND r.agent_id IS NULL AND t.status='in_progress'
+                    AND {DEPENDENCIES_READY_SQL}
+                    AND ($2::bigint IS NULL OR (COALESCE(r.rowid,-1),r.ticket_id)>($2::bigint,$3::text))
+                ORDER BY COALESCE(r.rowid,-1),r.ticket_id LIMIT $4"))?;
             let preparing = stmt
-                .query_map([p.project_id.to_string()], |r| {
+                .query_map(params![p.project_id.to_string(),preparing_cursor.as_ref().map(|c|c.0),
+                    preparing_cursor.as_ref().map(|c|c.1.clone()),WORK_PAGE_SIZE], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
                         r.get::<_, bool>(4)?,
+                        r.get::<_, i64>(5)?,
                     ))
                 })?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             drop(stmt);
-            for (tid, sid, cid, prompt, discussion) in preparing {
-                let tid: TicketId = tid.parse().map_err(|_| StoreError::Internal)?;
+            let Some(last)=preparing.last() else {break;};
+            preparing_cursor=Some((last.5,last.0.clone()));
+            let ids=preparing.iter().map(|r|r.0.parse().map_err(|_|StoreError::Internal))
+                .collect::<Result<Vec<TicketId>>>()?;
+            let tickets=super::relational::tickets_for_ids(&tx,&ids)?;
+            for ((_,sid,cid,prompt,discussion,_),ticket) in preparing.into_iter().zip(tickets) {
+                let tid=ticket.id;
                 let sid: StreamId = sid.parse().map_err(|_| StoreError::Internal)?;
-                let Some(t) = all.get(&tid) else {
-                    continue;
-                };
-                if t.status != TicketState::InProgress
-                    || !t
-                        .depends_on
-                        .iter()
-                        .all(|id| all.get(id).is_some_and(|t| t.status == TicketState::Done))
-                {
-                    continue;
-                }
+                let t=&ticket;
                 let owner = super::work::stream(&tx, sid)?;
                 if !super::checkpoints::offline_seed_is_current(&tx, &owner)? {
                     let mut ticket = t.clone();
@@ -1689,6 +1811,7 @@ impl Store {
                 }
                 tx.execute_batch("RELEASE scheduled_start")?;
             }
+            }
             if p.runner_ids.is_empty() {
                 if let Some(sync) = &sync {
                     let note = if sync.head.is_none() && !sync.conflict.is_empty() {
@@ -1696,77 +1819,41 @@ impl Store {
                     } else {
                         "Kein Runner mit bestätigtem Projektstand: Online-Runner und Git-Quelle prüfen."
                     };
-                    for mut ticket in all.values().filter(|t| !t.draft && matches!(t.status, TicketState::Backlog | TicketState::Ready)).cloned() {
-                        super::routing::note(&tx, &mut ticket, note)?;
+                    let mut cursor:Option<String>=None;
+                    loop {
+                        let mut statement=tx.prepare("SELECT t.id FROM tickets t WHERE t.project_id=$1
+                            AND NOT t.draft AND t.status IN ('backlog','ready') AND t.routing_note<>$2
+                            AND ($3::text IS NULL OR t.id>$3) ORDER BY t.id LIMIT $4")?;
+                        let ids=statement.query_map(params![p.project_id.to_string(),note,cursor,WORK_PAGE_SIZE],
+                            |r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+                        let Some(last)=ids.last() else {break;};
+                        cursor=Some(last.clone());
+                        let ids=ids.into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
+                        for mut ticket in super::relational::tickets_for_ids(&tx,&ids)? {
+                            super::routing::note(&tx,&mut ticket,note)?;
+                        }
                     }
                 }
                 super::routing::backfill_titles(&tx, &p)?;
                 continue;
             }
-            let mut stmt = tx.prepare("SELECT s.data FROM streams s WHERE s.project_id=$1 AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)")?;
-            let streams = stmt
-                .query_map([p.project_id.to_string()], |r| r.get::<_, String>(0))?
-                .map(|r| Ok(serde_json::from_str::<Workstream>(&r?)?))
-                .collect::<Result<Vec<_>>>()?;
-            drop(stmt);
-            let mut counts: BTreeMap<RunnerId, usize> =
-                p.runner_ids.iter().map(|r| (*r, 0)).collect();
-            let mut active = 0;
-            for s in &streams {
-                let controller: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM orchestrators WHERE stream_id=$1 UNION ALL SELECT 1 FROM supervisor_policies WHERE stream_id=$1 UNION ALL SELECT 1 FROM validation_controllers WHERE stream_id=$1)",
-                    [s.id.to_string()],
-                    |r| r.get(0),
-                )?;
-                if controller {
-                    continue;
-                }
-                let (busy, merging): (bool, bool) = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')
-                       AND COALESCE(((data)::jsonb #>> ARRAY['agent_spec','role']),'')<>$2),
-                     EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted')
-                       AND ((data)::jsonb #>> ARRAY['agent_spec','role'])=$2)",
-                    params![s.id.to_string(), MERGER_ROLE], |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
-                let finished:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id) WHERE r.stream_id=$1 AND (c.state IN ('failed','cancelled') OR (r.agent_id IS NOT NULL AND c.state='succeeded')))",[s.id.to_string()],|r|r.get(0))?;
-                let assigned = if !finished && !merging {
-                    let mut links = tx.prepare("SELECT ticket_id FROM stream_tickets WHERE stream_id=$1")?;
-                    let ids = links.query_map([s.id.to_string()], |row| row.get::<_, String>(0))?
-                        .collect::<pg::Result<Vec<_>>>()?;
-                    ids.iter().any(|id| id.parse::<TicketId>().ok()
-                        .and_then(|id| all.get(&id)).is_some_and(|t| !done(t)))
-                } else { false };
-                if busy || assigned {
-                    active += 1;
-                    *counts.entry(s.runner_id).or_default() += 1;
-                }
-            }
+            let (mut active,mut counts)=capacity(&tx,p.project_id,&p.runner_ids)?;
             active += super::validation::dispatch(&tx, p.project_id, (p.max_parallel as usize).saturating_sub(active))?;
-            let mut ready = all
-                .values()
-                .filter(|t| {
-                    !t.draft
-                        && matches!(t.status, TicketState::Backlog | TicketState::Ready)
-                        && t.depends_on
-                            .iter()
-                            .all(|id| all.get(id).is_some_and(|t| t.status == TicketState::Done))
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            ready.sort_by_key(|t| (!priority.contains(&t.id), std::cmp::Reverse(t.priority), t.created_unix_ms, t.id));
-            for mut t in ready {
+            let mut cursor=None;
+            loop {
+              let ready=ready_page(&tx,p.project_id,&priority,cursor.as_ref(),(p.max_parallel as usize).saturating_sub(active))?;
+              let Some(last)=ready.last() else {break;};
+              cursor=Some(last.clone());
+              let ids=ready.iter().map(|candidate|candidate.id).collect::<Vec<_>>();
+              let tickets=super::relational::tickets_for_ids(&tx,&ids)?;
+              for (candidate,mut t) in ready.into_iter().zip(tickets) {
                 if t.execution_command.is_none() && !super::routing::check_fixed_session(&tx, &mut t)? {
                     continue;
                 }
                 if p.runner_ids.is_empty() || active >= p.max_parallel as usize {
                     continue;
                 }
-                let assigned: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM stream_tickets WHERE ticket_id=$1)",
-                    [t.id.to_string()],
-                    |r| r.get(0),
-                )?;
-                if assigned {
+                if candidate.assigned {
                     continue;
                 }
                 let local_mcps = super::mcp::for_ticket(&tx, t.id, t.project_id)?;
@@ -1819,9 +1906,7 @@ impl Store {
                 }
                 let goal = t.title.chars().take(60).collect::<String>();
                 if seed.is_none() && sync.is_none() {
-                    let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-                        [p.project_id.to_string()], |row| row.get(0))?;
-                    let project: Project = serde_json::from_str(&raw)?;
+                    let project=super::relational::load_project(&tx,p.project_id)?;
                     if !has_runner_repository_source(&tx, &project, runner)? {
                         super::routing::note(&tx, &mut t,
                             "Orchestrator wartet: Kein Repository für den ausgewählten Runner verfügbar")?;
@@ -1830,6 +1915,7 @@ impl Store {
                 }
                 let mut routing_policy = p.clone();
                 routing_policy.runner_ids = vec![runner];
+                let before_routing=t.clone();
                 tx.execute_batch("SAVEPOINT routing_evaluation")?;
                 let route = if priority.contains(&t.id) { Ok(super::routing::Route::New) }
                     else { super::routing::route(&tx, &routing_policy, &mut t, seed.as_ref()) };
@@ -1839,7 +1925,7 @@ impl Store {
                         if super::token_budgets::budget_reason(reason) =>
                     {
                         tx.execute_batch("ROLLBACK TO routing_evaluation")?;
-                        t = all.get(&t.id).ok_or(StoreError::Internal)?.clone();
+                        t = before_routing.clone();
                         super::routing::note(&tx,&mut t,"Orchestrierungs-Tokenbudget blockiert: Projektverbrauch (u) und Tokenlimits (b) pruefen.")?;
                         super::routing::Route::Pending
                     }
@@ -1849,7 +1935,7 @@ impl Store {
                         | StoreError::RevisionConflict(_),
                     ) => {
                         tx.execute_batch("ROLLBACK TO routing_evaluation")?;
-                        t = all.get(&t.id).ok_or(StoreError::Internal)?.clone();
+                        t = before_routing.clone();
                         super::routing::note(&tx,&mut t,"Orchestrator kann noch nicht starten; Projektprofil, Runner-Zuordnung und Steuerung pruefen")?;
                         super::routing::Route::Pending
                     }
@@ -1876,7 +1962,6 @@ impl Store {
                         if let Some(runner) =
                             super::routing::continue_task(&tx, &mut t, root, &prompt)?
                         {
-                            all.insert(t.id, t.clone());
                             active += 1;
                             *counts.entry(runner).or_default() += 1;
                         }
@@ -1884,9 +1969,7 @@ impl Store {
                     }
                     super::routing::Route::New | super::routing::Route::Discussion => {}
                     super::routing::Route::TargetGit { worktree_prompt, git } => {
-                        let raw: String = tx.query_row("SELECT data FROM active_projects WHERE id=$1",
-                            [t.project_id.to_string()], |r| r.get(0))?;
-                        let project: Project = serde_json::from_str(&raw)?;
+                        let project=super::relational::load_project(&tx,t.project_id)?;
                         if seed.is_some()
                             || !project.setup.as_ref().is_some_and(|s| std::path::Path::new(&s.repository_source).is_absolute())
                             || !project.runner_bindings.get(&runner).is_some_and(|b| b.repository_path.is_empty())
@@ -1902,12 +1985,18 @@ impl Store {
                         super::routing::note(&tx, &mut t, "Orchestrator: Git-Schritte laufen im Ziel-Checkout")?;
                     }
                 }
-                let resumed_prompt: Option<String> = tx.query_row("SELECT ((e.payload)::jsonb #>> ARRAY['prompt'])
+                let resumed_seq: Option<u64> = tx.query_row("SELECT e.sequence
                     FROM events e WHERE e.aggregate_id=$1 AND e.kind='task.workspace_requeued'
                     AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id
                     AND n.kind IN ('scheduler.started','intent.action') AND n.sequence>e.sequence)
                     ORDER BY sequence DESC NULLS LAST LIMIT 1", [t.id.to_string()], |row| row.get(0)).optional()?;
-                if let Some(resumed_prompt) = resumed_prompt { prompt = resumed_prompt; }
+                if let Some(seq) = resumed_seq {
+                    if let Some(val) = super::structured_storage::event_payloads_by_sequences(&tx, &[seq])?.remove(&seq) {
+                        if let Some(resumed_prompt) = val.get("prompt").and_then(|v| v.as_str()) {
+                            prompt = resumed_prompt.to_owned();
+                        }
+                    }
+                }
                 let context_kind = match t.routing_note.as_str() {
                     DISCUSSION_OPEN_NOTE => Some("discussion.restart"),
                     IMPLEMENT_DISCUSSION => Some("discussion.implement"),
@@ -1965,7 +2054,6 @@ impl Store {
                     t.routing_note = "Auto: Neuer Auftrag verwendet den letzten bestätigten Projektstand aus der Factory.".into();
                 }
                 save_ticket(&tx, &mut t)?;
-                all.insert(t.id, t.clone());
                 active += 1;
                 *counts.entry(runner).or_default() += 1;
                 event(
@@ -1974,6 +2062,7 @@ impl Store {
                     t.id.to_string(),
                     &serde_json::json!({"ticket":t.id,"stream":stream.id,"runner":runner,"policy_revision":p.revision}),
                 )?;
+              }
             }
             super::routing::backfill_titles(&tx, &p)?;
             tx.execute_batch("SAVEPOINT memory_extraction")?;
