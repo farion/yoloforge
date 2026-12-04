@@ -22,7 +22,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 71;
+pub const SCHEMA_VERSION: u32 = 72;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -165,6 +165,10 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/071_ticket_archive.sql"))?;
             tx.execute_batch(include_str!("../postgres/071_desktop_lists.sql"))?;
             version = 71;
+        }
+        if version == 71 {
+            tx.execute_batch(include_str!("../postgres/072_request_latency.sql"))?;
+            version = 72;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,

@@ -135,7 +135,8 @@ ALTER TABLE events
     ADD COLUMN bool_flag boolean,
     ADD COLUMN boot_machine text COLLATE "C",
     ADD COLUMN boot_id text COLLATE "C",
-    ADD COLUMN has_attachment boolean;
+    ADD COLUMN has_attachment boolean,
+    ADD COLUMN runner_id text COLLATE "C";
 CREATE INDEX events_failed_command_activity ON events(aggregate_id,created_unix_ms)
     WHERE kind='command.updated' AND entity_state='failed';
 CREATE INDEX events_accepted_command_activity ON events(aggregate_id)

@@ -2,6 +2,16 @@ use super::*;
 use factory_protocol::input_purges::*;
 use std::collections::{BTreeMap, BTreeSet};
 
+const NEXT_PURGE_SQL: &str = "SELECT ticket_id,prepared FROM input_purges p WHERE complete=0
+    AND ((prepared=0 AND checked_ms<=$1) OR (prepared=1
+        AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)))
+    ORDER BY checked_ms,rowid LIMIT 1";
+
+const NEXT_SCOPED_RECEIPT_SQL: &str = "WITH scoped AS MATERIALIZED (
+    SELECT request_id FROM request_scopes WHERE scope_id=ANY($1::text[]))
+    SELECT r.rowid,r.id FROM scoped s JOIN requests r ON r.id=s.request_id
+    WHERE r.rowid>$2 AND r.has_attachment ORDER BY r.rowid LIMIT 1";
+
 pub(super) fn remember(tx: &Transaction<'_>, ticket: TicketId, command: CommandId) -> Result<()> {
     tx.execute("INSERT INTO intent_input_commands(ticket_id,command_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
         params![ticket.to_string(), command.to_string()])?;
@@ -195,16 +205,7 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     }
     // An undeleted Intent owns its historical session references too, even when it is done.
     let session_ids = roots.iter().map(ToString::to_string).chain(selected.iter().cloned()).collect::<BTreeSet<_>>();
-    let mut stmt = tx.prepare("WITH retained AS MATERIALIZED (
-        SELECT t.id,t.key,t.execution_command,t.requested_session FROM tickets t WHERE project_id=$1 AND NOT EXISTS(
-            SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-        ), links AS (
-          SELECT id,execution_command,requested_session FROM retained
-          UNION ALL SELECT t.id,e.command_id,e.requested_session_id
-              FROM retained t JOIN events e ON e.aggregate_id=t.id
-              WHERE e.ticket_id=t.id)
-        SELECT COALESCE(NULLIF(t.key,''),t.id) FROM links l JOIN retained t ON t.id=l.id
-        WHERE l.execution_command=ANY($2::text[]) OR l.requested_session=ANY($3::text[]) LIMIT 1")?;
+    let mut stmt = tx.prepare(RETAINED_SESSION_SQL)?;
     let shared: Option<String> = stmt.query_row(params![current.project_id.to_string(),
         selected.iter().cloned().collect::<Vec<_>>(),session_ids.iter().cloned().collect::<Vec<_>>()],
         |row| row.get(0)).optional()?;
@@ -295,6 +296,17 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     finish(tx, ticket)
 }
 
+// Start with the small deletion scope, not every retained ticket and its history.
+// Historical references still protect completed and re-routed intents.
+const RETAINED_SESSION_SQL: &str = "WITH owners AS (
+    SELECT id FROM tickets WHERE project_id=$1 AND execution_command=ANY($2::text[])
+    UNION SELECT id FROM tickets WHERE project_id=$1 AND requested_session=ANY($3::text[])
+    UNION SELECT ticket_id FROM events WHERE command_id=ANY($2::text[]) AND ticket_id=aggregate_id
+    UNION SELECT ticket_id FROM events WHERE requested_session_id=ANY($3::text[]) AND ticket_id=aggregate_id)
+    SELECT COALESCE(NULLIF(t.key,''),t.id) FROM owners o JOIN tickets t ON t.id=o.id
+    WHERE t.project_id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+    LIMIT 1";
+
 fn redact_scoped(value: &mut serde_json::Value, ids: &BTreeSet<String>) -> usize {
     if let Some(object) = value.as_object() {
         if ["id", "ticket_id", "command_id", "root_command_id"].iter()
@@ -311,6 +323,10 @@ fn redact_scoped(value: &mut serde_json::Value, ids: &BTreeSet<String>) -> usize
 
 #[derive(Default)]
 struct CleanupCursor { phase: usize, item: usize, after: u64 }
+
+const CLEANUP_MAX_STEPS: usize = 32;
+const CLEANUP_MAX_BYTES: usize = 512 * 1024;
+const CLEANUP_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl CleanupCursor {
     fn advance_phase(&mut self) {
@@ -350,26 +366,24 @@ pub(super) fn purge_command_inputs(tx: &Transaction<'_>,command: CommandId) -> R
 }
 
 fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
+    let started = std::time::Instant::now();
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM input_purge_jobs WHERE ticket_id=$1 AND complete=0)",
         [ticket.to_string()], |row| row.get::<_, bool>(0))? { return Ok(()); }
     let mut ids = BTreeSet::from([ticket.to_string()]);
     let mut stmt = tx.prepare("SELECT command_id FROM input_purge_commands WHERE ticket_id=$1 ORDER BY command_id")?;
     let commands = stmt.query_map([ticket.to_string()], |row| row.get::<_, String>(0))?.collect::<pg::Result<Vec<_>>>()?;
     ids.extend(commands.iter().cloned());
-    for command in &commands {
-        let mut stmt = tx.prepare("SELECT id FROM questions WHERE command_id=$1")?;
-        for id in stmt.query_map([command], |row| row.get::<_, String>(0))? { ids.insert(id?); }
-    }
+    let mut stmt = tx.prepare("SELECT id FROM questions WHERE command_id=ANY($1::text[])")?;
+    for id in stmt.query_map([commands.clone()], |row| row.get::<_, String>(0))? { ids.insert(id?); }
     let mut cursor = tx.query_row("SELECT cleanup_phase,cleanup_item,cleanup_after
         FROM input_purges WHERE ticket_id=$1",[ticket.to_string()],
         |row|Ok(CleanupCursor {phase:row.get(0)?,item:row.get(1)?,after:row.get(2)?}))?;
     let ordered_ids = ids.iter().cloned().collect::<Vec<_>>();
     let mut bytes = 0usize;
-    // At most 256 records/lookups and 4 MiB per transaction (one larger record
-    // must still fit). Resume durably instead of holding the writer lease for
-    // an entire historical session. Unrelated requests can run between batches.
-    for _ in 0..256 {
-        if bytes >= 4 * 1024 * 1024 { break; }
+    // Yield between records, never interrupt a record or discard its contents.
+    // One large record may exceed the budget; the durable cursor resumes next time.
+    for step in 0..CLEANUP_MAX_STEPS {
+        if !cleanup_step_allowed(step, bytes, started.elapsed()) { break; }
         if let Some(&(table, column, _scope)) = CLEANUP_TABLES.get(cursor.phase) {
             if table=="tickets" {
                 purge_ticket_inputs(tx,ticket)?;
@@ -459,9 +473,7 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             // Use indexed structural references, not substring scans of every
             // historical receipt. Keep fingerprints so replay cannot resurrect bytes.
             let row: Option<(u64, String)> = tx.query_row(
-                "SELECT r.rowid,r.id FROM requests r WHERE r.rowid>$2 AND r.has_attachment
-                 AND EXISTS(SELECT 1 FROM request_scopes s WHERE s.request_id=r.id AND s.scope_id=ANY($1::text[]))
-                 ORDER BY r.rowid LIMIT 1", params![ordered_ids.clone(), cursor.after],
+                NEXT_SCOPED_RECEIPT_SQL, params![ordered_ids.clone(), cursor.after],
                  |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
             if let Some((rowid, id)) = row {
                 cursor.after = rowid;
@@ -492,9 +504,41 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     Ok(())
 }
 
+fn cleanup_step_allowed(step: usize, bytes: usize, elapsed: std::time::Duration) -> bool {
+    step == 0 || (step < CLEANUP_MAX_STEPS && bytes < CLEANUP_MAX_BYTES && elapsed < CLEANUP_TIME_BUDGET)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stateless_request_latency_cleanup_budgets_yield_without_stranding_a_large_record() {
+        use std::time::Duration;
+        assert!(cleanup_step_allowed(0, usize::MAX, Duration::MAX));
+        assert!(cleanup_step_allowed(1, 0, Duration::ZERO));
+        assert!(!cleanup_step_allowed(1, 0, CLEANUP_TIME_BUDGET));
+        assert!(!cleanup_step_allowed(1, CLEANUP_MAX_BYTES, Duration::ZERO));
+        assert!(!cleanup_step_allowed(CLEANUP_MAX_STEPS, 0, Duration::ZERO));
+        assert!(cleanup_step_allowed(CLEANUP_MAX_STEPS - 1, CLEANUP_MAX_BYTES - 1,
+            CLEANUP_TIME_BUDGET - Duration::from_nanos(1)));
+    }
+
+    #[test]
+    fn stateless_request_latency_purge_queries_start_with_scope_and_preserve_historical_owners() {
+        assert!(NEXT_SCOPED_RECEIPT_SQL.contains("FROM request_scopes WHERE scope_id=ANY($1::text[])"));
+        assert!(NEXT_SCOPED_RECEIPT_SQL.contains("r.rowid>$2"));
+        assert!(NEXT_SCOPED_RECEIPT_SQL.contains("ORDER BY r.rowid LIMIT 1"));
+        assert!(!RETAINED_SESSION_SQL.contains("retained AS MATERIALIZED"));
+        assert_eq!(RETAINED_SESSION_SQL.matches("ticket_id=aggregate_id").count(), 2);
+        assert!(RETAINED_SESSION_SQL.contains("NOT EXISTS(SELECT 1 FROM deleted_intents"));
+        assert!(RETAINED_SESSION_SQL.contains("t.project_id=$1"));
+        for sql in [NEXT_SCOPED_RECEIPT_SQL, RETAINED_SESSION_SQL, NEXT_PURGE_SQL] {
+            for forbidden in ["json", "payload", "SELECT *", "OFFSET"] {
+                assert!(!sql.contains(forbidden));
+            }
+        }
+    }
 
     #[test]
     fn stateless_purge_scope_selects_only_typed_relationships_in_the_selected_scope() {
@@ -504,6 +548,33 @@ mod tests {
         assert_eq!(EXPAND_SCOPE_SQL.matches("s.project_id=$1").count(),3);
         assert!(EXPAND_SCOPE_SQL.contains("c.id=ANY($2::text[])"));
         assert!(EXPAND_SCOPE_SQL.contains("target_command_id=ANY($2::text[])"));
+    }
+
+    // Compile-only without explicit database test permission.
+    #[test]
+    fn scoped_shared_session_query_keeps_historical_owners_and_project_boundaries() {
+        let db = Connection::open_test(":memory:").unwrap();
+        db.execute_batch("CREATE TABLE tickets(id text PRIMARY KEY,project_id text,key text,
+                execution_command text,requested_session text);
+            CREATE TABLE deleted_intents(ticket_id text PRIMARY KEY);
+            CREATE TABLE events(command_id text,ticket_id text,aggregate_id text,requested_session_id text);
+            INSERT INTO tickets VALUES('retained','project','KEEP',NULL,NULL),
+                ('foreign','elsewhere','FOREIGN','command','session');
+            INSERT INTO events VALUES('command','retained','retained',NULL)").unwrap();
+        let owner = || db.query_row(RETAINED_SESSION_SQL,
+            params!["project",vec!["command".to_string()],vec!["session".to_string()]],
+            |r| r.get::<_,String>(0)).optional().unwrap();
+        assert_eq!(owner().as_deref(),Some("KEEP"),"Historical execution still owns the session");
+        db.execute_batch("UPDATE events SET command_id=NULL,requested_session_id='session'").unwrap();
+        assert_eq!(owner().as_deref(),Some("KEEP"),"Historical requested session also protects originals");
+        db.execute_batch("UPDATE events SET aggregate_id='unrelated'").unwrap();
+        assert_eq!(owner(),None,"Do not attribute unrelated event references");
+        db.execute_batch("UPDATE events SET aggregate_id='retained';
+            INSERT INTO deleted_intents VALUES('retained')").unwrap();
+        assert_eq!(owner(),None,"Deleted owners release references; other projects do not claim them");
+        db.execute_batch("DELETE FROM deleted_intents; DELETE FROM events;
+            UPDATE tickets SET execution_command='command' WHERE id='retained'").unwrap();
+        assert_eq!(owner().as_deref(),Some("KEEP"),"Current execution owner remains protected");
     }
 
     // Compile-only without explicit database test permission.
@@ -572,21 +643,33 @@ impl Store {
     }
 
     pub fn advance_input_purges(&self) -> Result<()> {
+        self.advance_input_purges_step().map(|_| ())
+    }
+
+    /// True asks the worker to retry soon (more work or a busy foreground writer).
+    pub fn advance_input_purges_step(&self) -> Result<bool> {
+        // Check for work without taking the global writer lock on every idle tick.
+        let cutoff = super::super::unix_ms().saturating_sub(60_000);
+        {
+            let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            let ready: bool = db.query_row(&format!("SELECT EXISTS({NEXT_PURGE_SQL})"),
+                [cutoff], |row| row.get(0))?;
+            if !ready { return Ok(false); }
+        }
         let mut timing = DbTiming::new("input_purge_step");
-        let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
+        let Some(mut db) = self.0.try_write()? else { return Ok(true); };
         timing.acquired();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let next: Option<(String, bool)> = tx.query_row("SELECT ticket_id,prepared FROM input_purges p WHERE complete=0
-            AND ((prepared=0 AND checked_ms<=$1) OR (prepared=1
-                AND NOT EXISTS(SELECT 1 FROM input_purge_jobs j WHERE j.ticket_id=p.ticket_id AND j.complete=0)))
-            ORDER BY checked_ms,rowid LIMIT 1", [super::super::unix_ms().saturating_sub(60_000)],
+        // Recheck under the writer lock; a runner acknowledgement may have finished it.
+        let next: Option<(String, bool)> = tx.query_row(NEXT_PURGE_SQL, [cutoff],
             |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+        let worked = next.is_some();
         if let Some((id, prepared)) = next {
             let ticket = id.parse().map_err(|_| StoreError::Internal)?;
             if prepared { finish(&tx, ticket)?; } else { prepare(&tx, ticket)?; }
         }
         tx.commit()?;
-        Ok(())
+        Ok(worked)
     }
 
     pub fn input_purge_status(&self, ticket: TicketId) -> Result<InputPurgeStatus> {

@@ -23,6 +23,14 @@ fn delete(store: &Store, ticket: &Ticket) {
     store.delete_task(ticket.id, DeleteTask { request_id: RequestId::new() }).unwrap();
 }
 
+fn complete_cleanup(store: &Store, ticket: TicketId) {
+    for _ in 0..2048 {
+        if store.input_purge_status(ticket).unwrap().complete { return; }
+        store.advance_input_purges().unwrap();
+    }
+    panic!("Bounded cleanup did not finish");
+}
+
 fn executed(store: &Store, ticket: &Ticket) -> RunnerCommand {
     let runner = RunnerId::new();
     let stream = store.create_stream(CreateStream { request_id: RequestId::new(), project_id: ticket.project_id,
@@ -57,6 +65,7 @@ fn draft_purge_removes_receipts_and_history_but_not_identical_foreign_attachment
     let (other, _) = task(&store, p.id, true); // Same bytes, independent ownership.
     delete(&store, &ticket);
     store.advance_input_purges().unwrap();
+    complete_cleanup(&store, ticket.id);
     assert!(store.input_purge_status(ticket.id).unwrap().complete);
     let replay = store.submit_task(body).unwrap();
     assert!(replay.files.is_empty(), "A cached request must never resurrect the original");
@@ -116,7 +125,8 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
         InputPurgeReport { complete: true, blocker: None }), Err(StoreError::WorkConflict)));
     let result = store.report_input_purge(command.runner_id, jobs[0].request_id,
         InputPurgeReport { complete: true, blocker: None }).unwrap();
-    assert!(result.complete);
+    assert_eq!(result.ticket_id, ticket.id);
+    complete_cleanup(&store, ticket.id);
     assert!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files.is_empty());
     let archived = store.archive(command.id, 0, None).unwrap();
     let archived_str = serde_json::to_string(&archived.entries).unwrap();
@@ -185,6 +195,7 @@ fn migration_seeds_existing_deleted_intents_without_restoring_their_bytes() {
     let store = Store::open_test(&path).unwrap();
     assert!(!store.input_purge_status(tid).unwrap().complete);
     store.advance_input_purges().unwrap();
+    complete_cleanup(&store, tid);
     assert!(store.input_purge_status(tid).unwrap().complete);
 }
 
@@ -288,10 +299,7 @@ fn large_history_cleanup_is_batched_restart_safe_and_preserves_receipt_fencing()
         "SELECT cleanup_phase,cleanup_item,cleanup_after FROM input_purges WHERE ticket_id=$1",
         [ticket.id.to_string()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).unwrap();
     assert_eq!(resumed,cursor,"Restart must retain the exact relational checkpoint");
-    for _ in 0..10 {
-        if store.input_purge_status(ticket.id).unwrap().complete { break; }
-        store.advance_input_purges().unwrap();
-    }
+    complete_cleanup(&store, ticket.id);
     assert!(store.input_purge_status(ticket.id).unwrap().complete);
     assert!(store.submit_task(body).unwrap().files.is_empty());
     let remaining: u64 = db.query_row("SELECT count(*) FROM events

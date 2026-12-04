@@ -839,8 +839,8 @@ pub(super) fn insert_event(tx: &Connection, kind: &str, aggregate_id: &str, payl
             source_command_id,reviewer_id,previous_command_id,previous_root_id,retry_of_command_id,
             requested_session_id,entity_key,entity_state,command_kind,agent_role,agent_phase,
             direct_merge,action,outcome,reason,solution,mcp_blocker_id,mcp_blocker_optional,
-            bool_flag,boot_machine,boot_id,has_attachment)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)
+            bool_flag,boot_machine,boot_id,has_attachment,runner_id)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
          RETURNING sequence",
         params![
             kind, aggregate_id, crate::unix_ms(), m.project_id, m.ticket_id, m.command_id,
@@ -848,7 +848,7 @@ pub(super) fn insert_event(tx: &Connection, kind: &str, aggregate_id: &str, payl
             m.retry_of_command_id, m.requested_session_id, m.entity_key, m.entity_state,
             m.command_kind, m.agent_role, m.agent_phase, m.direct_merge, m.action, m.outcome,
             m.reason, m.solution, m.mcp_blocker_id, m.mcp_blocker_optional, m.bool_flag,
-            m.boot_machine, m.boot_id, m.has_attachment,
+            m.boot_machine, m.boot_id, m.has_attachment, payload.get("runner_id").and_then(|v| v.as_str()),
         ],
         |r| r.get(0),
     )?;

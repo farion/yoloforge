@@ -167,6 +167,22 @@ impl Pool {
         })
     }
 
+    /// Background maintenance must not occupy a pool slot while queued behind
+    /// foreground writers. No work has started when this returns None.
+    pub fn try_write(&self) -> Result<Option<Lease>> {
+        let Some(connection) = self.general.try_get() else { return Ok(None); };
+        let acquired: bool = match connection.query_row(
+            "SELECT pg_try_advisory_lock(74320001)", [], |r| r.get(0)) {
+            Ok(acquired) => acquired,
+            Err(error) => {
+                connection.broken.set(true);
+                return Err(error);
+            }
+        };
+        if !acquired { return Ok(None); }
+        Ok(Some(Lease { connection, writer: true }))
+    }
+
     pub fn read(&self) -> Result<Lease> {
         let connection = self.readers.get().map_err(|_| {
             Error::Configuration(
@@ -199,6 +215,24 @@ mod tests {
             )
             .unwrap();
         Arc::new(Pool::new(connection).unwrap())
+    }
+
+    #[test]
+    fn background_writer_yields_instead_of_waiting_for_a_foreground_writer() {
+        let pool = pool();
+        let foreground = pool.get().unwrap();
+        let started = std::time::Instant::now();
+        assert!(pool.try_write().unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        drop(foreground);
+        let maintenance = pool.try_write().unwrap().expect("Returned writer is reusable");
+        drop(maintenance);
+        // A successful maintenance lease must release its session advisory lock.
+        let reader = pool.read().unwrap();
+        let unlocked: bool = reader.query_row("SELECT pg_try_advisory_lock(74320001)",
+            [], |r| r.get(0)).unwrap();
+        assert!(unlocked);
+        reader.execute_batch("SELECT pg_advisory_unlock(74320001)").unwrap();
     }
 
     #[test]

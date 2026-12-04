@@ -1,5 +1,38 @@
 use super::*;
 
+const EVENT_HISTORY_SQL: &str = "SELECT sequence,kind,aggregate_id,created_unix_ms,
+    entity_state,command_kind,agent_phase,runner_id FROM events WHERE sequence<$1
+    ORDER BY sequence DESC NULLS LAST LIMIT 101";
+
+fn event_history_summary(
+    header: (u64, String, String, u64),
+    state: Option<String>,
+    command_kind: Option<String>,
+    phase: Option<String>,
+    runner_id: Option<String>,
+) -> FactoryEvent {
+    let (sequence, kind, aggregate_id, created_unix_ms) = header;
+    let mut payload = serde_json::Map::new();
+    for (key, value) in [("state", state), ("kind", command_kind), ("runner_id", runner_id)] {
+        if let Some(value) = value { payload.insert(key.into(), value.into()); }
+    }
+    if let Some(phase) = phase {
+        payload.insert("agent_progress".into(), serde_json::json!({"phase": phase}));
+    }
+    FactoryEvent { sequence, kind, aggregate_id, created_unix_ms, payload: payload.into() }
+}
+
+fn event_history_page(mut events: Vec<FactoryEvent>) -> Result<EventHistoryPage> {
+    let more = events.len() > 100;
+    events.truncate(100);
+    let next_before = if more { events.last().map(|e| e.sequence) } else { None };
+    events.reverse();
+    let page = EventHistoryPage { events, next_before };
+    // Fail explicitly instead of silently truncating originals or cursor pages.
+    if serde_json::to_vec(&page)?.len() > 200_000 { return Err(StoreError::Internal); }
+    Ok(page)
+}
+
 pub(super) fn require_intent_attention(tx: &Transaction<'_>, ticket: &Ticket, reason: &str) -> Result<()> {
     report_intent_problem(tx, ticket, reason, None)
 }
@@ -617,27 +650,20 @@ impl Store {
         Ok(())
     }
     pub fn event_history(&self, before: Option<u64>) -> Result<EventHistoryPage> {
+        let mut timing = DbTiming::new("event_history");
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let mut events = super::structured_storage::query_events(
-            &db,
-            "SELECT sequence,kind,aggregate_id,created_unix_ms FROM events WHERE sequence<$1 ORDER BY sequence DESC NULLS LAST LIMIT 101",
+        timing.acquired();
+        // The global log renders these scalar fields only. Do not fetch prompts,
+        // results or event_nodes and then discard them after deserialization.
+        let mut stmt = db.prepare(EVENT_HISTORY_SQL)?;
+        let events = stmt.query_map(
             [before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64)],
-        )?;
-        for e in &mut events {
-            defer_binary(&mut e.payload);
-        }
-        let more = events.len() > 100;
-        events.truncate(100);
-        let next_before = if more {
-            events.last().map(|e| e.sequence)
-        } else {
-            None
-        };
-        events.reverse();
-        Ok(EventHistoryPage {
-            events,
-            next_before,
-        })
+            |r| Ok(event_history_summary(
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
+                r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?,
+            )),
+        )?.collect::<pg::Result<Vec<_>>>()?;
+        event_history_page(events)
     }
     pub fn notifications(&self, owner: &str, before: Option<u64>) -> Result<NotificationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -668,5 +694,57 @@ impl Store {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod event_history_tests {
+    use super::*;
+
+    fn summary(sequence: u64) -> FactoryEvent {
+        event_history_summary((sequence, "command.updated".into(), CommandId::new().to_string(), u64::MAX),
+            Some("succeeded".into()), Some("run_agent".into()), Some("completed".into()),
+            Some(RunnerId::new().to_string()))
+    }
+
+    #[test]
+    fn stateless_request_latency_history_is_one_metadata_query_without_payload_hydration() {
+        for forbidden in ["event_nodes", "payload", "SELECT *", "JOIN", "OFFSET"] {
+            assert!(!EVENT_HISTORY_SQL.contains(forbidden));
+        }
+        assert!(EVENT_HISTORY_SQL.contains("sequence<$1"));
+        assert!(EVENT_HISTORY_SQL.contains("ORDER BY sequence DESC NULLS LAST LIMIT 101"));
+        let event = summary(1);
+        assert_eq!(event.payload["state"], "succeeded");
+        assert_eq!(event.payload["kind"], "run_agent");
+        assert_eq!(event.payload["agent_progress"]["phase"], "completed");
+        assert!(event.payload.get("runner_id").is_some());
+        assert!(event.payload.get("prompt").is_none());
+        assert!(event.payload.get("result").is_none());
+    }
+
+    #[test]
+    fn stateless_request_latency_history_size_and_cursor_keep_complete_pages_without_gaps() {
+        let first = event_history_page((22..=122).rev().map(summary).collect()).unwrap();
+        assert_eq!(first.events.len(), 100);
+        assert_eq!(first.events.first().unwrap().sequence, 23);
+        assert_eq!(first.events.last().unwrap().sequence, 122);
+        assert_eq!(first.next_before, Some(23));
+        let bytes = serde_json::to_vec(&first).unwrap().len();
+        println!("100 event summaries: {bytes} uncompressed JSON bytes");
+        assert!(bytes < 200_000);
+        let older = event_history_page((1..23).rev().map(summary).collect()).unwrap();
+        assert_eq!(older.next_before, None);
+        assert_eq!(older.events.last().unwrap().sequence + 1, first.events[0].sequence);
+        let empty = event_history_page(Vec::new()).unwrap();
+        assert!(empty.events.is_empty());
+        assert!(empty.next_before.is_none());
+    }
+
+    #[test]
+    fn stateless_request_latency_history_rejects_oversize_metadata_without_altering_it() {
+        let mut event = summary(1);
+        event.aggregate_id = "x".repeat(200_000);
+        assert!(matches!(event_history_page(vec![event]), Err(StoreError::Internal)));
     }
 }

@@ -34,6 +34,9 @@ pub struct ArchiveWindow {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EventHistoryPage {
+    /// Global log summaries, not complete domain event bodies. Payload includes
+    /// only state, kind, agent_progress.phase and the historical runner_id.
+    /// Original bodies remain available through the cursor-based /v1/events API.
     pub events: Vec<FactoryEvent>,
     pub next_before: Option<u64>,
 }

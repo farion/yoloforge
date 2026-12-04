@@ -69,6 +69,7 @@ pub struct DesktopRead {
 
 impl Store {
     pub fn desktop_view(&self, query: &ViewQuery) -> Result<DesktopRead> {
+        let mut timing = DbTiming::new("desktop_view");
         if query.q.chars().count()>1024 || query.q.contains('\0')
             || query.page_size.is_some_and(|size|size==0 || size>PAGE_SIZE)
             || !matches!((query.before_key,query.before_id.as_ref()),(None,None)|(Some(0..=9223372036854775807),Some(_)))
@@ -89,6 +90,7 @@ impl Store {
         let mut snapshot = DurableSnapshot::default();
         {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
+            timing.acquired();
             snapshot.cursor = db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row| row.get(0))?;
             // Project selection metadata. Original project settings are fetched
             // only for the selected project, not for every project in the list.

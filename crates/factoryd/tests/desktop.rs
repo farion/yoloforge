@@ -427,6 +427,25 @@ fn history_pages_are_complete_stable_and_newest_first_without_cursor_gaps() {
     assert_eq!(store.events(latest, 100).unwrap().events.len(), 0);
 }
 
+#[test]
+fn history_summaries_do_not_load_or_modify_large_original_event_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open_test(&dir.path().join("db")).unwrap();
+    let p = project(&store);
+    let mut body = submission(p.id, true);
+    let file = PromptFile::from_bytes("large.txt".into(), &vec![b'x'; 1_000_000]).unwrap();
+    body.files = vec![file.clone()];
+    let ticket = store.submit_task(body).unwrap();
+    for _ in 0..3 {
+        let page = store.event_history(None).unwrap();
+        assert!(serde_json::to_vec(&page).unwrap().len() <= 200_000);
+        assert!(page.events.iter().all(|e| e.payload.get("files").is_none()));
+    }
+    assert_eq!(store.task_payload(ticket.id).unwrap().files, vec![file.clone()]);
+    assert!(store.events(0, 100).unwrap().events.iter()
+        .any(|e| e.aggregate_id == ticket.id.to_string() && e.payload.to_string().contains(&file.data)));
+}
+
 #[tokio::test]
 async fn presence_is_registration_fenced_scoped_and_not_recovered_as_live_after_server_restart() {
     let dir = tempfile::tempdir().unwrap();
