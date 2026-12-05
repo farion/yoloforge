@@ -1,7 +1,7 @@
 //! Fence new acknowledgements while a desktop replaces an idle local runner.
 use super::*;
 
-const WORK_STATUS_SQL: &str = "SELECT
+pub(super) const WORK_STATUS_SQL: &str = "SELECT
     EXISTS(SELECT 1 FROM commands WHERE runner_id=$1 AND state IN ('pending','accepted'))
     OR EXISTS(SELECT 1 FROM streams WHERE runner_id=$1 AND status NOT IN ('idle','completed'))";
 

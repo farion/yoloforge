@@ -1828,9 +1828,31 @@ impl FactoryClient {
     pub async fn register_with_native_boot(
         &self, body: &RegisterRunner, native_boot: Option<&NativeRunnerBoot>,
     ) -> Result<Registration, ClientError> {
+        self.register_with_workspace(body, native_boot, None).await
+    }
+
+    pub async fn enroll_runner(&self, runner: RunnerId, name: &str) -> Result<DeviceCredential, ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/desktop/runners/{runner}/enroll", self.base))
+            .json(&RunnerName { name: name.to_owned() }).send().await).await
+    }
+
+    pub async fn remove_runner(&self, runner: RunnerId) -> Result<(), ClientError> {
+        Self::decode(self.http.delete(format!("{}/v1/desktop/runners/{runner}", self.base)).send().await).await
+    }
+
+    pub async fn register_with_workspace(
+        &self, body: &RegisterRunner, native_boot: Option<&NativeRunnerBoot>, workspace: Option<&std::path::Path>,
+    ) -> Result<Registration, ClientError> {
         let mut request = self.http.post(format!("{}/v1/runners/register", self.base)).json(body);
         if let Some(boot) = native_boot {
             request = request.header(NATIVE_RUNNER_BOOT_HEADER, format!("{}:{}", boot.machine, boot.boot));
+        }
+        // An optional header keeps the strict registration JSON compatible
+        // with older Factory versions. Quote the path to escape control bytes.
+        if let Some(path) = workspace.and_then(|path| path.to_str()).filter(|path| path.len() <= 2048) {
+            if let Ok(value) = serde_json::to_string(path) {
+                request = request.header(RUNNER_WORKSPACE_HEADER, value);
+            }
         }
         Self::decode(request.send().await).await
     }

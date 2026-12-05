@@ -150,6 +150,9 @@ pub fn router_with_shutdown(
         .route("/v1/me", get(desktop::me))
         .route("/v1/desktop/snapshot", get(desktop_snapshot))
         .route("/v1/desktop/runners/{id}/work-status", get(desktop::runner_work_status))
+        .route("/v1/desktop/runners/{id}", get(desktop::runner_details)
+            .put(desktop::rename_runner).delete(desktop::remove_runner))
+        .route("/v1/desktop/runners/{id}/enroll", post(desktop::enroll_runner))
         .route("/v1/desktop/projects/{id}/intent-archive", get(desktop::intent_archive))
         .route("/v1/desktop/presence", get(desktop::presence))
         .route("/v1/desktop/clients", get(desktop::clients))
@@ -765,7 +768,7 @@ async fn register(
     headers: HeaderMap,
     body: Result<Json<RegisterRunner>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(body)) = body else {
+    let Ok(Json(mut body)) = body else {
         return error(
             StatusCode::BAD_REQUEST,
             ErrorCode::InvalidRequest,
@@ -806,6 +809,17 @@ async fn register(
             );
         }
     }
+    let workspace = headers.get(RUNNER_WORKSPACE_HEADER)
+        .filter(|value| value.as_bytes().len() <= 4096)
+        .and_then(|value| serde_json::from_slice::<String>(value.as_bytes()).ok())
+        .filter(|value| !value.is_empty() && value.len() <= 2048 && !value.contains('\0'));
+    let (store, runner, preferred) = (app.store.clone(), body.id, body.name.clone());
+    body.name = match tokio::task::spawn_blocking(move || store.identify_runner(runner, &preferred, workspace)).await {
+        Ok(Ok(name)) => name,
+        Ok(Err(StoreError::NotFound)) => return error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Runner was removed"),
+        Ok(Err(err)) => return db_error(err, RequestId::new()),
+        Err(_) => return db_error(StoreError::Internal, RequestId::new()),
+    };
     if body
         .capabilities
         .iter()
@@ -1123,7 +1137,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         draft_resets: durable.draft_resets,
         intent_problems: durable.intent_problems,
         directs: durable.directs,
-        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into(), factory_protocol::project_sync::REPAIR_CAPABILITY.into()],
+        server_capabilities: vec![DESKTOP_PRESENCE_CAPABILITY.into(), RUNNER_MANAGEMENT_CAPABILITY.into(), DISCUSSION_CAPABILITY.into(), DISCUSSION_PROMPT_CAPABILITY.into(), MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into(), SESSION_PROMPT_QUEUE_CAPABILITY.into(), SESSION_PROMPT_STEERING_CAPABILITY.into(), TARGET_GIT_CAPABILITY.into(), RUNNER_RESTART_CAPABILITY.into(), factory_protocol::directs::CAPABILITY.into(), DELETE_FAILED_TASK_CAPABILITY.into(), DELETE_INACTIVE_TASK_CAPABILITY.into(), DELETE_TASK_CAPABILITY.into(), DRAFT_RESET_CAPABILITY.into(), MERGER_DRAFT_RESET_CAPABILITY.into(), CANCEL_INTENT_CAPABILITY.into(), factory_protocol::releases::CAPABILITY.into(), INTENT_ACTION_CAPABILITY.into(), factory_protocol::project_sync::REPAIR_CAPABILITY.into()],
         token_totals: durable.token_totals,
         session_activity_unix_ms: durable.session_activity_unix_ms,
         command_failed_unix_ms: durable.command_failed_unix_ms,

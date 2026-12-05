@@ -968,52 +968,53 @@ async fn run(mut args: Args) -> Result<()> {
                 input.capabilities.push(DRAFT_RESET_CAPABILITY.into());
                 input.capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
             }
-            let mut result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+            let workspace = args.workspace_root.as_deref();
+            let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY
                     && c != factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|cap| cap != factory_protocol::releases::CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|capability| capability != REVIEWED_PUBLICATION_CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400)
                 && input.capabilities.iter().any(|capability| capability == MERGER_DRAFT_RESET_CAPABILITY)
             {
                 input.capabilities.retain(|capability| capability != MERGER_DRAFT_RESET_CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400)
                 && input.capabilities.iter().any(|capability| capability == DRAFT_RESET_CAPABILITY)
             {
                 input.capabilities.retain(|capability| capability != DRAFT_RESET_CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|capability| capability != INTENT_RECOVERY_CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                  input.capabilities.retain(|capability| capability != MERGER_RECOVERY_CAPABILITY);
                  input.capabilities.retain(|capability| capability != REVIEWED_MERGER_CAPABILITY);
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400)
                 && fit_registration_to_v018(&mut input.capabilities)
             {
                 // 0.1.18 supports Merger and checkpoint handoff but caps the
                 // registration at 18 capabilities. Preserve both for recovery.
-                result = client.register_with_native_boot(&input, native_boot.as_ref()).await;
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 // Older servers cap registration at 16 capability strings.
                 legacy_registration_capabilities(&mut input.capabilities);
-                result = client.register(&input).await;
+                result = client.register_with_workspace(&input, None, workspace).await;
             }
             result
         };

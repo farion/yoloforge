@@ -34,7 +34,7 @@ impl LocalRunner {
     pub fn visible(&self, server: &str) -> bool {
         self.server == server && !self.removed
     }
-    fn root(&self) -> Result<PathBuf> {
+    pub(crate) fn root(&self) -> Result<PathBuf> {
         Ok(if self.legacy {
             crate::persistence::data_dir()?.join("local")
         } else {
@@ -49,6 +49,7 @@ pub enum Action {
     Add,
     Restore,
     Remove(RunnerId),
+    RemoveRemote(RunnerId),
     Restart { id: RunnerId, recovery_start: bool },
 }
 pub struct Report {
@@ -609,18 +610,15 @@ async fn create(client: &FactoryClient, runner: &mut LocalRunner) -> Result<()> 
     let credential: DeviceCredential = if credential_path.exists() {
         serde_json::from_slice(&fs::read(&credential_path)?)?
     } else {
-        let credential = client
-            .create_device(&CreateDevice {
-                name: runner.name.clone(),
-                role: DeviceRole::Runner,
-                runner_id: Some(runner.id),
-            })
-            .await?;
+        let credential = client.enroll_runner(runner.id, &runner.name).await?;
         // Save identity and secret together so a crash cannot lose the revocation ID.
         atomic_json(&credential_path, &credential)?;
         credential
     };
     validate_runner_credential(runner.id, &credential)?;
+    if runner.device.is_none() {
+        runner.name.clone_from(&credential.device.name);
+    }
     let token_path = root.join("runner.token");
     let old_token = read_runner_token(&token_path)?;
     if old_token.as_deref() != Some(credential.token.as_str()) {
@@ -711,10 +709,19 @@ async fn remove(
     // resurrect a runner whose removal was confirmed.
     runners[index].removing = true;
     atomic_json(catalog, &runners)?;
-    stop(&runners[index]).await?;
-    if let Some(device) = runners[index].device {
-        client.revoke_device(device).await?;
+    if let Err(error) = client.remove_runner(runners[index].id).await {
+        use factory_protocol::client::ClientError;
+        let never_enrolled = runners[index].device.is_none() && matches!(&error,
+            ClientError::Http { code: Some(ErrorCode::NotFound), .. });
+        if !never_enrolled {
+            if matches!(&error, ClientError::Http { code: Some(ErrorCode::WorkConflict), .. }) {
+                runners[index].removing = false;
+                atomic_json(catalog, &runners)?;
+            }
+            return Err(error.into());
+        }
     }
+    stop(&runners[index]).await?;
     runners[index].removed = true;
     runners[index].removing = false;
     atomic_json(catalog, &runners)?;
@@ -724,6 +731,10 @@ async fn remove(
 pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Report {
     let starts_runner = matches!(&action, Action::Add | Action::Restore | Action::Restart { .. });
     let result = async {
+        if let Action::RemoveRemote(id) = action {
+            client.remove_runner(id).await?;
+            return Ok(Some(crate::tr!("Runner aus der Factory entfernt.").into()));
+        }
         let dir = config_dir()?;
         let _lock = lock(&dir)?;
         let catalog = dir.join("local-runners.json");
@@ -734,10 +745,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                 let mut runner = LocalRunner {
                     id,
                     server: server.into(),
-                    name: crate::tr!(
-                        "Lokaler Runner {}",
-                        runners.iter().filter(|r| r.server == server).count() + 1
-                    ),
+                    name: "Local Runner 1".into(),
                     removing: false,
                     removed: false,
                     restarting: None,
@@ -765,6 +773,7 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
                         .into(),
                 )
             }
+            Action::RemoveRemote(_) => unreachable!(),
             Action::Restart { id, recovery_start } => {
                 let index = runners.iter().position(|r| r.id == id && r.visible(server))
                     .context(crate::tr!("Dieser Runner wird nicht von der GUI verwaltet"))?;
@@ -822,6 +831,10 @@ pub async fn perform(client: &FactoryClient, server: &str, action: Action) -> Re
 }
 
 fn runner_action_message(starts_runner: bool, error: &anyhow::Error) -> Option<String> {
+    use factory_protocol::client::ClientError;
+    if matches!(error.downcast_ref::<ClientError>(), Some(ClientError::Http { code: Some(ErrorCode::WorkConflict), .. })) {
+        return Some(crate::tr!("Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen.").into());
+    }
     if error.is::<ConfirmationPending>() {
         return Some(crate::tr!("Der Runner läuft lokal und wartet auf Verbindung zur Factory oder auf OpenCode.").into());
     }

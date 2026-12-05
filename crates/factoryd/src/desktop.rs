@@ -1,5 +1,60 @@
 use super::*;
 
+fn runner_admin_required() -> Response {
+    error(StatusCode::FORBIDDEN, ErrorCode::Unauthorized, "Admin access required for runner management")
+}
+
+pub(super) async fn enroll_runner(
+    State(app): State<App>, Path(id): Path<RunnerId>,
+    axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunnerName>,
+) -> Response {
+    if principal.role != DeviceRole::Admin { return runner_admin_required(); }
+    let mut response = db_call(RequestId::new(), move || app.store.enroll_runner(id, &body.name)).await;
+    response.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    response
+}
+
+pub(super) async fn runner_details(State(app): State<App>, Path(id): Path<RunnerId>) -> Response {
+    db_call(RequestId::new(), move || app.store.runner_details(id)).await
+}
+
+pub(super) async fn rename_runner(
+    State(app): State<App>, Path(id): Path<RunnerId>,
+    axum::Extension(principal): axum::Extension<Principal>, Json(body): Json<RunnerName>,
+) -> Response {
+    if principal.role != DeviceRole::Admin { return runner_admin_required(); }
+    let mut registry = app.registry.write().await;
+    let store = app.store.clone();
+    match tokio::task::spawn_blocking(move || store.rename_runner(id, &body.name)).await {
+        Ok(Ok(Some(name))) => {
+            if let Some(entry) = registry.entries.get_mut(&id) { entry.input.name.clone_from(&name); }
+            registry.revision.0 += 1;
+            Json(RunnerName { name }).into_response()
+        }
+        Ok(Ok(None)) => error(StatusCode::CONFLICT, ErrorCode::RunnerConflict, "Runner name already in use"),
+        Ok(Err(err)) => db_error(err, RequestId::new()),
+        Err(_) => db_error(StoreError::Internal, RequestId::new()),
+    }
+}
+
+pub(super) async fn remove_runner(
+    State(app): State<App>, Path(id): Path<RunnerId>, axum::Extension(principal): axum::Extension<Principal>,
+) -> Response {
+    if principal.role != DeviceRole::Admin { return runner_admin_required(); }
+    let mut registry = app.registry.write().await;
+    let store = app.store.clone();
+    match tokio::task::spawn_blocking(move || store.remove_runner(id)).await {
+        Ok(Ok(())) => {
+            registry.entries.remove(&id);
+            registry.instances.remove(&id);
+            registry.revision.0 += 1;
+            Json(()).into_response()
+        }
+        Ok(Err(err)) => db_error(err, RequestId::new()),
+        Err(_) => db_error(StoreError::Internal, RequestId::new()),
+    }
+}
+
 pub(super) async fn runner_work_status(
     State(app): State<App>, Path(id): Path<RunnerId>,
     axum::Extension(principal): axum::Extension<Principal>,

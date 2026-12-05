@@ -11,6 +11,143 @@ use std::collections::BTreeMap;
 
 pub(crate) const ABOUT_GITHUB: &str = "https://github.com/farion/yoloforge";
 
+pub struct RunnerEditor {
+    id: RunnerId,
+    original: String,
+    name: String,
+    metadata: String,
+    workspace: Option<String>,
+    draft: egui::Id,
+    lookup: Option<u64>,
+    saving: Option<u64>,
+    registered: bool,
+    confirm_remove: bool,
+}
+
+impl RunnerEditor {
+    pub(crate) fn new(app: &mut App, id: RunnerId, name: String, metadata: String) -> Self {
+        let draft = egui::Id::new(("runner-name-draft", &app.server, id));
+        let edited = app.backend.context().data(|data| data.get_temp::<String>(draft));
+        let registered = app.snapshot.as_ref().is_some_and(|s| s.runners.iter().any(|r| r.id == id));
+        let lookup = (app.online && registered && !crate::infrastructure::runner_management_incompatible(app))
+            .then(|| Self::request(app, id, "GET", Value::Null));
+        Self { id, name: edited.unwrap_or_else(|| name.clone()), original: name, metadata,
+            workspace: None, draft, lookup, saving: None, registered, confirm_remove: false }
+    }
+
+    fn request(app: &mut App, id: RunnerId, method: &str, body: Value) -> u64 {
+        let request = app.next_request;
+        app.next_request += 1;
+        app.backend.request(request, method.into(), format!("/v1/desktop/runners/{id}"), body);
+        request
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui, app: &mut App, height: f32, modal: egui::Id) -> bool {
+        if let Some(result) = self.lookup.and_then(|id| app.responses.remove(&id)) {
+            self.lookup = None;
+            match result.map(|value| serde_json::from_value::<RunnerDetails>(value)) {
+                Ok(Ok(details)) => {
+                    if self.name == self.original { self.name.clone_from(&details.name); }
+                    self.original = details.name;
+                    self.workspace = details.workspace_path;
+                }
+                failure => {
+                    app.action_errors.push((crate::overview::now_ms(), format!("Runner details: {failure:?}")));
+                    app.notice_error(crate::tr!("Runner-Pfad konnte nicht geladen werden. Details stehen im Log."));
+                }
+            }
+        }
+        if let Some(result) = self.saving.and_then(|id| app.responses.remove(&id)) {
+            self.saving = None;
+            match result {
+                Ok(_) => {
+                    self.original = self.name.trim().to_owned();
+                    self.name.clone_from(&self.original);
+                    ui.ctx().data_mut(|data| data.remove::<String>(self.draft));
+                    app.notice_success(crate::tr!("Runner umbenannt."));
+                }
+                Err(failure) => {
+                    app.action_errors.push((crate::overview::now_ms(), failure.message.clone()));
+                    app.notice_error(if failure.message.contains("Runner name already in use") {
+                        crate::tr!("Dieser Runner-Name ist bereits vergeben.")
+                    } else { crate::tr!("Runner-Name konnte nicht gespeichert werden. Details stehen im Log.") });
+                }
+            }
+        }
+        let admin = app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin);
+        let owned = app.local_runners.iter().find(|r| r.id == self.id && r.visible(&app.server));
+        let local_path = owned.and_then(|r| r.root().ok());
+        let locally_managed = owned.is_some();
+        let unavailable = design::offline(app.online)
+            .or(design::incompatible(crate::infrastructure::runner_management_incompatible(app)))
+            .or((!admin).then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+            .or(design::pending(app.local_runners_busy || self.saving.is_some()));
+        let body = egui::ScrollArea::vertical().id_salt((modal, self.confirm_remove))
+            .max_height((height - design::SETTINGS_FOOTER_HEIGHT - 12.0).max(0.0))
+            .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+                if self.confirm_remove {
+                    ui.label(crate::tr!("„{name}“ aus der Factory entfernen?", name = self.original));
+                    ui.label(crate::tr!("Der Zugang wird widerrufen. Der Prozess auf dem anderen Rechner und seine Arbeitsdaten werden nicht verändert."));
+                    return;
+                }
+                design::settings_field(ui, crate::tr!("Name"), |ui| {
+                    let blocked = unavailable.or((!self.registered).then_some(crate::tr!("Der Runner ist noch nicht verbunden.")));
+                    design::action_scope(ui, blocked, |ui| {
+                        if ui.add(design::singleline(&mut self.name).desired_width(f32::INFINITY)).changed() {
+                            ui.ctx().data_mut(|data| data.insert_temp(self.draft, self.name.clone()));
+                        }
+                    });
+                });
+                if let Some(path) = local_path {
+                    design::settings_field(ui, crate::tr!("Lokales Runner-Verzeichnis"), |ui| { ui.label(path.display().to_string()); });
+                }
+                design::settings_field(ui, crate::tr!("Arbeitsverzeichnis"), |ui| {
+                    if self.lookup.is_some() { ui.spinner(); }
+                    else { ui.label(self.workspace.as_deref().unwrap_or(crate::tr!("Nicht gemeldet"))); }
+                });
+                ui.label(&self.metadata);
+            });
+        #[cfg(test)]
+        ui.ctx().data_mut(|data| data.insert_temp(modal.with("test-runner-body"), body.inner_rect));
+        let _ = body;
+        ui.separator();
+        let mut close = false;
+        design::settings_footer(ui, ui.cursor().top() + design::SETTINGS_FOOTER_HEIGHT, |ui| {
+            if self.confirm_remove {
+                let busy = app.snapshot.as_ref().is_some_and(|s| crate::local_runners::busy(s, self.id));
+                if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable
+                    .or(busy.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
+                    app.manage_local_runners(crate::local_runners::Action::RemoveRemote(self.id));
+                    close = true;
+                }
+                if ui.button(crate::tr!("Abbrechen")).clicked() { self.confirm_remove = false; }
+                return;
+            }
+            let name = self.name.trim();
+            let blocked = unavailable.or(design::pending(self.lookup.is_some()))
+                .or((!self.registered).then_some(crate::tr!("Der Runner ist noch nicht verbunden.")))
+                .or((name.is_empty() || name.len() > 80 || name.chars().any(char::is_control))
+                    .then_some(crate::tr!("Bitte einen gültigen Runner-Namen eingeben (max. 80 Byte).")))
+                .or((name == self.original).then_some(crate::tr!("Der Name wurde nicht geändert.")));
+            let save = design::button(ui, egui::Button::new(crate::tr!("Speichern")), blocked);
+            #[cfg(test)]
+            ui.ctx().data_mut(|data| data.insert_temp(modal.with("test-runner-save"), save.rect));
+            if save.clicked() {
+                self.saving = Some(Self::request(app, self.id, "PUT", json!(RunnerName { name: name.into() })));
+            }
+            if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")), unavailable).clicked() {
+                if locally_managed {
+                    app.dialog = Some(Dialog::RemoveLocalRunner { id: self.id, name: self.original.clone() });
+                    close = true;
+                } else {
+                    self.confirm_remove = true;
+                }
+            }
+        });
+        close
+    }
+}
+
 fn show_about(ctx: &egui::Context) -> bool {
     let available = ctx.content_rect().size() - egui::Vec2::splat(2.0 * design::DIALOG_OUTER_GAP);
     let width = available.x.min(available.y * 4.0 / 3.0).clamp(1.0, 840.0);
@@ -69,6 +206,7 @@ pub enum Dialog {
     LocalFactory { starting: bool },
     RemoveLocalRunner { id: RunnerId, name: String },
     RestartLocalRunner { id: RunnerId, name: String },
+    RunnerDetails(Box<RunnerEditor>),
     RemoveOfflineTask(RequestId),
     Task(Box<TaskDialog>),
     TaskQueue(Box<TaskDialog>),
@@ -329,7 +467,7 @@ impl Dialog {
         if matches!(self, Self::ModelSetupRequired | Self::ModelDefaultsConfigured { .. }) {
             content_size.x = content_size.x.min(480.0);
         }
-        if matches!(self, Self::RestartLocalRunner { .. }) {
+        if matches!(self, Self::RestartLocalRunner { .. } | Self::RunnerDetails(_)) {
             content_size.x = content_size.x.min(480.0);
         }
         let width = content_size.x;
@@ -341,6 +479,8 @@ impl Dialog {
             Self::LocalFactory { .. } => crate::tr!("Lokale Factory").into(),
             Self::RemoveLocalRunner { .. } => crate::tr!("Lokalen Runner entfernen").into(),
             Self::RestartLocalRunner { .. } => crate::tr!("Lokalen Runner neu starten").into(),
+            Self::RunnerDetails(editor) if editor.confirm_remove => crate::tr!("Runner entfernen").into(),
+            Self::RunnerDetails(_) => crate::tr!("Runner-Details").into(),
             Self::RemoveOfflineTask(_) => crate::tr!("Lokale Aufgabe entfernen").into(),
             Self::Task(task) => if task.read_only {
                 crate::tr!("Aufgabe anzeigen · schreibgeschützt")
@@ -377,6 +517,7 @@ impl Dialog {
             Self::ModelSetupRequired => egui::Id::new("factory-model-setup-required"),
             Self::ModelDefaultsConfigured { .. } => egui::Id::new("factory-model-defaults-configured"),
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
+            Self::RunnerDetails(editor) => egui::Id::new(("factory-runner-details", editor.id)),
             _ => egui::Id::new("factory-dialog"),
         };
         let modal = egui::Modal::new(modal_id).frame(frame);
@@ -461,7 +602,11 @@ impl Dialog {
                      crate::connection_info::actions(ui, app);
                      return;
                  }
-               if let Self::RestartLocalRunner { id, name } = self {
+                if let Self::RunnerDetails(editor) = self {
+                    close = editor.show(ui, app, body_height, modal_id);
+                    return;
+                }
+                if let Self::RestartLocalRunner { id, name } = self {
                   let blocked = app.snapshot.as_ref().is_none_or(|s| crate::local_runners::restart_blocked(s, *id));
                   let recovery_start = blocked && app.snapshot.as_ref()
                       .is_some_and(|s| crate::local_runners::recovery_start_available(s, *id));
@@ -555,7 +700,8 @@ impl Dialog {
              let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body")).max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
              match self {
                  Self::About => unreachable!("About uses its own full-bleed layout"),
-                 Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
+                  Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
+                  Self::RunnerDetails(_) => unreachable!("Runner details use a fixed footer"),
                 Self::ConnectionInfo=>crate::connection_info::show(ui,app),
                 Self::Connection { server, token } => {
                     ui.label(crate::tr!("Serveradresse (HTTPS oder Loopback)")); ui.add(design::singleline(server).desired_width(f32::INFINITY));
@@ -588,9 +734,12 @@ impl Dialog {
                         ui.label(crate::tr!("Dieser Runner hat laufende oder ungeklärte Aufträge. Diese zuerst abschließen."));
                     }
                     ui.horizontal(|ui| {
-                        if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")),
-                            design::offline(app.online).or(design::pending(app.local_runners_busy))
-                                .or(busy.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
+                         if design::button(ui, egui::Button::new(crate::tr!("Runner entfernen")),
+                             design::offline(app.online).or(design::pending(app.local_runners_busy))
+                                 .or(design::incompatible(crate::infrastructure::runner_management_incompatible(app)))
+                                 .or((!app.access.as_ref().is_some_and(|access| access.role == DeviceRole::Admin))
+                                     .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")))
+                                 .or(busy.then_some(crate::tr!("Laufende oder ungeklärte Aufträge müssen zuerst abgeschlossen werden.")))).clicked() {
                             app.manage_local_runners(crate::local_runners::Action::Remove(*id));
                             close = true;
                         }

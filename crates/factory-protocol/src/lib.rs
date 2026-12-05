@@ -159,6 +159,20 @@ pub struct RegisterRunner {
     pub opencode: OpenCodeStatus,
 }
 pub const SESSION_LIFECYCLE_CAPABILITY: &str = "session-lifecycle-v1";
+pub const RUNNER_MANAGEMENT_CAPABILITY: &str = "runner-management-v1";
+pub const RUNNER_WORKSPACE_HEADER: &str = "x-factory-runner-workspace";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunnerDetails {
+    pub name: String,
+    pub workspace_path: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerName {
+    pub name: String,
+}
 pub const REPO_SKILLS_CAPABILITY: &str = "repo-skills-v1";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -1,8 +1,8 @@
 use super::*;
-fn digest(value: &str) -> String {
+pub(super) fn digest(value: &str) -> String {
     format!("{:x}", Sha256::digest(value.as_bytes()))
 }
-fn secret() -> String {
+pub(super) fn secret() -> String {
     format!(
         "yf_{}{}",
         RequestId::new().to_string().replace('-', ""),

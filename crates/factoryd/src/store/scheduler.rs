@@ -1263,6 +1263,7 @@ impl Store {
     ) -> Result<()> {
         let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = connection.transaction()?;
+        if super::runner_identities::is_removed(&db, id)? { return Ok(()); }
         let now = super::super::unix_ms();
         db.execute("INSERT INTO automatic_runner_contacts VALUES($1,$2)
             ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
@@ -1355,6 +1356,7 @@ impl Store {
     pub(crate) fn autostart_runner_at(&self, runner: RunnerId, server_runner: bool) -> Result<()> {
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if super::runner_identities::is_removed(&tx, runner)? { return Ok(()); }
         let projects=super::relational::query_projects(&tx,"WHERE NOT p.deleted AND (
             NOT EXISTS(SELECT 1 FROM scheduler_policies policy WHERE policy.project_id=p.id)
             OR (p.mapping_kind='automatic' AND EXISTS(SELECT 1 FROM scheduler_policies policy

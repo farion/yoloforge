@@ -493,6 +493,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         .show_inside(ui, |ui| {
     ui.horizontal(|ui| {
         let blocked = crate::design::offline(app.online).or(crate::design::pending(app.local_runners_busy))
+            .or(crate::design::incompatible(runner_management_incompatible(app)))
             .or((!app.access.as_ref().is_some_and(|a| a.role == DeviceRole::Admin))
                 .then_some(crate::tr!("Ein Admin-Zugang ist erforderlich.")));
         let start = crate::design::button(ui, egui::Button::new(crate::tr!("Lokalen Runner starten")), blocked)
@@ -578,11 +579,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let restart_incompatible = app.snapshot.as_deref()
                 .is_some_and(|s| !server_supports(s, RUNNER_RESTART_CAPABILITY));
             if let Some(action) = graph(ui, "all", &infra, &removable, restarting.as_deref(), restart_incompatible) {
-                let id = match action { RunnerNodeAction::Remove(id) | RunnerNodeAction::Restart(id) => id };
+                let id = match action {
+                    RunnerNodeAction::Details(id) => {
+                        if let Some(node) = infra.columns.iter().flat_map(|(_, nodes)| nodes).find(|node| node.id == runner_key(id)) {
+                            let metadata = [node.status.as_str(), node.address.as_deref().unwrap_or_default(), node.detail.as_str()].join("\n");
+                            app.dialog = Some(crate::dialogs::Dialog::RunnerDetails(Box::new(
+                                crate::dialogs::RunnerEditor::new(app, id, node.title.clone(), metadata))));
+                        }
+                        return;
+                    }
+                    RunnerNodeAction::Remove(id) | RunnerNodeAction::Restart(id) => id,
+                };
                 if let Some(runner) = managed.iter().find(|r| r.id == id) {
                     app.dialog = Some(match action {
                         RunnerNodeAction::Remove(_) => crate::dialogs::Dialog::RemoveLocalRunner { id, name: runner.name.clone() },
                         RunnerNodeAction::Restart(_) => crate::dialogs::Dialog::RestartLocalRunner { id, name: runner.name.clone() },
+                        RunnerNodeAction::Details(_) => unreachable!(),
                     });
                 }
             }
@@ -597,8 +609,12 @@ fn start_action_loading(app: &App) -> bool {
     app.local_runners_busy && app.restarting_runner.is_none()
 }
 
+pub(crate) fn runner_management_incompatible(app: &App) -> bool {
+    app.snapshot.as_deref().is_none_or(|s| !server_supports(s, factory_protocol::RUNNER_MANAGEMENT_CAPABILITY))
+}
+
 #[derive(Clone, Copy)]
-enum RunnerNodeAction { Remove(RunnerId), Restart(RunnerId) }
+enum RunnerNodeAction { Details(RunnerId), Remove(RunnerId), Restart(RunnerId) }
 
 const ROW_HEIGHT: f32 = 308.0;
 const NODE_HEIGHT: f32 = 284.0;
@@ -753,7 +769,14 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
     for (node, rect, column, ..) in placements {
         let is_restarting = restarting == Some(node.id.as_str());
         let cloud = column == 2 || node.id == "server" && graph.internet;
-        let response = ui.interact(rect, ui.id().with((id, &node.id)), Sense::hover());
+        let runner_id = node.id.strip_prefix("runner:").and_then(|id| id.parse::<RunnerId>().ok());
+        let response = ui.interact(rect, ui.id().with((id, &node.id)), if runner_id.is_some() && !is_restarting { Sense::click() } else { Sense::hover() });
+        let response = if let Some(runner) = runner_id.filter(|_| !is_restarting) {
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &node.title));
+            if response.clicked() { remove = Some(RunnerNodeAction::Details(runner)); }
+            response
+        } else { response };
         let hovered = response.hovered() && !is_restarting;
         let border = if is_restarting { BLUE } else { node.color };
         ui.painter().rect_filled(
