@@ -1,6 +1,6 @@
 # Alt–Neu-Zuordnung
 
-Tabellenabdeckung einschließlich Factory-Schema 78 und Runner-Journal 19.
+Tabellenabdeckung einschließlich Factory-Schema 78 und Runner-Journal 20.
 Jede bestehende Tabelle erscheint genau einmal in der ersten Spalte ihrer
 Komponente. Mehrere Quellen können auf dieselbe kanonische Zielstruktur zeigen.
 Das ist **keine** Erlaubnis, gleich aussehende Bestandszeilen ungeprüft zu

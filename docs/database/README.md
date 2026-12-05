@@ -10,7 +10,7 @@ UML-basierte Entity-Relationship-Modelle des aktuellen Repository-Stands:
 | Komponente | LAML-Quelle | Gerendertes Diagramm | Umfang |
 | --- | --- | --- | --- |
 | Factory (`factoryd`, PostgreSQL 16+, Schema 78) | [factory.laml](factory.laml) | [factory.svg](factory.svg) | 408 Tabellen, 6.238 Spalten, 652 SQL-FKs + 15 ergänzende logische Assoziationen |
-| Runner-Journal (SQLite, `user_version=19`) | [runner.laml](runner.laml) | [runner.svg](runner.svg) | 106 Tabellen, 2.157 deklarierte Spalten + 104 implizite `rowid`s, 104 SQL-FKs + 8 ergänzende logische Assoziationen |
+| Runner-Journal (SQLite, `user_version=20`) | [runner.laml](runner.laml) | [runner.svg](runner.svg) | 106 Tabellen, 2.159 deklarierte Spalten + 104 implizite `rowid`s, 104 SQL-FKs + 8 ergänzende logische Assoziationen |
 
 SVG im Browser separat öffnen und hineinzoomen. **Jede Tabelle steht genau
 einmal als UML-Klasse mit Attributbereich im Diagramm.** Es gibt keine Pakete,

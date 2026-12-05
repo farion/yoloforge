@@ -1,7 +1,110 @@
 use super::*;
-use crate::{agent::Execution,containment::{Config,Identity}};
+use crate::{agent::{Execution,LegacyIdleResultFingerprint},containment::{Config,Identity}};
 use std::collections::BTreeMap;
 thread_local! {static SELECTS:std::cell::Cell<u64>=const {std::cell::Cell::new(0)};}
+
+fn fingerprint_legacy_fixture(path:&std::path::Path, runner:RunnerId, version:u32, value:&serde_json::Value) {
+    let db=rusqlite::Connection::open(path).unwrap();
+    db.execute_batch("CREATE TABLE identity(id INTEGER PRIMARY KEY,server TEXT,runner TEXT);
+        CREATE TABLE commands(id TEXT PRIMARY KEY,data TEXT);").unwrap();
+    db.pragma_update(None,"user_version",version).unwrap();
+    db.execute("INSERT INTO identity VALUES(1,?1,?2)",params!["http://test",runner.to_string()]).unwrap();
+    db.execute("INSERT INTO commands VALUES(?1,?2)",params![value["command"]["id"].as_str().unwrap(),value.to_string()]).unwrap();
+}
+
+#[test]
+fn legacy_fingerprint_v1_v11_preserves_absent_null_and_digest_through_disk_reopen() {
+    for version in [1,11] {
+        for fingerprint in [LegacyIdleResultFingerprint::Absent,LegacyIdleResultFingerprint::Null,
+            LegacyIdleResultFingerprint::Digest("aBcDeF0123456789".repeat(4))] {
+            let present=!fingerprint.is_absent();
+            let dir=tempfile::tempdir().unwrap();
+            let path=dir.path().join("journal.db");
+            let runner=RunnerId::new();
+            let input=command(runner);
+            let id=input.id;
+            let mut agent=execution(input.stream_id);
+            agent.legacy_idle_result_fingerprint=fingerprint.clone();
+            let value=serde_json::json!({"command":input,"agent":agent,
+                "ack_request":RequestId::new(),"result_request":RequestId::new(),
+                "result":null,"reported":false});
+            let expected=match &fingerprint {
+                LegacyIdleResultFingerprint::Absent=>None,
+                LegacyIdleResultFingerprint::Null=>Some(serde_json::Value::Null),
+                LegacyIdleResultFingerprint::Digest(value)=>Some(serde_json::json!(value)),
+            };
+            assert_eq!(value["agent"].get("idle_result_fingerprint").cloned(),expected);
+            fingerprint_legacy_fixture(&path,runner,version,&value);
+            for _ in 0..2 {
+                let journal=Journal::open(&path,"http://test",runner).unwrap();
+                let record=journal.record(id).unwrap().unwrap();
+                assert_eq!(serde_json::to_value(&record.agent).unwrap(),value["agent"]);
+                assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),20);
+                assert_eq!(journal.db.query_row("SELECT legacy_idle_result_fingerprint_present FROM agent_executions WHERE command_id=?1",
+                    [id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),present);
+                let mut changed=record.clone();
+                changed.agent.as_mut().unwrap().legacy_idle_result_fingerprint=match &fingerprint {
+                    LegacyIdleResultFingerprint::Absent=>LegacyIdleResultFingerprint::Null,
+                    LegacyIdleResultFingerprint::Null=>LegacyIdleResultFingerprint::Absent,
+                    LegacyIdleResultFingerprint::Digest(value)=>LegacyIdleResultFingerprint::Digest(value.to_lowercase()),
+                };
+                assert!(journal.save(&changed).unwrap_err().to_string().contains("fingerprint presence is immutable"));
+            }
+        }
+    }
+}
+
+#[test]
+fn legacy_fingerprint_unsupported_shapes_block_and_roll_back_original_journal() {
+    for version in [1,11] {
+        for unsupported in [serde_json::json!("unmodeled"),serde_json::json!(17),serde_json::json!({"hash":"unknown"}),
+            serde_json::json!([]),serde_json::json!(true),serde_json::json!("g".repeat(64)),
+            serde_json::json!(format!("{}\0","a".repeat(64)))] {
+            let dir=tempfile::tempdir().unwrap();
+            let path=dir.path().join("journal.db");
+            let runner=RunnerId::new();
+            let input=command(runner);
+            let mut value=serde_json::json!({"agent":execution(input.stream_id),"command":input,
+                "ack_request":RequestId::new(),"result_request":RequestId::new(),"result":null,"reported":false});
+            value["agent"]["idle_result_fingerprint"]=unsupported;
+            fingerprint_legacy_fixture(&path,runner,version,&value);
+            let error=Journal::open(&path,"http://test",runner).err().unwrap().to_string();
+            assert!(error.contains("agent.idle_result_fingerprint") && error.contains("lossless typed adapter"),"{error}");
+            let db=rusqlite::Connection::open(&path).unwrap();
+            assert_eq!(db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),version);
+            assert_eq!(db.query_row("SELECT data FROM commands",[],|r|r.get::<_,String>(0)).unwrap(),value.to_string());
+            assert_eq!(db.query_row("SELECT count(*) FROM sqlite_master WHERE name='agent_executions'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+        }
+    }
+}
+
+#[test]
+fn legacy_fingerprint_v19_upgrade_defaults_to_absent_without_changing_records() {
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("journal.db");
+    let runner=RunnerId::new();
+    let journal=Journal::open(&path,"http://test",runner).unwrap();
+    let input=command(runner);
+    let mut record=journal.receive(input).unwrap();
+    record.agent=Some(execution(record.command.stream_id));
+    journal.save(&record).unwrap();
+    // Reconstruct the genuine v19 shape by removing both new v20 columns.
+    journal.db.execute_batch("ALTER TABLE agent_executions DROP COLUMN legacy_idle_result_fingerprint_value;
+        ALTER TABLE agent_executions DROP COLUMN legacy_idle_result_fingerprint_present; PRAGMA user_version=19;").unwrap();
+    drop(journal);
+    for _ in 0..2 {
+        let journal=Journal::open(&path,"http://test",runner).unwrap();
+        let restored=journal.record(record.command.id).unwrap().unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(),serde_json::to_value(&record).unwrap());
+        assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),20);
+        assert!(journal.db.execute("UPDATE agent_executions SET legacy_idle_result_fingerprint_present=2",[]).is_err());
+        assert!(journal.db.execute("UPDATE agent_executions SET legacy_idle_result_fingerprint_value=?1",["A".repeat(64)]).is_err());
+        for invalid in ["short".into(),"g".repeat(64),format!("{}\0","a".repeat(64))] {
+            assert!(journal.db.execute("UPDATE agent_executions SET legacy_idle_result_fingerprint_present=1,
+                legacy_idle_result_fingerprint_value=?1",[invalid]).is_err());
+        }
+    }
+}
 fn count_select(sql:&str) {
     if sql.trim_start().to_ascii_uppercase().starts_with("SELECT") {
         SELECTS.with(|count|count.set(count.get()+1));
@@ -25,6 +128,7 @@ fn execution(stream:StreamId)->Execution {
         endpoint:"endpoint".into(),session_attempted:true,prompt_attempted:true,interrupt_attempted:true,
         previous_assistant:Some("message\0λ".into()),mcp_retry_after_ms:u64::MAX,
         remote_mcp_registration:Some(RegistrationId::new()),idle_without_result_since_ms:Some(u64::MAX),
+        legacy_idle_result_fingerprint:LegacyIdleResultFingerprint::Absent,
         queued_prompt:Some((u64::MAX,RequestId::new())),queued_input_prompt:Some((RequestId::new(),"queued\0λ".into())),
         input_prompt:Some("enriched\0λ".into()),input_batches:BTreeMap::from([
             ("empty\0λ".into(),vec![]),("files".into(),vec![
@@ -38,7 +142,7 @@ fn execution(stream:StreamId)->Execution {
 fn schema_has_no_record_tree_or_independent_header_projection() {
     let dir=tempfile::tempdir().unwrap();
     let journal=Journal::open(&dir.path().join("journal.db"),"http://test",RunnerId::new()).unwrap();
-    assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),19);
+    assert_eq!(journal.db.query_row("PRAGMA user_version",[],|r|r.get::<_,u32>(0)).unwrap(),20);
     assert_eq!(journal.db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='command_nodes'",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     let mut statement=journal.db.prepare("PRAGMA table_info(commands)").unwrap();
     let columns=statement.query_map([],|r|r.get::<_,String>(1)).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();

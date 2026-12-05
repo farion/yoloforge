@@ -30,6 +30,10 @@ pub struct Execution {
     pub(crate) remote_mcp_registration: Option<RegistrationId>,
     #[serde(default)]
     pub(crate) idle_without_result_since_ms: Option<u64>,
+    /// Historical observation evidence, preserving presence and exact digest case.
+    #[serde(default, rename = "idle_result_fingerprint",
+        skip_serializing_if = "LegacyIdleResultFingerprint::is_absent")]
+    pub(crate) legacy_idle_result_fingerprint: LegacyIdleResultFingerprint,
     #[serde(default)]
     pub(crate) queued_prompt: Option<(u64, RequestId)>,
     #[serde(default)]
@@ -43,6 +47,47 @@ pub struct Execution {
     pub(crate) inputs_cleaned: bool,
     #[serde(default)]
     pub(crate) input_cleanup_after_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LegacyIdleResultFingerprint {
+    #[default]
+    Absent,
+    Null,
+    Digest(String),
+}
+impl LegacyIdleResultFingerprint {
+    pub(crate) fn is_absent(&self) -> bool { matches!(self, Self::Absent) }
+    pub(crate) fn digest(&self) -> Option<&str> {
+        match self { Self::Digest(value) => Some(value), _ => None }
+    }
+}
+impl Serialize for LegacyIdleResultFingerprint {
+    fn serialize<S: serde::Serializer>(&self, s:S) -> Result<S::Ok,S::Error> {
+        match self { Self::Digest(value) => s.serialize_str(value), _ => s.serialize_unit() }
+    }
+}
+impl<'de> Deserialize<'de> for LegacyIdleResultFingerprint {
+    fn deserialize<D: serde::Deserializer<'de>>(d:D) -> Result<Self,D::Error> {
+        struct FingerprintVisitor;
+        impl<'de> serde::de::Visitor<'de> for FingerprintVisitor {
+            type Value = LegacyIdleResultFingerprint;
+            fn expecting(&self, f:&mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("agent.idle_result_fingerprint null or exactly 64 ASCII hex characters; add a lossless typed adapter before retrying other shapes")
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value,E> {
+                Ok(LegacyIdleResultFingerprint::Null)
+            }
+            fn visit_str<E: serde::de::Error>(self, value:&str) -> Result<Self::Value,E> {
+                if value.len()==64 && value.bytes().all(|b|b.is_ascii_hexdigit()) {
+                    Ok(LegacyIdleResultFingerprint::Digest(value.into()))
+                } else {
+                    Err(E::custom("agent.idle_result_fingerprint requires exactly 64 ASCII hex characters; add a lossless typed adapter before retrying"))
+                }
+            }
+        }
+        d.deserialize_any(FingerprintVisitor)
+    }
 }
 
 impl Execution {
@@ -275,6 +320,7 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             mcp_retry_after_ms: 0,
             remote_mcp_registration: None,
             idle_without_result_since_ms: None,
+            legacy_idle_result_fingerprint: LegacyIdleResultFingerprint::Absent,
             queued_prompt: None,
             queued_input_prompt: None,
             input_prompt: None,
@@ -1422,6 +1468,7 @@ mod tests {
             mcp_retry_after_ms: 0,
             remote_mcp_registration: None,
             idle_without_result_since_ms: None,
+            legacy_idle_result_fingerprint: LegacyIdleResultFingerprint::Absent,
             workspace: Workspace {
                 path: "/prepared".into(),
                 branch: format!("factory/{stream}"),

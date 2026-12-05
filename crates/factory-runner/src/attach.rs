@@ -170,8 +170,8 @@ pub(crate) fn read_record(
     let tx = db.transaction()?;
     let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     ensure!(
-        version == 19,
-        "Runner journal schema {version} cannot be read by this client; start the matching Runner to migrate to schema 19 before attaching"
+        version == 20,
+        "Runner journal schema {version} cannot be read by this client; start the matching Runner to migrate to schema 20 before attaching"
     );
     let (origin, owner): (String, String) =
         tx.query_row("SELECT server,runner FROM identity WHERE id=1", [], |r| {

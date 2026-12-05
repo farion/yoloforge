@@ -294,8 +294,9 @@ pub struct App {
     pub inbox_filter: InboxFilter,
     pub sessions_closed: bool,
     pub(crate) log_source: Option<crate::views::LogSource>,
-    pub connection_log: VecDeque<(u64, String)>,
-    pub(crate) runner_log: VecDeque<(u64, RunnerId, String)>,
+    pub(crate) log_severity: crate::diagnostics::Severity,
+    pub connection_log: VecDeque<(u64, crate::diagnostics::Severity, String)>,
+    pub(crate) runner_log: VecDeque<(u64, RunnerId, crate::diagnostics::Severity, String)>,
     pub responses: BTreeMap<u64, Result<Value, Failure>>,
     pub in_flight: BTreeSet<u64>,
     discussion_implementation_requests: BTreeMap<u64, CommandId>,
@@ -441,6 +442,7 @@ impl App {
             inbox_filter: InboxFilter::All,
             sessions_closed: false,
             log_source: None,
+            log_severity: crate::diagnostics::Severity::default(),
             connection_log: VecDeque::new(),
             runner_log: VecDeque::new(),
             skill_settings: BTreeMap::new(),
@@ -1198,7 +1200,7 @@ impl App {
     }
     fn connection_lost(&mut self, error: String) {
         if self.online || self.error.as_deref() != Some(&error) {
-            self.record_connection_log(error.clone());
+            self.record_connection_log(crate::diagnostics::Severity::Warn, error.clone());
         }
         egui::Popup::close_all(self.backend.context());
         if self.online {
@@ -1211,11 +1213,11 @@ impl App {
         self.error = Some(error);
         self.enter_offline_mode();
     }
-    fn record_connection_log(&mut self, message: String) {
+    fn record_connection_log(&mut self, severity: crate::diagnostics::Severity, message: String) {
         if self.connection_log.len() >= 200 {
             self.connection_log.pop_front();
         }
-        self.connection_log.push_back((crate::overview::now_ms(), message));
+        self.connection_log.push_back((crate::overview::now_ms(), severity, message));
     }
     pub fn task_data(&mut self, ticket: &Ticket) -> Option<std::sync::Arc<Ticket>> {
         if let Some(data) = self
@@ -2021,8 +2023,11 @@ impl App {
                                 if self.runner_log.len() >= 200 {
                                     self.runner_log.pop_front();
                                 }
-                                self.runner_log.push_back((crate::overview::now_ms(), runner.id,
-                                    crate::tr!("Runner-Verbindungsstatus: {}", format!("{:?}", runner.connection))));
+                                let severity = if runner.connection == ConnectionState::Online {
+                                    crate::diagnostics::Severity::Info
+                                } else { crate::diagnostics::Severity::Warn };
+                                self.runner_log.push_back((crate::overview::now_ms(), runner.id, severity,
+                                    format!("Runner connection state: {:?}", runner.connection)));
                             }
                         }
                     }
@@ -2167,7 +2172,7 @@ impl App {
                         self.manage_local_runners(crate::local_runners::Action::Restore);
                     }
                     if reconnected {
-                        self.record_connection_log(crate::tr!("Wieder mit der Factory verbunden.").into());
+                        self.record_connection_log(crate::diagnostics::Severity::Info, "Factory connection restored".into());
                         self.notice_success(crate::tr!("Wieder mit der Factory verbunden."));
                     }
                 }
@@ -3272,7 +3277,7 @@ impl App {
                             if self.opening_indexed_intent.is_some_and(|(ticket,_)|ticket==id) {
                                 self.opening_indexed_intent=None;
                             }
-                            self.record_connection_log(format!("Intent context {id}: {error}"));
+                            self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent context {id}: {error}"));
                             self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }
@@ -3304,14 +3309,14 @@ impl App {
                             }
                         }
                         Err(error) => {
-                            self.record_connection_log(format!("Session context {root}: {error}"));
+                            self.record_connection_log(crate::diagnostics::Severity::Error, format!("Session context {root}: {error}"));
                             self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }
                 }
                 Event::IntentArchivePage(request, result) => {
                     if let Some(error) = self.intent_archive.receive(request, result, &self.confirmed_intent_deletions) {
-                        self.record_connection_log(format!("Intent archive: {error}"));
+                        self.record_connection_log(crate::diagnostics::Severity::Error, format!("Intent archive: {error}"));
                         self.notice_error(crate::tr!("Intent-Archiv konnte nicht geladen werden."));
                     }
                 }
@@ -3329,7 +3334,7 @@ impl App {
                             }
                         }
                         result => {
-                            if let Err(error) = result { self.record_connection_log(format!("Archived intent {id}: {error}")); }
+                            if let Err(error) = result { self.record_connection_log(crate::diagnostics::Severity::Error, format!("Archived intent {id}: {error}")); }
                             self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
                         }
                     }

@@ -93,7 +93,7 @@ class SchemaTests(unittest.TestCase):
 
     def test_runner_relational_ddl(self):
         tables = self.runner["tables"]
-        self.assertEqual(self.runner["version"], 19)
+        self.assertEqual(self.runner["version"], 20)
         self.assertEqual(len(tables), 106)
         self.assertNotIn("command_nodes", tables)
         self.assertNotIn("workspace_harness_instructions", tables)
@@ -118,7 +118,7 @@ class SchemaTests(unittest.TestCase):
             actual = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
             self.assertEqual(actual, set(self.runner["tables"]))
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
             for name, table in self.runner["tables"].items():
                 columns = list(db.execute(f'PRAGMA table_info("{name}")'))
                 expected = [c for c in table["columns"] if not c.get("implicit")]

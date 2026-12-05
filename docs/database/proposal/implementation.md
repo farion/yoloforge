@@ -1,5 +1,27 @@
 # Umsetzungsstand
 
+## Lokaler Startfix: Runner-Journal 20
+
+Ein lokales Journal 11 enthielt das historische Feld
+`agent.idle_result_fingerprint`. Die rein lesende, seitenweise Prüfung aller
+1.581 lokalen Records ergab 1.478 fehlende Felder, 102 explizite Nullwerte und
+einen 64-stelligen Hex-Digest. Der ursprüngliche Wert wurde nicht ausgegeben.
+
+Journal 20 bewahrt Absent/Null/Digest getrennt durch einen Präsenzmarker und
+einen typisierten TEXT-Digest samt 64-ASCII-Hex-CHECK. Groß-/Kleinschreibung
+bleibt erhalten; Formen außerhalb dieses belegten Vertrags blockieren atomar.
+Ein vorhandenes Journal 19 erhält ausschließlich die beiden neuen Spalten,
+Default 0/NULL und die neue Versionsnummer. Ältere Journals konvertieren in
+derselben Transaktion direkt bis 20. Die ursprünglichen Journal19-DDLs wurden
+nicht rückwirkend verändert.
+
+Geprüft sind v1/v11→20, v19→20, exakte Serialisierung, Datei-Reopen,
+Unveränderlichkeit und Rollback ungültiger Formen. Die tatsächliche Migration
+des Benutzerjournals erfolgt erst beim nächsten ausdrücklich ausgelösten
+Runner-Start. Weder Benutzer-GUI noch zuvor gestoppte Dienste wurden für Tests
+gestartet. Der unten dokumentierte rs9tm-Rollout bleibt auf Journal 19;
+Journal 20 wurde nicht ungefragt auf rs9tm ausgerollt.
+
 ## Integrierter Stand: Factory 78 / Runner 19
 
 Die Versionskette ist implementiert. Die aktuellen physischen Inventare enthalten

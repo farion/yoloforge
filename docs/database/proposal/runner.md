@@ -184,6 +184,7 @@ Sie ist noch kein vollständiger Verlustfreiheitsbeweis sämtlicher Unterattribu
 | `runtime` | `runtimes`: unveränderliche Inkarnation mit Socket-/Daemon-/Startidentität. |
 | `workspace`, `endpoint` | `workspaces`, `runtimes`, `commands`: konkret gebundene tatsächliche Umgebung. |
 | `session_attempted`, `interrupt_attempted`, `previous_assistant`, `mcp_retry_after_ms`, `remote_mcp_registration`, `idle_without_result_since_ms` | `commands`, `operation_receipts`: scalarer Ausführungs-/Leasestatus am einzigen lokalen Command. |
+| `legacy_idle_result_fingerprint` | `commands`: historische Beobachtungsevidenz als Absent/Null/64-Hex-Digest, getrennt durch Präsenzmarker und typisierte Digest-Spalte; weder normalisieren noch als JSON-Dokument speichern. |
 | `prompt_attempted`, `queued_prompt`, `queued_input_prompt`, `input_prompt`, `input_batches`, `inputs_cleaned`, `input_cleanup_after_ms` | `prompt_deliveries`, `prompts`, `prompt_files`: ursprüngliche und Follow-up-Zustellung mit Originaltext, Request-/Message-/Batch-Identität und Cleanup-Zeit; kein zusätzlich gepflegter Flagspiegel. |
 
 ## Unterfelder: empfangener RunnerCommand

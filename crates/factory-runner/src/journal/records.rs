@@ -17,6 +17,7 @@ pub(super) fn migrate(tx:&Transaction<'_>)->Result<()> {
     tx.execute_batch(DDL)?;
     for ddl in [outcomes::DDL,command_inputs::DDL,executions::DDL,review_evidence::DDL,
         question_receipts::DDL,archive_outbox::DDL] {tx.execute_batch(ddl)?;}
+    tx.execute_batch(executions::LEGACY_PRESENCE_DDL)?;
     let mut after=0i64;
     loop {
         let next=tx.query_row("SELECT rowid,id FROM commands WHERE rowid>?1 ORDER BY rowid LIMIT 1",[after],

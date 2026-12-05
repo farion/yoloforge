@@ -267,10 +267,10 @@ def runner_batches():
         schema_path = (path.parent / filename).resolve()
         yield schema_path.read_text(), str(schema_path.relative_to(ROOT))
     journal19 = [
-        "records.sql", "outcomes.rs", "command_inputs.sql", "executions.rs",
+        "records.sql", "outcomes.rs", "command_inputs.sql", "executions.rs", "execution_legacy_presence.sql",
         "review_evidence.rs", "question_receipts.sql", "archive_outbox.sql",
         "archive_native.sql", "plan_bindings.sql", "plan_bindings_finalize.sql",
-        "records_finalize.sql",
+        "records_finalize.sql", "records_finalize20.sql",
     ]
     for filename in journal19:
         schema_path = path.parent / filename
@@ -293,7 +293,7 @@ def runner():
             table["columns"].insert(0, {"name": "rowid", "type": "INTEGER", "not_null": True, "implicit": True, "sql": "SQLite implicit rowid"})
     validate(tables)
     journal = ROOT / "crates/factory-runner/src/journal.rs"
-    version = int(re.search(r"PRAGMA user_version=(\d+)", (journal.parent / "journal/records_finalize.sql").read_text())[1])
+    version = int(re.search(r"PRAGMA user_version=(\d+)", (journal.parent / "journal/records_finalize20.sql").read_text())[1])
     return {"component": "factory-runner", "engine": "SQLite", "version": version,
             "sources": sources + [str(journal.relative_to(ROOT))],
             "tables": tables}

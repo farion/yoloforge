@@ -5,6 +5,7 @@ use crate::{agent::Execution,containment::{Config,Identity}};
 use factory_core::*;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::BTreeMap;
+pub(super) const LEGACY_PRESENCE_DDL: &str = include_str!("execution_legacy_presence.sql");
 
 pub(super) const DDL: &str = "
 CREATE TABLE agent_executions(
@@ -49,6 +50,8 @@ pub(super) fn save(tx:&Transaction<'_>,record:&Record)->Result<()> {
         return Ok(());
     };
     if let Some(old)=previous {
+        ensure!(old.legacy_idle_result_fingerprint == a.legacy_idle_result_fingerprint,
+            "Command {id}: historical idle-result fingerprint presence is immutable");
         ensure!(a.workspace==old.workspace && a.endpoint==old.endpoint
             && old.model.as_ref().is_none_or(|v|Some(v)==a.model.as_ref())
             && old.runtime.as_ref().is_none_or(|v|Some(v)==a.runtime.as_ref()),
@@ -73,8 +76,8 @@ pub(super) fn save(tx:&Transaction<'_>,record:&Record)->Result<()> {
     tx.execute("INSERT INTO agent_executions(command_id,provider_id,model_id,workspace_path,workspace_branch,workspace_base_commit,
         endpoint,session_attempted,prompt_attempted,interrupt_attempted,previous_assistant,mcp_retry_after_ms,
         remote_mcp_registration,idle_without_result_since_ms,queued_sequence,queued_request,queued_input_request,queued_input_prompt,
-        input_prompt,inputs_cleaned,input_cleanup_after_ms)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+        input_prompt,inputs_cleaned,input_cleanup_after_ms,legacy_idle_result_fingerprint_present,legacy_idle_result_fingerprint_value)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
         ON CONFLICT(command_id) DO UPDATE SET provider_id=excluded.provider_id,model_id=excluded.model_id,
         session_attempted=excluded.session_attempted,prompt_attempted=excluded.prompt_attempted,
         interrupt_attempted=excluded.interrupt_attempted,previous_assistant=excluded.previous_assistant,
@@ -88,7 +91,8 @@ pub(super) fn save(tx:&Transaction<'_>,record:&Record)->Result<()> {
         a.remote_mcp_registration.map(|v|v.to_string()),a.idle_without_result_since_ms.map(unsigned),
         a.queued_prompt.map(|v|unsigned(v.0)),a.queued_prompt.map(|v|v.1.to_string()),
         a.queued_input_prompt.as_ref().map(|v|v.0.to_string()),a.queued_input_prompt.as_ref().map(|v|&v.1),
-        a.input_prompt,a.inputs_cleaned,unsigned(a.input_cleanup_after_ms)])?;
+        a.input_prompt,a.inputs_cleaned,unsigned(a.input_cleanup_after_ms),!a.legacy_idle_result_fingerprint.is_absent(),
+        a.legacy_idle_result_fingerprint.digest()])?;
     if let Some(r)=&a.runtime {
         let socket=r.config.docker_socket.to_str().context("Runtime socket path is not UTF-8")?;
         tx.execute("INSERT INTO agent_runtime_identities VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(command_id) DO NOTHING",
@@ -113,7 +117,8 @@ pub(super) fn load(db:&Connection,command:CommandId)->Result<Option<Execution>> 
     let mut stmt=db.prepare("SELECT provider_id,model_id,workspace_path,workspace_branch,workspace_base_commit,
         endpoint,session_attempted,prompt_attempted,interrupt_attempted,previous_assistant,mcp_retry_after_ms,
         remote_mcp_registration,idle_without_result_since_ms,queued_sequence,queued_request,queued_input_request,
-        queued_input_prompt,input_prompt,inputs_cleaned,input_cleanup_after_ms FROM agent_executions WHERE command_id=?1")?;
+        queued_input_prompt,input_prompt,inputs_cleaned,input_cleanup_after_ms,legacy_idle_result_fingerprint_present,
+        legacy_idle_result_fingerprint_value FROM agent_executions WHERE command_id=?1")?;
     let mut rows=stmt.query([&id])?;
     let Some(r)=rows.next()? else{return Ok(None)};
     let provider:Option<String>=r.get(0)?;
@@ -129,6 +134,12 @@ pub(super) fn load(db:&Connection,command:CommandId)->Result<Option<Execution>> 
         previous_assistant:r.get(9)?,mcp_retry_after_ms:r.get::<_,String>(10)?.parse()?,
         remote_mcp_registration:r.get::<_,Option<String>>(11)?.map(|v|v.parse()).transpose()?,
         idle_without_result_since_ms:r.get::<_,Option<String>>(12)?.map(|v|v.parse()).transpose()?,
+        legacy_idle_result_fingerprint:match (r.get::<_,bool>(20)?,r.get::<_,Option<String>>(21)?) {
+            (false,None)=>crate::agent::LegacyIdleResultFingerprint::Absent,
+            (true,None)=>crate::agent::LegacyIdleResultFingerprint::Null,
+            (true,Some(value))=>crate::agent::LegacyIdleResultFingerprint::Digest(value),
+            (false,Some(_))=>anyhow::bail!("Command {id}: absent legacy fingerprint has a stored digest"),
+        },
         queued_prompt:sequence.zip(request).map(|(s,r)|Ok::<_,anyhow::Error>((s.parse()?,r.parse()?))).transpose()?,
         queued_input_prompt:input_request.zip(input_text).map(|(r,t)|Ok::<_,anyhow::Error>((r.parse()?,t))).transpose()?,
         input_prompt:r.get(17)?,inputs_cleaned:r.get(18)?,input_cleanup_after_ms:r.get::<_,String>(19)?.parse()?,

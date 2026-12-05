@@ -1,7 +1,7 @@
 {
   "component": "factory-runner",
   "engine": "SQLite",
-  "version": 19,
+  "version": 20,
   "sources": [
     "crates/factory-runner/src/journal/storage.rs",
     "crates/factory-runner/src/journal/checkpoints.sql",
@@ -14,6 +14,7 @@
     "crates/factory-runner/src/journal/outcomes.rs",
     "crates/factory-runner/src/journal/command_inputs.sql",
     "crates/factory-runner/src/journal/executions.rs",
+    "crates/factory-runner/src/journal/execution_legacy_presence.sql",
     "crates/factory-runner/src/journal/review_evidence.rs",
     "crates/factory-runner/src/journal/question_receipts.sql",
     "crates/factory-runner/src/journal/archive_outbox.sql",
@@ -21,6 +22,7 @@
     "crates/factory-runner/src/journal/plan_bindings.sql",
     "crates/factory-runner/src/journal/plan_bindings_finalize.sql",
     "crates/factory-runner/src/journal/records_finalize.sql",
+    "crates/factory-runner/src/journal/records_finalize20.sql",
     "crates/factory-runner/src/journal.rs"
   ],
   "tables": {
@@ -3644,6 +3646,25 @@
           "type": "TEXT",
           "not_null": true,
           "sql": "input_cleanup_after_ms TEXT NOT NULL",
+          "identity": false,
+          "generated": false,
+          "json": false
+        },
+        {
+          "name": "legacy_idle_result_fingerprint_present",
+          "type": "INTEGER",
+          "not_null": true,
+          "sql": "legacy_idle_result_fingerprint_present\n    INTEGER NOT NULL DEFAULT 0 CHECK(legacy_idle_result_fingerprint_present IN (0,1))",
+          "identity": false,
+          "generated": false,
+          "json": false,
+          "default": "0"
+        },
+        {
+          "name": "legacy_idle_result_fingerprint_value",
+          "type": "TEXT",
+          "not_null": false,
+          "sql": "legacy_idle_result_fingerprint_value TEXT\n    CHECK((legacy_idle_result_fingerprint_present=1 OR legacy_idle_result_fingerprint_value IS NULL)\n        AND (legacy_idle_result_fingerprint_value IS NULL OR\n            (typeof(legacy_idle_result_fingerprint_value)='text'\n             AND length(legacy_idle_result_fingerprint_value)=64\n             AND length(CAST(legacy_idle_result_fingerprint_value AS BLOB))=64\n             AND legacy_idle_result_fingerprint_value NOT GLOB '*[^0-9a-fA-F]*')))",
           "identity": false,
           "generated": false,
           "json": false

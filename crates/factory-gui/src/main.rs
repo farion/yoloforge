@@ -4,6 +4,7 @@ mod backend;
 mod connection_info;
 mod conversation;
 mod design;
+mod diagnostics;
 mod dialogs;
 mod directs;
 mod infrastructure;

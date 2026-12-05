@@ -2328,7 +2328,7 @@ impl App {
                 runners.entry(id).or_insert_with(|| id.to_string());
             }
         }
-        for (_, id, _) in &self.runner_log {
+        for (_, id, _, _) in &self.runner_log {
             runners.entry(*id).or_insert_with(|| id.to_string());
         }
         let source_name = |source: LogSource| match source {
@@ -2345,7 +2345,7 @@ impl App {
                 self.backend.history(self.event_before);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                egui::ComboBox::from_id_salt("log-source")
+                let source_filter = egui::ComboBox::from_id_salt("log-source")
                     .selected_text(self.log_source.map_or_else(|| crate::tr!("Alle Komponenten").into(), source_name))
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.log_source, None, crate::tr!("Alle Komponenten"));
@@ -2355,32 +2355,58 @@ impl App {
                             ui.selectable_value(&mut self.log_source, Some(source), source_name(source));
                         }
                     });
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-log-source-filter"), source_filter.response.rect));
+                let _ = source_filter;
+                let severity_filter = egui::ComboBox::from_id_salt("log-severity")
+                    .width(85.0)
+                    .selected_text(self.log_severity.label())
+                    .show_ui(ui, |ui| {
+                        for level in crate::diagnostics::Severity::ALL {
+                            let response = ui.selectable_value(&mut self.log_severity, level, level.label());
+                            #[cfg(test)]
+                            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new(("test-log-severity-option", level)), response.rect));
+                            let _ = response;
+                        }
+                    });
+                #[cfg(test)]
+                ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-log-severity-filter"), severity_filter.response.rect));
+                severity_filter.response.on_hover_text(crate::tr!("Zeigt diese Severity und alle höheren Stufen."));
+                ui.label(crate::tr!("Severity"));
             });
         });
-        let mut rows: Vec<_> = self.action_errors.iter().chain(&self.connection_log)
-            .map(|(time, message)| (*time, LogSource::Gui, message.clone())).collect();
-        rows.extend(self.runner_log.iter().map(|(time, id, message)| (*time, LogSource::Runner(*id), message.clone())));
-        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| (0, LogSource::Gui, error.clone())));
+        use crate::diagnostics::Severity;
+        let mut rows: Vec<_> = self.action_errors.iter()
+            .map(|(time, message)| (*time, LogSource::Gui, Severity::Error, message.clone())).collect();
+        rows.extend(self.connection_log.iter().map(|(time, level, message)| (*time, LogSource::Gui, *level, message.clone())));
+        rows.extend(self.runner_log.iter().map(|(time, id, level, message)| (*time, LogSource::Runner(*id), *level, message.clone())));
+        rows.extend(self.client_error.iter().chain(&self.instance_error).map(|error| (0, LogSource::Gui, Severity::Error, error.clone())));
         rows.extend(self.tabs.iter().flat_map(|tab| tab.archive_errors.values().map(|error|
-            (0, LogSource::Gui, format!("OpenCode · {}: {error}", tab.title)))));
-        rows.extend(self.task_errors.iter().map(|(id, (_, error))| (0, LogSource::Gui, format!("{id}: {error}"))));
-        rows.extend(events.iter().map(|e| (e.created_unix_ms, log_event_source(e), log_event_message(e))));
+            (0, LogSource::Gui, Severity::Error, format!("OpenCode · {}: {error}", tab.title)))));
+        rows.extend(self.task_errors.iter().map(|(id, (_, error))| (0, LogSource::Gui, Severity::Error, format!("{id}: {error}"))));
+        rows.extend(events.iter().map(|e| (e.created_unix_ms, log_event_source(e), crate::diagnostics::event_severity(e), log_event_message(e))));
         rows.sort_by_key(|row| std::cmp::Reverse(row.0));
         #[cfg(test)]
         ui.data_mut(|data| data.insert_temp(egui::Id::new("test-log-area"), ui.available_rect_before_wrap()));
         egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(10).show(ui, |ui| {
             ui.style_mut().override_font_id = Some(egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE));
             egui::ScrollArea::vertical()
-                .id_salt(("component-log", self.log_source))
+                .id_salt(("component-log", self.log_source, self.log_severity))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let mut visible = false;
-                    for (time, source, message) in rows.into_iter().filter(|r| self.log_source.is_none_or(|source| source == r.1)) {
+                    for (time, source, severity, message) in rows.into_iter().filter(|r|
+                        self.log_source.is_none_or(|source| source == r.1) && self.log_severity.includes(r.2)) {
                         visible = true;
                         let time = if time == 0 { "—".into() } else { timestamp(time) };
-                        let line = format!("{time}  [{}]  {message}", source_name(source));
-                        ui.add(egui::Label::new(line).wrap().selectable(true));
+                        let prefix = format!("{time}  [{}]  [{}]  ", severity.label(), source_name(source));
+                        let line = format!("{prefix}{}", message.replace('\n', &format!("\n{prefix}")));
+                        let color = match severity {
+                            Severity::Error => RED, Severity::Warn => AMBER,
+                            Severity::Debug => MUTED, Severity::Info => ui.visuals().text_color(),
+                        };
+                        ui.add(egui::Label::new(egui::RichText::new(line).color(color)).wrap().selectable(true));
                     }
                     if !visible {
                         ui.colored_label(MUTED, crate::tr!("Keine Logeinträge für diese Auswahl."));
@@ -3790,16 +3816,11 @@ fn log_event_source(event: &FactoryEvent) -> LogSource {
 
 fn log_event_message(event: &FactoryEvent) -> String {
     let payload = &event.payload;
-    let description = match (event.kind.as_str(), payload["state"].as_str()) {
-        ("command.created", _) => crate::tr!("Auftrag eingeplant"),
-        ("command.updated", Some("accepted")) => crate::tr!("Auftrag angenommen"),
-        ("command.updated", Some("succeeded")) => crate::tr!("Auftrag abgeschlossen"),
-        ("command.updated", Some("failed")) => crate::tr!("Auftrag fehlgeschlagen"),
-        _ => event.kind.as_str(),
-    };
+    let description = event.kind.as_str();
+    let state = payload["state"].as_str();
     let kind = payload["kind"].as_str().filter(|_| event.kind.starts_with("command."));
     let phase = payload["agent_progress"]["phase"].as_str();
-    let detail = kind.into_iter().chain(phase).collect::<Vec<_>>().join(" · ");
+    let detail = state.into_iter().chain(kind).chain(phase).collect::<Vec<_>>().join(" · ");
     if detail.is_empty() { format!("{description} · {}", event.aggregate_id) }
     else { format!("{description} · {detail} · {}", event.aggregate_id) }
 }
@@ -3807,6 +3828,76 @@ fn log_event_message(event: &FactoryEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn log_severity_thresholds_render_labels_and_combine_with_component_filters() {
+        use crate::diagnostics::Severity;
+        let mut app = crate::tests::fixture();
+        let runner = app.snapshot.as_ref().unwrap().runners[0].id;
+        app.action_errors.push((100, "gui-error-line\ncontinuation-line".into()));
+        app.events = Severity::ALL.into_iter().enumerate().map(|(index, level)| FactoryEvent {
+            sequence: index as u64 + 1, kind: "command.updated".into(),
+            aggregate_id: format!("severity-fixture-{}", level.label()),
+            created_unix_ms: index as u64 + 1,
+            payload: json!({"runner_id":runner,"state":"accepted","severity":level.label()}),
+        }).collect();
+        let ctx = app.backend.context().clone();
+        for size in [egui::vec2(760.0, 480.0), egui::vec2(1360.0, 900.0)] {
+            for minimum in Severity::ALL {
+                app.log_severity = minimum;
+                for source in [None, Some(LogSource::Runner(runner)), Some(LogSource::Gui)] {
+                    app.log_source = source;
+                    let mut text = vec![];
+                    for _ in 0..3 {
+                        let frame = ctx.run(egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                            ..Default::default()
+                        }, |ctx| {egui::CentralPanel::default().show(ctx,|ui|app.log_contents(ui));});
+                        text.clear();
+                        for shape in frame.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+                    }
+                    for level in Severity::ALL {
+                        let needle = format!("severity-fixture-{}",level.label());
+                        let visible = minimum.includes(level) && source != Some(LogSource::Gui);
+                        assert_eq!(text.iter().any(|line|line.contains(&needle)),visible,"{minimum:?}/{source:?}: {text:?}");
+                        if visible {
+                            assert!(text.iter().any(|line|line.contains(&needle) && line.contains(&format!("[{}]",level.label()))));
+                        }
+                    }
+                    let gui = text.iter().find(|line|line.contains("gui-error-line"));
+                    assert_eq!(gui.is_some(),source != Some(LogSource::Runner(runner)));
+                    if let Some(gui) = gui {
+                        assert_eq!(gui.matches("[ERROR]").count(),2,"Continuation lines retain severity too");
+                    }
+                    let rect = |name|ctx.data(|data|data.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+                    let source = rect("test-log-source-filter");
+                    let severity = rect("test-log-severity-filter");
+                    assert!(!source.intersects(severity));
+                    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(severity));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn log_severity_dropdown_changes_the_threshold_by_click() {
+        use crate::diagnostics::Severity;
+        let mut app = crate::tests::fixture();
+        let ctx = app.backend.context().clone();
+        let draw = |app:&mut App,events| {
+            ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,egui::vec2(900.0,600.0))),events,..Default::default()},
+                |ctx| {egui::CentralPanel::default().show(ctx,|ui|app.log_contents(ui));})
+        };
+        for _ in 0..3 {let _=draw(&mut app,vec![]);}
+        let filter=ctx.data(|data|data.get_temp::<egui::Rect>(egui::Id::new("test-log-severity-filter"))).unwrap();
+        let _=draw(&mut app,crate::tests::click_events(filter.center()));
+        let _=draw(&mut app,vec![]);
+        let option=ctx.data(|data|data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-log-severity-option",Severity::Warn)))).unwrap();
+        let _=draw(&mut app,crate::tests::click_events(option.center()));
+        assert_eq!(app.log_severity,Severity::Warn);
+    }
+
     #[test]
     fn lazy_scroll_small_response_pages_do_not_autofetch_the_entire_history() {
         use factory_protocol::desktop_reads::*;

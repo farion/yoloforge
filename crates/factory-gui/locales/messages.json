@@ -444,6 +444,8 @@
   "Für den Runner-Neustart ist ein Admin-Zugang erforderlich.": ["Für den Runner-Neustart ist ein Admin-Zugang erforderlich.", "An admin account is required to restart the runner."],
   "Runner neu starten": ["Runner neu starten", "Restart runner"],
   "Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log.": ["Lokale Runner-Aktion fehlgeschlagen. Details stehen im Log.", "The local runner action failed. See diagnostics for details."],
+  "Severity": ["Severity", "Severity"],
+  "Zeigt diese Severity und alle höheren Stufen.": ["Zeigt diese Severity und alle höheren Stufen.", "Shows this severity and all higher levels."],
   "Die Factory hat den Runner-Start noch nicht bestätigt.": ["Die Factory hat den Runner-Start noch nicht bestätigt.", "Factory has not confirmed runner startup yet."],
   "Lokaler Runner wird neu gestartet …": ["Lokaler Runner wird neu gestartet …", "Restarting local runner …"],
   "Neustart läuft …": ["Neustart läuft …", "Restarting …"],

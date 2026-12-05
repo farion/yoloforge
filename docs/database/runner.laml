@@ -1,4 +1,4 @@
-// factory-runner | SQLite | schema 19
+// factory-runner | SQLite | schema 20
 // One UML class per table; direct associations, no packages or aliases.
 settings {
     type: class
@@ -403,6 +403,8 @@ semantics {
         @attribute_16_agent_executions_input_prompt(style-classes=column) input_prompt: TEXT_NULL
         @attribute_16_agent_executions_inputs_cleaned(style-classes=column) inputs_cleaned: INTEGER
         @attribute_16_agent_executions_input_cleanup_after_ms(style-classes=column) input_cleanup_after_ms: TEXT
+        @attribute_16_agent_executions_legacy_idle_result_fingerprint_present(style-classes=column) legacy_idle_result_fingerprint_present: INTEGER
+        @attribute_16_agent_executions_legacy_idle_result_fingerprint_value(style-classes=column) legacy_idle_result_fingerprint_value: TEXT_NULL
     }
     class agent_runtime_identities(label="agent_runtime_identities\nPK: command_id"; style-classes=table) <<table>> {
         @attribute_24_agent_runtime_identities_rowid(style-classes=column) rowid: INTEGER_IMPLICIT
