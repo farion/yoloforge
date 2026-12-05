@@ -7,6 +7,53 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Verbindliche Bestätigung aus Ziel-main
+
+Ab Schema 84 beendet ein erfolgreicher Factory-Merge den Intent **nicht**.
+Die Factory erzeugt einen dauerhaften Übernahmeauftrag für den bestehenden
+Ziel-Runner. Er prüft die konfigurierte Arbeitskopie, checkt den Basisbranch
+aus und übernimmt nur per Fast-forward. Er bestätigt erst nach erneuter
+Prüfung von Pfad, Branch, sauberem Index/Arbeitsbaum, aktuellem HEAD und
+Enthaltensein des geprüften Ergebnisses. Ein Cache-ACK zählt niemals.
+
+Ist der Zielbranch voraus oder divergiert, reicht der Runner genau dessen
+Commit an die vorhandene Projektintegration zurück. Der Factory-interne
+Merger löst diese Abweichung; danach versucht der Runner die Übernahme erneut.
+Feature-Commits werden nicht ungefragt zum Zielstand erklärt. Lokale Änderungen,
+laufende Git-Vorgänge oder ein in einem anderen Worktree belegter Basisbranch
+bleiben unangetastet und erscheinen mit einer konkreten Lösung in der Inbox.
+
+Die Migration übernimmt ausschließlich eine einzige bereits registrierte
+persönliche Spiegelkopie als eindeutiges Ziel. Bei mehreren oder fehlenden
+Zuordnungen wird kein Ziel geraten. Ein Admin kann es mit
+`GET /v1/projects/{id}/main-target` lesen und mit
+`PUT /v1/projects/{id}/main-target` festlegen:
+
+```json
+{
+  "request_id": "<neue UUID>",
+  "expected_revision": 0,
+  "runner": "<bestehende Runner-ID>",
+  "path": "/absoluter/registrierter/checkout"
+}
+```
+
+`expected_revision` ist die bisherige Zielrevision, beim ersten Festlegen 0.
+Der Admin autorisiert damit ausdrücklich diesen Pfad auf dem gewählten,
+nicht entfernten Runner. Der Runner prüft vor jeder Änderung die kanonische
+Checkout-Identität und die gemeinsame Git-Historie; der Branch kommt aus der
+Projektkonfiguration. Ein Zielwechsel entwertet
+alte Übernahmebelege, löscht sie aber nicht. Frühere Abschlüsse mit der Notiz
+„Ergebnis im Factory-Stand bestätigt.“ werden in begrenzten Batches wieder
+aufgenommen und erst nach Zielbestätigung erneut abgeschlossen.
+
+Factory und Ziel-Runner müssen gemeinsam aktualisiert werden
+(`verified-target-main-v1`). Ein älterer Runner kann keine gültige
+Abschlussbestätigung liefern. Es wird kein zusätzlicher Runner, Worker oder
+Container eingerichtet. Datenbanktests werden nur nach ausdrücklicher
+Freigabe gestartet; Compile- und zustandslose Git-Tests ersetzen keinen
+vollständig geprüften Datenbank-Rollout.
+
 ### Projekt-Merger in der Factory
 
 Der Merger läuft als Aufgabe in `factoryd` und nutzt dieselbe bereits vorhandene

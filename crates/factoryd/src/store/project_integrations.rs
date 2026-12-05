@@ -6,6 +6,7 @@ const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_
 
 fn decode(row: &pg::Row) -> pg::Result<wire::Integration> {
     Ok(wire::Integration {
+        target_confirmed:false,delivery_reason:None,
         sequence: row.get(0)?, source: row.get(1)?, command: row.get::<_, Option<String>>(2)?
             .map(|s| s.parse().map_err(|_| pg::Error::Conversion)).transpose()?,
         oid: row.get(3)?, status: match row.get::<_, String>(4)?.as_str() {
@@ -16,23 +17,45 @@ fn decode(row: &pg::Row) -> pg::Result<wire::Integration> {
     })
 }
 
-fn entry(db: &Connection, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
+pub(super) fn entry(db: &Connection, project: ProjectId, sequence: u64) -> Result<wire::Integration> {
     db.query_row(&format!("SELECT {FIELDS} FROM project_integrations WHERE project_id=$1 AND sequence=$2"),
         params![project.to_string(), sequence], decode).optional()?.ok_or(StoreError::NotFound)
 }
 
 pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<wire::Integration>> {
-    Ok(db.query_row(&format!("SELECT {FIELDS},EXISTS(SELECT 1 FROM commands c
+    let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
+    let confirmed=super::main_delivery::CONFIRMED_SQL;
+    Ok(db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
             WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')),
-            ({PERSONAL_RETRYABLE}),i.processing_failed
-        FROM project_integrations i WHERE command_id=$1"),
+            ({PERSONAL_RETRYABLE}),i.processing_failed,({confirmed}),
+            mt.runner_id,mt.path,mt.branch=mp.base_branch,md.blocker
+        FROM project_integrations i
+        JOIN projects mp ON mp.id=i.project_id
+        LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
+        LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision
+        WHERE i.command_id=$1"),
         [source.to_string()], |row| {
             let mut item=decode(row)?;
             item.working=row.get(8)?;
             item.merger_retry_available=row.get(9)?;
             if row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
+            target_status(row,&mut item,11,true)?;
             Ok(item)
         }).optional()?)
+}
+
+fn target_status(row: &pg::Row,item: &mut wire::Integration,start: usize,details: bool) -> pg::Result<()> {
+    item.target_confirmed=row.get(start)?;
+    if item.status==Status::Integrated && !item.target_confirmed {
+        if !details {item.blocker=Some("target_main".into());return Ok(());}
+        let target=row.get::<_,Option<String>>(start+1)?.map(|runner|Ok::<_,pg::Error>((
+            runner,row.get::<_,String>(start+2)?,row.get::<_,bool>(start+3)?,row.get::<_,Option<String>>(start+4)?
+        ))).transpose()?;
+        let blocked=target.as_ref().is_none_or(|(_,_,branch,reason)|!branch || reason.is_some());
+        item.delivery_reason=Some(super::main_delivery::blocker(target));
+        if blocked {item.blocker=Some("target_main".into());}
+    }
+    Ok(())
 }
 
 fn base(db: &Connection, project: ProjectId) -> Result<String> {
@@ -61,21 +84,29 @@ fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) 
 impl Store {
     pub(crate) fn integrations(&self, project: ProjectId, query: wire::IntegrationQuery) -> Result<wire::IntegrationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
-        let boundary=if query.pending_only {"AND status<>'integrated' ORDER BY sequence ASC LIMIT 1"}
-            else {"ORDER BY sequence DESC LIMIT 33"};
-        let mut stmt = db.prepare(&format!("SELECT {FIELDS}, ({PERSONAL_RETRYABLE}),
+        let confirmed=super::main_delivery::CONFIRMED_SQL;
+        let boundary=if query.pending_only {format!("AND (i.status<>'integrated' OR NOT ({confirmed})) ORDER BY i.sequence ASC LIMIT 1")}
+            else {"ORDER BY i.sequence DESC LIMIT 33".into()};
+        let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
+        let mut stmt = db.prepare(&format!("SELECT {fields}, ({PERSONAL_RETRYABLE}),
             (i.processing_until_ms>$3 OR EXISTS(SELECT 1 FROM commands c
                 WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state='accepted'
                 AND (EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NULL)
                     OR EXISTS(SELECT 1 FROM live_automatic_runners w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$3-30000)))),
-            i.processing_failed
+            i.processing_failed,({confirmed}),CASE WHEN $4::boolean THEN mt.runner_id END,
+            CASE WHEN $4::boolean THEN mt.path END,CASE WHEN $4::boolean THEN mt.branch=mp.base_branch END,
+            CASE WHEN $4::boolean THEN md.blocker END
             FROM project_integrations i
-            WHERE project_id=$1 AND sequence<$2 {boundary}"))?;
-        let mut entries = stmt.query_map(params![project.to_string(),query.before.unwrap_or(i64::MAX as u64),super::super::unix_ms()], |row| {
+            JOIN projects mp ON mp.id=i.project_id
+            LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
+            LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision
+            WHERE i.project_id=$1 AND i.sequence<$2 {boundary}"))?;
+        let mut entries = stmt.query_map(params![project.to_string(),query.before.unwrap_or(i64::MAX as u64),super::super::unix_ms(),query.pending_only], |row| {
             let mut item = decode(row)?;
             item.merger_retry_available = row.get(8)?;
             item.working = row.get(9)?;
             if row.get::<_,bool>(10)? {item.blocker=Some("git_failed".into());}
+            target_status(row,&mut item,11,query.pending_only)?;
             Ok(item)
         })?
             .collect::<pg::Result<Vec<_>>>()?;
@@ -108,7 +139,7 @@ impl Store {
             factory_filesystem: wire::FilesystemScope::current(), runner_storage: Default::default() })
     }
 
-    fn import_integration(&self, project: ProjectId, oid: &str, bundle: &Path) -> Result<std::path::PathBuf> {
+    pub(super) fn import_integration(&self, project: ProjectId, oid: &str, bundle: &Path) -> Result<std::path::PathBuf> {
         if !valid_git_oid(oid) { return Err(StoreError::Invalid("Ungültiger Commit")); }
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let head = base(&db, project)?;
@@ -130,7 +161,7 @@ impl Store {
         Ok(repo)
     }
 
-    fn queue_integration(db: &Transaction<'_>, project: ProjectId, source: &str, command: Option<CommandId>, oid: &str) -> Result<u64> {
+    pub(super) fn queue_integration(db: &Transaction<'_>, project: ProjectId, source: &str, command: Option<CommandId>, oid: &str) -> Result<u64> {
         base(db, project)?;
         let command = command.map(|id| id.to_string());
         let inserted=db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid) VALUES($1,$2,$3,$4)

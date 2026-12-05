@@ -132,7 +132,7 @@ pub(super) async fn finish_checkout_verification(State(app): State<App>, Path(ru
     Json(()).into_response()
 }
 
-async fn integration_bundle(body: Body) -> Result<tempfile::TempPath, StoreError> {
+pub(super) async fn integration_bundle(body: Body) -> Result<tempfile::TempPath, StoreError> {
     let (file, path) = tempfile::NamedTempFile::new().map_err(|_| StoreError::Internal)?.into_parts();
     let mut file = tokio::fs::File::from_std(file);
     let mut stream = body.into_data_stream();

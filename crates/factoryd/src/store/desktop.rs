@@ -49,10 +49,10 @@ pub(super) fn report_intent_problem(
         Some(s) => serde_json::to_value(s).ok().and_then(|v| v.as_str().map(str::to_owned)),
     };
     let existing: bool = tx.query_row(
-        "SELECT COALESCE((SELECT solution IS NOT DISTINCT FROM $4 OR $4::text IS NULL
+         "SELECT COALESCE((SELECT (solution IS NOT DISTINCT FROM $4 OR $4::text IS NULL) AND reason=$5
              FROM events WHERE kind=$1 AND aggregate_id=$2 AND command_id=$3
              ORDER BY sequence DESC NULLS LAST LIMIT 1),false)",
-        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(), solution_str],
+        params![INTENT_ATTENTION_EVENT, ticket.id.to_string(), command_id.to_string(), solution_str,reason],
         |row| row.get(0),
     )?;
     if existing { return Ok(()); }

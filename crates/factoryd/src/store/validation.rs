@@ -318,7 +318,16 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                     super::scheduler::save_ticket(tx, &mut ticket)?;
                     tx.execute_batch("RELEASE approved_publication")?;
                 } else {
-                    transition(tx, &mut ticket, TicketState::Done, "validation.approved", Some(reviewer.id))?;
+                    if unchanged_git_tree(&report) {
+                        transition(tx, &mut ticket, TicketState::Done, "validation.approved", Some(reviewer.id))?;
+                    } else {
+                        // Legacy publication reports must pass the same target-main
+                        // proof gate as the current Merger, not just text review.
+                        let owner = super::work::stream(tx, original.stream_id)?;
+                        transition(tx, &mut ticket, TicketState::InProgress, "validation.approved", Some(reviewer.id))?;
+                        super::tasks::set_publication_state(tx, &owner, original.id,
+                            TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;
+                    }
                 }
                 super::delivery::clear(tx, ticket.id, "review")?;
                 super::delivery::clear(tx, ticket.id, "rework")?;

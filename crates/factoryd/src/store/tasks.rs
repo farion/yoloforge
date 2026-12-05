@@ -122,13 +122,37 @@ pub(super) fn block_unpublished_intents(
 pub(super) fn set_publication_state(
     tx: &Transaction<'_>, owner: &Workstream, command: CommandId, state: TicketState, note: &str,
 ) -> Result<()> {
+    if owner.ticket_ids.is_empty() {return Ok(());}
+    let requested_done=state==TicketState::Done;
+    let (mut state,mut note)=(state,note.to_owned());
+    if requested_done && tx.query_row("SELECT repository='factory:managed' OR EXISTS(
+        SELECT 1 FROM project_sync s WHERE s.project_id=p.id AND s.head IS NOT NULL)
+        FROM projects p WHERE p.id=$1",[owner.project_id.to_string()],|r|r.get::<_,bool>(0))? {
+        let source:String=tx.query_row("SELECT COALESCE(a.merge_source,parent.merge_source,
+            a.approved_publication_source,c.id) FROM commands c
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent WHERE c.id=$1",
+            [command.to_string()],|r|r.get(0))?;
+        let integration=super::project_integrations::intent_entry(tx,source.parse().map_err(|_|StoreError::Internal)?)?;
+        if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::target_main_confirmed) {
+            note=INTEGRATION_CONFIRMED_NOTE.into();
+        } else {
+            state=TicketState::InProgress;
+            note=integration.and_then(|row|row.delivery_reason).unwrap_or_else(||
+                "Abschluss gesperrt: Das Ergebnis ist noch nicht über die Factory-Projektintegration im Ziel-main bestätigt. Gespeicherten Stand in Synchronisation prüfen und zur Integration einreichen.".into());
+        }
+    }
     for mut ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
         "t.execution_command=$1 AND t.status<>'cancelled'",params![command.to_string()])? {
         let id=ticket.id;
+        if requested_done && state!=TicketState::Done {
+            super::desktop::require_intent_attention(tx,&ticket,&note)?;
+        }
+        if ticket.status==state && ticket.routing_note==note {continue;}
         ticket.status = state;
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
-        ticket.routing_note = note.into();
+        ticket.routing_note = note.clone();
         super::relational::save_ticket_header(tx,&ticket)?;
         event(tx, "ticket.updated", id.to_string(), &ticket)?;
     }

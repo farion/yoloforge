@@ -18,7 +18,7 @@ pub(crate) fn repo(root: &Path, id: ProjectId) -> PathBuf {
 
 const APPLIED: &str = "refs/factory/synced-base";
 
-fn init(path: &Path, oid: &str) -> Result<()> {
+pub(crate) fn init(path: &Path, oid: &str) -> Result<()> {
     fs::create_dir_all(path)?;
     ensure!(fs::canonicalize(path)? == path, "Factory sync repository path changed");
     if !path.join("HEAD").is_file() {
@@ -29,16 +29,16 @@ fn init(path: &Path, oid: &str) -> Result<()> {
     Ok(())
 }
 
-fn tip(path: &Path, reference: &str) -> Option<String> {
+pub(crate) fn tip(path: &Path, reference: &str) -> Option<String> {
     git(path, &["rev-parse", "--verify", &format!("{reference}^{{commit}}")]).ok().filter(|oid| valid_git_oid(oid))
 }
 
-fn fetch(path: &Path, source: &Path, spec: &str) -> Result<()> {
+pub(crate) fn fetch(path: &Path, source: &Path, spec: &str) -> Result<()> {
     git_bulk(path, &["-c", "protocol.file.allow=always", "fetch", "--no-tags", "--no-write-fetch-head", "--", &git_path(source)?, spec])?;
     Ok(())
 }
 
-fn bundle(path: &Path, oid: &str, base: Option<&str>) -> Result<(tempfile::TempDir, PathBuf)> {
+pub(crate) fn bundle(path: &Path, oid: &str, base: Option<&str>) -> Result<(tempfile::TempDir, PathBuf)> {
     let reference = format!("refs/factory/offers/{oid}");
     let tmp = tempfile::tempdir()?;
     let root = fs::canonicalize(tmp.path())?;
@@ -56,7 +56,7 @@ fn bundle(path: &Path, oid: &str, base: Option<&str>) -> Result<(tempfile::TempD
     Ok((tmp, pack))
 }
 
-fn import(path: &Path, oid: &str, bundle: &Path) -> Result<()> {
+pub(crate) fn import(path: &Path, oid: &str, bundle: &Path) -> Result<()> {
     let name = git_path(bundle)?;
     ensure!(git(path, &["bundle", "list-heads", &name])? == format!("{oid} refs/factory/commits/{oid}"), "Unexpected project bundle tip");
     git_bulk(path, &["-c", "fetch.fsckObjects=true", "bundle", "unbundle", &name])?;
@@ -103,7 +103,7 @@ fn inspect_local(path: &Path) -> Result<LocalFolder> {
     Ok(LocalFolder::Checkout(path))
 }
 
-fn local_path(raw: &str) -> Result<PathBuf> {
+pub(crate) fn local_path(raw: &str) -> Result<PathBuf> {
     let path = Path::new(raw);
     let result = match inspect_local(path) {
         Ok(LocalFolder::Checkout(path)) => return Ok(path),

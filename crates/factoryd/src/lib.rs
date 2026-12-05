@@ -44,6 +44,7 @@ mod termination_routes;
 mod input_purge_routes;
 mod work_routes;
 mod project_sync_routes;
+mod main_delivery_routes;
 mod snapshot_work;
 use access::*;
 use live::*;
@@ -213,6 +214,10 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
         .route("/v1/projects/{id}/integrations", get(project_sync_routes::integrations).put(project_sync_routes::personal_submission))
         .route("/v1/projects/{id}/merger/adopt-empty", post(project_sync_routes::adopt_empty_merger))
+        .route("/v1/projects/{id}/main-target", get(main_delivery_routes::target).put(main_delivery_routes::set_target))
+        .route("/v1/runners/{id}/main-delivery", get(main_delivery_routes::next))
+        .route("/v1/runners/{id}/main-delivery/{request}", post(main_delivery_routes::receipt))
+        .route("/v1/runners/{id}/main-delivery/{request}/offer", axum::routing::put(main_delivery_routes::offer))
         .route("/v1/projects/{id}/local-targets", get(project_sync_routes::local_targets)
             .put(project_sync_routes::report_local_target).delete(project_sync_routes::remove_local_target))
         .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
@@ -1194,6 +1199,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         controls: durable.controls,
     };
     snapshot.server_capabilities.push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot
 }
 

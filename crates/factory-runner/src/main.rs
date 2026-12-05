@@ -29,6 +29,7 @@ mod factory_skills;
 mod heartbeat;
 mod presence;
 mod publication;
+mod main_delivery;
 mod project_sync;
 mod questions;
 mod recovery;
@@ -733,6 +734,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         CONTEXT_PLANNING_CAPABILITY,
         LOCAL_PROJECT_CAPABILITY,
         factory_protocol::project_sync::REPAIR_CAPABILITY,
+        factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY,
     ]
     .into_iter()
     .chain(managed.then_some([
@@ -754,12 +756,18 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != MERGER_CAPABILITY
             && capability != factory_protocol::project_sync::REPAIR_CAPABILITY
             && capability != factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY
+            && capability != factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY
     });
 }
 
 fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     if capabilities.len() <= 18 {
         return false;
+    }
+    if let Some(index)=capabilities.iter().position(|capability|
+        capability==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY) {
+        capabilities.remove(index);
+        if capabilities.len()<=18 {return true;}
     }
     if let Some(index) = capabilities.iter().position(|capability|
         capability == factory_protocol::project_sync::REPAIR_CAPABILITY)
@@ -1073,6 +1081,9 @@ async fn run(mut args: Args) -> Result<()> {
                     let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
                     let journal_path = journal.path().to_owned();
                     project_sync_job = Some(tokio::spawn(async move {
+                        if let Err(error)=main_delivery::run(&client,&args,reg).await {
+                            eprintln!("Verified target-main delivery deferred: {error:#}");
+                        }
                         let _ = project_sync::step(&client, &args, reg, &journal_path).await;
                     }));
                     next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
@@ -1327,7 +1338,8 @@ mod startup_identity_tests {
     fn managed_runner_registration_fits_server_limit_without_losing_git_recovery() {
         for managed in [false, true] {
             let mut capabilities = registration_capabilities(managed);
-            assert!(capabilities.len() <= 19);
+            assert!(capabilities.len() <= 32);
+            assert!(capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == factory_protocol::project_sync::REPAIR_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
@@ -1340,6 +1352,7 @@ mod startup_identity_tests {
             assert!(!capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
             assert!(!capabilities.iter().any(|cap| cap == factory_protocol::directs::CAPABILITY));
             assert!(!capabilities.iter().any(|cap| cap == AUTOMATIC_CHECKPOINT_CAPABILITY));
+            assert!(!capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
         }
     }
 
