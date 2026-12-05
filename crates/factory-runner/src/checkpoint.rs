@@ -15,14 +15,15 @@ use std::{
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
-    spec: CheckpointSpec,
-    workspace: Workspace,
-    directory: PathBuf,
-    parent: String,
-    tree: String,
-    commit: String,
-    artifact: Option<GitCheckpoint>,
+    pub(crate) spec: CheckpointSpec,
+    pub(crate) workspace: Workspace,
+    pub(crate) directory: PathBuf,
+    pub(crate) parent: String,
+    pub(crate) tree: String,
+    pub(crate) commit: String,
+    pub(crate) artifact: Option<GitCheckpoint>,
 }
 pub async fn execute(
     journal: &Journal,
@@ -308,7 +309,6 @@ fn capture(
         "Checkpoint directory is a symlink"
     );
     let bundle = plan.directory.join("checkpoint.bundle");
-    let manifest = plan.directory.join("manifest.json");
     if fs::symlink_metadata(&bundle).is_err() {
         let temp = tempfile::tempdir_in(&plan.directory)?;
         let temp_bundle = temp.path().join("bundle");
@@ -327,7 +327,9 @@ fn capture(
             bundle_path: bundle.to_string_lossy().into(),
             bundle_sha256: sha,
             bundle_bytes: size,
-            manifest_path: manifest.to_string_lossy().into(),
+            // Legacy receipts retain their original exported manifest path.
+            // New checkpoints have one authority: the relational journal.
+            manifest_path: plan.artifact.as_ref().map(|a| a.manifest_path.clone()).unwrap_or_default(),
         };
         if let Some(previous) = &plan.artifact {
             ensure!(
@@ -354,10 +356,6 @@ fn capture(
         sha == artifact.bundle_sha256 && size == artifact.bundle_bytes,
         "Checkpoint bundle modified"
     );
-    let manifest_bytes = serde_json::to_vec_pretty(
-        &serde_json::json!({"format":"yoloforge-checkpoint-v1","command":record.command.id,"stream":record.command.stream_id,"runner":record.command.runner_id,"ownership_epoch":record.command.ownership_epoch,"checkpoint":artifact,"context":spec}),
-    )?;
-    persist_bytes(&manifest, &manifest_bytes)?;
     Ok(artifact)
 }
 
@@ -451,9 +449,21 @@ mod tests {
             command_id: cmd.id,
             source_commands: vec![],
             stopped_runtimes: vec![],
-            context: "test context".into(),
+            context: serde_json::to_value(CheckpointContext {
+                project_id: cmd.workspace_spec.as_ref().unwrap().project_id,
+                stream_id: cmd.stream_id,
+                goal: "test context".into(),
+                ticket_ids: vec![],
+                branch: cmd.workspace_spec.as_ref().unwrap().branch.clone(),
+                predecessor_checkpoint: None,
+                profile: ExecutionProfile::default(),
+                knowledge: String::new(),
+                archives_may_be_incomplete: false,
+            }).unwrap().to_string(),
         };
         let result = capture(&journal, &mut record, &args, &spec).unwrap();
+        assert!(result.manifest_path.is_empty());
+        assert!(!Path::new(&result.bundle_path).parent().unwrap().join("manifest.json").exists());
         assert_eq!(git(path, &["rev-parse", "HEAD"]).unwrap(), head);
         assert_eq!(git(path, &["status", "--porcelain=v1"]).unwrap(), status);
         assert_eq!(

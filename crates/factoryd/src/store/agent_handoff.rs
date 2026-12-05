@@ -94,11 +94,13 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             || tx.query_row("SELECT paused
                 FROM active_projects WHERE id=$1", [owner.project_id.to_string()], |r| r.get::<_, bool>(0))?
         { continue; }
-        let receipt: Option<String> = tx.query_row("SELECT state FROM questions
-            WHERE command_id=$1 AND kind='permission'
-              AND permission_action=$2
-              AND answer_decision='once'
-            ORDER BY rowid DESC NULLS LAST LIMIT 1",
+        let receipt: Option<String> = tx.query_row("SELECT q.state FROM questions q
+            JOIN question_native n ON n.question_id=q.id
+            JOIN question_answer_values a ON a.question_id=q.id AND a.field_key_utf8=convert_to('decision','UTF8')
+            WHERE q.command_id=$1 AND q.kind='permission'
+              AND n.permission_action=convert_to($2,'UTF8')
+              AND a.kind='text' AND a.text_utf8=convert_to('once','UTF8')
+            ORDER BY q.rowid DESC NULLS LAST LIMIT 1",
             params![command.id.to_string(), FACTORY_HANDOFF_ACTION], |r| r.get(0)).optional()?;
         if receipt.as_deref() != Some("answered") {
             tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;

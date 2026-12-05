@@ -21,16 +21,16 @@ pub struct Cursor {
     #[serde(default)]
     pub(crate) retry_after_ms: u64,
     #[serde(default)]
-    backfill_failures: u8,
+    pub(crate) backfill_failures: u8,
     #[serde(default)]
-    backfill_error: String,
+    pub(crate) backfill_error: String,
     pub(crate) revision: u64,
-    next: Option<String>,
-    final_scan: bool,
+    pub(crate) next: Option<String>,
+    pub(crate) final_scan: bool,
     #[serde(default)]
-    native_final_page_queued: bool,
+    pub(crate) native_final_page_queued: bool,
     pub(crate) finished: bool,
-    pending: Option<ArchiveBatch>,
+    pub(crate) pending: Option<ArchiveBatch>,
 }
 /// Repair historical, already reported executions.
 /// Existing final archives remain immutable; the normal outbox handles uncertain uploads.

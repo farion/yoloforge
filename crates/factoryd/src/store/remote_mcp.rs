@@ -257,24 +257,20 @@ mod tests {
             }),
         };
         {
-            let db = store.0.get().unwrap();
-            db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'pending',$4)",
-                params![command_id.to_string(), stream.id.to_string(), runner.to_string(), serde_json::to_string(&command).unwrap()]).unwrap();
+            let mut db = store.0.get().unwrap();
+            let tx = db.transaction().unwrap();
+            super::command_storage::insert(&tx, &command).unwrap();
+            tx.commit().unwrap();
         }
         assert!(store
             .remote_for_command(runner, command_id, "docs")
             .is_err());
         command.state = CommandState::Accepted;
         {
-            let db = store.0.get().unwrap();
-            db.execute(
-                "UPDATE commands SET state='accepted',data=$1 WHERE id=$2",
-                params![
-                    serde_json::to_string(&command).unwrap(),
-                    command_id.to_string()
-                ],
-            )
-            .unwrap();
+            let mut db = store.0.get().unwrap();
+            let tx = db.transaction().unwrap();
+            super::command_storage::save(&tx, &command).unwrap();
+            tx.commit().unwrap();
         }
         assert_eq!(
             store

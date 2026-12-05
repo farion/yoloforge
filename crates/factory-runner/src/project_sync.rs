@@ -225,9 +225,9 @@ async fn report_failure(client: &FactoryClient, runner: RunnerId, reg: Registrat
     Ok(())
 }
 
-async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, p: wire::Project) -> Result<()> {
+async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, p: wire::Project, journal: &Path) -> Result<()> {
     let id = p.id;
-    let result = project_inner(client, runner, root, reg, p).await;
+    let result = project_inner(client, runner, root, reg, p, journal).await;
     if let Err(error) = &result {
         if let Err(report) = report_failure(client, runner, reg, id, error).await {
             eprintln!("Projekt-Sync {id}: Blocker konnte nicht gemeldet werden: {report:#}");
@@ -274,11 +274,11 @@ pub(crate) async fn confirm_publication(client: &FactoryClient, args: &Args, reg
     else { return Ok(()); };
     let root = fs::canonicalize(args.workspace_root.as_deref().context("Workspace root missing")?)?;
     let (source, commit) = tokio::task::block_in_place(|| crate::publication::publication_sync_source(journal, record.command.id))?;
-    confirm_commit(client, args.id, &root, reg, spec.project_id, &commit, Some(&source)).await
+    confirm_commit(client, args.id, &root, reg, spec.project_id, &commit, Some(&source), journal.path()).await
 }
 
 async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
-    reg: RegistrationId, id: ProjectId, commit: &str, source: Option<&Path>,
+    reg: RegistrationId, id: ProjectId, commit: &str, source: Option<&Path>, journal: &Path,
 ) -> Result<()> {
     let mut project_spec = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == id)
         .context("Gemeinsamer Factory-Projektstand fehlt; Veröffentlichung wird erneut versucht")?;
@@ -288,7 +288,7 @@ async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
         offer(client, runner, reg, &mut project_spec, "cache".into(), format!("{runner}/cache"),
             source, commit.to_owned()).await?;
     }
-    project(client, runner, root, reg, project_spec).await?;
+    project(client, runner, root, reg, project_spec, journal).await?;
     let confirmed = client.sync_projects(runner, reg).await?.into_iter().find(|p| p.id == id)
         .and_then(|p| p.state.head).context("Factory-main wurde noch nicht bestätigt")?;
     tokio::task::block_in_place(|| {
@@ -299,12 +299,13 @@ async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
 }
 
 
-fn legacy(root: &Path, p: &wire::Project, runner: RunnerId) -> Option<PathBuf> {
-    crate::managed::resolve(&WorkspaceSpec {
+fn legacy(root: &Path, p: &wire::Project, runner: RunnerId, journal: &Path, server: &str) -> Result<Option<PathBuf>> {
+    let Some(source) = p.legacy.as_ref() else { return Ok(None); };
+    crate::managed::resolve_legacy(journal, server, runner, &WorkspaceSpec {
         project_id: p.id, branch: String::new(), base_branch: p.branch.clone(), checkpoint: None, target_git: None,
-        setup: Some(ProjectSetup { runner_id: runner, repository_source: p.legacy.as_ref()?.clone(), repository_path: String::new(),
+        setup: Some(ProjectSetup { runner_id: runner, repository_source: source.clone(), repository_path: String::new(),
             service_registration: String::new(), harness: None }),
-    }, root).ok()
+    }, root)
 }
 
 fn seed(cache: &Path) -> Result<String> {
@@ -341,11 +342,11 @@ fn external(root: &Path, url: &str, reference: &str, previous: Option<&str>) -> 
     Ok(Some((tmp, path, fetched)))
 }
 
-async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, mut p: wire::Project) -> Result<()> {
+async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId, mut p: wire::Project, journal: &Path) -> Result<()> {
     if let Some(request) = p.state.repairs.get(&runner.to_string()).copied() {
         let head = p.state.head.clone().context("Factory-Stand für Sync-Reparatur fehlt")?;
         return with_activity(client, runner, reg, p.id, &head,
-            repair::apply(client, runner, root, reg, &p, request, &head)).await;
+            repair::apply(client, runner, root, reg, &p, request, &head, journal)).await;
     }
     let cache = repo(root, p.id);
     let reference = format!("refs/heads/{}", p.branch);
@@ -353,7 +354,7 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     if let Some(oid) = current.as_ref().filter(|oid| Some(*oid) != applied.as_ref()) {
         offer(client, runner, reg, &mut p, "cache".into(), format!("{runner}/cache"), &cache, oid.clone()).await?;
     }
-    let old = tokio::task::block_in_place(|| legacy(root, &p, runner));
+    let old = tokio::task::block_in_place(|| legacy(root, &p, runner, journal, client.base_url()))?;
     if let Some(path) = old.as_ref() {
         if let Some(oid) = tokio::task::block_in_place(|| tip(path, &reference)) {
             offer(client, runner, reg, &mut p, "legacy".into(), format!("{runner}/legacy"), path, oid).await?;
@@ -622,8 +623,11 @@ mod tests {
         let b_root = root.join("b-workspaces");
         fs::create_dir(&a_root).unwrap();
         fs::create_dir(&b_root).unwrap();
+        for (runner, workspace) in [(a.id, &a_root), (b.id, &b_root)] {
+            crate::journal::Journal::open(&workspace.join("runner.db"), client.base_url(), runner).unwrap();
+        }
         let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
-        project(&client, a.id, &a_root, a_reg, spec).await.unwrap();
+        project(&client, a.id, &a_root, a_reg, spec, &a_root.join("runner.db")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 match client.sync_projects(a.id, a_reg).await {
@@ -636,7 +640,7 @@ mod tests {
         }).await.unwrap();
         for (runner, reg, workspace) in [(a.id, a_reg, &a_root), (b.id, b_reg, &b_root)] {
             let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
-            project(&client, runner, workspace, reg, spec).await.unwrap();
+            project(&client, runner, workspace, reg, spec, &workspace.join("runner.db")).await.unwrap();
         }
         let status = async |id| {
             client.desktop_presence().await.unwrap().runners.into_iter().find(|r| r.id == id)
@@ -650,7 +654,7 @@ mod tests {
         assert!(evidence.confirmed && !evidence.repair_pending);
         assert_eq!(evidence.applied.as_deref(), Some(base.as_str()));
         let published = commit_file(&a_path, "reviewer", "approved in green\n");
-        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &published, Some(&a_path)).await.unwrap();
+        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &published, Some(&a_path), &a_root.join("runner.db")).await.unwrap();
         let behind = wire::RunnerStatus { behind: 1, ..current };
         assert_eq!(status(a.id).await, current);
         assert_eq!(status(b.id).await, behind);
@@ -660,13 +664,13 @@ mod tests {
         assert_eq!(status(b.id).await, wire::RunnerStatus { syncing: true, ..behind });
         client.sync_activity(b.id, b_reg, p.id, &wire::Activity { active: false, ..activity }).await.unwrap();
         assert_eq!(status(b.id).await, behind);
-        assert!(confirm_commit(&client, a.id, &a_root, a_reg, p.id, &"f".repeat(40), None).await.is_err(),
+        assert!(confirm_commit(&client, a.id, &a_root, a_reg, p.id, &"f".repeat(40), None, &a_root.join("runner.db")).await.is_err(),
             "A private or absent commit cannot be called published just because the cache is ready");
         fs::write(b_path.join("base"), "draft\n").unwrap();
         let notes = b_path.join("notes.txt");
         fs::write(&notes, "untracked draft\n").unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        assert!(project(&client, b.id, &b_root, b_reg, spec).await.is_err());
+        assert!(project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.is_err());
         let blocked = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
         assert!(blocked.blocked[&b.id.to_string()].contains("committen"));
         assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
@@ -684,13 +688,13 @@ mod tests {
         client.request_sync_repair(p.id, &repair).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
         assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
-        assert!(project(&client, b.id, &b_root, b_reg, spec).await.unwrap_err().to_string().contains("Git-Cache"));
+        assert!(project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap_err().to_string().contains("Git-Cache"));
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
         assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));
         assert_eq!(status(b.id).await, wire::RunnerStatus { blocked: 1, ..behind });
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "draft\n");
         fs::remove_file(lock).unwrap();
-        project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
+        project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
         assert_eq!(tip(&b_path, "HEAD").unwrap(), published);
         assert_eq!(tip(&cache, &pinned).as_deref(), Some(published.as_str()));
         let recovered = client.sync_projects(b.id, b_reg).await.unwrap().remove(0).state;
@@ -702,7 +706,7 @@ mod tests {
         assert_eq!(fs::read_to_string(b_path.join("base")).unwrap(), "base\n");
         for _ in 0..2 {
             let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-            project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
+            project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
             assert_eq!(status(b.id).await, current);
         }
         assert_eq!(fs::read_to_string(&notes).unwrap(), "untracked draft\n");
@@ -718,7 +722,7 @@ mod tests {
         for (runner, reg, workspace) in [(a.id, a_reg, &a_root), (b.id, b_reg, &b_root),
             (a.id, a_reg, &a_root)] {
             let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
-            project(&client, runner, workspace, reg, spec).await.unwrap();
+            project(&client, runner, workspace, reg, spec, &workspace.join("runner.db")).await.unwrap();
         }
         let head = client.sync_projects(a.id, a_reg).await.unwrap()[0].state.head.clone().unwrap();
         for (path, workspace) in [(&a_path, &a_root), (&b_path, &b_root)] {
@@ -735,9 +739,9 @@ mod tests {
         let left = commit_file(&a_path, "reviewer", "A changes status\n");
         let right = commit_file(&b_path, "reviewer", "B changes status\n");
         let spec = client.sync_projects(a.id, a_reg).await.unwrap().remove(0);
-        project(&client, a.id, &a_root, a_reg, spec).await.unwrap();
+        project(&client, a.id, &a_root, a_reg, spec, &a_root.join("runner.db")).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        let failure = project(&client, b.id, &b_root, b_reg, spec).await.unwrap_err();
+        let failure = project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap_err();
         assert!(failure.to_string().contains("git merge --allow-unrelated-histories refs/yoloforge/sync-conflicts/"));
         assert_eq!(tip(&b_path, "HEAD").unwrap(), right);
         assert_eq!(tip(&b_path, &format!("refs/yoloforge/sync-conflicts/{left}")).unwrap(), left);
@@ -751,7 +755,7 @@ mod tests {
         let resolution = commit_file(&b_path, "reviewer", "A and B resolved\n");
         for (runner, reg, workspace) in [(b.id, b_reg, &b_root), (a.id, a_reg, &a_root)] {
             let spec = client.sync_projects(runner, reg).await.unwrap().remove(0);
-            project(&client, runner, workspace, reg, spec).await.unwrap();
+            project(&client, runner, workspace, reg, spec, &workspace.join("runner.db")).await.unwrap();
         }
         for path in [&a_path, &b_path] {
             assert_eq!(tip(path, "HEAD").unwrap(), resolution);
@@ -764,9 +768,9 @@ mod tests {
         git(&legacy, &["config", "user.name", "Test"]).unwrap();
         git(&legacy, &["config", "user.email", "test@example.com"]).unwrap();
         let private = commit_file(&legacy, "legacy-result", "not in any configured source\n");
-        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &private, Some(&legacy)).await.unwrap();
+        confirm_commit(&client, a.id, &a_root, a_reg, p.id, &private, Some(&legacy), &a_root.join("runner.db")).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
-        project(&client, b.id, &b_root, b_reg, spec).await.unwrap();
+        project(&client, b.id, &b_root, b_reg, spec, &b_root.join("runner.db")).await.unwrap();
         assert_eq!(tip(&a_path, "HEAD").unwrap(), private);
         assert_eq!(tip(&b_path, "HEAD").unwrap(), private);
         heartbeats.abort();
@@ -881,7 +885,8 @@ mod tests {
         assert!(store.snapshot().unwrap().commands.is_empty());
 
         let spec = client.sync_projects(new.id, reg).await.unwrap().remove(0);
-        project(&client, new.id, &workspace_root, reg, spec).await.unwrap();
+        let journal = crate::journal::Journal::open(&root.join("runner.db"), &url, new.id).unwrap();
+        project(&client, new.id, &workspace_root, reg, spec, &root.join("runner.db")).await.unwrap();
         assert!(downloaded.load(Ordering::Relaxed) > CHECKPOINT_BUNDLE_LIMIT as u64);
         assert_eq!(tip(&repo(&workspace_root, p.id), APPLIED).as_deref(), Some(oid.as_str()));
         store.scheduler_tick().unwrap();
@@ -892,7 +897,6 @@ mod tests {
             .expect("Fresh runner should receive workspace preparation after syncing");
         assert_eq!(prepare.kind, CommandKind::PrepareWorkspace);
         let accepted = client.acknowledge(new.id, reg, prepare.id, &next(&prepare)).await.unwrap();
-        let journal = crate::journal::Journal::open(&root.join("runner.db"), &url, new.id).unwrap();
         let result = crate::workspace::prepare(&journal, &accepted, None, &workspace_root);
         let CommandOutput::Workspace { workspace } = &result else { panic!("Workspace preparation failed: {result:?}"); };
         assert_eq!(workspace.base_commit, oid);
@@ -958,13 +962,13 @@ mod tests {
     }
 }
 
-pub(crate) async fn step(client: &FactoryClient, args: &Args, reg: RegistrationId) -> Result<()> {
+pub(crate) async fn step(client: &FactoryClient, args: &Args, reg: RegistrationId, journal: &Path) -> Result<()> {
     let configured = args.workspace_root.as_deref().context("Workspace root missing")?;
     fs::create_dir_all(configured)?;
     let root = fs::canonicalize(configured)?;
     for p in client.sync_projects(args.id, reg).await? {
         let id = p.id;
-        if let Err(error) = project(client, args.id, &root, reg, p).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
+        if let Err(error) = project(client, args.id, &root, reg, p, journal).await { eprintln!("Projekt-Sync {id}: {error:#}"); }
     }
     Ok(())
 }

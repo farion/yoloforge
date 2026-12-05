@@ -4,6 +4,36 @@ use factoryd::store::{Store, StoreError};
 use serde_json::json;
 
 #[test]
+fn archive_revision_fence_and_history_distinguish_zero_sign_after_reopen() {
+    let dir=tempfile::tempdir().unwrap();
+    let path=dir.path().join("signed-zero");
+    let store=Store::open_test(&path).unwrap();
+    let c=command(&store);
+    let mut body=ReportArchive {
+        ownership_epoch:c.ownership_epoch,
+        batch:ArchiveBatch {session_id:c.session_id(),revision:1,captured_unix_ms:1,
+            final_scan_complete:false,
+            messages:vec![json!({"id":"msg_signed_zero","type":"assistant","cost":-0.0})]},
+    };
+    store.report_archive(c.runner_id,c.id,body.clone()).unwrap();
+    body.batch.messages[0]["cost"]=json!(0.0);
+    assert!(matches!(store.report_archive(c.runner_id,c.id,body.clone()),Err(StoreError::WorkConflict)));
+    body.batch.revision=2;
+    store.report_archive(c.runner_id,c.id,body).unwrap();
+    drop(store);
+    let store=Store::open_test(&path).unwrap();
+    let first=store.archive(c.id,0,None).unwrap();
+    let second=store.archive(c.id,first.next_after,None).unwrap();
+    for (page,number,text) in [(first,-0.0f64,"-0.0"),(second,0.0,"0.0")] {
+        assert_eq!(page.entries.len(),1);
+        let cost=&page.entries[0].message["cost"];
+        assert_eq!(cost.as_f64().unwrap().to_bits(),number.to_bits());
+        assert_eq!(cost.as_f64().unwrap().is_sign_negative(),number.is_sign_negative());
+        assert_eq!(cost.to_string(),text);
+    }
+}
+
+#[test]
 fn input_cleanup_retains_files_through_review_and_is_runner_fenced() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("inputs.state");

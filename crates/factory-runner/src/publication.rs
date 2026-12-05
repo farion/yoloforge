@@ -557,7 +557,7 @@ fn managed_commit(repository: &Path, args: &[&str]) -> Result<String> {
 fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
     let spec = r.command.workspace_spec.as_ref().context("Workspace specification missing")?;
     let root = args.workspace_root.as_deref().context("Workspace root missing")?;
-    let repository = workspace::repository(spec, args.repositories.as_deref(), root)?;
+    let repository = workspace::repository(j, spec, args.repositories.as_deref(), root)?;
     let previous = load(j, r.command.id)?;
     let approved = is_approved_publication(&r.command);
     let (work, base_commit) = if approved {
@@ -797,7 +797,7 @@ fn publish_or_prepare(j: &Journal, r: &Record, args: &Args, summary: &str, prepa
         .workspace_root
         .as_deref()
         .context("Workspace root missing")?;
-    let repository = workspace::repository(spec, args.repositories.as_deref(), root)?;
+    let repository = workspace::repository(j, spec, args.repositories.as_deref(), root)?;
     // The requested repository is pinned by the runner workspace binding.
     // The review snapshot needs no access to the destination index or HEAD.
     let target = if prepare_only { source.to_path_buf() } else {
@@ -1462,6 +1462,9 @@ mod tests {
         target: PathBuf,
     }
     async fn fixture() -> Fixture {
+        fixture_with(|_|{}).await
+    }
+    async fn fixture_with(configure:impl FnOnce(&mut RunnerCommand)) -> Fixture {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("work");
         let path = dir.path().join("journal");
@@ -1480,7 +1483,8 @@ mod tests {
             "--workspace-root",
             root.to_str().unwrap(),
         ]);
-        let command:RunnerCommand=serde_json::from_value(serde_json::json!({"id":CommandId::new(),"stream_id":stream,"runner_id":runner,"ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,"workspace_spec":{"project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main","setup":{"runner_id":runner,"repository_source":target.to_str().unwrap(),"repository_path":"","service_registration":"","harness":null}}})).unwrap();
+        let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({"id":CommandId::new(),"stream_id":stream,"runner_id":runner,"ownership_epoch":1,"kind":"run_agent","state":"accepted","created_unix_ms":1,"workspace_spec":{"project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main","setup":{"runner_id":runner,"repository_source":target.to_str().unwrap(),"repository_path":"","service_registration":"","harness":null}}})).unwrap();
+        configure(&mut command);
         let journal = Journal::open(&path, &args.server, runner).unwrap();
         let mut record = journal.receive(command).unwrap();
         crate::managed::ensure_repository(&journal, &mut record, &args)
@@ -1698,7 +1702,11 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn dirty_target_does_not_prevent_review_and_merge_uses_only_the_reviewed_snapshot() {
-        let mut f = fixture().await;
+        let mut f = fixture_with(|command|{
+            command.agent_spec=Some(serde_json::from_value(serde_json::json!({
+                "prompt":"Implement change","profile":ExecutionProfile::default(),"defer_publication":true
+            })).unwrap());
+        }).await;
         let before = git(&f.target, &["rev-parse", "HEAD"]).unwrap();
         fs::write(f.target.join("result.txt"), "local edit").unwrap();
         git(&f.work, &["switch", "--detach"]).unwrap();
@@ -1706,9 +1714,6 @@ mod tests {
         git(&f.work, &["-c", "user.name=Test Runner", "-c", "user.email=runner@example.invalid",
             "commit", "-m", "Detached implementation result"]).unwrap();
         let detached_head = git(&f.work, &["rev-parse", "HEAD"]).unwrap();
-        f.record.command.agent_spec.get_or_insert_with(|| serde_json::from_value(serde_json::json!({
-            "prompt": "Implement change", "profile": ExecutionProfile::default()
-        })).unwrap()).defer_publication = true;
         f.record.reported = true;
         f.record.recovery_required = false;
         f.record.result = Some(CommandOutput::Agent { agent: AgentProgress {
@@ -1921,7 +1926,7 @@ mod tests {
         assert_eq!(git(&work, &["show", "-s", "--format=%s", "main"]).unwrap(), "APP-42: Remote result");
         assert_eq!(git(&work, &["status", "--porcelain", "--untracked-files=all"]).unwrap(), "?? result.txt");
         let repository = workspace::repository(
-            record.command.workspace_spec.as_ref().unwrap(), None, &root,
+            &journal, record.command.workspace_spec.as_ref().unwrap(), None, &root,
         ).unwrap();
         assert_eq!(git(&repository, &["show", "main:result.txt"]).unwrap(), "remote result");
         assert_ne!(git(&work, &["rev-parse", "HEAD"]).unwrap(),
@@ -1947,17 +1952,16 @@ mod tests {
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn split_git_tags_the_published_commit_and_reconciles_without_a_second_tag() {
-        let mut f = fixture().await;
+        let mut f = fixture_with(|command|{
+            command.intent_key=Some("YOLO-123".into());
+            command.workspace_spec.as_mut().unwrap().target_git=Some(TargetGitPlan{
+                commit:true,commit_message:Some("User-selected subject".into()),tag:Some(TargetTag::Patch),
+                ..Default::default()
+            });
+        }).await;
         // This fixture simulates a locally owned execution, not recovery after
         // losing the accepted command's write-ahead journal.
         f.record.recovery_required = false;
-        f.record.command.intent_key = Some("YOLO-123".into());
-        f.record.command.workspace_spec.as_mut().unwrap().target_git = Some(TargetGitPlan {
-            commit: true,
-            commit_message: Some("User-selected subject".into()),
-            tag: Some(TargetTag::Patch),
-            ..Default::default()
-        });
         let before = git(&f.work, &["rev-parse", "HEAD"]).unwrap();
         fs::write(f.target.join("dirty"), "user file").unwrap();
         assert!(publish(&f.journal, &f.record, &f.args).is_err());

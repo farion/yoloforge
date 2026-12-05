@@ -102,8 +102,8 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
         },
     }).unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
-    db.execute("INSERT INTO archive_blobs(command_id,sha256,uri,name,mime,message_id,source_revision,bytes,received,complete)
-        VALUES($1,$2,'file:///tmp/a','a.bin','application/octet-stream','original-message',1,8,8,1)",
+    db.execute("INSERT INTO archive_blobs(command_id,sha256,uri,name,mime,message_id,source_revision,bytes,received,complete,captured_ms)
+        VALUES($1,$2,'file:///tmp/a','a.bin','application/octet-stream','original-message',1,8,8,1,1)",
         factoryd::database::params![command.id.to_string(), "a".repeat(64)]).unwrap();
     db.execute("INSERT INTO archive_blob_chunks(command_id,sha256,\"offset\",data) VALUES($1,$2,0,$3)",
         factoryd::database::params![command.id.to_string(), "a".repeat(64), b"original".to_vec()]).unwrap();
@@ -116,7 +116,7 @@ fn execution_purge_requires_runner_confirmation_and_fences_late_writes() {
     delete(&store, &tracked);
     store.advance_input_purges().unwrap();
     let jobs = store.pending_input_purges(command.runner_id).unwrap();
-    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs.len(), 1, "{:?}",store.input_purge_status(ticket.id).unwrap());
     assert!(jobs[0].commands.iter().any(|value| value.id == command.id && value.may_have_session));
     assert!(!store.input_purge_status(ticket.id).unwrap().complete);
     assert_eq!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files[0].data, ticket.files[0].data,
@@ -156,7 +156,7 @@ fn retired_routing_reference_does_not_lose_the_originals_owner() {
     delete(&store, &ticket);
     store.advance_input_purges().unwrap();
     let jobs = store.pending_input_purges(command.runner_id).unwrap();
-    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs.len(), 1, "{:?}",store.input_purge_status(ticket.id).unwrap());
     assert!(jobs[0].commands.iter().any(|entry| entry.id == command.id));
 }
 
@@ -190,7 +190,7 @@ fn migration_seeds_existing_deleted_intents_without_restoring_their_bytes() {
     t.files.clear();
     db.execute("INSERT INTO tickets(id,project_id,revision,data) VALUES($1,$2,1,$3)",
         factoryd::database::params![tid.to_string(), pid.to_string(), serde_json::to_string(&t).unwrap()]).unwrap();
-    db.execute("INSERT INTO deleted_intents(ticket_id,deleted_ms) VALUES($1,1)", [tid.to_string()]).unwrap();
+    db.execute("INSERT INTO deleted_intents(ticket_id) VALUES($1)", [tid.to_string()]).unwrap();
     drop(db);
     let store = Store::open_test(&path).unwrap();
     assert!(!store.input_purge_status(tid).unwrap().complete);
@@ -243,7 +243,7 @@ fn shared_session_is_retained_and_explains_how_to_release_the_reference() {
     store.advance_input_purges().unwrap();
     let status = store.input_purge_status(ticket.id).unwrap();
     assert!(!status.complete);
-    assert!(status.blocker.unwrap().contains("anderen Intent"));
+    assert!(status.blocker.as_ref().unwrap().contains("anderen Intent"),"{status:?}");
     assert!(status.solution.unwrap().contains("unabhängigen Session"));
     assert!(store.pending_input_purges(command.runner_id).unwrap().is_empty());
     assert_eq!(store.command_payload(command.id).unwrap().agent_spec.unwrap().files[0].data, ticket.files[0].data);

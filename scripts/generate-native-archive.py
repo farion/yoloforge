@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Generate closed native archive relations, never a generic persisted tree.
+
+Contract: OpenCode V2 Session.Message.Info / Tool.Content (2026-12-05),
+plus explicitly named legacy Factory transport fields and builtin tool inputs.
+Open provider objects are intentionally closed: an unknown adapter blocks import.
+"""
+from pathlib import Path
+import argparse
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+T, N, B = "Text", "Number", "Bool"
+def obj(**kw): return kw
+def texts(*names): return {n:T for n in names}
+def nums(*names): return {n:N for n in names}
+def arr(item): return [item]
+def mixed(fields): return ("ObjectText", fields)
+def object_number(fields): return ("ObjectNumber", fields)
+time = nums("created","completed","firstToken","streamed","ran")
+model = texts("id","providerID","variant")
+error = dict(texts("type","message"), **nums("status","retryAfterMs"), response=texts("body"))
+mention = dict(nums("start","end"),text=T)
+file = dict(texts("type","uri","mime","name","data","description","url","filename","status","sha256","mimeType","mediaType"),
+            source=texts("type","uri"), mention=mention)
+# Closed provider-native attributes confirmed by the read-only rs9tm schema-72
+# archive census: itemId 53681, responseId/serviceTier 28740 each, phase 13466,
+# reasoningEncryptedContent 11337; every observed value_kind was text.
+# No values (especially encrypted reasoning) are needed to define this adapter.
+native = texts("itemId","responseId","serviceTier","phase","reasoningEncryptedContent")
+metadata = {"instruction":{"paths":arr(T)}, "factory_command":T,
+            "factory_images":T,"factory_files":T,
+            **texts("jobID","keepID","notice","shellID","signal","source","state"),
+            **nums("exit"), "timeout":B,"truncated":B,"instructionSources":arr(T)}
+tool_input = dict(texts("command","workdir","description","filePath","path","pattern","include",
+    "query","url","format","content","oldString","newString","patchText","patch","code",
+    "language","prompt","subagent_type","session_id","task_id","skill","name","topic",
+    "recipient_name","model","start","end","aspect","resolution","id","title","glob"),
+    **nums("offset","limit","timeout","duration"), replaceAll=B, recursive=B,
+    caseSensitive=B, literal=B, hidden=B, background=B, sound=B, enqueue=B,
+    paths=arr(T), images=arr(T), references=arr(T),
+    questions=arr(dict(texts("header","question"), multiple=B,custom=B,
+        options=arr(texts("label","description")))),
+    todos=arr(texts("id","content","status","priority")))
+tool_inputs = {
+    "read":["filePath","path","paths","offset","limit"],
+    "write":["filePath","path","content"],
+    "edit":["filePath","path","oldString","newString","replaceAll"],
+    "patch":["patchText","patch"], "apply_patch":["patchText","patch"],
+    "shell":["command","workdir","description","timeout","background"],
+    "bash":["command","workdir","description","timeout","background"],
+    "glob":["pattern","path","hidden","limit"],
+    "grep":["pattern","path","include","literal","caseSensitive","limit","glob","hidden"],
+    "webfetch":["url","format","timeout"], "websearch":["query"],
+    "execute":["code"],
+    "task":["description","prompt","subagent_type","session_id","task_id","model"],
+    "skill":["id","name","skill"], "question":["questions"],
+    "todowrite":["todos"], "todoread":["todos"],
+    "generate_image":["prompt","images","model","path"],
+    "generate_video":["prompt","start","end","references","duration","aspect","resolution","sound","model","path"],
+    "factory_handoff":[], "factory_save_intent":["title","prompt","enqueue"],
+}
+# Closed fields additionally evidenced by the complete rs9tm schema-72 census:
+# 60,166 messages / 2,018,233 nodes; no scalar payloads were retrieved.
+# Nested execute input is deliberately finite (method/query/url/limit), never
+# an arbitrary input map; new shapes must fail the adapter before persistence.
+tool_metadata = dict(texts("title","output","description","preview","sessionID","taskId","formID",
+    "filepath","filePath","directory","diff","contentType","name","outputPath","shellID","status"),
+    **nums("exit","exitCode","count","matches","total","duration","truncatedLines","pid"),
+    truncated=B, answers=arr(arr(T)),
+    toolCalls=arr(dict(texts("tool","status"),
+        input=dict(texts("method","query","url"),**nums("limit")))),
+    files=arr(dict(texts("file","path","patch","type","movePath","status"),**nums("additions","deletions"))))
+result = texts("type","text","uri","mime","name","data","status","sha256")
+state = dict(status=T,input=mixed(tool_input),content=arr(result),metadata=tool_metadata,
+             error=error,data=T,output=T,title=T)
+part = dict(texts("type","id","name","text","tool","output","uri","mime","data","status","sha256"), executed=B,
+            native=native,time=time,state=state,input=mixed(tool_input))
+root = dict(texts("id","sessionID","type","role","agent","text","description","title","note",
+    "projectID","subpath","finish","rawFinish","status","reason","summary","outcome",
+    "shellID","command","skill","name","providerState"),
+    time=time, metadata=metadata, model=model, content=arr(part), parts=arr(part),
+    files=arr(file),agents=arr(dict(name=T,mention=mention)),
+    skills=arr(dict(texts("id","name","text"),mention=mention)),
+    snapshot=dict(texts("start","end"),files=arr(T)), native=native,
+    cost="NumberText",tokens=object_number(dict(nums("input","output","reasoning"),cache=nums("read","write"))),
+    error=error,retry=dict(nums("attempt","at"),error=error),
+    location=texts("directory"),
+    previous=mixed(dict(model,location=texts("directory"),projectID=T,subpath=T)),
+    exit="NumberText",output=dict(output=T,**nums("cursor","size"),truncated=B))
+root["__yoloforge_files_v1"]=arr(texts("uri","name","mime","status","sha256","data"))
+root["__yoloforge_deleted_inputs_v1"]=arr(dict(texts("name","mime","status","sha256"),bytes=N))
+root["images"]=arr(file)
+root["publication"]=dict(outcome=T,unix_ms=N)
+
+tables=[]
+def snake(s): return re.sub(r"([a-z0-9])([A-Z])",r"\1_\2",s).lower()
+def build(name,parent,path,positions,shape):
+    idx=len(tables); columns=[]
+    tables.append((name,parent,path,positions,columns))
+    def walk(v,p):
+        cname="_".join(snake(x) for x in p) or "item"
+        # PostgreSQL identifiers are limited to 63 bytes.
+        assert len(cname)+10<=63,cname
+        if isinstance(v,list):
+            columns.append((p,cname,"Array"))
+            child_name=name+"_"+"_".join(snake(x) for x in p)
+            assert len(child_name)<=63,child_name
+            build(child_name,idx,p,positions+[f"position_{len(positions)}"],v[0])
+        elif isinstance(v,dict) or isinstance(v,tuple):
+            kind=v[0] if isinstance(v,tuple) else "Object"
+            columns.append((p,cname,kind))
+            for key,child in (v[1] if isinstance(v,tuple) else v).items(): walk(child,p+[key])
+        else: columns.append((p,cname,v))
+    if isinstance(shape,dict):
+        for key,v in shape.items():
+            # The root message ID is the archive header's identity, not a copy.
+            if parent is None and key=="id":continue
+            walk(v,[key])
+    else:walk(shape,[])
+    return idx
+build("archive_native",None,[],[],root)
+def q(values):return "&["+",".join('"'+x+'"' for x in values)+"]"
+def cells(name,kind):
+    columns=[(name+"_state","smallint NOT NULL DEFAULT 0 CHECK ("+name+"_state BETWEEN 0 AND 3)")]
+    if kind in ["Text","ObjectText","NumberText"]:columns.append((name+"_utf8","bytea"))
+    if kind=="Bool":columns.append((name+"_value","boolean"))
+    if kind in ["Number","NumberText","ObjectNumber"]:
+        columns.extend([(name+"_signed","bigint"),
+            (name+"_unsigned",f"numeric(20,0) CHECK({name}_unsigned BETWEEN 0 AND 18446744073709551615)"),
+            (name+"_real",f"double precision CHECK({name}_real NOT IN ('Infinity'::double precision,'-Infinity'::double precision,'NaN'::double precision))"),
+            (name+"_negative_zero",f"boolean CHECK({name}_negative_zero IS NULL OR ({name}_negative_zero IS TRUE AND {name}_real IS NOT NULL AND {name}_real=0))")])
+    return columns
+rust=['// Generated by scripts/generate-native-archive.py.',
+      'use super::{ArchiveColumn as C,ArchiveKind as K,ArchiveTable as T};',
+      'pub const NUMBER_SLOTS: &[&str] = &["signed","unsigned","real","negative_zero"];',
+      'pub const TOOL_INPUT_FIELDS: &[(&str,&[&str])] = &['+
+        ','.join(f'("{name}",{q(fields)})' for name,fields in tool_inputs.items())+'];',
+      'pub const TABLES: &[T] = &[']
+sql=['-- Closed native archive adapter v1. Original UTF-8 scalar bytes preserve NUL.',
+     '-- Schema/data removal belongs to the transactional Rust migration after verification.']
+for i,(name,parent,path,positions,columns) in enumerate(tables):
+    rust.append(f'T {{name:"{name}",parent:{"None" if parent is None else f"Some({parent})"},path:{q(path)},positions:{q(positions)},columns:&[')
+    ddl=["sequence bigint NOT NULL"]
+    ddl.extend(p+" bigint NOT NULL CHECK("+p+">=0)" for p in positions)
+    if parent is None:
+        ddl.append("adapter_version smallint NOT NULL DEFAULT 1 CHECK(adapter_version=1)")
+        ddl.append("native_id_present boolean NOT NULL")
+    for p,c,k in columns:
+        rust.append(f'C {{path:{q(p)},name:"{c}",kind:K::{k}}},')
+        ddl.extend(n+" "+ty for n,ty in cells(c,k))
+        value_cols=[n for n,_ in cells(c,k) if not n.endswith("_negative_zero")][1:]
+        # Presence/null/empty are distinct. At most one typed scalar can be set.
+        if value_cols:
+            count="num_nonnulls("+",".join(value_cols)+")"
+            ddl.append(f"CHECK(({c}_state IN (0,1) AND {count}=0) OR ({c}_state=2 AND {count}={'0' if k in ['ObjectText','ObjectNumber'] else '1'})"+
+                       (f" OR ({c}_state=3 AND {count}=1)" if k in ["ObjectText","ObjectNumber"] else "")+")")
+        else:ddl.append(f"CHECK({c}_state<=2)")
+    for path,choices in [
+        (["type"], ["agent-switched","model-switched","location-switched","user","synthetic",
+          "system","skill","shell","assistant","compaction","idle","factory_publication"] if parent is None
+          else (["text","reasoning","tool","file"] if name in ["archive_native_content","archive_native_parts"]
+                else (["text","file"] if path==["state","content"] else []))),
+        (["state","status"],["streaming","running","completed","error"]),
+    ]:
+        column=next((c for p,c,k in columns if p==path),None)
+        if column and choices:
+            values=",".join(f"convert_to('{v}','UTF8')" for v in choices)
+            ddl.append(f"CHECK({column}_state<>2 OR {column}_utf8 IN ({values}))")
+    keys=["sequence"]+positions
+    ddl.append("PRIMARY KEY("+",".join(keys)+")")
+    pk=["sequence"]+(tables[parent][3] if parent is not None else [])
+    ddl.append(f'FOREIGN KEY({",".join(pk)}) REFERENCES {tables[parent][0] if parent is not None else "archive_messages"}({",".join(pk)}) ON DELETE CASCADE')
+    sql.append("CREATE TABLE IF NOT EXISTS "+name+" (\n    "+",\n    ".join(ddl)+"\n);")
+    rust.append("]},")
+rust.append("];")
+def runner_ddl():
+    """Same fixed contract, with SQLite's exact unsigned-decimal scalar slot."""
+    out=["-- Generated by scripts/generate-native-archive.py; shared fixed native contract.",
+         "-- Scalar BLOBs contain only original UTF-8 strings, never serialized records."]
+    def quoted(name):return '"'+name+'"'
+    for name,parent,path,positions,columns in tables:
+        ddl=["command_id TEXT NOT NULL","message_ordinal INTEGER NOT NULL CHECK(message_ordinal>=0)"]
+        checks=[]
+        if parent is None:
+            ddl.extend(["native_id_present INTEGER NOT NULL CHECK(native_id_present IN (0,1))",
+                "message_id TEXT","adapter_version INTEGER NOT NULL DEFAULT 1 CHECK(adapter_version=1)"])
+            checks.append("CHECK((native_id_present=0 AND message_id IS NULL) OR (native_id_present=1 AND message_id IS NOT NULL))")
+        ddl.extend(f'"{p}" INTEGER NOT NULL CHECK("{p}">=0)' for p in positions)
+        for _,c,k in columns:
+            state=quoted(c+"_state")
+            ddl.append(f"{state} INTEGER NOT NULL DEFAULT 0")
+            slots=[]
+            if k in ["Text","ObjectText","NumberText"]:slots.append(("utf8","BLOB"))
+            if k=="Bool":slots.append(("value","INTEGER"))
+            if k in ["Number","NumberText","ObjectNumber"]:
+                slots.extend([("signed","INTEGER"),("unsigned","TEXT"),("real","REAL"),("negative_zero","INTEGER")])
+                checks.append(f'CHECK("{c}_negative_zero" IS NULL OR ("{c}_negative_zero"=1 AND "{c}_real" IS NOT NULL AND "{c}_real"=0))')
+            names=[quoted(c+"_"+suffix) for suffix,_ in slots if suffix!="negative_zero"]
+            ddl.extend(f'{quoted(c+"_"+suffix)} {ty}' for suffix,ty in slots)
+            if not names:
+                checks.append(f"CHECK({state} BETWEEN 0 AND 2)")
+                continue
+            empty=" AND ".join(n+" IS NULL" for n in names)
+            one=" OR ".join("("+ " AND ".join(n+(" IS NOT NULL" if n==active else " IS NULL")
+                for n in names)+")" for active in names)
+            variants=[f"({state} IN (0,1) AND {empty})"]
+            if k in ["ObjectText","ObjectNumber"]:
+                variants.extend([f"({state}=2 AND {empty})",f"({state}=3 AND ({one}))"])
+            else:variants.append(f"({state}=2 AND ({one}))")
+            checks.append("CHECK("+" OR ".join(variants)+")")
+            if k=="Bool":
+                checks.append(f'CHECK("{c}_value" IS NULL OR "{c}_value" IN (0,1))')
+            if k in ["Number","NumberText","ObjectNumber"]:
+                u=quoted(c+"_unsigned")
+                checks.append(f"CHECK({u} IS NULL OR (length({u}) BETWEEN 1 AND 20 AND {u} NOT GLOB '*[^0-9]*' AND ({u}='0' OR substr({u},1,1)<>'0') AND (length({u})<20 OR {u}<='18446744073709551615')))")
+        ddl.extend(checks)
+        keys=["command_id","message_ordinal"]+[quoted(p) for p in positions]
+        ddl.append("PRIMARY KEY("+",".join(keys)+")")
+        if parent is None:
+            ddl.append("FOREIGN KEY(command_id) REFERENCES archive_outbox(command_id) ON DELETE CASCADE")
+        else:
+            parent_keys=["command_id","message_ordinal"]+[quoted(p) for p in tables[parent][3]]
+            key=",".join(parent_keys)
+            ddl.append(f"FOREIGN KEY({key}) REFERENCES {tables[parent][0]}({key}) ON DELETE CASCADE")
+        out.append(f"CREATE TABLE {name} (\n    "+",\n    ".join(ddl)+"\n);")
+    return "\n".join(out)+"\n"
+
+outputs={
+    ROOT/"crates/factory-core/src/native_archive/schema.rs":"\n".join(rust)+"\n",
+    ROOT/"crates/factoryd/postgres/077_native_archive.sql":"\n".join(sql)+"\n",
+    ROOT/"crates/factory-runner/src/journal/archive_native.sql":runner_ddl(),
+}
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--check",action="store_true",help="Read-only: fail if any shared Rust/Factory SQL/Runner SQL output is stale")
+args=parser.parse_args()
+stale=[]
+for path,content in outputs.items():
+    if args.check:
+        if not path.exists() or path.read_text()!=content:stale.append(str(path.relative_to(ROOT)))
+    else:
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(content)
+if stale:
+    raise SystemExit("Stale native archive outputs; run scripts/generate-native-archive.py:\n"+"\n".join(stale))

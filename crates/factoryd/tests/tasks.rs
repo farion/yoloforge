@@ -182,8 +182,9 @@ fn agent_handoff_is_not_available_to_other_roles_read_only_or_legacy_commands() 
             assert!(!command.agent_spec.as_ref().unwrap().factory_handoff);
         }
         let db = factoryd::database::Connection::open_test(&dir.path().join("db")).unwrap();
-        db.execute("UPDATE commands SET data=$1 WHERE id=$2",
-            factoryd::database::params![serde_json::to_string(&command).unwrap(),command.id.to_string()]).unwrap();
+        let spec = command.agent_spec.as_ref().unwrap();
+        db.execute("UPDATE command_agents SET factory_handoff=$1,discussion=$2,read_only=$3,role=$4 WHERE command_id=$5",
+            factoryd::database::params![spec.factory_handoff,spec.discussion,spec.read_only,spec.role,command.id.to_string()]).unwrap();
         handoff_start(&s,&command);
         let q = s.sync_questions(command.runner_id,command.id,handoff_question(&command,"wrong_role")).unwrap().pop().unwrap();
         assert_eq!(q.answer.as_ref().unwrap()["decision"],"reject","{mode}");
@@ -454,9 +455,11 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     // Simulate an existing intent from before the title timestamp was added.
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     let id = ticket.id.to_string();
-    db.execute("UPDATE tickets SET data=(((data)::jsonb - 'intent_title_requested_unix_ms') ||
-        '{\"created_unix_ms\":0}'::jsonb)::text WHERE id=$1", [&id]).unwrap();
-    let route_before: String = db.query_row("SELECT data FROM task_routing WHERE ticket_id=$1", [&id], |r| r.get(0)).unwrap();
+    db.execute("UPDATE tickets SET intent_title_requested_ms=NULL,created_ms=0 WHERE id=$1", [&id]).unwrap();
+    let route = || db.query_row("SELECT input,command_id,resolved,decision_action,attempts FROM task_routing WHERE ticket_id=$1",
+        [&id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,bool>(2)?,
+            r.get::<_,Option<String>>(3)?,r.get::<_,u64>(4)?))).unwrap();
+    let route_before = route();
     let naming = || store.pending(runner).unwrap().into_iter().find(|c| c.agent_spec.as_ref()
         .is_some_and(|a| a.role == "orchestrator" && a.read_only && a.prompt.contains("title-only request")));
     store.scheduler_tick().unwrap();
@@ -464,7 +467,7 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     decide(&store, &first, r#"{"intent_title":" "}"#);
     store.scheduler_tick().unwrap();
     assert!(naming().is_none(), "invalid replies should be retried with a delay");
-    db.execute("UPDATE task_title_runs SET data=((data)::jsonb || '{\"after_ms\":0}'::jsonb)::text WHERE ticket_id=$1", [&id]).unwrap();
+    db.execute("UPDATE task_title_runs SET after_ms=0 WHERE ticket_id=$1", [&id]).unwrap();
     store.scheduler_tick().unwrap();
     let retry = naming().unwrap();
     assert_ne!(retry.id, first.id);
@@ -476,7 +479,7 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     assert_eq!(titled.prompt, ticket.prompt);
     assert_eq!(titled.status, executing.status);
     assert_eq!(titled.execution_command, executing.execution_command);
-    let route_after: String = db.query_row("SELECT data FROM task_routing WHERE ticket_id=$1", [&id], |r| r.get(0)).unwrap();
+    let route_after = route();
     assert_eq!(route_before, route_after);
     assert!(naming().is_none());
 }
@@ -1584,6 +1587,14 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert!(s.snapshot().unwrap().manual_sessions.is_empty(), "Rejected prompts must not take over");
         let body = prompt();
         let turn = s.prompt_manual_session(first.id, body.clone()).unwrap();
+        let db=factoryd::database::Connection::open_test(&path).unwrap();
+        let (receipt_kind,waiting):(String,bool)=db.query_row(
+            "SELECT r.history_kind,h.waiting_for_previous_value FROM requests r
+             JOIN history_manual_prompt_receipt h ON h.request_id=r.id WHERE r.id=$1",
+            [body.request_id.to_string()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(receipt_kind,"ManualPromptReceipt");
+        assert!(waiting,"the real prompt API must retain its deferred receipt discriminator");
+        assert_eq!(s.prompt_manual_session(first.id,body.clone()).unwrap(),turn);
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
         assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
         assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(first.id));
@@ -1630,7 +1641,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         drop(s);
         let s = Store::open_test(&path).unwrap();
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
-        assert_eq!(s.prompt_manual_session(first.id, body).unwrap().id, turn.id);
+        assert_eq!(s.prompt_manual_session(first.id, body).unwrap(), turn);
         assert_eq!(s.snapshot().unwrap().deferred_manual_turns[0].id, turn.id);
         final_archive(&s, &first);
         s.scheduler_tick().unwrap();
@@ -1823,17 +1834,30 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     // Model the deployed legacy state and restart, as with WOAI-4.
     drop(s);
     factoryd::database::Connection::open_test(&path).unwrap().execute(
-        "UPDATE tickets SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['status'],COALESCE(to_jsonb('blocked'::text),'null'::jsonb),true),ARRAY['routing_note'],COALESCE(to_jsonb('Review-Snapshot ausstehend; Lösung in der Inbox.'::text),'null'::jsonb),true))::text WHERE id=$1",
+        "UPDATE tickets SET status='blocked',routing_note='Review-Snapshot ausstehend; Lösung in der Inbox.' WHERE id=$1",
         [intent.id.to_string()]).unwrap();
     let s = Store::open_test(&path).unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
     for rowid in -31..0 {
         let stale = CommandId::new();
         db.execute(
-            "INSERT INTO commands(rowid,id,stream_id,runner_id,state,data)
-             SELECT $1,$2,stream_id,runner_id,state,(jsonb_set((data)::jsonb,ARRAY['id'],COALESCE(to_jsonb($2::text),'null'::jsonb),true))::text FROM commands WHERE id=$3",
+            "INSERT INTO commands(rowid,id,stream_id,runner_id,ownership_epoch,kind,state,intent_key,created_ms)
+             SELECT $1,$2,stream_id,runner_id,ownership_epoch,kind,state,intent_key,created_ms FROM commands WHERE id=$3",
             factoryd::database::params![rowid, stale.to_string(), run.id.to_string()],
         ).unwrap();
+        // Historical duplicate outcomes include their original execution
+        // inputs/results, now stored as typed children rather than commands.data.
+        for table in ["command_agents","command_repo_skills","command_factory_skills","command_local_mcps",
+            "command_mcp_arguments","command_mcp_runners","command_remote_mcps","command_attachments",
+            "command_workspaces","command_harness_instructions","command_progress","command_results"] {
+            let mut statement = db.prepare("SELECT column_name FROM information_schema.columns
+                WHERE table_schema=current_schema() AND table_name=$1 AND column_name<>'command_id'
+                ORDER BY ordinal_position").unwrap();
+            let columns = statement.query_map([table],|r|r.get::<_,String>(0)).unwrap()
+                .collect::<Result<Vec<_>,_>>().unwrap().join(",");
+            db.execute(&format!("INSERT INTO {table}(command_id,{columns}) SELECT $1,{columns} FROM {table} WHERE command_id=$2"),
+                factoryd::database::params![stale.to_string(),run.id.to_string()]).unwrap();
+        }
     }
     s.merger_tick().unwrap();
     assert_eq!(s.task_payload(intent.id).unwrap().routing_note, SNAPSHOT_RETRY_NOTE);
@@ -1842,7 +1866,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
         "Neither the current unreviewed snapshot nor older results may enter publication recovery");
     assert!(s.pending_review_snapshot_recoveries(RunnerId::new()).unwrap().is_empty());
     db.execute("DELETE FROM commands WHERE rowid BETWEEN -31 AND -1", []).unwrap();
-    db.execute("UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['updated_unix_ms'],COALESCE(to_jsonb(0),'null'::jsonb),true))::text WHERE id=$1",
+    db.execute("UPDATE tickets SET updated_ms=0 WHERE id=$1",
         [intent.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
     assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
@@ -1878,8 +1902,8 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert_eq!(pending.len(), 1);
     let publication = &pending[0];
     assert_eq!(direct_merge_source(publication), Some(run.id));
-    db.execute("UPDATE commands SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['agent_spec','role'],COALESCE(to_jsonb($1::text),'null'::jsonb),true),ARRAY['agent_spec','prompt'],COALESCE(to_jsonb($2::text),'null'::jsonb),true))::text WHERE id=$3",
-        factoryd::database::params![APPROVED_PUBLICATION_ROLE, run.id.to_string(), publication.id.to_string()]).unwrap();
+    db.execute("UPDATE command_agents SET role=$1,prompt_utf8=$2 WHERE command_id=$3",
+        factoryd::database::params![APPROVED_PUBLICATION_ROLE, run.id.to_string().into_bytes(), publication.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
     assert_eq!(s.command_payload(publication.id).unwrap().state, CommandState::Failed);
     let publication = s.pending(runner).unwrap().pop().unwrap();
@@ -1951,7 +1975,7 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
     let db = factoryd::database::Connection::open_test(dir.path().join("db")).unwrap();
     db.execute("UPDATE projects SET repository='/local/project' WHERE id=$1",
         [project.id.to_string()]).unwrap();
-    db.execute("UPDATE commands SET data=(jsonb_set((data)::jsonb,ARRAY['workspace_spec','setup','repository_source'],COALESCE(to_jsonb('/local/project'::text),'null'::jsonb),true))::text WHERE id=$1",
+    db.execute("UPDATE command_workspaces SET setup_source='/local/project' WHERE command_id=$1",
         [run.id.to_string()]).unwrap();
     let grant = RequestId::new();
     assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(), "Require a final archive");
@@ -1961,7 +1985,7 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
         "A pre-review snapshot failure must not authorize publication");
     // The remainder exercises legacy recovery for a command that had
     // already been allowed to publish, rather than a review-first command.
-    db.execute("UPDATE commands SET data=((data)::jsonb #- ARRAY['agent_spec','defer_publication'])::text WHERE id=$1",
+    db.execute("UPDATE command_agents SET defer_publication=false WHERE command_id=$1",
         [run.id.to_string()]).unwrap();
     assert!(!s.claim_publication_recovery(runner, run.id, grant).unwrap(),
         "A scheduled legacy intent must recover through a review, not by publishing an unapproved result");
@@ -2192,7 +2216,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     s.scheduler_tick().unwrap();
     let implementation = s.pending(runner).unwrap().pop().unwrap();
     factoryd::database::Connection::open_test(&path).unwrap().execute(
-        "UPDATE commands SET data=((data)::jsonb #- ARRAY['agent_spec','defer_publication'])::text WHERE id=$1",
+        "UPDATE command_agents SET defer_publication=false WHERE command_id=$1",
         [implementation.id.to_string()],
     ).unwrap();
     agent_reply(&s, &implementation, &format!("{PUBLICATION_BLOCKED_PREFIX}\nErgebnis im Arbeitsbereich erhalten. Automatische Übernahme blockiert: Lokale Änderungen überschneiden sich mit dem Ergebnis; die Übernahme bleibt vorbereitet, nichts wurde überschrieben.\n\nAgentenergebnis:\nExisting result"));
@@ -2728,7 +2752,12 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     let missing = CommandId::new();
     {
         let db = factoryd::database::Connection::open_test(&path).unwrap();
-        db.execute("UPDATE tickets SET data=(jsonb_set((data)::jsonb,ARRAY['requested_session'],COALESCE(to_jsonb($1::text),'null'::jsonb),true))::text WHERE id=$2",
+        // The referenced command identity is retained by FK; its usable session
+        // context may still be absent (for example after historical recovery).
+        db.execute("INSERT INTO commands(id,stream_id,runner_id,ownership_epoch,kind,state,created_ms)
+            SELECT $1,stream_id,runner_id,ownership_epoch,'run_agent','failed',created_ms FROM commands WHERE id=$2",
+            factoryd::database::params![missing.to_string(),c.id.to_string()]).unwrap();
+        db.execute("UPDATE tickets SET requested_session=$1 WHERE id=$2",
             factoryd::database::params![missing.to_string(), orphan.id.to_string()]).unwrap();
     }
     for _ in 0..2 { s.scheduler_tick().unwrap(); }
@@ -2794,7 +2823,7 @@ async fn direct_session_prompt_remains_pinned_but_new_intent_does_not_wait_for_m
     assert_eq!(fixed.requested_session, Some(c.id));
     assert!(snapshot.intent_problems.iter().any(|problem| problem.ticket_id == fixed.id
         && problem.solution == Some(IntentSolution::ReassignSession)));
-    assert_eq!(snapshot.commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator"
+    assert_eq!(s.snapshot().unwrap().commands.iter().filter(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator"
         && !a.prompt.contains("title-only request"))).count(), routing_count);
     let automatic = s.save_task(task("Add division", None)).unwrap();
     s.scheduler_tick().unwrap();
@@ -2877,32 +2906,39 @@ fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
         s.scheduler_tick().unwrap();
         prepare(&s, &s.pending(runner).unwrap()[0]);
         s.scheduler_tick().unwrap();
-        let c = s.pending(runner).unwrap()[0].clone();
+        let db = factoryd::database::Connection::open_test(&path).unwrap();
+        let routing_id:String=db.query_row("SELECT command_id FROM task_routing WHERE ticket_id=$1",
+            [t.id.to_string()],|r|r.get(0)).unwrap();
+        let c = s.command_payload(routing_id.parse().unwrap()).unwrap();
         decide(&s, &c, answer);
+        // Exercise the slow-run case deterministically: an independent title
+        // backfill is due even when the test itself completes within ten seconds.
+        db.execute("UPDATE tickets SET intent_title_requested_ms=0 WHERE id=$1",
+            [t.id.to_string()]).unwrap();
         if answer.contains("\"wait\"") {
             // Reproduce an already persisted clarification from the old routing
             // policy, as well as a fresh legacy model reply without a form.
             let legacy_question = answer.contains("\"question\"").then(QuestionId::new);
             if let Some(id) = legacy_question {
                 let db = factoryd::database::Connection::open_test(&path).unwrap();
-                let question = serde_json::json!({
-                    "id": id, "command_id": c.id, "session_id": c.session_id(), "revision": 1,
-                    "external": {"external_id": format!("routing-clarification-{id}"),
-                        "kind": "form", "payload": {"title": "Rückfrage zum Auftrag",
-                            "fields": [{"key": "response", "title": "Start main or a session?", "type": "string"}]}},
-                    "state": "pending", "answer": null, "answer_request": null
-                });
-                db.execute("INSERT INTO questions(id,command_id,kind,external_id,data) VALUES($1,$2,'form',$3,$4)",
-                    factoryd::database::params![id.to_string(), c.id.to_string(),
-                        format!("routing-clarification-{id}"), question.to_string()]).unwrap();
-                let raw: String = db.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
-                    [t.id.to_string()], |r| r.get(0)).unwrap();
-                let mut evaluation: serde_json::Value = serde_json::from_str(&raw).unwrap();
-                evaluation["question_id"] = serde_json::json!(id);
-                evaluation["resolved"] = serde_json::json!(true);
-                evaluation["decision"] = serde_json::from_str(answer).unwrap();
-                db.execute("UPDATE task_routing SET data=$1 WHERE ticket_id=$2",
-                    factoryd::database::params![evaluation.to_string(), t.id.to_string()]).unwrap();
+                // Build the historical question through the real typed writer,
+                // then restore the already-finished legacy command state.
+                db.execute("UPDATE commands SET state='accepted' WHERE id=$1",[c.id.to_string()]).unwrap();
+                let question = s.sync_questions(runner,c.id,QuestionSnapshot {
+                    ownership_epoch: c.ownership_epoch,
+                    questions: vec![ExternalQuestion {
+                        external_id: format!("legacy_{}",id.to_string().replace('-',"")), kind: QuestionKind::Form,
+                        payload: serde_json::json!({"id":format!("legacy_{}",id.to_string().replace('-',"")),
+                            "sessionID":c.session_id(),"title":"Rückfrage zum Auftrag",
+                            "fields":[{"key":"response","title":"Start main or a session?","type":"string"}]}),
+                    }],
+                }).unwrap().pop().unwrap();
+                db.execute("UPDATE commands SET state='succeeded' WHERE id=$1",[c.id.to_string()]).unwrap();
+                let decision: serde_json::Value = serde_json::from_str(answer).unwrap();
+                db.execute("UPDATE task_routing SET question_id=$1,resolved=true,decision_action='wait',
+                    decision_reason=$2,decision_question=$3 WHERE ticket_id=$4",
+                    factoryd::database::params![question.id.to_string(), decision["reason"].as_str(),
+                        decision["question"].as_str(),t.id.to_string()]).unwrap();
             }
             drop(s);
             let s = Store::open_test(&path).unwrap();
@@ -2925,14 +2961,20 @@ fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
         }
         s.scheduler_tick().unwrap();
         let db = factoryd::database::Connection::open_test(&path).unwrap();
+        let title_id:String=db.query_row("SELECT command_id FROM task_title_runs WHERE ticket_id=$1",
+            [t.id.to_string()],|r|r.get(0)).unwrap();
+        let title_command=s.command_payload(title_id.parse().unwrap()).unwrap();
+        // A pending title job legitimately owns the shared orchestrator. Finish
+        // it through the runner API before expecting another routing attempt.
+        decide(&s,&title_command,r#"{"intent_title":"Follow up"}"#);
         // Malformed replies must remain retryable past the former attempt limit.
         let terminal = ["\"defer\"", "\"discard\""].iter().any(|action| answer.contains(*action));
         if !terminal {
-            let count: u32 = db.query_row("SELECT ((data)::jsonb #>> ARRAY['attempts'])::bigint FROM task_routing WHERE ticket_id=$1",
+            let count: u32 = db.query_row("SELECT attempts FROM task_routing WHERE ticket_id=$1",
                 [t.id.to_string()], |r| r.get(0)).unwrap();
             assert_eq!(count, 1);
         }
-        db.execute("UPDATE task_routing SET data=(jsonb_set(jsonb_set((data)::jsonb,ARRAY['after_ms'],COALESCE(to_jsonb(0),'null'::jsonb),true),ARRAY['attempts'],COALESCE(to_jsonb($2::bigint),'null'::jsonb),true))::text WHERE ticket_id=$1",
+        db.execute("UPDATE task_routing SET after_ms=0,attempts=$2 WHERE ticket_id=$1",
             factoryd::database::params![t.id.to_string(), if terminal { 1 } else { 3 }]).unwrap();
         drop(s);
         let s = Store::open_test(&path).unwrap();
@@ -2940,7 +2982,13 @@ fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
             s.scheduler_tick().unwrap();
         }
         let snap = s.snapshot().unwrap();
-        assert_eq!(snap.commands.len(), if terminal { 2 } else { 3 });
+        let title_id:Option<String>=db.query_row(
+            "SELECT (SELECT command_id FROM task_title_runs WHERE ticket_id=$1)",
+            [t.id.to_string()],|r|r.get(0)).unwrap();
+        let title_id:Option<CommandId>=title_id.map(|id|id.parse().unwrap());
+        assert!(title_id.is_some(),"fixture must exercise the independent title backfill");
+        assert_eq!(snap.commands.iter().filter(|c|Some(c.id)!=title_id).count(),
+            if terminal { 2 } else { 3 },"routing attempts must remain bounded independently of title backfill");
         assert!(!snap
             .streams
             .iter()
@@ -3246,11 +3294,16 @@ fn prompt_images_autostart_pause_restart_and_capability_fencing() {
     s.scheduler_tick().unwrap();
     s.scheduler_tick().unwrap();
     let commands = s.snapshot().unwrap().commands;
-    assert_eq!(commands.len(), 2);
-    let routing = commands
-        .iter()
-        .find(|c| c.kind == CommandKind::RunAgent)
-        .unwrap();
+    let db = factoryd::database::Connection::open_test(&path).unwrap();
+    let routing_id:String=db.query_row("SELECT command_id FROM task_routing WHERE ticket_id=$1",
+        [t.id.to_string()],|r|r.get(0)).unwrap();
+    let routing_id:CommandId=routing_id.parse().unwrap();
+    let title_id:Option<String>=db.query_row(
+        "SELECT (SELECT command_id FROM task_title_runs WHERE ticket_id=$1)",
+        [t.id.to_string()],|r|r.get(0)).unwrap();
+    let title_id:Option<CommandId>=title_id.map(|id|id.parse().unwrap());
+    assert_eq!(commands.iter().filter(|c|Some(c.id)!=title_id).count(), 2);
+    let routing = commands.iter().find(|c| c.id == routing_id).unwrap();
     assert_eq!(
         routing.agent_spec.as_ref().unwrap().images,
         vec![image.clone()]
@@ -3260,6 +3313,8 @@ fn prompt_images_autostart_pause_restart_and_capability_fencing() {
         routing,
         r#"{"action":"new","reason":"Build first task"}"#,
     );
+    db.execute("UPDATE tickets SET intent_title_requested_ms=0 WHERE id=$1",
+        [t.id.to_string()]).unwrap();
     s.scheduler_tick().unwrap();
     let prep = s
         .pending(runner)
@@ -3273,8 +3328,12 @@ fn prompt_images_autostart_pause_restart_and_capability_fencing() {
         .pending(runner)
         .unwrap()
         .into_iter()
-        .find(|c| c.kind == CommandKind::RunAgent)
+        .find(|c| c.kind == CommandKind::RunAgent && c.stream_id==prep.stream_id
+            && c.agent_spec.as_ref().is_some_and(|spec|spec.role.is_empty()))
         .unwrap();
+    assert!(db.query_row("SELECT EXISTS(SELECT 1 FROM task_title_runs WHERE ticket_id=$1)",
+        [t.id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),
+        "fixture must exercise the independent title backfill");
     let spec = c.agent_spec.as_ref().unwrap();
     assert!(spec.prompt.starts_with(&b.prompt));
     assert_eq!(spec.images, vec![image]);

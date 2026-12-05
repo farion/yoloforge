@@ -13,27 +13,27 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Execution {
     #[serde(default)]
-    model: Option<(String, String)>,
+    pub(crate) model: Option<(String, String)>,
     #[serde(default)]
     pub(crate) runtime: Option<crate::containment::Identity>,
     pub(crate) workspace: Workspace,
     pub(crate) endpoint: String,
-    session_attempted: bool,
+    pub(crate) session_attempted: bool,
     pub(crate) prompt_attempted: bool,
     #[serde(default)]
-    interrupt_attempted: bool,
+    pub(crate) interrupt_attempted: bool,
     #[serde(default)]
-    previous_assistant: Option<String>,
+    pub(crate) previous_assistant: Option<String>,
     #[serde(default)]
-    mcp_retry_after_ms: u64,
+    pub(crate) mcp_retry_after_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    remote_mcp_registration: Option<RegistrationId>,
+    pub(crate) remote_mcp_registration: Option<RegistrationId>,
     #[serde(default)]
-    idle_without_result_since_ms: Option<u64>,
+    pub(crate) idle_without_result_since_ms: Option<u64>,
     #[serde(default)]
-    queued_prompt: Option<(u64, RequestId)>,
+    pub(crate) queued_prompt: Option<(u64, RequestId)>,
     #[serde(default)]
-    queued_input_prompt: Option<(RequestId, String)>,
+    pub(crate) queued_input_prompt: Option<(RequestId, String)>,
     /// Exact enriched text is durable before sending; old executions retain legacy receipts.
     #[serde(default)]
     pub(crate) input_prompt: Option<String>,

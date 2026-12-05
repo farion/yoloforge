@@ -190,7 +190,7 @@ mod tests {
         oldest.intent_title = Some("Historical generated title".into());
         oldest.description = format!("{} ÜBERGABE-ALT%_", "long body ".repeat(900));
         oldest.prompt = Some(format!("{} Prompt-Only Needle", "original ".repeat(900)));
-        oldest.files.push(PromptFile { name: "old.txt".into(), mime: "text/plain".into(), data: "YQ==".repeat(8000) });
+        oldest.files.push(PromptFile { name: "old.txt".into(), mime: "text/plain".into(), data: "YWFh".repeat(8000) });
         let insert = |ticket: &Ticket| {
             super::relational::save_ticket(&tx, ticket).unwrap();
         };
@@ -213,6 +213,18 @@ mod tests {
         linked.prompt = Some("linked prompt ".repeat(900));
         linked.created_unix_ms = 900;
         linked.requested_session = Some(CommandId::new());
+        let owner = Workstream {
+            id: StreamId::new(), project_id: primary, revision: Revision(1), goal: "Historical session".into(),
+            runner_id: RunnerId::new(), ownership_epoch: 1, branch: "history".into(),
+            status: StreamState::Completed, created_unix_ms: 1, checkpoint: None, ticket_ids: vec![],
+        };
+        super::relational::save_stream(&tx, &owner).unwrap();
+        super::command_storage::insert(&tx, &RunnerCommand {
+            id: linked.requested_session.unwrap(), stream_id: owner.id, runner_id: owner.runner_id,
+            intent_key: None, ownership_epoch: 1, kind: CommandKind::RunAgent,
+            state: CommandState::Succeeded, result: None, workspace_spec: None,
+            agent_spec: None, agent_progress: None, created_unix_ms: 1,
+        }).unwrap();
         insert(&linked);
         expected.push((linked.created_unix_ms, linked.id));
         let mut unrelated = oldest.clone();
@@ -304,7 +316,7 @@ mod tests {
                 },
                 "workspace_spec":{
                     "project_id":project,"branch":format!("factory/{stream}"),"base_branch":"main",
-                    "setup":{"runner_id":runner,"repository_source":"factory:managed","repository_path":""}
+                    "setup":{"runner_id":runner,"repository_source":"factory:managed","repository_path":"","service_registration":""}
                 }
             })).unwrap();
             super::relational::save_ticket(&tx, &ticket).unwrap();
@@ -313,7 +325,7 @@ mod tests {
                 runner_id:runner,ownership_epoch:1,branch:format!("factory/{stream}"),
                 status:StreamState::Completed,created_unix_ms:1,checkpoint:None,ticket_ids:vec![id],
             }).unwrap();
-            super::command_storage::save(&tx, &run).unwrap();
+            super::command_storage::insert(&tx, &run).unwrap();
             if let Some(qstate) = question {
                 let qid = QuestionId::new();
                 super::structured_storage::save_question(&tx, &Question {
@@ -356,10 +368,10 @@ mod tests {
             "draft": false, "status": "backlog", "title": "kept", "description": "",
             "acceptance_criteria": "", "priority": 1, "created_unix_ms": 1, "updated_unix_ms": 1,
             "images": [
-                {"name": "second", "mime": "image/png", "data": "eA==".repeat(1000)},
-                {"name": "first", "mime": "image/png", "data": "eQ==".repeat(1000)}
+                {"name": "second", "mime": "image/png", "data": "eHh4".repeat(1000)},
+                {"name": "first", "mime": "image/png", "data": "eXl5".repeat(1000)}
             ],
-            "files": [{"name": "notes", "mime": "text/plain", "data": "eg==".repeat(1000)}]
+            "files": [{"name": "notes", "mime": "text/plain", "data": "enp6".repeat(1000)}]
         })).unwrap();
         let mut deleted = visible.clone();
         deleted.id = TicketId::new();

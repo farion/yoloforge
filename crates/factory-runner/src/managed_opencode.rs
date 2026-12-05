@@ -11,6 +11,19 @@ use std::{
     time::Duration,
 };
 
+async fn probe_version(mut command: tokio::process::Command, deadline: Duration) -> Result<()> {
+    command.arg("--version").kill_on_drop(true);
+    let reported = tokio::time::timeout(deadline, command.output()).await
+        .with_context(|| format!("OpenCode version probe timed out after {} ms", deadline.as_millis()))?
+        .context("OpenCode version probe could not execute")?;
+    ensure!(
+        reported.status.success()
+            && std::str::from_utf8(&reported.stdout)?.trim() == format!("opencode v{VERSION}"),
+        "Managed OpenCode requires version {VERSION}"
+    );
+    Ok(())
+}
+
 fn check_loopback_port(port: u16) -> Result<()> {
     std::net::TcpListener::bind(("127.0.0.1", port))
         .with_context(|| format!("Factory-OpenCode kann 127.0.0.1:{port} nicht öffnen (Port belegt oder reserviert)"))?;
@@ -176,13 +189,7 @@ pub(crate) async fn start(
         }
         command
     };
-    let reported =
-        tokio::time::timeout(Duration::from_secs(5), command().arg("--version").output()).await??;
-    ensure!(
-        reported.status.success()
-            && std::str::from_utf8(&reported.stdout)?.trim() == format!("opencode v{VERSION}"),
-        "Managed OpenCode requires version {VERSION}"
-    );
+    probe_version(command(), Duration::from_secs(20)).await?;
     let stderr_path = root.join("opencode-startup.log");
     let stderr = tempfile::NamedTempFile::new_in(&root)?;
     factory_platform::private_file(stderr.path())?;
@@ -639,6 +646,29 @@ fn cargo_build_env(target: Option<std::ffi::OsString>) -> Vec<(std::ffi::OsStrin
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn version_probe_is_bounded_and_preserves_the_pinned_version_contract() {
+        fn shell(script: &str) -> tokio::process::Command {
+            let mut command = tokio::process::Command::new("sh");
+            command.args(["-c", script]);
+            command
+        }
+        let started = std::time::Instant::now();
+        let error = super::probe_version(shell("exec sleep 60"), std::time::Duration::from_millis(20))
+            .await.unwrap_err();
+        assert!(error.to_string().contains("OpenCode version probe timed out after 20 ms"));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        super::probe_version(
+            shell(&format!("printf 'opencode v{}\\n'", super::VERSION)),
+            std::time::Duration::from_secs(2),
+        ).await.unwrap();
+        for script in ["printf 'opencode v0.0.0\\n'", "exit 2"] {
+            let error = super::probe_version(shell(script), std::time::Duration::from_secs(2))
+                .await.unwrap_err();
+            assert!(error.to_string().contains("Managed OpenCode requires version"));
+        }
+    }
     #[test]
     fn occupied_opencode_port_reports_the_address() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();

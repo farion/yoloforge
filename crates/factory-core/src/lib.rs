@@ -6,6 +6,10 @@ pub fn default_session_limit() -> u8 {
     2
 }
 mod images;
+mod harness;
+pub use harness::*;
+mod native_questions;
+pub use native_questions::*;
 pub use images::*;
 mod project_logo;
 pub use project_logo::*;
@@ -82,6 +86,7 @@ impl CompactionState {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Compaction {
     pub request_id: RequestId,
     pub command_id: CommandId,
@@ -177,6 +182,7 @@ pub struct Device {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SessionExcerpt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_title: Option<String>,
@@ -190,6 +196,7 @@ pub struct SessionExcerpt {
 }
 pub const SESSION_ACTIVITY_MAX_CHARS: usize = 600;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExcerptMessage {
     pub id: String,
     pub kind: String,
@@ -207,6 +214,7 @@ pub const CONTAINER_FREEZE_CAPABILITY: &str = "container-freeze-v1";
 pub const RUNTIME_TERMINATION_CAPABILITY: &str = "runtime-termination-v1";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeRef {
     pub container_id: String,
     pub started_at: String,
@@ -231,6 +239,7 @@ pub enum TerminationState {
     Stopped,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemovalProof {
     pub runtime: RuntimeRef,
     pub daemon_id: String,
@@ -620,6 +629,21 @@ impl NativeRunnerBoot {
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckpointContext {
+    pub project_id: ProjectId,
+    pub stream_id: StreamId,
+    pub goal: String,
+    pub ticket_ids: Vec<TicketId>,
+    pub branch: String,
+    pub predecessor_checkpoint: Option<CheckpointImport>,
+    pub profile: ExecutionProfile,
+    pub knowledge: String,
+    pub archives_may_be_incomplete: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckpointSpec {
     pub command_id: CommandId,
     pub source_commands: Vec<CommandId>,
@@ -631,6 +655,7 @@ pub struct CheckpointSpec {
     pub project_result: Option<ProjectCheckpointOrigin>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectCheckpointOrigin {
     pub runner_id: RunnerId,
     pub repository: String,
@@ -638,6 +663,7 @@ pub struct ProjectCheckpointOrigin {
     pub base_branch: String,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GitCheckpoint {
     pub commit: String,
     pub parent: String,
@@ -645,10 +671,13 @@ pub struct GitCheckpoint {
     pub bundle_path: String,
     pub bundle_sha256: String,
     pub bundle_bytes: u64,
+    /// Historical export location. Empty for checkpoints whose context is kept
+    /// solely in the relational journal; never an alternate recovery authority.
     pub manifest_path: String,
 }
 pub const CHECKPOINT_BUNDLE_LIMIT: usize = 64 * 1024 * 1024;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckpointImport {
     pub command_id: CommandId,
     pub commit: String,
@@ -1241,3 +1270,4 @@ pub enum OpenCodeStatus {
 mod usage;
 pub use usage::*;
 pub mod resources;
+pub mod native_archive;

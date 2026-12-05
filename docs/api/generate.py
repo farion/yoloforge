@@ -1,0 +1,498 @@
+#!/usr/bin/env python3
+"""Generate the Factory HTTP inventory and wire schemas from Rust (stdlib only).
+
+Deliberately preserves unconstrained JSON where handlers return dynamic values.
+Run --check in CI to detect route, DTO and documentation drift.
+"""
+import argparse
+import copy
+import json
+import re
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+DEFS = {}
+SOURCES = {}
+SCHEMAS = {}
+ALIASES = {}
+STORE_RETURNS = {}
+
+
+def split(text, delimiter=","):
+    """Split Rust lists at top level, respecting attributes and generic types."""
+    parts, start, stack, quoted, escape = [], 0, [], False, False
+    for i, char in enumerate(text):
+        if quoted:
+            if char == '"' and not escape:
+                quoted = False
+            escape = char == "\\" and not escape
+            continue
+        if char == '"':
+            quoted = True
+        elif char in "({[<":
+            stack.append(char)
+        elif char in ")}]>":
+            if stack:
+                stack.pop()
+        elif char == delimiter and not stack:
+            parts.append(text[start:i].strip())
+            start = i + 1
+    parts.append(text[start:].strip())
+    return [p for p in parts if p]
+
+
+def closing(text, start, left="{", right="}"):
+    # Mask Rust raw strings before counting delimiters; examples contain JSON/braces.
+    text = re.sub(r'''r(#+)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])' '''.strip(), lambda m: " " * len(m[0]), text, flags=re.S)
+    depth, quoted, escape = 0, False, False
+    for i in range(start, len(text)):
+        char = text[i]
+        if quoted:
+            if char == '"' and not escape:
+                quoted = False
+            escape = char == "\\" and not escape
+            continue
+        if char == '"':
+            quoted = True
+        elif char == left:
+            depth += 1
+        elif char == right:
+            depth -= 1
+            if depth == 0:
+                return i
+    raise ValueError(f"Unclosed {left}: {text[start:start+100]}")
+
+
+def clean(text):
+    text = re.sub(r'''r(#+)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|//[^\n]*''', lambda m: "" if m[0].startswith("//") else m[0], text, flags=re.S)
+    while m := re.search(r"#\[cfg\(test\)\]\s*mod \w+\s*\{", text):
+        end = closing(text, m.end() - 1)
+        text = text[:m.start()] + text[end + 1:]
+    return text
+
+
+def module(path):
+    if "factory-core" in str(path):
+        return "core." + ("" if path.stem == "lib" else path.stem + ".")
+    if "factory-protocol" in str(path):
+        return "protocol." + ("" if path.stem == "lib" else path.stem + ".")
+    rel = path.relative_to(ROOT / "crates/factoryd/src").with_suffix("")
+    return "http." + ("" if str(rel) == "lib" else str(rel).replace("/", ".") + ".")
+
+
+def load():
+    for path in sorted((ROOT / "crates/factoryd/src").rglob("*.rs")):
+        if path.name != "store.rs" and "store" not in path.parts:
+            continue
+        text = clean(path.read_text())
+        for m in re.finditer(r"pub(?:\([^)]*\))?\s+fn (\w+)\s*\(", text):
+            end = closing(text, m.end() - 1, "(", ")")
+            signature = text[m.end():end]
+            if "&self" not in signature:
+                continue
+            ret = re.match(r"\s*->\s*Result\s*<", text[end + 1:])
+            if ret:
+                start = end + 1 + ret.end() - 1
+                finish = closing(text, start, "<", ">")
+                STORE_RETURNS[m[1]] = (split(text[start + 1:finish])[0], path)
+    for crate in ("factory-core", "factory-protocol", "factoryd"):
+        for path in sorted((ROOT / "crates" / crate / "src").rglob("*.rs")):
+            if crate == "factoryd" and ("store" in path.parts or "database" in path.parts):
+                continue
+            text = clean(path.read_text())
+            SOURCES[path] = text
+            for alias in re.finditer(r"pub type (\w+)\s*=\s*([^;]+);", text):
+                ALIASES[module(path) + alias[1]] = (alias[2], path)
+            for m in re.finditer(r"((?:#\[[^\n]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?(struct|enum)\s+(\w+)\s*([({])", text):
+                attrs, kind, name, opening = m.groups()
+                if name == "macro_rules":
+                    continue
+                start = m.end() - 1
+                end = closing(text, start, opening, "}" if opening == "{" else ")")
+                key = module(path) + name
+                DEFS[key] = (kind, attrs, text[start + 1:end], opening, path)
+    for name in re.findall(r"id!\((\w+)\)", (ROOT / "crates/factory-core/src/lib.rs").read_text()):
+        SCHEMAS["core." + name] = {"type": "string", "format": "uuid"}
+    SCHEMAS["core.Revision"] = {"type": "integer", "minimum": 0}
+
+
+def resolve(name, path):
+    if name.startswith(("self::", "super::")):
+        scope = module(path).rstrip(".").split(".")
+        # lib.rs/mod.rs represent the containing module, not a child module.
+        if path.stem == "mod":
+            scope.pop()
+        while name.startswith("super::"):
+            scope.pop()
+            name = name[7:]
+        name = name.removeprefix("self::")
+        name = ".".join(scope) + "." + name.replace("::", ".")
+    if name.startswith("crate::"):
+        prefix = "core." if "factory-core" in str(path) else "protocol." if "factory-protocol" in str(path) else "http."
+        name = prefix + name[7:].replace("::", ".")
+    name = name.replace("factory_core::", "core.").replace("factory_protocol::", "protocol.")
+    name = name.replace("wire::", "protocol.project_sync.").replace("::", ".")
+    if name in DEFS or name in SCHEMAS or name in ALIASES:
+        return name
+    local = module(path) + name
+    if local in DEFS or local in SCHEMAS or local in ALIASES:
+        return local
+    # Common public re-exports from the protocol/core crate.
+    candidates = [k for k in (*DEFS, *SCHEMAS, *ALIASES) if k.endswith("." + name)]
+    candidates = list(dict.fromkeys(candidates))
+    for prefix in ("protocol.", "core."):
+        preferred = [k for k in candidates if k.startswith(prefix)]
+        if len(preferred) == 1:
+            return preferred[0]
+    if len(candidates) == 1:
+        return candidates[0]
+    return None
+
+
+def schema(typ, path):
+    typ = typ.strip()
+    if typ.startswith("Option<"):
+        return {"anyOf": [schema(typ[7:-1], path), {"type": "null"}]}
+    if typ.startswith(("Vec<", "BTreeSet<", "HashSet<")):
+        return {"type": "array", "items": schema(typ[typ.index("<") + 1:-1], path)}
+    if re.match(r"(?:\w+::)*(BTreeMap|HashMap)<", typ):
+        args = split(typ[typ.index("<") + 1:-1])
+        return {"type": "object", "additionalProperties": schema(args[-1], path)}
+    if typ.startswith("["):
+        return {"type": "array", "items": schema(typ[1:].split(";")[0], path)}
+    if typ.startswith("("):
+        if typ == "()":
+            return {"type": "null"}
+        items = [schema(t, path) for t in split(typ[1:-1])]
+        return {"type": "array", "prefixItems": items, "minItems": len(items), "maxItems": len(items)}
+    if typ in ("String", "str", "PathBuf", "IpAddr", "std::net::IpAddr", "SocketAddr", "Uuid"):
+        return {"type": "string"}
+    if typ in ("Value", "serde_json::Value"):
+        return {}
+    if typ == "bool":
+        return {"type": "boolean"}
+    if re.fullmatch(r"[ui](8|16|32|64|128|size)", typ):
+        return {"type": "integer", **({"minimum": 0} if typ.startswith("u") else {})}
+    if typ in ("f32", "f64"):
+        return {"type": "number"}
+    key = resolve(typ, path)
+    if key:
+        build_schema(key)
+        return {"$ref": "#/components/schemas/" + key}
+    raise ValueError(f"Unknown wire type {typ!r} in {path}; add an explicit schema mapping")
+
+
+def fields(body, attrs, path):
+    props, required, flattened = {}, [], []
+    for field in split(body):
+        m = re.search(r"(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*:\s*(.+)$", re.sub(r"#\[[^]]*\]", "", field), re.S)
+        if not m:
+            raise ValueError(f"Unsupported field in {path}: {field}")
+        name, typ = m.groups()
+        rename = re.search(r'\brename\s*=\s*"([^"]+)"', field)
+        if rename:
+            name = rename[1]
+        value = schema(typ, path)
+        if "serde(flatten" in field:
+            flattened.append(value)
+            continue
+        props[name] = value
+        if not typ.startswith("Option<") and "default" not in field and "default" not in attrs:
+            required.append(name)
+    result = {"type": "object", "properties": props}
+    if required:
+        result["required"] = required
+    if "deny_unknown_fields" in attrs:
+        result["additionalProperties"] = False
+    if flattened:
+        result = {"allOf": [result, *flattened]}
+    return result
+
+
+def build_schema(key):
+    if key in SCHEMAS:
+        return
+    SCHEMAS[key] = {}  # recursive types
+    if key in ALIASES:
+        typ, path = ALIASES[key]
+        SCHEMAS[key] = schema(typ, path)
+        return
+    kind, attrs, body, opening, path = DEFS[key]
+    if kind == "struct":
+        result = schema(re.sub(r"^pub\s+", "", body), path) if opening == "(" else fields(body, attrs, path)
+    else:
+        variants = []
+        tag = re.search(r'\btag\s*=\s*"([^"]+)"', attrs)
+        content = re.search(r'\bcontent\s*=\s*"([^"]+)"', attrs)
+        for variant in split(body):
+            bare = re.sub(r"#\[[^]]*\]", "", variant).strip()
+            m = re.match(r"(\w+)\s*(.*)", bare, re.S)
+            name, payload = m.groups()
+            rename = re.search(r'\brename\s*=\s*"([^"]+)"', variant)
+            if rename:
+                name = rename[1]
+            elif 'rename_all = "snake_case"' in attrs:
+                name = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+            if payload.startswith("{"):
+                value = fields(payload[1:-1], "", path)
+            elif payload.startswith("("):
+                value = schema(payload[1:-1], path)
+            else:
+                value = None
+            if "untagged" in attrs:
+                variants.append(value or {"type": "null"})
+            elif tag:
+                obj = {"type": "object", "properties": {tag[1]: {"const": name}}, "required": [tag[1]]}
+                if value:
+                    if content:
+                        obj["properties"][content[1]] = value
+                        obj["required"].append(content[1])
+                    else:
+                        obj["properties"].update(value.get("properties", {}))
+                        obj["required"].extend(value.get("required", []))
+                variants.append(obj)
+            elif value:
+                variants.append({"type": "object", "properties": {name: value}, "required": [name], "additionalProperties": False})
+            else:
+                variants.append({"type": "string", "const": name})
+        result = {"oneOf": variants}
+        if all(v.get("type") == "string" for v in variants):
+            result = {"type": "string", "enum": [v["const"] for v in variants]}
+    result["x-rust-source"] = str(path.relative_to(ROOT))
+    SCHEMAS[key] = result
+
+
+def routes(path):
+    text = SOURCES[path]
+    for m in re.finditer(r'\.route\(\s*"([^"]+)"\s*,', text):
+        end = closing(text, m.start() + len(".route"), "(", ")")
+        for method, handler in re.findall(r"\b(get|post|put|patch|delete)\(\s*([\w:]+)\s*\)", text[m.end():end]):
+            yield m[1], method, handler
+
+
+def handler_source(handler, route_file):
+    parts = handler.split("::")
+    name = parts[-1]
+    if len(parts) > 1:
+        base = ROOT / "crates/factoryd/src"
+        path = base.joinpath(*parts[:-1]).with_suffix(".rs")
+    else:
+        path = route_file
+    choices = [path, path.with_suffix("") / "mod.rs", route_file.with_suffix("").joinpath(*parts[:-1]).with_suffix(".rs"), ROOT / "crates/factoryd/src/access.rs", ROOT / "crates/factoryd/src/work_routes.rs", ROOT / "crates/factoryd/src/live.rs"]
+    for path in choices:
+        text = SOURCES.get(path, "")
+        m = re.search(r"\basync fn " + name + r"\s*\(", text)
+        if m:
+            end = closing(text, m.end() - 1, "(", ")")
+            start = text.index("{", end)
+            return path, text[m.end():end], text[start:closing(text, start) + 1]
+    raise ValueError(f"Missing handler: {handler}")
+
+
+def response(value, description="Success", media="application/json"):
+    return {"description": description, "content": {media: {"schema": value}}}
+
+
+def document(gateway=False):
+    route_file = ROOT / "crates/factoryd/src" / ("model_gateway.rs" if gateway else "lib.rs")
+    doc = {
+        "openapi": "3.1.0",
+        "info": {
+            "title": "YoloForge " + ("Model Gateway" if gateway else "Factory API"),
+            "version": re.search(r'version = "([^"]+)"', (ROOT / "Cargo.toml").read_text())[1],
+            "description": (
+                "Provider-compatible model proxy hosted by factoryd. Requires a model key or authorized runner credential, not an operator token. No x-factory-protocol header."
+                if gateway else
+                "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
+            ),
+        },
+        "servers": [{"url": "http://127.0.0.1:8080", "description": "Local server / SSH tunnel; adjust to your deployment"}],
+        "security": [{"ModelKey" if gateway else "FactoryToken": []}],
+        "paths": {},
+        "components": {"securitySchemes": {
+            "ModelKey" if gateway else "FactoryToken": {"type": "http", "scheme": "bearer", "description": "Model key or runner device token" if gateway else "Factory admin token or issued device token"}
+        }, "schemas": {}},
+    }
+    for path, method, handler in routes(route_file):
+        file, signature, body = handler_source(handler, route_file)
+        public = path in ("/healthz", "/mcp-oauth/callback", "/mcp-oauth/client.json")
+        relay = path.startswith("/mcp-runtime/")
+        parameters = []
+        path_names = re.findall(r"{(\w+)}", path)
+        path_types = []
+        if extractor := re.search(r"Path<", signature):
+            end = closing(signature, extractor.end() - 1, "<", ">")
+            typ = signature[extractor.end():end].strip()
+            path_types = split(typ[1:-1]) if typ.startswith("(") else [typ]
+        for i, name in enumerate(path_names):
+            value = schema(path_types[i], file) if i < len(path_types) else {"type": "string"}
+            parameters.append({"name": name, "in": "path", "required": True, "schema": value})
+        if not gateway and not public and not relay:
+            parameters.append({"name": "x-factory-protocol", "in": "header", "required": True, "schema": {"type": "string", "enum": ["1"], "default": "1"}})
+        if "runner_access(" in body:
+            parameters.append({"name": "x-factory-runner-registration", "in": "header", "required": True, "schema": {"type": "string", "format": "uuid"}, "description": "Current registration ID from runner registration; invalidated by re-registration."})
+        for query in re.findall(r"Query<([^>]+)>", signature):
+            key = resolve(query, file)
+            if not key:
+                raise ValueError(f"Unknown query {query} in {handler}")
+            build_schema(key)
+            obj = SCHEMAS[key]
+            for name, value in obj.get("properties", {}).items():
+                # Optional query values are omitted, not encoded as JSON null.
+                value = copy.deepcopy(value)
+                if "anyOf" in value:
+                    value = value["anyOf"][0]
+                parameters.append({"name": name, "in": "query", "required": name in obj.get("required", []), "schema": value})
+        op = {
+            "operationId": method + "_" + re.sub(r"\W+", "_", path).strip("_"),
+            "tags": [handler.rsplit("::", 1)[0] if "::" in handler else path.split("/")[2] if path.startswith("/v1/") else "health"],
+            "summary": handler.split("::")[-1].replace("_", " ").capitalize(),
+            "description": f"Implemented by `{handler}` in `{file.relative_to(ROOT)}`.",
+            "x-rust-handler": handler,
+            "x-rust-source": str(file.relative_to(ROOT)),
+            "parameters": parameters,
+            "responses": {"200": response({}, "Handler-specific JSON value; consult linked implementation.")},
+        }
+        returned = re.search(r"db_call\([^;]*?move\s*\|\|\s*(?:app\.)?store\s*\.\s*(\w+)\s*\(", body, re.S)
+        if returned and returned[1] in STORE_RETURNS:
+            typ, source = STORE_RETURNS[returned[1]]
+            op["responses"]["200"] = response(schema(typ, source))
+        if constructor := re.search(r"\bJson\(\s*([A-Z]\w*)\s*\{", body):
+            op["responses"]["200"] = response(schema(constructor[1], file))
+        known_responses = {
+            "register": "Registration", "heartbeat": "Registration",
+            "snapshot": "Snapshot", "desktop_snapshot": "Snapshot",
+            "desktop::clients": "Vec<ClientPresence>",
+            "desktop::instances": "Vec<OpenCodeInstance>",
+            "desktop::runner_restart_status": "RunnerRestartStatus",
+            "desktop::hold_runner_restart": "RunnerRestartStatus",
+            "desktop::release_runner_restart": "()",
+            "indexed_desktop_view": "factory_protocol::desktop_reads::ViewResponse",
+            "indexed_desktop_view_json": "factory_protocol::desktop_reads::ViewResponse",
+        }
+        if handler in known_responses:
+            op["responses"]["200"] = response(schema(known_responses[handler], file))
+        if handler == "activity_count":
+            op["responses"]["200"] = response({"type": "object", "properties": {"running": {"type": "integer", "minimum": 0}}, "required": ["running"]})
+        # Json is always the last generic body extractor, including Result<Json<T>, JsonRejection>.
+        match = re.search(r"Json<", signature)
+        if match:
+            end = closing(signature, match.end() - 1, "<", ">")
+            typ = signature[match.end():end].strip()
+            op["requestBody"] = {"required": True, "content": {"application/json": {"schema": schema(typ, file)}}}
+        if public:
+            op["security"] = []
+        if path in ("/healthz", "/v1/health"):
+            op["responses"]["200"] = response({"type": "object", "properties": {"status": {"const": "ready"}, "version": {"type": "string"}}, "required": ["status", "version"]})
+        if path == "/mcp-oauth/callback":
+            op["responses"]["200"] = response({"type": "string"}, "OAuth completion page", "text/html")
+            op["responses"]["400"] = response({"type": "string"}, "OAuth did not complete", "text/html")
+        if path.endswith("/events/stream"):
+            op["responses"]["200"] = response({"type": "string"}, "SSE stream; event IDs support Last-Event-ID and query cursor. Swagger UI does not render endless streams.", "text/event-stream")
+            parameters.append({"name": "Last-Event-ID", "in": "header", "required": False, "schema": {"type": "string"}})
+        if "body: Body" in signature or "body: Bytes" in signature:
+            op["requestBody"] = {"required": False, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}
+        if handler in ("project_sync_routes::download", "checkpoint_routes::download", "skill_routes::bundle"):
+            op["responses"]["200"] = response({"type": "string", "format": "binary"}, "Binary bundle", "application/octet-stream")
+        if gateway and method == "post":
+            op["responses"]["200"] = {"description": "Provider-compatible JSON or SSE response.", "content": {"application/json": {"schema": {}}, "text/event-stream": {"schema": {"type": "string"}}}}
+            op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"type": "object", "additionalProperties": True, "description": "Provider-native request. Model must be permitted for this access."}}}}
+            if path.endswith("/responses"):
+                op["requestBody"]["content"]["application/json"]["schema"].update({"properties": {"model": {"type": "string"}, "input": {}}, "required": ["model"]})
+                op["description"] += " Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Maximum body: 4 MiB."
+        if gateway and method == "get":
+            op["responses"]["200"] = response(schema("Vec<factory_protocol::models::ModelAccess>", file))
+        if relay:
+            doc["components"]["securitySchemes"]["McpLease"] = {"type": "http", "scheme": "bearer", "description": "Short-lived per-command MCP lease token, not a Factory device token."}
+            op["security"] = [{"McpLease": []}]
+            op["description"] += " MCP Streamable HTTP pass-through. Acquire URL and token from the runner command MCP lease endpoint."
+            for name in ("Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID"):
+                parameters.append({"name": name, "in": "header", "required": False, "schema": {"type": "string"}})
+            if method == "post":
+                op["requestBody"] = {"required": True, "content": {"application/json": {"schema": {"description": "MCP JSON-RPC message or batch."}}}}
+            else:
+                op.pop("requestBody", None)
+            op["responses"] = {"200": {"description": "Upstream MCP JSON or SSE", "content": {"application/json": {"schema": {}}, "text/event-stream": {"schema": {"type": "string"}}}}, "202": {"description": "Accepted"}, "204": {"description": "No content"}, "default": {"description": "Upstream/lease error; may have an empty body."}}
+        else:
+            if not gateway:
+                op["responses"]["default"] = response(schema("ApiError", file), "Factory error; extractor rejections may instead be text/plain.")
+                op["responses"]["default"]["content"]["text/plain"] = {"schema": {"type": "string"}}
+                if not public:
+                    for code, desc in (("401", "Missing or invalid credential"), ("403", "Device role does not permit route"), ("426", "x-factory-protocol: 1 required")):
+                        op["responses"][code] = response(schema("ApiError", file), desc)
+            else:
+                op["responses"]["default"] = response({"type": "object", "additionalProperties": True}, "Gateway/provider error (400/401/403/404/413/429/502/503).")
+        if handler in ("snapshot", "desktop_snapshot", "runner_snapshot"):
+            op["responses"].pop("200", None)
+            op["responses"]["410"] = response(schema("ApiError", file), "Full snapshots were retired. Use /v1/desktop/view or scoped paginated resource endpoints.")
+            op["deprecated"] = True
+        doc["paths"].setdefault(path, {})[method] = op
+    # Only include schemas actually reachable from this document.
+    pending = re.findall(r'#/components/schemas/([^"]+)', json.dumps(doc))
+    included = doc["components"]["schemas"]
+    while pending:
+        key = pending.pop()
+        if key in included:
+            continue
+        included[key] = SCHEMAS[key]
+        pending.extend(re.findall(r'#/components/schemas/([^"]+)', json.dumps(SCHEMAS[key])))
+    doc["components"]["schemas"] = dict(sorted(included.items()))
+    return doc
+
+
+def gui_document():
+    """The native GUI exposes only a short-lived OAuth HTTP callback."""
+    protocol = (ROOT / "crates/factory-protocol/src/mcp.rs").read_text()
+    redirect = re.search(r'MCP_OAUTH_LOOPBACK_REDIRECT: &str = "([^"]+)"', protocol)[1]
+    from urllib.parse import urlsplit
+    url = urlsplit(redirect)
+    return {
+        "openapi": "3.1.0",
+        "info": {
+            "title": "YoloForge GUI OAuth Loopback",
+            "version": re.search(r'version = "([^"]+)"', (ROOT / "Cargo.toml").read_text())[1],
+            "description": "Temporary native desktop OAuth callback, not a general REST service. Binds only to IPv4 loopback during login; closes after a matching callback, cancellation or 600 seconds. A connection has a two-second timeout and a 16384-byte request-header limit. No Factory authentication or protocol header.",
+        },
+        "servers": [{"url": f"{url.scheme}://{url.netloc}"}],
+        "security": [],
+        "paths": {url.path: {"get": {
+            "operationId": "gui_oauth_callback",
+            "summary": "Receive the browser OAuth redirect",
+            "description": "Requires the expected state and exactly one of code or error. Duplicate state/code/error parameters are rejected. Unknown query parameters are ignored. Invalid callbacks leave the listener waiting. Accepts HTTP/1.0 and HTTP/1.1; other paths/methods receive 400, not 404/405. Response text is localized and never echoes credentials.",
+            "x-rust-source": "crates/factory-gui/src/mcp_settings/oauth_loopback.rs",
+            "parameters": [
+                {"name": "state", "in": "query", "required": True, "description": "Must equal the state of the pending authorization attempt.", "schema": {"type": "string"}},
+                {"name": "code", "in": "query", "required": False, "description": "Required on success; mutually exclusive with error. Decoded UTF-8 length is limited to 4096 bytes.", "schema": {"type": "string", "minLength": 1}},
+                {"name": "error", "in": "query", "required": False, "description": "OAuth failure; mutually exclusive with code. Internally normalized to authorization_failed.", "schema": {"type": "string"}},
+            ],
+            "responses": {code: {
+                "description": description,
+                "headers": {
+                    "Cache-Control": {"schema": {"type": "string", "const": "no-store"}},
+                    "Referrer-Policy": {"schema": {"type": "string", "const": "no-referrer"}},
+                },
+                "content": {"text/plain": {"schema": {"type": "string"}}},
+            } for code, description in (("200", "Matching callback received, including OAuth denial; continue in YoloForge."), ("400", "Malformed request, unexpected state or invalid callback parameters."))},
+        }}},
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    load()
+    for name, doc in (("factoryd", document()), ("model-gateway", document(True)), ("factory-gui", gui_document())):
+        target = HERE / (name + ".openapi.json")
+        rendered = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+        if args.check:
+            if not target.exists() or target.read_text() != rendered:
+                raise SystemExit(f"{target.relative_to(ROOT)} is stale; run python3 docs/api/generate.py")
+        else:
+            target.write_text(rendered)
+        print(f"{name}: {len(doc['paths'])} paths, {sum(len(p) for p in doc['paths'].values())} operations, {len(doc.get('components', {}).get('schemas', {}))} schemas")
+
+
+if __name__ == "__main__":
+    main()

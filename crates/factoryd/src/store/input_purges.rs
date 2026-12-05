@@ -248,10 +248,10 @@ fn prepare(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
             roots_with_inputs.insert(root?.parse().map_err(|_| StoreError::Internal)?);
         }
         let mut statement = tx.prepare(
-            "SELECT DISTINCT COALESCE(a.continuation_root,c.id)
+            &super::structured_storage::archive_header_query("SELECT DISTINCT COALESCE(a.continuation_root,c.id)
              FROM archive_messages copies JOIN commands c ON c.id=copies.command_id
              LEFT JOIN command_agents a ON a.command_id=c.id
-             WHERE copies.command_id=ANY($1::text[]) AND copies.has_inline_attachment",
+              WHERE copies.command_id=ANY($1::text[]) AND copies.has_inline_attachment"),
         )?;
         for root in statement.query_map([command_ids.clone()], |row| row.get::<_, String>(0))? {
             roots_with_inputs.insert(root?.parse().map_err(|_| StoreError::Internal)?);
@@ -422,22 +422,11 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
                 cursor.phase += 1; cursor.item = 0; cursor.after = 0; continue;
             };
             if table == "questions" {
-                let row: Option<(u64, String)> = tx.query_row(
-                    "SELECT rowid,id FROM questions WHERE command_id=$1 AND has_attachment AND rowid>$2 ORDER BY rowid LIMIT 1",
-                    params![id.as_str(), cursor.after], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-                if let Some((rowid, qid_str)) = row {
-                    cursor.after = rowid;
-                    let qid: QuestionId = qid_str.parse().map_err(|_| StoreError::Internal)?;
-                    let mut q = super::structured_storage::load_question(tx, qid)?;
-                    bytes = bytes.saturating_add(4096);
-                    let mut changed = redact_input_attachments(&mut q.external.payload);
-                    if let Some(ans) = &mut q.answer {
-                        changed += redact_input_attachments(ans);
-                    }
-                    if changed > 0 {
-                        super::structured_storage::save_question(tx, &q)?;
-                    }
-                } else { cursor.item += 1; cursor.after = 0; }
+                // The closed native form/permission contract contains no inline
+                // attachment fields. Unsupported legacy payloads block schema 76
+                // rather than being silently lost or bypassing purge protection.
+                cursor.item += 1;
+                cursor.after = 0;
             } else if table == "events" {
                 let row: Option<(u64, String)> = tx.query_row(
                     "SELECT sequence,kind FROM events WHERE aggregate_id=$1 AND has_attachment AND sequence>$2 ORDER BY sequence LIMIT 1",
@@ -453,7 +442,7 @@ fn finish(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
                 } else { cursor.item += 1; cursor.after = 0; }
             } else if table == "archive_messages" {
                 let row: Option<(u64, i32)> = tx.query_row(
-                    "SELECT sequence,estimated_bytes FROM archive_messages WHERE command_id=$1 AND has_inline_attachment AND sequence>$2 ORDER BY sequence LIMIT 1",
+                    &super::structured_storage::archive_header_query("SELECT sequence,estimated_bytes FROM archive_messages WHERE command_id=$1 AND has_inline_attachment AND sequence>$2 ORDER BY sequence LIMIT 1"),
                     params![id.as_str(), cursor.after], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
                 if let Some((seq, est)) = row {
                     cursor.after = seq;

@@ -1,7 +1,9 @@
-//! Relational SQLite codecs and lossless migration for the runner journal (v12).
-//! Zero JSON columns, zero `json_valid`/`json_extract`/`json_each`/`json_set`.
+//! Legacy v1–18 migration codecs and typed standalone operation persistence.
+//! The node writer is used only inside the uncommitted v12 upgrade (and old
+//! fixture construction). Journal 19 normal reads/writes delegate to `records`;
+//! neither the legacy tree nor its header projections survive the upgrade.
 use super::Record;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use factory_core::*;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use std::collections::BTreeSet;
@@ -65,6 +67,9 @@ CREATE TABLE IF NOT EXISTS command_nodes (
     int_value INTEGER,
     uint_value TEXT,
     float_value REAL,
+    float_negative_zero INTEGER NOT NULL DEFAULT 0
+        CHECK(float_negative_zero IN (0,1) AND
+            (float_negative_zero=0 OR (value_kind='float' AND float_value IS NOT NULL AND float_value=0))),
     text_utf8 BLOB,
     PRIMARY KEY(command_id, node_id)
 );
@@ -302,7 +307,7 @@ fn unflatten_nodes(nodes: &[FlatNode]) -> Result<serde_json::Value> {
     root_val.ok_or_else(|| anyhow::anyhow!("Missing root value"))
 }
 
-fn kind_str(kind: CommandKind) -> &'static str {
+pub(super) fn kind_str(kind: CommandKind) -> &'static str {
     match kind {
         CommandKind::CheckOpenCode => "check_open_code",
         CommandKind::PrepareWorkspace => "prepare_workspace",
@@ -314,7 +319,7 @@ fn kind_str(kind: CommandKind) -> &'static str {
     }
 }
 
-fn state_str(state: CommandState) -> &'static str {
+pub(super) fn state_str(state: CommandState) -> &'static str {
     match state {
         CommandState::Pending => "pending",
         CommandState::Accepted => "accepted",
@@ -336,7 +341,13 @@ fn phase_str(phase: AgentPhase) -> &'static str {
     }
 }
 
-pub(super) fn save_record_in(db: &Connection, record: &Record, target_git_started_known: bool) -> Result<()> {
+// Require the transaction at the type boundary: header and detail replacement
+// must never become separately committed states, including during migration.
+pub(super) fn save_record_in(db: &Transaction<'_>, record: &Record, target_git_started_known: bool) -> Result<()> {
+    super::records::save(db, record, target_git_started_known)
+}
+
+fn write_v12_migration_record(db: &Transaction<'_>, record: &Record, target_git_started_known: bool) -> Result<()> {
     let key = record.command.id.to_string();
     let spec = record.command.agent_spec.as_ref();
     let agent = record.agent.as_ref();
@@ -352,7 +363,7 @@ pub(super) fn save_record_in(db: &Connection, record: &Record, target_git_starte
     let retry_after = record.archive.retry_after_ms.min(i64::MAX as u64) as i64;
     let cleanup_after = agent.map(|a| a.input_cleanup_after_ms.min(i64::MAX as u64) as i64);
 
-    db.execute(
+    let written = db.execute(
         "INSERT INTO commands(
             id,stream_id,runner_id,ownership_epoch,kind,state,reported,has_result,inputs_purged,
             recovery_required,target_git_started,target_git_started_known,agent_role,agent_read_only,
@@ -385,7 +396,11 @@ pub(super) fn save_record_in(db: &Connection, record: &Record, target_git_starte
             archive_supplement_complete=excluded.archive_supplement_complete,
             archive_has_incomplete_blobs=excluded.archive_has_incomplete_blobs,
             archive_native_archived=excluded.archive_native_archived,
-            archive_retry_after_ms=excluded.archive_retry_after_ms",
+            archive_retry_after_ms=excluded.archive_retry_after_ms
+         WHERE commands.stream_id=excluded.stream_id
+           AND commands.runner_id=excluded.runner_id
+           AND commands.ownership_epoch=excluded.ownership_epoch
+           AND commands.kind=excluded.kind",
         params![
             key,
             record.command.stream_id.to_string(),
@@ -422,24 +437,75 @@ pub(super) fn save_record_in(db: &Connection, record: &Record, target_git_starte
             retry_after,
         ],
     )?;
+    ensure!(written == 1, "command ID reused with different journal identity");
 
-    db.execute("DELETE FROM command_nodes WHERE command_id=?1", [&key])?;
-    let val = serde_json::to_value(record)?;
-    let nodes = flatten_value(&val);
+    replace_record_nodes(db, &key, &serde_json::to_value(record)?)
+}
+
+#[cfg(test)]
+pub(super) fn save_legacy_record(db: &Transaction<'_>, record: &Record) -> Result<()> {
+    write_v12_migration_record(db, record, true)
+}
+
+pub(super) fn replace_record_nodes(db: &Transaction<'_>, key: &str, value: &serde_json::Value) -> Result<()> {
+    // Migration-only sign bit: SQLite REAL normalizes -0.0 on disk. Genuine
+    // old trees have no marker; extend them transactionally before rewriting.
+    // Journal 19 drops this entire transitional relation.
+    if !legacy_float_marker(db)? {
+        db.execute_batch("ALTER TABLE command_nodes ADD COLUMN float_negative_zero INTEGER NOT NULL DEFAULT 0
+            CHECK(float_negative_zero IN (0,1) AND
+                (float_negative_zero=0 OR (value_kind='float' AND float_value IS NOT NULL AND float_value=0)))")?;
+    }
+    db.execute("DELETE FROM command_nodes WHERE command_id=?1", [key])?;
+    let nodes = flatten_value(value);
     let mut stmt = db.prepare_cached(
-        "INSERT INTO command_nodes(command_id,node_id,parent_id,key_text,array_index,value_kind,bool_value,int_value,uint_value,float_value,text_utf8)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)"
+        "INSERT INTO command_nodes(command_id,node_id,parent_id,key_text,array_index,value_kind,bool_value,int_value,uint_value,float_value,text_utf8,float_negative_zero)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)"
     )?;
     for n in nodes {
         stmt.execute(params![
             key, n.node_id, n.parent_id, n.key_text, n.array_index, n.kind,
             n.bool_value, n.int_value, n.uint_value, n.float_value, n.text_utf8,
+            n.float_value.is_some_and(|v| v == 0.0 && v.is_sign_negative()),
         ])?;
     }
     Ok(())
 }
 
+fn legacy_float_marker(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('command_nodes') WHERE name='float_negative_zero')",
+        [], |r| r.get(0),
+    )?)
+}
+
 pub(super) fn load_record_by_str(db: &Connection, id: &str) -> Result<Option<Record>> {
+    if db.is_autocommit() {
+        let tx=db.unchecked_transaction()?;
+        let record=super::records::load(&tx,id)?;
+        tx.commit()?;
+        Ok(record)
+    }else{
+        super::records::load(db,id)
+    }
+}
+
+pub(super) fn load_legacy_v18_record(db: &Connection, id: &str) -> Result<Option<Record>> {
+    let Some(mut value) = load_record_value(db, id)? else { return Ok(None); };
+    ensure!(["checkpoint","repository","container_actions","removals","compactions","excerpt"].iter()
+        .all(|field|value.get(field).is_none()),
+        "Legacy domain subtrees remain in schema 18; restore the original journal and migrate");
+    value["checkpoint"] = serde_json::to_value(super::checkpoints::load(db, id.parse()?)?)?;
+    value["repository"] = serde_json::to_value(super::repositories::load_for_command(db, id.parse()?)?)?;
+    let receipts=super::operations::load(db,id.parse()?)?;
+    value["container_actions"]=serde_json::to_value(receipts.controls)?;
+    value["removals"]=serde_json::to_value(receipts.removals)?;
+    value["compactions"]=serde_json::to_value(receipts.compactions)?;
+    value["excerpt"]=serde_json::to_value(super::observations::load(db,id.parse()?)?)?;
+    Ok(Some(legacy_decode(&value,&format!("command/{id}"))?))
+}
+
+pub(super) fn load_record_value(db: &Connection, id: &str) -> Result<Option<serde_json::Value>> {
     let exists: bool = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM commands WHERE id=?1)",
         [id],
@@ -448,10 +514,11 @@ pub(super) fn load_record_by_str(db: &Connection, id: &str) -> Result<Option<Rec
     if !exists {
         return Ok(None);
     }
-    let mut stmt = db.prepare_cached(
-        "SELECT node_id,parent_id,key_text,array_index,value_kind,bool_value,int_value,uint_value,float_value,text_utf8
+    let marker = if legacy_float_marker(db)? { "float_negative_zero" } else { "0" };
+    let mut stmt = db.prepare_cached(&format!(
+        "SELECT node_id,parent_id,key_text,array_index,value_kind,bool_value,int_value,uint_value,float_value,text_utf8,{marker}
          FROM command_nodes WHERE command_id=?1 ORDER BY node_id"
-    )?;
+    ))?;
     let nodes = stmt.query_map([id], |r| {
         let kind_s: String = r.get(4)?;
         let kind: &'static str = match kind_s.as_str() {
@@ -474,12 +541,17 @@ pub(super) fn load_record_by_str(db: &Connection, id: &str) -> Result<Option<Rec
             bool_value: r.get(5)?,
             int_value: r.get(6)?,
             uint_value: r.get(7)?,
-            float_value: r.get(8)?,
+            float_value: if r.get::<_, bool>(10)? {
+                if kind != "float" || r.get::<_, Option<f64>>(8)? != Some(0.0) {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                Some(-0.0)
+            } else { r.get(8)? },
             text_utf8: r.get(9)?,
         })
     })?.collect::<rusqlite::Result<Vec<_>>>()?;
     let val = unflatten_nodes(&nodes)?;
-    Ok(Some(serde_json::from_value(val)?))
+    Ok(Some(val))
 }
 
 // ============================================================================
@@ -513,8 +585,10 @@ fn encode_spec(spec: &WorkspaceSpec) -> Result<SpecCols> {
     let setup_harness_enabled = match spec.setup.as_ref().map(|s| &s.harness) {
         None => None,
         Some(None) => Some(0),
-        Some(Some(serde_json::Value::Object(m))) if m.is_empty() => Some(1),
-        Some(Some(_)) => anyhow::bail!("Nonempty command harness is not permitted"),
+        Some(Some(value)) => {
+            NativeHarness::parse(Some(value)).map_err(anyhow::Error::msg)?;
+            Some(1)
+        },
     };
     let (git_tag_kind, git_tag_name) = match spec.target_git.as_ref().and_then(|g| g.tag.as_ref()) {
         None => (None, None),
@@ -604,7 +678,73 @@ fn decode_spec(r: &Row<'_>, offset: usize) -> Result<WorkspaceSpec> {
 // Workspaces
 // ============================================================================
 
-pub(super) fn save_workspace(db: &Connection, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
+fn schema_version(db: &Connection) -> Result<u32> {
+    Ok(db.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+}
+
+pub(super) fn save_workspace(db: &Transaction<'_>, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
+    if schema_version(db)? < 19 {
+        save_workspace_legacy(db, stream_key, plan)
+    } else {
+        save_workspace_v19(db, stream_key, plan)
+    }
+}
+
+pub(super) fn load_workspace(db: &Connection, stream_key: &str) -> Result<Option<crate::workspace::Plan>> {
+    if schema_version(db)? < 19 {
+        load_workspace_legacy(db, stream_key)
+    } else {
+        load_workspace_v19(db, stream_key)
+    }
+}
+
+fn save_workspace_v19(db: &Transaction<'_>, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
+    let previous=load_workspace_v19(db,stream_key)?;
+    ensure!(previous.as_ref().is_none_or(|old|old.spec==plan.spec),
+        "Pinned workspace inputs changed; restore the original plan before retrying");
+    let spec_id=super::command_inputs::save_workspace_spec(db,Some(stream_key),&plan.spec)?;
+    db.execute(
+        "INSERT INTO workspaces(stream_id,repository,common_dir,path,commit_oid,ready,spec_id)
+         VALUES(?1,?2,?3,?4,?5,?6,?7)
+         ON CONFLICT(stream_id) DO UPDATE SET
+            repository=excluded.repository,common_dir=excluded.common_dir,path=excluded.path,
+            commit_oid=excluded.commit_oid,ready=excluded.ready,spec_id=excluded.spec_id",
+        params![
+            stream_key,
+            plan.repository.to_str().ok_or_else(|| anyhow::anyhow!("Non-UTF8 repository path"))?,
+            plan.common_dir.to_str().ok_or_else(|| anyhow::anyhow!("Non-UTF8 common_dir path"))?,
+            plan.path.to_str().ok_or_else(|| anyhow::anyhow!("Non-UTF8 workspace path"))?,
+            plan.commit,
+            i64::from(plan.ready),
+            spec_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn load_workspace_v19(db: &Connection, stream_key: &str) -> Result<Option<crate::workspace::Plan>> {
+    let mut stmt = db.prepare(
+        "SELECT repository,common_dir,path,commit_oid,ready,spec_id FROM workspaces WHERE stream_id=?1"
+    )?;
+    let mut rows = stmt.query([stream_key])?;
+    let Some(r) = rows.next()? else { return Ok(None); };
+    let spec_id: String = r.get(5)?;
+    let spec=super::command_inputs::load_workspace_spec(db,&spec_id)?.with_context(||
+        format!("Workspace {stream_key}: specification version {spec_id} is missing; restore the journal"))?;
+    Ok(Some(crate::workspace::Plan {
+        repository: PathBuf::from(r.get::<_, String>(0)?),
+        common_dir: PathBuf::from(r.get::<_, String>(1)?),
+        path: PathBuf::from(r.get::<_, String>(2)?),
+        commit: r.get(3)?,
+        ready: r.get::<_, i64>(4)? != 0,
+        spec,
+    }))
+}
+
+pub(super) fn save_workspace_legacy(db: &Transaction<'_>, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
+    let previous=load_workspace_legacy(db,stream_key)?;
+    ensure!(previous.as_ref().is_none_or(|old|old.spec==plan.spec),
+        "Pinned workspace inputs changed; restore the original plan before retrying");
     let s = encode_spec(&plan.spec)?;
     db.execute(
         "INSERT INTO workspaces(
@@ -639,10 +779,13 @@ pub(super) fn save_workspace(db: &Connection, stream_key: &str, plan: &crate::wo
             s.git_commit_message, s.git_tag_kind, s.git_tag_name, s.git_push, s.git_remote,
         ],
     )?;
+    if previous.is_none() {
+        super::harnesses::save(db,super::harnesses::Owner::Workspace,stream_key,&plan.spec)?;
+    }
     Ok(())
 }
 
-pub(super) fn load_workspace(db: &Connection, stream_key: &str) -> Result<Option<crate::workspace::Plan>> {
+pub(super) fn load_workspace_legacy(db: &Connection, stream_key: &str) -> Result<Option<crate::workspace::Plan>> {
     let mut stmt = db.prepare(
         "SELECT repository,common_dir,path,commit_oid,ready,
             project_id,branch,base_branch,checkpoint_command,checkpoint_commit,checkpoint_sha256,checkpoint_bytes,
@@ -652,13 +795,15 @@ pub(super) fn load_workspace(db: &Connection, stream_key: &str) -> Result<Option
     )?;
     let mut rows = stmt.query([stream_key])?;
     let Some(r) = rows.next()? else { return Ok(None); };
+    let mut spec=decode_spec(r,5)?;
+    super::harnesses::hydrate(db,super::harnesses::Owner::Workspace,stream_key,&mut spec)?;
     Ok(Some(crate::workspace::Plan {
         repository: PathBuf::from(r.get::<_, String>(0)?),
         common_dir: PathBuf::from(r.get::<_, String>(1)?),
         path: PathBuf::from(r.get::<_, String>(2)?),
         commit: r.get(3)?,
         ready: r.get::<_, i64>(4)? != 0,
-        spec: decode_spec(r, 5)?,
+        spec,
     }))
 }
 
@@ -754,7 +899,98 @@ pub(super) fn load_publication_by_str(db: &Connection, id: &str) -> Result<Optio
 // Target Git Executions
 // ============================================================================
 
-pub(super) fn save_target_git(db: &Connection, key: &str, state: &crate::target_git::Execution) -> Result<()> {
+pub(super) fn save_target_git(db: &Transaction<'_>, key: &str, state: &crate::target_git::Execution) -> Result<()> {
+    if schema_version(db)? < 19 {
+        save_target_git_legacy(db, key, state)
+    } else {
+        save_target_git_v19(db, key, state)
+    }
+}
+
+pub(super) fn load_target_git(db: &Connection, key: &str) -> Result<Option<crate::target_git::Execution>> {
+    if schema_version(db)? < 19 {
+        load_target_git_legacy(db, key)
+    } else {
+        load_target_git_v19(db, key)
+    }
+}
+
+fn save_target_git_v19(db: &Transaction<'_>, key: &str, state: &crate::target_git::Execution) -> Result<()> {
+    let previous=load_target_git_v19(db,key)?;
+    ensure!(previous.as_ref().is_none_or(|old|old.spec==state.spec),
+        "Pinned Git execution inputs changed; restore the original execution before retrying");
+    let spec_id=super::command_inputs::save_workspace_spec(db,Some(key),&state.spec)?;
+    let (pub_state, pub_baseline) = match &state.publication {
+        crate::target_git::PushState::Unknown => ("unknown", None),
+        crate::target_git::PushState::Fresh => ("fresh", None),
+        crate::target_git::PushState::Retryable { baseline } => ("retryable", baseline.clone()),
+        crate::target_git::PushState::Blocked => ("blocked", None),
+    };
+    db.execute(
+        "INSERT INTO target_git_executions(
+            id,path,before_oid,commit_oid,tag,push_remote,push_ref,push_url,expected,pub_state,pub_baseline,spec_id
+         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+         ON CONFLICT(id) DO UPDATE SET
+            path=excluded.path,before_oid=excluded.before_oid,commit_oid=excluded.commit_oid,
+            tag=excluded.tag,push_remote=excluded.push_remote,push_ref=excluded.push_ref,
+            push_url=excluded.push_url,expected=excluded.expected,pub_state=excluded.pub_state,
+            pub_baseline=excluded.pub_baseline,spec_id=excluded.spec_id",
+        params![
+            key,
+            state.path.to_str().ok_or_else(|| anyhow::anyhow!("Non-UTF8 target_git path"))?,
+            state.before,
+            state.commit,
+            state.tag,
+            state.push.as_ref().map(|(r, _)| r.as_str()),
+            state.push.as_ref().map(|(_, rf)| rf.as_str()),
+            state.push_url,
+            state.expected,
+            pub_state,
+            pub_baseline,
+            spec_id,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn load_target_git_v19(db: &Connection, key: &str) -> Result<Option<crate::target_git::Execution>> {
+    let mut stmt = db.prepare(
+        "SELECT path,before_oid,commit_oid,tag,push_remote,push_ref,push_url,expected,pub_state,pub_baseline,spec_id
+         FROM target_git_executions WHERE id=?1"
+    )?;
+    let mut rows = stmt.query([key])?;
+    let Some(r) = rows.next()? else { return Ok(None); };
+    let push = match (r.get::<_, Option<String>>(4)?, r.get::<_, Option<String>>(5)?) {
+        (Some(rem), Some(rf)) => Some((rem, rf)),
+        _ => None,
+    };
+    let publication = match r.get::<_, String>(8)?.as_str() {
+        "unknown" => crate::target_git::PushState::Unknown,
+        "fresh" => crate::target_git::PushState::Fresh,
+        "retryable" => crate::target_git::PushState::Retryable { baseline: r.get(9)? },
+        "blocked" => crate::target_git::PushState::Blocked,
+        other => anyhow::bail!("Unknown target_git pub_state {other}"),
+    };
+    let spec_id: String = r.get(10)?;
+    let spec=super::command_inputs::load_workspace_spec(db,&spec_id)?.with_context(||
+        format!("Git execution {key}: specification version {spec_id} is missing; restore the journal"))?;
+    Ok(Some(crate::target_git::Execution {
+        path: PathBuf::from(r.get::<_, String>(0)?),
+        before: r.get(1)?,
+        commit: r.get(2)?,
+        tag: r.get(3)?,
+        push,
+        push_url: r.get(6)?,
+        expected: r.get(7)?,
+        publication,
+        spec,
+    }))
+}
+
+pub(super) fn save_target_git_legacy(db: &Transaction<'_>, key: &str, state: &crate::target_git::Execution) -> Result<()> {
+    let previous=load_target_git_legacy(db,key)?;
+    ensure!(previous.as_ref().is_none_or(|old|old.spec==state.spec),
+        "Pinned Git execution inputs changed; restore the original execution before retrying");
     let s = encode_spec(&state.spec)?;
     let (pub_state, pub_baseline) = match &state.publication {
         crate::target_git::PushState::Unknown => ("unknown", None),
@@ -802,10 +1038,13 @@ pub(super) fn save_target_git(db: &Connection, key: &str, state: &crate::target_
             s.git_commit_message, s.git_tag_kind, s.git_tag_name, s.git_push, s.git_remote,
         ],
     )?;
+    if previous.is_none() {
+        super::harnesses::save(db,super::harnesses::Owner::Git,key,&state.spec)?;
+    }
     Ok(())
 }
 
-pub(super) fn load_target_git(db: &Connection, key: &str) -> Result<Option<crate::target_git::Execution>> {
+pub(super) fn load_target_git_legacy(db: &Connection, key: &str) -> Result<Option<crate::target_git::Execution>> {
     let mut stmt = db.prepare(
         "SELECT path,before_oid,commit_oid,tag,push_remote,push_ref,push_url,expected,pub_state,pub_baseline,
             project_id,branch,base_branch,checkpoint_command,checkpoint_commit,checkpoint_sha256,checkpoint_bytes,
@@ -826,6 +1065,8 @@ pub(super) fn load_target_git(db: &Connection, key: &str) -> Result<Option<crate
         "blocked" => crate::target_git::PushState::Blocked,
         other => anyhow::bail!("Unknown target_git pub_state {other}"),
     };
+    let mut spec=decode_spec(r,10)?;
+    super::harnesses::hydrate(db,super::harnesses::Owner::Git,key,&mut spec)?;
     Ok(Some(crate::target_git::Execution {
         path: PathBuf::from(r.get::<_, String>(0)?),
         before: r.get(1)?,
@@ -835,7 +1076,7 @@ pub(super) fn load_target_git(db: &Connection, key: &str) -> Result<Option<crate
         push_url: r.get(6)?,
         expected: r.get(7)?,
         publication,
-        spec: decode_spec(r, 10)?,
+        spec,
     }))
 }
 
@@ -843,8 +1084,14 @@ pub(super) fn load_target_git(db: &Connection, key: &str) -> Result<Option<crate
 // Input Purge Receipts
 // ============================================================================
 
-pub(super) fn save_purge_receipt(db: &Connection, receipt: &crate::input_purges::Receipt) -> Result<()> {
+pub(super) fn save_purge_receipt(db: &Transaction<'_>, receipt: &crate::input_purges::Receipt) -> Result<()> {
     let key = receipt.job.request_id.to_string();
+    if let Some(previous) = load_purge_receipt(db, receipt.job.request_id)? {
+        ensure!(
+            previous.job == receipt.job,
+            "input purge request ID reused with a different immutable manifest"
+        );
+    }
     db.execute(
         "INSERT INTO input_purge_receipts(request_id,ticket_id,runner_id,complete)
          VALUES(?1,?2,?3,?4)
@@ -939,6 +1186,39 @@ fn table_has_data_column(tx: &Transaction<'_>, table: &str) -> Result<bool> {
     Ok(cols.iter().any(|c| c == "data"))
 }
 
+// Migration only. Serde normally ignores unknown fields on many historical
+// types. Refuse conversion if any supplied value would disappear or change.
+// Newly materialized defaults are allowed; original fields are not discarded.
+fn legacy_decode<T: serde::de::DeserializeOwned + serde::Serialize>(
+    value: &serde_json::Value, identity: &str,
+) -> Result<T> {
+    fn check(source: &serde_json::Value, target: &serde_json::Value, path: &str) -> Result<()> {
+        match (source, target) {
+            (serde_json::Value::Object(source), serde_json::Value::Object(target)) => {
+                for (key, value) in source {
+                    let next = format!("{path}.{key}");
+                    let other = target.get(key).ok_or_else(|| anyhow::anyhow!(
+                        "Unmodeled legacy attribute at {next}; add a lossless typed adapter before retrying"
+                    ))?;
+                    check(value, other, &next)?;
+                }
+            }
+            (serde_json::Value::Array(source), serde_json::Value::Array(target)) => {
+                ensure!(source.len() == target.len(), "Legacy list length changed at {path}");
+                for (index, (a, b)) in source.iter().zip(target).enumerate() {
+                    check(a, b, &format!("{path}[{index}]"))?;
+                }
+            }
+            _ => ensure!(source == target,
+                "Unmodeled legacy value at {path}; add a lossless typed adapter before retrying"),
+        }
+        Ok(())
+    }
+    let decoded: T = serde_json::from_value(value.clone())?;
+    check(value, &serde_json::to_value(&decoded)?, identity)?;
+    Ok(decoded)
+}
+
 pub(super) fn migrate_v12(tx: &Transaction<'_>) -> Result<()> {
     let legacy_commands: Vec<(String, String)> = if table_has_data_column(tx, "commands")? {
         let mut stmt = tx.prepare("SELECT id,data FROM commands ORDER BY rowid")?;
@@ -986,33 +1266,38 @@ pub(super) fn migrate_v12(tx: &Transaction<'_>) -> Result<()> {
     };
 
     tx.execute_batch(SCHEMA_DDL)?;
+    tx.execute_batch(super::harnesses::DDL)?;
 
     for (id, raw) in legacy_commands {
         let val: serde_json::Value = serde_json::from_str(&raw)?;
         let known = val.get("target_git_started").and_then(|v| v.as_bool()).is_some();
-        let rec: Record = serde_json::from_value(val)?;
+        let rec: Record = legacy_decode(&val, &format!("command/{id}"))?;
+        if let Some(checkpoint) = val.get("checkpoint").filter(|v| !v.is_null()) {
+            ensure!(*checkpoint == serde_json::to_value(&rec.checkpoint)?,
+                "Unsupported legacy checkpoint fields in command {id}; add a typed adapter before retrying");
+        }
         ensure!(rec.command.id.to_string() == id, "Legacy runner command ID mismatch");
-        save_record_in(tx, &rec, known)?;
+        write_v12_migration_record(tx, &rec, known)?;
     }
 
     for (stream_key, raw) in legacy_workspaces {
-        let plan: crate::workspace::Plan = serde_json::from_str(&raw)?;
+        let plan: crate::workspace::Plan = legacy_decode(&serde_json::from_str(&raw)?, &format!("workspace/{stream_key}"))?;
         save_workspace(tx, &stream_key, &plan)?;
     }
 
     for (id_str, raw) in legacy_publications {
         let id: CommandId = id_str.parse()?;
-        let plan: crate::publication::Plan = serde_json::from_str(&raw)?;
+        let plan: crate::publication::Plan = legacy_decode(&serde_json::from_str(&raw)?, &format!("publication/{id_str}"))?;
         save_publication(tx, id, &plan, false)?;
     }
 
     for (key, raw) in legacy_target_git {
-        let state: crate::target_git::Execution = serde_json::from_str(&raw)?;
+        let state: crate::target_git::Execution = legacy_decode(&serde_json::from_str(&raw)?, &format!("target-git/{key}"))?;
         save_target_git(tx, &key, &state)?;
     }
 
     for (req_str, raw) in legacy_purges {
-        let receipt: crate::input_purges::Receipt = serde_json::from_str(&raw)?;
+        let receipt: crate::input_purges::Receipt = legacy_decode(&serde_json::from_str(&raw)?, &format!("purge/{req_str}"))?;
         ensure!(receipt.job.request_id.to_string() == req_str, "Legacy purge receipt ID mismatch");
         save_purge_receipt(tx, &receipt)?;
     }

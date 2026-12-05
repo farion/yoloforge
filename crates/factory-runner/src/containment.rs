@@ -31,15 +31,16 @@ pub struct Config {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Identity {
     #[serde(default)]
-    daemon_id: Option<String>,
-    config: Config,
-    started_at: String,
-    endpoint: String,
-    workspace: String,
+    pub(crate) daemon_id: Option<String>,
+    pub(crate) config: Config,
+    pub(crate) started_at: String,
+    pub(crate) endpoint: String,
+    pub(crate) workspace: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Attempt {
-    action: ControlAction,
+    pub(crate) action: ControlAction,
 }
 
 fn config(args: &Args, stream: StreamId) -> Result<Config> {
@@ -348,10 +349,11 @@ async fn current(record: &Record, args: &Args) -> Result<Option<Value>> {
     Ok(Some(v))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemovalAttempt {
-    runtime: RuntimeRef,
-    proof: Option<RemovalProof>,
+    pub(crate) runtime: RuntimeRef,
+    pub(crate) proof: Option<RemovalProof>,
 }
 async fn absent(c: &Config) -> Result<bool> {
     let filter = format!("id={}", c.container_id);

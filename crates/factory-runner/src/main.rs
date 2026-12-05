@@ -289,8 +289,10 @@ async fn commands(
         eprintln!("Original input purge deferred: {error:#}");
     }
     let outbox = tokio::task::block_in_place(|| journal.unreported())?;
-    for record in outbox {
-        report(client, journal, registration, record, args).await?;
+    for id in outbox {
+        if let Some(record)=tokio::task::block_in_place(||journal.record(id))? {
+            report(client, journal, registration, record, args).await?;
+        }
     }
     // Run before dispatch: active agents and several other command paths
     // return early and must not starve completed discussions' final scans.
@@ -1029,8 +1031,9 @@ async fn run(mut args: Args) -> Result<()> {
                 }
                 if std::time::Instant::now() >= next_project_sync && project_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
                     let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
+                    let journal_path = journal.path().to_owned();
                     project_sync_job = Some(tokio::spawn(async move {
-                        let _ = project_sync::step(&client, &args, reg).await;
+                        let _ = project_sync::step(&client, &args, reg, &journal_path).await;
                     }));
                     next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
                 }

@@ -102,7 +102,9 @@ fn local_name(index: usize, file: &PromptFile) -> String {
 
 /// Reopening a completed session restores earlier paths, including queued attachments.
 pub fn restore(journal: &crate::journal::Journal, workspace: &Path) -> Result<()> {
-    for mut record in journal.input_sources(workspace)? {
+    let mut after=None;
+    while let Some(mut record)=journal.input_source(workspace,after)? {
+        after=Some(record.command.id);
         let Some(execution) = &record.agent else { continue; };
         if let Some(spec) = &record.command.agent_spec {
             prepare(workspace, record.command.id, "", &spec.files)?;
@@ -134,8 +136,7 @@ pub async fn collect(
     if !factory.input_cleanup_allowed(record.command.runner_id, registration, record.command.id,
         record.command.ownership_epoch).await? { return Ok(()); }
     let execution = record.agent.as_ref().unwrap();
-    if journal.input_sources(Path::new(&execution.workspace.path))?.iter()
-        .any(|other| other.command.id != record.command.id && (!other.reported || other.result.is_none())) {
+    if journal.has_live_input_neighbor(Path::new(&execution.workspace.path),record.command.id)? {
         return Ok(());
     }
     let client = factory_opencode::OpenCodeClient::from_registration(

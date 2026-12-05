@@ -8,11 +8,12 @@ use factory_opencode::OpenCodeClient;
 use factory_protocol::{client::FactoryClient, ReportCompaction};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Receipt {
-    request: Compaction,
-    attempted: bool,
-    state: CompactionState,
+    pub(crate) request: Compaction,
+    pub(crate) attempted: bool,
+    pub(crate) state: CompactionState,
 }
 fn summary(state: CompactionState) -> &'static str {
     match state {

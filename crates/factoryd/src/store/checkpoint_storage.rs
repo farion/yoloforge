@@ -1,21 +1,8 @@
 //! Checkpoint inputs and pinned context are relational, not serialized context
 //! documents hidden in a text column. JSON is assembled only at the API boundary.
 use super::*;
-use serde::Deserialize;
 
-#[derive(Clone,Debug,Eq,PartialEq,Serialize,Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Context {
-    project_id: ProjectId,
-    stream_id: StreamId,
-    goal: String,
-    ticket_ids: Vec<TicketId>,
-    branch: String,
-    predecessor_checkpoint: Option<CheckpointImport>,
-    profile: ExecutionProfile,
-    knowledge: String,
-    archives_may_be_incomplete: bool,
-}
+type Context = CheckpointContext;
 
 fn context(raw: &str) -> anyhow::Result<Context> {
     let value:serde_json::Value=serde_json::from_str(raw)?;

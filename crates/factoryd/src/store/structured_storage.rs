@@ -10,6 +10,13 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "event_replay.rs"]
+pub(super) mod event_replay;
+
+pub(super) fn migrate_event_replay(tx: &Transaction<'_>) -> anyhow::Result<()> {
+    event_replay::migrate(tx)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FlatNode {
     pub node_id: i32,
@@ -178,7 +185,7 @@ fn node_batch_len(rows: &[(String, FlatNode)]) -> usize {
     count
 }
 
-fn insert_nodes_batch(
+pub(super) fn insert_nodes_batch(
     tx: &Transaction<'_>,
     table: &str,
     owner_col: &str,
@@ -238,7 +245,7 @@ fn insert_nodes_batch(
     Ok(())
 }
 
-fn read_node(row: &pg::Row, offset: usize) -> pg::Result<FlatNode> {
+pub(super) fn read_node(row: &pg::Row, offset: usize) -> pg::Result<FlatNode> {
     let kind_owned: String = row.get(offset + 4)?;
     let kind: &'static str = match kind_owned.as_str() {
         "null" => "null",
@@ -269,7 +276,7 @@ fn read_node(row: &pg::Row, offset: usize) -> pg::Result<FlatNode> {
     })
 }
 
-const NODE_SELECT: &str = "node_id,parent_id,key_utf8,array_index,value_kind,bool_value,int_value,uint_value::text,float_value,text_utf8";
+pub(super) const NODE_SELECT: &str = "node_id,parent_id,key_utf8,array_index,value_kind,bool_value,int_value,uint_value::text,float_value,text_utf8";
 
 pub(super) fn value_has_attachment(value: &serde_json::Value) -> bool {
     match value {
@@ -371,44 +378,27 @@ fn read_question_kind(raw: &str) -> pg::Result<QuestionKind> {
 }
 
 pub(super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Result<()> {
+    let answer=super::question_answers::parse(q.answer.as_ref())?;
+    NativeQuestionPayload::from_wire(&q.external.payload).map_err(|error| {
+        eprintln!("Question {}: {error}",q.id);
+        StoreError::Invalid("Unsupported native question; add the typed adapter before retrying")
+    })?;
+    super::question_payloads::validate_identity(&q.external.payload,&q.external.external_id,&q.session_id)
+        .map_err(|error| {
+            eprintln!("Question {}: {error}",q.id);
+            StoreError::Invalid("Native question identity differs; reconcile the original identities before retrying")
+        })?;
     let key = q.id.to_string();
-    let payload = &q.external.payload;
-    let title = payload.get("title").and_then(|v| v.as_str());
-    let description = payload.get("description").and_then(|v| v.as_str());
-    let first_field_title = payload.pointer("/fields/0/title").and_then(|v| v.as_str());
-    let first_header = payload.pointer("/questions/0/header").and_then(|v| v.as_str());
-    let first_question = payload.pointer("/questions/0/question").and_then(|v| v.as_str());
-    let clarification_ticket_id = payload.get("ticket_id").and_then(|v| v.as_str());
-    let clarification_source_command = payload.get("source_command_id").and_then(|v| v.as_str());
-    let clarification_stage = payload.get("stage").and_then(|v| v.as_str());
-    let clarification_answer = q.answer.as_ref().and_then(|a| a.get("response")).and_then(|v| v.as_str());
-    let permission_action = payload.get("action").and_then(|v| v.as_str());
-    let answer_decision = q.answer.as_ref().and_then(|a| a.get("decision")).and_then(|v| v.as_str());
-    let direct_intent = factory_protocol::directs::DirectIntent::from_permission(&q.external);
-    let has_attachment = value_has_attachment(payload)
-        || q.answer.as_ref().is_some_and(value_has_attachment);
 
-    tx.execute(
+    let written=tx.execute(
         "INSERT INTO questions(id,command_id,kind,external_id,session_id,revision,state,answer_request,
-            orchestration_note,title,description,first_field_title,first_header,first_question,
-            clarification_ticket_id,clarification_source_command,clarification_stage,clarification_answer,
-            permission_action,answer_decision,direct_intent_title,direct_intent_prompt,direct_intent_enqueue,has_attachment)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+            orchestration_note)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
          ON CONFLICT(id) DO UPDATE SET session_id=EXCLUDED.session_id,revision=EXCLUDED.revision,
-            state=EXCLUDED.state,answer_request=EXCLUDED.answer_request,
-            orchestration_note=EXCLUDED.orchestration_note,title=EXCLUDED.title,
-            description=EXCLUDED.description,first_field_title=EXCLUDED.first_field_title,
-            first_header=EXCLUDED.first_header,first_question=EXCLUDED.first_question,
-            clarification_ticket_id=EXCLUDED.clarification_ticket_id,
-            clarification_source_command=EXCLUDED.clarification_source_command,
-            clarification_stage=EXCLUDED.clarification_stage,
-            clarification_answer=EXCLUDED.clarification_answer,
-            permission_action=EXCLUDED.permission_action,
-            answer_decision=EXCLUDED.answer_decision,
-            direct_intent_title=EXCLUDED.direct_intent_title,
-            direct_intent_prompt=EXCLUDED.direct_intent_prompt,
-            direct_intent_enqueue=EXCLUDED.direct_intent_enqueue,
-            has_attachment=EXCLUDED.has_attachment",
+             state=EXCLUDED.state,answer_request=EXCLUDED.answer_request,
+             orchestration_note=EXCLUDED.orchestration_note
+         WHERE questions.command_id=EXCLUDED.command_id AND questions.kind=EXCLUDED.kind
+             AND questions.external_id=EXCLUDED.external_id AND questions.session_id=EXCLUDED.session_id",
         params![
             key,
             q.command_id.to_string(),
@@ -419,38 +409,12 @@ pub(super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Result<()> {
             question_state_str(q.state),
             q.answer_request.map(|r| r.to_string()),
             q.orchestration_note,
-            title,
-            description,
-            first_field_title,
-            first_header,
-            first_question,
-            clarification_ticket_id,
-            clarification_source_command,
-            clarification_stage,
-            clarification_answer,
-            permission_action,
-            answer_decision,
-            direct_intent.as_ref().map(|d| d.title.clone()),
-            direct_intent.as_ref().map(|d| d.prompt.clone()),
-            direct_intent.as_ref().map(|d| d.enqueue),
-            has_attachment,
         ],
     )?;
-    tx.execute("DELETE FROM question_payload_nodes WHERE question_id=$1", [&key])?;
-    let payload_rows: Vec<(String, FlatNode)> = flatten_value(payload)
-        .into_iter()
-        .map(|n| (key.clone(), n))
-        .collect();
-    insert_nodes_batch(tx, "question_payload_nodes", "question_id", "text", &payload_rows)?;
+    if written!=1 {return Err(StoreError::Invalid("Question identity cannot change"));}
+    super::question_payloads::save(tx,q.id,&q.external.payload,&q.external.external_id,&q.session_id)?;
 
-    tx.execute("DELETE FROM question_answer_nodes WHERE question_id=$1", [&key])?;
-    if let Some(answer) = &q.answer {
-        let answer_rows: Vec<(String, FlatNode)> = flatten_value(answer)
-            .into_iter()
-            .map(|n| (key.clone(), n))
-            .collect();
-        insert_nodes_batch(tx, "question_answer_nodes", "question_id", "text", &answer_rows)?;
-    }
+    super::question_answers::save(tx,q.id,answer.as_ref())?;
     Ok(())
 }
 
@@ -482,6 +446,20 @@ pub(super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Param
     let mut idx = BTreeMap::new();
     for (i, q) in items.iter().enumerate() { idx.insert(q.id.to_string(), i); }
 
+    let payloads=super::question_payloads::load(db,ids.clone())?;
+    for (qid,payload) in payloads {
+        let i=*idx.get(&qid).ok_or(StoreError::Internal)?;
+        items[i].external.payload=payload;
+    }
+
+    for (qid,answer) in super::question_answers::load(db,ids)? {
+        let i=*idx.get(&qid).ok_or(StoreError::Internal)?;
+        items[i].answer=Some(serde_json::to_value(answer)?);
+    }
+    Ok(items)
+}
+
+pub(super) fn legacy_question_payloads(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
     let mut payloads: BTreeMap<String, Vec<FlatNode>> = BTreeMap::new();
     let mut stmt = db.prepare(&format!(
         "SELECT question_id,{NODE_SELECT} FROM question_payload_nodes
@@ -491,12 +469,11 @@ pub(super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Param
         let (qid, node) = row?;
         payloads.entry(qid).or_default().push(node);
     }
-    for (qid, nodes) in payloads {
-        if let Some(&i) = idx.get(&qid) {
-            items[i].external.payload = unflatten_nodes(&nodes)?;
-        }
-    }
+    payloads.into_iter().map(|(id,nodes)|Ok((id,unflatten_nodes(&nodes)?))).collect()
+}
 
+// Only the one-time schema-74 migration may read the former answer tree.
+pub(super) fn legacy_question_answers(db:&Connection,ids:Vec<String>)->Result<BTreeMap<String,serde_json::Value>> {
     let mut answers: BTreeMap<String, Vec<FlatNode>> = BTreeMap::new();
     let mut stmt = db.prepare(&format!(
         "SELECT question_id,{NODE_SELECT} FROM question_answer_nodes
@@ -506,12 +483,7 @@ pub(super) fn query_questions(db: &Connection, sql: &str, values: impl pg::Param
         let (qid, node) = row?;
         answers.entry(qid).or_default().push(node);
     }
-    for (qid, nodes) in answers {
-        if let Some(&i) = idx.get(&qid) {
-            items[i].answer = Some(unflatten_nodes(&nodes)?);
-        }
-    }
-    Ok(items)
+    answers.into_iter().map(|(id,nodes)|Ok((id,unflatten_nodes(&nodes)?))).collect()
 }
 
 pub(super) const QUESTION_HEADER_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
@@ -560,54 +532,21 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
 // 2. Native Archive Messages
 // ============================================================================
 
-struct ArchiveMeta {
-    estimated_bytes: i32,
-    message_type: Option<String>,
-    created_ms: Option<i64>,
-    completed: bool,
-    provider_id: Option<String>,
-    model_id: Option<String>,
-    cost_usd: Option<f64>,
-    tokens: Option<TokenUsage>,
-    location_switched: bool,
-    has_inline_attachment: bool,
-    file_refs: Vec<(String, String, String)>,
+#[path = "native_archive_storage.rs"]
+mod native_archive_storage;
+#[path = "native_archive_reads.rs"]
+mod native_archive_reads;
+
+pub(super) fn archive_header_query(sql: &str) -> String {
+    native_archive_reads::query(sql)
 }
 
-fn extract_archive_meta(message: &serde_json::Value, byte_len: usize) -> ArchiveMeta {
-    let message_type = message.get("type").and_then(|v| v.as_str()).map(str::to_owned);
-    let created_ms = message.pointer("/time/created").and_then(|v| v.as_i64());
-    let completed = message
-        .pointer("/time/completed")
-        .is_some_and(|v| v.as_i64().is_some() || v.as_u64().is_some());
-    let provider_id = message.pointer("/model/providerID").and_then(|v| v.as_str()).map(str::to_owned);
-    let model_id = message.pointer("/model/id").and_then(|v| v.as_str()).map(str::to_owned);
-    let cost_usd = message
-        .get("cost")
-        .and_then(|v| v.as_f64())
-        .filter(|v| v.is_finite() && *v >= 0.0);
-    let tokens = message
-        .get("tokens")
-        .and_then(|v| serde_json::from_value::<TokenUsage>(v.clone()).ok());
-    let prev_dir = message.pointer("/previous/location/directory").filter(|v| !v.is_null());
-    let location_switched = message_type.as_deref() == Some("location-switched")
-        && prev_dir.is_some()
-        && message.pointer("/location/directory") != prev_dir;
-    let has_inline_attachment = value_has_attachment(message);
-    let file_refs = archive_file_references(message);
-    ArchiveMeta {
-        estimated_bytes: i32::try_from(byte_len).unwrap_or(i32::MAX),
-        message_type,
-        created_ms,
-        completed,
-        provider_id,
-        model_id,
-        cost_usd,
-        tokens,
-        location_switched,
-        has_inline_attachment,
-        file_refs,
-    }
+pub(super) fn archive_file_reference_query() -> String {
+    native_archive_reads::file_reference_sql()
+}
+
+pub(super) fn migrate_native_archive(tx: &Transaction<'_>) -> anyhow::Result<()> {
+    native_archive_storage::migrate(tx)
 }
 
 pub(super) fn insert_archive_message(
@@ -620,14 +559,12 @@ pub(super) fn insert_archive_message(
     message: &serde_json::Value,
     encoded_len: usize,
 ) -> Result<u64> {
-    let m = extract_archive_meta(message, encoded_len);
-    let tok = m.tokens.as_ref();
+    native_archive_storage::validate_identity(&command_id.to_string(), message_id, message)
+        .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
     let seq: u64 = tx.query_row(
         "INSERT INTO archive_messages(command_id,message_id,fingerprint,sample_revision,captured_unix_ms,
-            estimated_bytes,message_type,created_ms,completed,provider_id,model_id,cost_usd,
-            tokens_present,tokens_input,tokens_output,tokens_reasoning,tokens_cache_read,tokens_cache_write,
-            location_switched,has_inline_attachment)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+            estimated_bytes)
+         VALUES($1,$2,$3,$4,$5,$6)
          RETURNING sequence",
         params![
             command_id.to_string(),
@@ -635,36 +572,11 @@ pub(super) fn insert_archive_message(
             fingerprint,
             sample_revision,
             captured_unix_ms,
-            m.estimated_bytes,
-            m.message_type,
-            m.created_ms,
-            m.completed,
-            m.provider_id,
-            m.model_id,
-            m.cost_usd,
-            tok.is_some(),
-            tok.map(|t| t.input),
-            tok.map(|t| t.output),
-            tok.map(|t| t.reasoning),
-            tok.map(|t| t.cache.read),
-            tok.map(|t| t.cache.write),
-            m.location_switched,
-            m.has_inline_attachment,
+            i32::try_from(encoded_len).map_err(|_|StoreError::Invalid("Archive message too large"))?,
         ],
         |r| r.get(0),
     )?;
-    for (pos, (uri, name, mime)) in m.file_refs.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO archive_message_file_refs(sequence,position,uri,name,mime) VALUES($1,$2,$3,$4,$5)",
-            params![seq, pos as i32, uri, name, mime],
-        )?;
-    }
-    let owner = seq.to_string();
-    let node_rows: Vec<(String, FlatNode)> = flatten_value(message)
-        .into_iter()
-        .map(|n| (owner.clone(), n))
-        .collect();
-    insert_nodes_batch(tx, "archive_message_nodes", "sequence", "bigint", &node_rows)?;
+    native_archive_storage::save(tx, seq, message)?;
     Ok(seq)
 }
 
@@ -675,38 +587,29 @@ pub(super) fn update_archive_message(
     message: &serde_json::Value,
     encoded_len: usize,
 ) -> Result<()> {
-    let m = extract_archive_meta(message, encoded_len);
-    let tok = m.tokens.as_ref();
+    let (command, message_id): (String,String) = tx.query_row(
+        "SELECT command_id,message_id FROM archive_messages WHERE sequence=$1",
+        [sequence], |r|Ok((r.get(0)?,r.get(1)?)))?;
+    native_archive_storage::validate_identity(&command, &message_id, message)
+        .map_err(|e| {eprintln!("{e}"); StoreError::Invalid("Unsupported native archive adapter; see command/message diagnostic")})?;
     tx.execute(
-        "UPDATE archive_messages SET fingerprint=$2,estimated_bytes=$3,message_type=$4,created_ms=$5,
-            completed=$6,provider_id=$7,model_id=$8,cost_usd=$9,tokens_present=$10,tokens_input=$11,
-            tokens_output=$12,tokens_reasoning=$13,tokens_cache_read=$14,tokens_cache_write=$15,
-            location_switched=$16,has_inline_attachment=$17
+        "UPDATE archive_messages SET fingerprint=$2,estimated_bytes=$3
          WHERE sequence=$1",
         params![
-            sequence, fingerprint, m.estimated_bytes, m.message_type, m.created_ms, m.completed,
-            m.provider_id, m.model_id, m.cost_usd, tok.is_some(), tok.map(|t| t.input),
-            tok.map(|t| t.output), tok.map(|t| t.reasoning), tok.map(|t| t.cache.read),
-            tok.map(|t| t.cache.write), m.location_switched, m.has_inline_attachment,
+            sequence, fingerprint, i32::try_from(encoded_len).map_err(|_|StoreError::Invalid("Archive message too large"))?,
         ],
     )?;
-    tx.execute("DELETE FROM archive_message_file_refs WHERE sequence=$1", [sequence])?;
-    for (pos, (uri, name, mime)) in m.file_refs.iter().enumerate() {
-        tx.execute(
-            "INSERT INTO archive_message_file_refs(sequence,position,uri,name,mime) VALUES($1,$2,$3,$4,$5)",
-            params![sequence, pos as i32, uri, name, mime],
-        )?;
-    }
-    tx.execute("DELETE FROM archive_message_nodes WHERE sequence=$1", [sequence])?;
-    let owner = sequence.to_string();
-    let node_rows: Vec<(String, FlatNode)> = flatten_value(message)
-        .into_iter()
-        .map(|n| (owner.clone(), n))
-        .collect();
-    insert_nodes_batch(tx, "archive_message_nodes", "sequence", "bigint", &node_rows)
+    native_archive_storage::save(tx, sequence, message)
 }
 
 pub(super) fn archive_messages_by_sequences(
+    db: &Connection,
+    sequences: &[u64],
+) -> Result<BTreeMap<u64, serde_json::Value>> {
+    native_archive_storage::load(db, sequences)
+}
+
+fn legacy_archive_messages_by_sequences(
     db: &Connection,
     sequences: &[u64],
 ) -> Result<BTreeMap<u64, serde_json::Value>> {
@@ -833,76 +736,29 @@ fn extract_event_meta<'a>(kind: &str, value: &'a serde_json::Value) -> EventMeta
 }
 
 pub(super) fn insert_event(tx: &Connection, kind: &str, aggregate_id: &str, payload: &serde_json::Value) -> Result<u64> {
+    event_replay::validate_event_identity(kind, aggregate_id, payload)?;
+    let history_kind = event_replay::event_variant(kind, payload)?;
+    tx.atomic_journal_write(|tx| insert_event_in(tx, kind, aggregate_id, payload, history_kind))
+}
+
+fn insert_event_in(tx: &Connection, kind: &str, aggregate_id: &str, payload: &serde_json::Value, history_kind: &str) -> Result<u64> {
     let m = extract_event_meta(kind, payload);
     let seq: u64 = tx.query_row(
-        "INSERT INTO events(kind,aggregate_id,created_unix_ms,project_id,ticket_id,command_id,
-            source_command_id,reviewer_id,previous_command_id,previous_root_id,retry_of_command_id,
-            requested_session_id,entity_key,entity_state,command_kind,agent_role,agent_phase,
-            direct_merge,action,outcome,reason,solution,mcp_blocker_id,mcp_blocker_optional,
-            bool_flag,boot_machine,boot_id,has_attachment,runner_id)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)
+        "INSERT INTO events(kind,aggregate_id,created_unix_ms,history_kind,has_attachment)
+         VALUES($1,$2,$3,$4,$5)
          RETURNING sequence",
         params![
-            kind, aggregate_id, crate::unix_ms(), m.project_id, m.ticket_id, m.command_id,
-            m.source_command_id, m.reviewer_id, m.previous_command_id, m.previous_root_id,
-            m.retry_of_command_id, m.requested_session_id, m.entity_key, m.entity_state,
-            m.command_kind, m.agent_role, m.agent_phase, m.direct_merge, m.action, m.outcome,
-            m.reason, m.solution, m.mcp_blocker_id, m.mcp_blocker_optional, m.bool_flag,
-            m.boot_machine, m.boot_id, m.has_attachment, payload.get("runner_id").and_then(|v| v.as_str()),
+            kind, aggregate_id, crate::unix_ms(), history_kind, m.has_attachment,
         ],
         |r| r.get(0),
     )?;
-    for digest in &m.input_hashes {
+    if !m.input_hashes.is_empty() {
         tx.execute(
-            "INSERT INTO event_input_hashes(sequence,digest) VALUES($1,$2) ON CONFLICT DO NOTHING",
-            params![seq, digest],
+            "INSERT INTO event_input_hashes(sequence,digest) SELECT $1,digest FROM unnest($2::text[]) AS u(digest)",
+            params![seq, m.input_hashes.into_iter().collect::<Vec<_>>()],
         )?;
     }
-    let owner = seq.to_string();
-    let node_rows: Vec<(String, FlatNode)> = flatten_value(payload)
-        .into_iter()
-        .map(|n| (owner.clone(), n))
-        .collect();
-    for chunk in node_rows.chunks(8192) {
-        let mut owners = Vec::with_capacity(chunk.len());
-        let mut node_ids = Vec::with_capacity(chunk.len());
-        let mut parent_ids = Vec::with_capacity(chunk.len());
-        let mut keys_hex = Vec::with_capacity(chunk.len());
-        let mut array_idxs = Vec::with_capacity(chunk.len());
-        let mut kinds = Vec::with_capacity(chunk.len());
-        let mut bools = Vec::with_capacity(chunk.len());
-        let mut ints = Vec::with_capacity(chunk.len());
-        let mut uints = Vec::with_capacity(chunk.len());
-        let mut floats = Vec::with_capacity(chunk.len());
-        let mut texts_hex = Vec::with_capacity(chunk.len());
-        for (o, n) in chunk {
-            owners.push(o.clone());
-            node_ids.push(n.node_id.to_string());
-            parent_ids.push(n.parent_id.map(|v| v.to_string()));
-            keys_hex.push(n.key_utf8.as_deref().map(hex_encode));
-            array_idxs.push(n.array_index.map(|v| v.to_string()));
-            kinds.push(n.kind.to_owned());
-            bools.push(n.bool_value.map(|v| if v { "1".into() } else { "0".into() }));
-            ints.push(n.int_value.map(|v| v.to_string()));
-            uints.push(n.uint_value.map(|v| v.to_string()));
-            floats.push(n.float_value.map(|v| v.to_string()));
-            texts_hex.push(n.text_utf8.as_deref().map(hex_encode));
-        }
-        tx.execute(
-            "INSERT INTO event_nodes(sequence,node_id,parent_id,key_utf8,array_index,value_kind,
-                bool_value,int_value,uint_value,float_value,text_utf8)
-             SELECT u.o::bigint,u.nid,u.pid,
-                CASE WHEN u.kh IS NULL THEN NULL ELSE decode(u.kh,'hex') END,
-                u.ai,u.vk,u.bv,u.iv,u.uv,u.fv,
-                CASE WHEN u.th IS NULL THEN NULL ELSE decode(u.th,'hex') END
-             FROM unnest(
-                $1::text[],$2::int[],$3::int[],$4::text[],$5::int[],
-                $6::text[],$7::boolean[],$8::bigint[],$9::numeric[],
-                $10::double precision[],$11::text[]
-             ) AS u(o,nid,pid,kh,ai,vk,bv,iv,uv,fv,th)",
-            params![owners, node_ids, parent_ids, keys_hex, array_idxs, kinds, bools, ints, uints, floats, texts_hex],
-        )?;
-    }
+    event_replay::save_event(tx, seq, kind, payload)?;
     Ok(seq)
 }
 
@@ -910,24 +766,7 @@ pub(super) fn event_payloads_by_sequences(
     db: &Connection,
     sequences: &[u64],
 ) -> Result<BTreeMap<u64, serde_json::Value>> {
-    let mut out = BTreeMap::new();
-    if sequences.is_empty() {
-        return Ok(out);
-    }
-    let ids: Vec<String> = sequences.iter().map(ToString::to_string).collect();
-    let mut grouped: BTreeMap<u64, Vec<FlatNode>> = BTreeMap::new();
-    let mut stmt = db.prepare(&format!(
-        "SELECT sequence,{NODE_SELECT} FROM event_nodes
-         WHERE sequence=ANY($1::bigint[]) ORDER BY sequence,node_id"
-    ))?;
-    for row in stmt.query_map([ids], |r| Ok((r.get::<_, u64>(0)?, read_node(r, 1)?)))? {
-        let (seq, node) = row?;
-        grouped.entry(seq).or_default().push(node);
-    }
-    for (seq, nodes) in grouped {
-        out.insert(seq, unflatten_nodes(&nodes)?);
-    }
-    Ok(out)
+    event_replay::event_payloads(db, sequences)
 }
 
 pub(super) fn query_events(db: &Connection, sql: &str, values: impl pg::Params) -> Result<Vec<FactoryEvent>> {
@@ -957,15 +796,7 @@ pub(super) fn query_events(db: &Connection, sql: &str, values: impl pg::Params) 
 }
 
 pub(super) fn update_event_payload(tx: &Transaction<'_>, sequence: u64, kind: &str, payload: &serde_json::Value) -> Result<()> {
-    let m = extract_event_meta(kind, payload);
-    tx.execute("UPDATE events SET has_attachment=$2 WHERE sequence=$1", params![sequence, m.has_attachment])?;
-    tx.execute("DELETE FROM event_nodes WHERE sequence=$1", [sequence])?;
-    let owner = sequence.to_string();
-    let node_rows: Vec<(String, FlatNode)> = flatten_value(payload)
-        .into_iter()
-        .map(|n| (owner.clone(), n))
-        .collect();
-    insert_nodes_batch(tx, "event_nodes", "sequence", "bigint", &node_rows)
+    tx.atomic_journal_write(|tx|event_replay::replace_event(tx, sequence, kind, payload))
 }
 
 pub(super) fn problem_from_event_row(row: &pg::Row) -> pg::Result<IntentProblem> {
@@ -985,7 +816,8 @@ pub(super) fn problem_from_event_row(row: &pg::Row) -> pg::Result<IntentProblem>
     Ok(IntentProblem {
         ticket_id: row.get::<_, String>("ticket_id")?.parse().map_err(|_| pg::Error::Conversion)?,
         command_id: row.get::<_, String>("command_id")?.parse().map_err(|_| pg::Error::Conversion)?,
-        reason: row.get::<_, Option<String>>("reason")?.unwrap_or_default(),
+        reason: String::from_utf8(row.get::<_, Option<Vec<u8>>>("reason")?.unwrap_or_default())
+            .map_err(|_|pg::Error::Conversion)?,
         solution,
         mcp,
     })
@@ -995,17 +827,14 @@ pub(super) fn problem_from_event_row(row: &pg::Row) -> pg::Result<IntentProblem>
 // 4. Request Receipts
 // ============================================================================
 
-pub(super) fn load_request_receipt(db: &Connection, id: RequestId) -> Result<Option<(String, serde_json::Value)>> {
+pub(super) fn load_request_receipt(db: &Connection, id: RequestId, expected_fingerprint: &str) -> Result<Option<(String, serde_json::Value)>> {
     let key = id.to_string();
     let fingerprint: Option<String> = db
         .query_row("SELECT fingerprint FROM requests WHERE id=$1", [&key], |r| r.get(0))
         .optional()?;
     let Some(fp) = fingerprint else { return Ok(None); };
-    let mut stmt = db.prepare(&format!(
-        "SELECT {NODE_SELECT} FROM request_nodes WHERE request_id=$1 ORDER BY node_id"
-    ))?;
-    let nodes = stmt.query_map([&key], |r| read_node(r, 0))?.collect::<pg::Result<Vec<_>>>()?;
-    Ok(Some((fp, unflatten_nodes(&nodes)?)))
+    if fp != expected_fingerprint { return Err(StoreError::RequestConflict); }
+    Ok(Some((fp, event_replay::request_value(db, &key)?)))
 }
 
 pub(super) fn insert_request_receipt(
@@ -1013,46 +842,35 @@ pub(super) fn insert_request_receipt(
     id: RequestId,
     fingerprint: &str,
     response: &serde_json::Value,
+    response_type: Option<&str>,
 ) -> Result<()> {
     let key = id.to_string();
+    let history_kind = event_replay::request_variant(&key, response, response_type)?;
     let has_attachment = value_has_attachment(response);
     tx.execute(
-        "INSERT INTO requests(id,fingerprint,has_attachment) VALUES($1,$2,$3)",
-        params![key, fingerprint, has_attachment],
+        "INSERT INTO requests(id,fingerprint,has_attachment,history_kind) VALUES($1,$2,$3,$4)",
+        params![key, fingerprint, has_attachment, history_kind],
     )?;
-    let mut scopes = BTreeSet::new();
-    collect_scope_ids(response, &mut scopes);
-    for scope in scopes {
+    let scopes = event_replay::receipt_scopes(history_kind, response)?;
+    if !scopes.is_empty() {
         tx.execute(
-            "INSERT INTO request_scopes(request_id,scope_id) VALUES($1,$2) ON CONFLICT DO NOTHING",
-            params![key, scope],
+            "INSERT INTO request_scopes(request_id,scope_id) SELECT $1,scope FROM unnest($2::text[]) AS u(scope)",
+            params![key, scopes.into_iter().collect::<Vec<_>>()],
         )?;
     }
-    let node_rows: Vec<(String, FlatNode)> = flatten_value(response)
-        .into_iter()
-        .map(|n| (key.clone(), n))
-        .collect();
-    insert_nodes_batch(tx, "request_nodes", "request_id", "text", &node_rows)
+    event_replay::save_request(tx, &key, response, response_type)
 }
 
 pub(super) fn update_request_receipt(tx: &Transaction<'_>, id: &str, response: &serde_json::Value) -> Result<()> {
-    let has_attachment = value_has_attachment(response);
-    tx.execute("UPDATE requests SET has_attachment=$2 WHERE id=$1", params![id, has_attachment])?;
-    tx.execute("DELETE FROM request_nodes WHERE request_id=$1", [id])?;
-    let owner = id.to_owned();
-    let node_rows: Vec<(String, FlatNode)> = flatten_value(response)
-        .into_iter()
-        .map(|n| (owner.clone(), n))
-        .collect();
-    insert_nodes_batch(tx, "request_nodes", "request_id", "text", &node_rows)
+    tx.atomic_journal_write(|tx| {
+        let has_attachment = value_has_attachment(response);
+        tx.execute("UPDATE requests SET has_attachment=$2 WHERE id=$1", params![id, has_attachment])?;
+        event_replay::replace_request(tx, id, response)
+    })
 }
 
 pub(super) fn load_request_value_by_str(db: &Connection, id: &str) -> Result<serde_json::Value> {
-    let mut stmt = db.prepare(&format!(
-        "SELECT {NODE_SELECT} FROM request_nodes WHERE request_id=$1 ORDER BY node_id"
-    ))?;
-    let nodes = stmt.query_map([id], |r| read_node(r, 0))?.collect::<pg::Result<Vec<_>>>()?;
-    unflatten_nodes(&nodes)
+    event_replay::request_value(db, id)
 }
 
 // ============================================================================
@@ -1061,6 +879,8 @@ pub(super) fn load_request_value_by_str(db: &Connection, id: &str) -> Result<ser
 
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_structured_values.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/075_question_answers.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/076_question_payloads.sql"))?;
 
     // 1. Questions
     {
@@ -1082,50 +902,33 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
         }
     }
 
-    // 2. Archive messages (batched UNNEST)
+    // 2. Archive messages: decode original JSON once into closed relations.
     {
+        tx.execute_batch(include_str!("../../postgres/077_native_archive.sql"))?;
         let mut after = 0u64;
         loop {
             let mut stmt = tx.prepare(
-                "SELECT sequence,data FROM archive_messages WHERE sequence>$1 ORDER BY sequence LIMIT 16",
+                "SELECT sequence,command_id,message_id,data FROM archive_messages WHERE sequence>$1 ORDER BY sequence LIMIT 16",
             )?;
             let rows = stmt
-                .query_map([after], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?)))?
+                .query_map([after], |r| Ok((r.get::<_, u64>(0)?, r.get::<_, String>(1)?,r.get::<_, String>(2)?,r.get::<_, String>(3)?)))?
                 .collect::<pg::Result<Vec<_>>>()?;
             if rows.is_empty() { break; }
-            let mut all_nodes = Vec::new();
-            for (seq, raw) in rows {
+            for (seq, command_id, message_id, raw) in rows {
                 let val: serde_json::Value = serde_json::from_str(&raw)?;
-                let m = extract_archive_meta(&val, raw.len());
-                let tok = m.tokens.as_ref();
+                native_archive_storage::validate_identity(&command_id,&message_id,&val)?;
                 tx.execute(
-                    "UPDATE archive_messages SET estimated_bytes=$2,message_type=$3,created_ms=$4,
-                        completed=$5,provider_id=$6,model_id=$7,cost_usd=$8,tokens_present=$9,
-                        tokens_input=$10,tokens_output=$11,tokens_reasoning=$12,tokens_cache_read=$13,
-                        tokens_cache_write=$14,location_switched=$15,has_inline_attachment=$16
-                     WHERE sequence=$1",
-                    params![
-                        seq, m.estimated_bytes, m.message_type, m.created_ms, m.completed,
-                        m.provider_id, m.model_id, m.cost_usd, tok.is_some(),
-                        tok.map(|t| t.input), tok.map(|t| t.output), tok.map(|t| t.reasoning),
-                        tok.map(|t| t.cache.read), tok.map(|t| t.cache.write),
-                        m.location_switched, m.has_inline_attachment,
-                    ],
+                    "UPDATE archive_messages SET estimated_bytes=$2 WHERE sequence=$1",
+                    params![seq, i32::try_from(raw.len())?],
                 )?;
-                for (pos, (uri, name, mime)) in m.file_refs.iter().enumerate() {
-                    tx.execute(
-                        "INSERT INTO archive_message_file_refs(sequence,position,uri,name,mime) VALUES($1,$2,$3,$4,$5)",
-                        params![seq, pos as i32, uri, name, mime],
-                    )?;
-                }
-                let owner = seq.to_string();
-                for n in flatten_value(&val) {
-                    all_nodes.push((owner.clone(), n));
-                }
+                native_archive_storage::save(tx,seq,&val)
+                    .map_err(|e|anyhow::anyhow!("Command {command_id}, message {message_id}: native adapter {e:?}"))?;
+                let restored=native_archive_storage::load(tx,&[seq])
+                    .map_err(|e|anyhow::anyhow!("Verify archive {seq}: {e:?}"))?;
+                anyhow::ensure!(restored.get(&seq).is_some_and(|value|native_value_exact_eq(value,&val)),
+                    "Command {command_id}, message {message_id}: native archive roundtrip differs");
                 after = seq;
             }
-            insert_nodes_batch(tx, "archive_message_nodes", "sequence", "bigint", &all_nodes)
-                .map_err(|e| anyhow::anyhow!("Archive nodes: {e:?}"))?;
         }
     }
 
@@ -1218,9 +1021,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
             ALTER COLUMN state SET NOT NULL, ALTER COLUMN orchestration_note SET NOT NULL,
             ALTER COLUMN has_attachment SET NOT NULL;
         ALTER TABLE archive_messages DROP COLUMN data,
-            ALTER COLUMN estimated_bytes SET NOT NULL, ALTER COLUMN completed SET NOT NULL,
-            ALTER COLUMN tokens_present SET NOT NULL, ALTER COLUMN location_switched SET NOT NULL,
-            ALTER COLUMN has_inline_attachment SET NOT NULL;
+            ALTER COLUMN estimated_bytes SET NOT NULL;
         ALTER TABLE events DROP COLUMN payload,
             ALTER COLUMN has_attachment SET NOT NULL;
         ALTER TABLE requests DROP COLUMN response,

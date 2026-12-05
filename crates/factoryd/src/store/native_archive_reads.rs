@@ -1,0 +1,84 @@
+//! Header SELECTs over the original native attributes. No cached projection,
+//! auxiliary read table, view, trigger, or JSON reconstruction is involved.
+use factory_core::native_archive::{ArchiveKind as K,TABLES};
+
+fn integer(name:&str)->String {
+    format!("COALESCE(n.{name}_signed::numeric,n.{name}_unsigned)")
+}
+fn attachment_predicate()->String {
+    let mut relations=vec![];
+    for table in TABLES {
+        let mut terms=vec![];
+        for column in table.columns {
+            if matches!(column.kind,K::Text|K::ObjectText) {
+                let c=format!("f.{}_utf8",column.name);
+                terms.push(format!("(substring({c} from 1 for 5)=convert_to('data:','UTF8') AND position(convert_to(';base64,','UTF8') in {c})>0)"));
+            }
+        }
+        for data in table.columns.iter().filter(|c|c.path.last()==Some(&"data")) {
+            let prefix=&data.path[..data.path.len()-1];
+            let mimes=["mime","mimeType","mediaType"].into_iter().filter_map(|key|
+                table.columns.iter().find(|c|c.path.last()==Some(&key) && c.path[..c.path.len()-1]==*prefix))
+                .map(|c|format!("WHEN f.{}_state<>0 THEN f.{}_utf8",c.name,c.name)).collect::<Vec<_>>();
+            if !mimes.is_empty() {
+                terms.push(format!("((CASE {} ELSE NULL END) IS NOT NULL AND octet_length(f.{}_utf8)>0)",
+                    mimes.join(" "),data.name));
+            }
+        }
+        if !terms.is_empty() {
+            relations.push(format!("EXISTS(SELECT 1 FROM {} f WHERE f.sequence=h.sequence AND ({}))",table.name,terms.join(" OR ")));
+        }
+    }
+    relations.join(" OR ")
+}
+
+/// Expand only SELECT callers which actually need native headers. PostgreSQL
+/// prunes unused scalar columns; attachment scans appear only in purge queries.
+pub(super) fn query(sql:&str)->String {
+    let token_names=["tokens_input","tokens_output","tokens_reasoning","tokens_cache_read","tokens_cache_write"];
+    let valid=token_names.iter().map(|n|format!("{} BETWEEN 0 AND 18446744073709551615",integer(n))).collect::<Vec<_>>().join(" AND ");
+    let tokens=token_names.iter().map(|n|format!("{} AS {n}",integer(n))).collect::<Vec<_>>().join(",");
+    let created=integer("time_created");
+    let attachments=if sql.contains("has_inline_attachment") {attachment_predicate()} else {"false".into()};
+    let source=format!("(SELECT h.sequence,h.command_id,h.message_id,h.fingerprint,h.sample_revision,
+        h.captured_unix_ms,h.estimated_bytes,
+        convert_from(n.type_utf8,'UTF8') AS message_type,
+        CASE WHEN {created} BETWEEN -9223372036854775808 AND 9223372036854775807 THEN {created}::bigint END AS created_ms,
+        (n.time_completed_signed IS NOT NULL OR n.time_completed_unsigned IS NOT NULL) AS completed,
+        n.model_provider_id_utf8 AS provider_id,n.model_id_utf8 AS model_id,
+        COALESCE(n.cost_signed::double precision,n.cost_unsigned::double precision,n.cost_real) AS cost_usd,
+        COALESCE(({valid}),false) AS tokens_present,{tokens},
+        (n.type_utf8=convert_to('location-switched','UTF8') AND n.previous_location_directory_utf8 IS NOT NULL
+          AND n.location_directory_utf8 IS DISTINCT FROM n.previous_location_directory_utf8) AS location_switched,
+        ({attachments}) AS has_inline_attachment
+        FROM archive_messages h JOIN archive_native n ON n.sequence=h.sequence)");
+    sql.replace("archive_messages",&source)
+}
+
+pub(super) fn file_reference_sql()->String {
+    let selects=TABLES.iter().filter(|t|!t.path.contains(&"__yoloforge_files_v1") && t.columns.iter().any(|c|c.path==["uri"])
+        && t.columns.iter().any(|c|c.path==["mime"]))
+        .map(|t| {
+            let mut root=t;
+            while let Some(parent)=root.parent {
+                if TABLES[parent].parent.is_none() {break;}
+                root=&TABLES[parent];
+            }
+            let rank=match root.path.first().copied() {
+                Some("content")=>0,Some("files")=>1,Some("images")=>2,Some("parts")=>3,_=>4,
+            };
+            let inner=if t.positions.len()>1 {"position_1"} else {"-1::bigint"};
+            format!("SELECT uri_utf8,{rank} AS source_order,position_0 AS outer_position,{inner} AS inner_position
+            FROM {} WHERE sequence=$1 AND mime_utf8 IS NOT NULL
+            AND octet_length(uri_utf8)<=8192 AND octet_length(mime_utf8)<=200
+            AND substring(uri_utf8 from 1 for 5)<>convert_to('data:','UTF8')",t.name)
+        })
+        .collect::<Vec<_>>();
+    format!("WITH candidates AS ({}), first_occurrences AS (
+        SELECT uri_utf8,source_order,outer_position,inner_position,
+          ROW_NUMBER() OVER(PARTITION BY uri_utf8 ORDER BY source_order,outer_position,inner_position) AS occurrence
+        FROM candidates), retained_refs AS (
+          SELECT uri_utf8 FROM first_occurrences WHERE occurrence=1
+          ORDER BY source_order,outer_position,inner_position LIMIT 16)
+        SELECT EXISTS(SELECT 1 FROM retained_refs WHERE uri_utf8=$2)",selects.join(" UNION ALL "))
+}

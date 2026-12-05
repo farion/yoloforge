@@ -787,12 +787,12 @@ mod tests {
         occupant.id = CommandId::new();
         occupant.state = CommandState::Accepted;
         {
-            let db = store.0.get().unwrap();
-            db.execute("INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES($1,$2,$3,'accepted',$4)",
-                params![occupant.id.to_string(), occupant.stream_id.to_string(), runner.to_string(),
-                    serde_json::to_string(&occupant).unwrap()]).unwrap();
-            db.execute("UPDATE projects SET max_sessions=1 WHERE id=$1",
+            let mut db = store.0.get().unwrap();
+            let tx = db.transaction().unwrap();
+            super::command_storage::insert(&tx, &occupant).unwrap();
+            tx.execute("UPDATE projects SET max_sessions=1 WHERE id=$1",
                 [project.id.to_string()]).unwrap();
+            tx.commit().unwrap();
         }
         store
             .acknowledge(

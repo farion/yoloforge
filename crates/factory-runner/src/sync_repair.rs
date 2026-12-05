@@ -60,7 +60,7 @@ fn restore_local(raw: &str, cache: &Path, protected_root: &Path, branch: &str, h
 }
 
 pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId,
-    project: &wire::Project, request: RequestId, head: &str,
+    project: &wire::Project, request: RequestId, head: &str, journal: &Path,
 ) -> Result<()> {
     let cache = repo(root, project.id);
     let present = tokio::task::block_in_place(|| -> Result<bool> {
@@ -85,7 +85,7 @@ pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path,
             locals.push(restore_local(raw, &cache, root, &project.branch, head)
                 .with_context(|| format!("Projektordner {raw:?} konnte nicht wiederhergestellt werden. Freien Speicher, Schreibrechte und Projektzuordnung prüfen; die gespeicherte Reparatur wird automatisch erneut versucht"))?);
         }
-        if let Some(old) = legacy(root, project, runner) {
+        if let Some(old) = legacy(root, project, runner, journal, client.base_url())? {
             if old != cache && !locals.contains(&old) {
                 align_selected(&old, &cache, &project.branch, head).with_context(|| format!(
                     "Bisheriges Runner-Repository {} konnte nicht angeglichen werden. Basisbranch, Schreibrechte und Git-Sperren prüfen",

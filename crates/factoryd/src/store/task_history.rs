@@ -65,7 +65,8 @@ impl Store {
                 direct_merge: row.get(9)?,
                 action: row.get(10)?,
                 outcome: row.get(11)?,
-                reason: row.get(12)?,
+                reason: row.get::<_,Option<Vec<u8>>>(12)?
+                    .map(String::from_utf8).transpose().map_err(|_|pg::Error::Conversion)?,
                 bool_flag: row.get(13)?,
             }),
         )?.collect::<std::result::Result<Vec<_>, _>>()?;

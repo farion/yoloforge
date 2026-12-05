@@ -22,7 +22,10 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 72;
+pub const SCHEMA_VERSION: u32 = 78;
+#[doc(hidden)]
+pub mod migration_fixture;
+pub mod migration_check;
 impl From<pg::Error> for StoreError {
     fn from(_: pg::Error) -> Self {
         Self::Internal
@@ -170,6 +173,42 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/072_request_latency.sql"))?;
             version = 72;
         }
+        if version == 72 {
+            let old_text: bool = tx.query_row("SELECT data_type='text' FROM information_schema.columns
+                WHERE table_schema=current_schema() AND table_name='archive_messages' AND column_name='provider_id'",
+                [],|r|r.get(0))?;
+            if old_text {
+                tx.execute_batch(include_str!("../postgres/073_archive_model_text.sql"))?;
+            }
+            tx.execute_batch("UPDATE factory_schema SET version=73")?;
+            version = 73;
+        }
+        if version == 73 {
+            tx.execute_batch(include_str!("../postgres/074_project_harness.sql"))?;
+            tx.execute_batch(include_str!("../postgres/074_command_harness.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=74")?;
+            version=74;
+        }
+        if version == 74 {
+            question_answers::migrate(&tx)?;
+            tx.execute_batch("UPDATE factory_schema SET version=75")?;
+            version=75;
+        }
+        if version == 75 {
+            question_payloads::migrate(&tx)?;
+            tx.execute_batch("UPDATE factory_schema SET version=76")?;
+            version=76;
+        }
+        if version == 76 {
+            structured_storage::migrate_native_archive(&tx)?;
+            tx.execute_batch("UPDATE factory_schema SET version=77")?;
+            version=77;
+        }
+        if version == 77 {
+            structured_storage::migrate_event_replay(&tx)?;
+            tx.execute_batch("UPDATE factory_schema SET version=78")?;
+            version=78;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -222,7 +261,7 @@ impl Store {
         let fingerprint = format!("{:x}", hash.finalize());
         let mut db = self.0.get().map_err(|_| StoreError::Internal)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        if let Some((original, response)) = structured_storage::load_request_receipt(&tx, id)? {
+        if let Some((original, response)) = structured_storage::load_request_receipt(&tx, id, &fingerprint)? {
             if original != fingerprint {
                 return Err(StoreError::RequestConflict);
             }
@@ -234,6 +273,7 @@ impl Store {
             id,
             &fingerprint,
             &serde_json::to_value(&response)?,
+            Some(std::any::type_name::<T>()),
         )?;
         tx.commit()?;
         Ok(response)
@@ -812,6 +852,9 @@ mod desktop;
 mod desktop_reads;
 pub use desktop_reads::DesktopRead;
 mod relational;
+mod harness_storage;
+mod question_answers;
+mod question_payloads;
 mod draft_resets;
 mod devices;
 mod excerpts;

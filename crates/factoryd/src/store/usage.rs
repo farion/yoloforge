@@ -19,7 +19,7 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
     if !exists {
         return Err(StoreError::NotFound);
     }
-    let mut stmt = tx.prepare("WITH command_usage AS MATERIALIZED (
+    let mut stmt = tx.prepare(&super::structured_storage::archive_header_query("WITH command_usage AS MATERIALIZED (
             SELECT c.id,c.rowid,
                 COALESCE(NULLIF(a.role,''),'work') AS role,
                 COALESCE(a.continuation_root,c.id) AS root
@@ -45,15 +45,15 @@ pub(super) fn usage_in(tx: &Transaction<'_>, project: ProjectId) -> Result<Proje
             JOIN command_usage c ON c.id=a.command_id)
             SELECT role,provider,model,tokens_present,tokens_input,tokens_output,tokens_reasoning,
                 tokens_cache_read,tokens_cache_write,cost,completed,created
-            FROM samples WHERE rank=1 AND message_type='assistant'")?;
+            FROM samples WHERE rank=1 AND message_type='assistant'"))?;
     let mut rows = stmt.query([project.to_string()])?;
     let mut groups = std::collections::BTreeMap::new();
     let mut first_observed_unix_ms: Option<u64> = None;
     while let Some(row) = rows.next()? {
         let key = (
             row.get::<_, String>(0)?,
-            row.get::<_, Option<String>>(1).ok().flatten(),
-            row.get::<_, Option<String>>(2).ok().flatten(),
+            row.get::<_, Option<Vec<u8>>>(1)?.map(String::from_utf8).transpose().map_err(|_|StoreError::Internal)?,
+            row.get::<_, Option<Vec<u8>>>(2)?.map(String::from_utf8).transpose().map_err(|_|StoreError::Internal)?,
         );
         let group = groups.entry(key.clone()).or_insert_with(|| UsageGroup {
             role: key.0,
@@ -137,7 +137,7 @@ pub(super) fn observed_token_totals(
         .map(|c| (agent_message_id(c.id), (c.session_root(), c.id)))
         .collect();
     let mut stmt = tx.prepare(
-          "WITH command_roots AS MATERIALIZED (
+        &super::structured_storage::archive_header_query("WITH command_roots AS MATERIALIZED (
             SELECT c.id,c.rowid,COALESCE(a.continuation_root,c.id) AS root
               FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
               WHERE COALESCE(a.continuation_root,c.id)=ANY($1::text[])
@@ -159,7 +159,7 @@ pub(super) fn observed_token_totals(
             FROM messages WHERE kind IN ('user','assistant')
          )
          SELECT root,message_id,kind,created,tokens_present,tokens_input,tokens_output FROM samples WHERE rank=1
-         ORDER BY root NULLS FIRST,created NULLS FIRST,(kind!='user') NULLS FIRST,sequence NULLS FIRST",
+          ORDER BY root NULLS FIRST,created NULLS FIRST,(kind!='user') NULLS FIRST,sequence NULLS FIRST"),
     )?;
     let mut rows = stmt.query([roots])?;
     let mut totals = ObservedTokenTotals::default();
@@ -254,7 +254,7 @@ pub(super) fn execution_totals(db: &Connection, ids: &[CommandId]) -> Result<std
     if ids.is_empty() {return Ok(Default::default());}
     let commands=ids.iter().map(ToString::to_string).collect::<Vec<_>>();
     let prompts=ids.iter().map(|id|agent_message_id(*id)).collect::<Vec<_>>();
-    let mut statement=db.prepare(EXECUTION_TOTALS_SQL)?;
+    let mut statement=db.prepare(&super::structured_storage::archive_header_query(EXECUTION_TOTALS_SQL))?;
     Ok(statement.query_map(params![commands,prompts],|row|Ok((
         row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
         row.get::<_,String>(1)?.parse().map_err(|_|pg::Error::Conversion)?,
@@ -280,14 +280,14 @@ mod archive_total_tests {
         }
     }
 
-    // Compile-only until database tests are explicitly authorized.
     #[test]
     fn database_archive_totals_preserve_continuations_manual_turns_and_late_backfill() {
         let mut db=Connection::open_test(":memory:").unwrap();
         db.execute_batch("CREATE TABLE commands(id text PRIMARY KEY,rowid bigint,kind text);
             CREATE TABLE command_agents(command_id text PRIMARY KEY,continuation_root text);
-            CREATE TABLE archive_messages(sequence bigint PRIMARY KEY,command_id text,message_id text,
-                message_type text,created_ms bigint,tokens_present boolean,tokens_input numeric,tokens_output numeric)").unwrap();
+            CREATE TABLE archive_messages(sequence bigserial PRIMARY KEY,command_id text,message_id text,
+                fingerprint text,sample_revision bigint,captured_unix_ms bigint,estimated_bytes integer)").unwrap();
+        db.execute_batch(include_str!("../../postgres/077_native_archive.sql")).unwrap();
         let root=CommandId::new();
         let tail=CommandId::new();
         db.execute("INSERT INTO commands VALUES($1,1,'run_agent'),($2,2,'run_agent')",
@@ -309,13 +309,21 @@ mod archive_total_tests {
             (12,tail,"overflow".into(),"assistant",Some(8),Some(u64::MAX),Some(1)),
         ];
         for (sequence,command,message,kind,time,input,output) in rows {
-            db.execute("INSERT INTO archive_messages VALUES($1,$2,$3,$4,$5,true,$6,$7)",
-                params![sequence,command.to_string(),message,kind,time,input,output]).unwrap();
+            let value=serde_json::json!({"id":message,"type":kind,"time":{"created":time},
+                "tokens":{"input":input,"output":output,"reasoning":0,"cache":{"read":0,"write":0}}});
+            let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).unwrap();
+            let inserted=super::super::structured_storage::insert_archive_message(&tx,command,&message,
+                "fixture",1,1,&value,serde_json::to_vec(&value).unwrap().len()).unwrap();
+            assert_eq!(inserted,sequence as u64);
+            tx.commit().unwrap();
         }
-        let command=|id,continuation|serde_json::from_value::<RunnerCommand>(serde_json::json!({
+        let command=|id,continuation: Option<CommandId>|serde_json::from_value::<RunnerCommand>(serde_json::json!({
             "id":id,"stream_id":StreamId::new(),"runner_id":RunnerId::new(),"ownership_epoch":1,
             "kind":"run_agent","state":"succeeded","created_unix_ms":0,"result":null,"agent_progress":null,
-            "agent_spec":{"prompt":"","profile":ExecutionProfile::default(),"read_only":false,"continuation_root":continuation}
+            "agent_spec":{"prompt":"","profile":ExecutionProfile::default(),"read_only":false,
+                "continuation":continuation.map(|root: CommandId|SessionContinuation {
+                    root_command_id: root, previous_command_id: root
+                })}
         })).unwrap();
         let commands=[command(root,None),command(tail,Some(root))];
         let tx=db.read_transaction().unwrap();

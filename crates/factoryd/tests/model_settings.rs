@@ -169,6 +169,8 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
     prepare(&store, &workspace);
     store.scheduler_tick().unwrap();
     let route = store.pending(runner).unwrap().pop().unwrap();
+    assert_eq!(route.kind, CommandKind::RunAgent);
+    assert_eq!(route.agent_spec.as_ref().unwrap().role, "orchestrator");
     assert_eq!(
         route.agent_spec.as_ref().unwrap().profile.provider_id,
         "factory-b"
@@ -181,12 +183,20 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
                 session_id: route.session_id(),
                 message_id: agent_message_id(route.id),
                 phase: AgentPhase::Succeeded,
-                summary: r#"{"action":"new","reason":"Test"}"#.into(),
+                // A missing title schedules a separate title-only RunAgent
+                // after ten seconds. Under load it competes with the workspace
+                // command below; model pinning does not depend on that backfill.
+                summary: r#"{"action":"new","reason":"Test","intent_title":"Write tests"}"#.into(),
             },
         },
     );
     store.scheduler_tick().unwrap();
-    prepare(&store, &store.pending(runner).unwrap().pop().unwrap());
+    assert_eq!(store.task_payload(ticket.id).unwrap().intent_title.as_deref(), Some("Write tests"));
+    let workspace_id = store.task_payload(ticket.id).unwrap().execution_command.unwrap();
+    let workspace = store.pending(runner).unwrap().into_iter()
+        .find(|command| command.id == workspace_id)
+        .expect("The ticket's workspace preparation must be pending");
+    prepare(&store, &workspace);
     store.scheduler_tick().unwrap();
     let work = store
         .pending(runner)

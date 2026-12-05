@@ -16,7 +16,7 @@ use std::{
 pub struct Pending {
     pub file: ArchiveBlob,
     pub offset: u64,
-    path: PathBuf,
+    pub(crate) path: PathBuf,
 }
 
 fn spool(

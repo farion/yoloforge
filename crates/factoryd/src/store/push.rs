@@ -63,7 +63,16 @@ mod tests {
                     false,false,2,'','','','','');
                 INSERT INTO streams(id,project_id,revision,goal,runner_id,ownership_epoch,branch,status,created_ms)
                     VALUES('s','p',1,'Push','r',1,'factory/s','completed',1);
-                INSERT INTO commands(id,stream_id,runner_id,state,data) VALUES('c','s','r','succeeded','{}'); INSERT INTO questions(id,command_id,kind,external_id,data) VALUES('q','c','form','f','{\"state\":\"pending\"}'); INSERT INTO events(kind,aggregate_id,created_unix_ms,payload) VALUES('question.created','q',1,'{}');").unwrap();
+                INSERT INTO commands(id,stream_id,runner_id,state,ownership_epoch,kind,created_ms)
+                    VALUES('c','s','r','succeeded',1,'run_agent',1);
+                INSERT INTO questions(id,command_id,kind,external_id,session_id,revision,state,orchestration_note)
+                    VALUES('q','c','form','f','session',1,'pending','');
+                INSERT INTO question_native(question_id) VALUES('q');").unwrap();
+            super::super::structured_storage::insert_event(&db,"question.created","q",&serde_json::json!({
+                "id":"q","command_id":"c","session_id":"session","revision":1,
+                "external":{"external_id":"f","kind":"form","payload":{}},
+                "state":"pending","answer":null,"answer_request":null
+            })).unwrap();
         }
         let sequence = store.claim_push("first", 1000).unwrap().unwrap();
         assert!(store.claim_push("first", 1001).unwrap().is_none());
@@ -80,7 +89,7 @@ mod tests {
         assert!(store.claim_push("second", 100_004).unwrap().is_none());
         {
             let db = store.0.get().unwrap();
-            db.execute("UPDATE questions SET data='{\"state\":\"answered\"}'", [])
+            db.execute("UPDATE questions SET state='answered'", [])
                 .unwrap();
         }
         assert!(store.claim_push("second", 999_999).unwrap().is_none());

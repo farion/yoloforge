@@ -9,19 +9,19 @@ use factory_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
-    source: String,
-    branch: String,
-    path: PathBuf,
-    attempted: bool,
-    ready: bool,
+    pub(crate) source: String,
+    pub(crate) branch: String,
+    pub(crate) path: PathBuf,
+    pub(crate) attempted: bool,
+    pub(crate) ready: bool,
     #[serde(default)]
-    create_local: bool,
+    pub(crate) create_local: bool,
 }
 fn directory(root: &Path, spec: &WorkspaceSpec) -> Result<PathBuf> {
     let project = root.join(".repositories").join(spec.project_id.to_string());
@@ -44,7 +44,7 @@ fn repository_path(root: &Path, dir: &Path, spec: &WorkspaceSpec, command: Comma
         dir.join(command.to_string())
     }
 }
-pub fn resolve(spec: &WorkspaceSpec, root: &Path) -> Result<PathBuf> {
+pub fn resolve(db: &rusqlite::Connection, spec: &WorkspaceSpec, root: &Path) -> Result<PathBuf> {
     let setup = spec.setup.as_ref().context("Setup missing")?;
     let root = fs::canonicalize(root)?;
     if let Some(oid) = sync_commit(&setup.repository_source) {
@@ -58,12 +58,8 @@ pub fn resolve(spec: &WorkspaceSpec, root: &Path) -> Result<PathBuf> {
         fs::canonicalize(&dir)? == dir,
         "Managed repository directory replaced"
     );
-    let binding = dir.join("binding.json");
-    ensure!(
-        !fs::symlink_metadata(&binding)?.file_type().is_symlink(),
-        "Managed binding replaced"
-    );
-    let plan: Plan = serde_json::from_slice(&fs::read(binding)?)?;
+    let plan = Journal::repository_binding(db, &dir)?
+        .context("Managed repository binding missing; migrate or restore the original Runner journal before retrying")?;
     ensure!(
         plan.ready && plan.source == setup.repository_source && plan.branch == spec.base_branch,
         "Managed repository binding differs"
@@ -83,6 +79,46 @@ pub fn resolve(spec: &WorkspaceSpec, root: &Path) -> Result<PathBuf> {
         "Managed repository identity differs"
     );
     Ok(plan.path)
+}
+
+/// Background sync uses its own short read transaction, never the Runner's
+/// write connection or a second writer. An unbound missing directory is normal;
+/// an existing unimported binding or an identity conflict is not silently ignored.
+pub(crate) fn resolve_legacy(
+    journal_path: &Path, server: &str, runner: RunnerId, spec: &WorkspaceSpec, root: &Path,
+) -> Result<Option<PathBuf>> {
+    let dir = directory(root, spec)?;
+    let mut db = rusqlite::Connection::open_with_flags(journal_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    db.busy_timeout(std::time::Duration::from_secs(3))?;
+    let tx = db.transaction()?;
+    let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    ensure!(version == 19, "Repository journal needs migration to schema 19; start the matching Runner before sync");
+    let (saved_server, saved_runner): (String, String) = tx.query_row(
+        "SELECT server,runner FROM identity WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    ensure!(saved_server == server.trim_end_matches('/') && saved_runner == runner.to_string(),
+        "Repository journal belongs to another Factory or Runner");
+    if Journal::repository_binding(&tx, &dir)?.is_none() {
+        match fs::symlink_metadata(&dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+            Ok(metadata) => ensure!(metadata.is_dir() && fs::canonicalize(&dir)? == dir,
+                "Managed repository directory replaced; restore its original path before sync"),
+        }
+        require_no_legacy_binding(&dir)?;
+        return Ok(None);
+    }
+    resolve(&tx, spec, root).map(Some)
+        .context("Recorded repository is unavailable or changed; restore its original directory and Git repository before sync")
+}
+
+fn require_no_legacy_binding(dir: &Path) -> Result<()> {
+    match fs::symlink_metadata(dir.join("binding.json")) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).context("Cannot inspect legacy binding; restore filesystem access before retrying"),
+        Ok(_) => anyhow::bail!("Unmigrated managed binding exists; migrate or restore the original Runner journal before retrying"),
+    }
 }
 fn save(j: &Journal, r: &mut Record, p: &Plan) -> Result<()> {
     r.repository = Some(p.clone());
@@ -107,7 +143,7 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
     fs::create_dir_all(root)?;
     let root = fs::canonicalize(root)?;
     if sync_commit(&setup.repository_source).is_some() {
-        return resolve(&spec, &root).map(|_| ());
+        return resolve(&j.db, &spec, &root).map(|_| ());
     }
     let dir = directory(&root, &spec)?;
     fs::create_dir_all(&dir)?;
@@ -115,8 +151,9 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
         fs::canonicalize(&dir)? == dir,
         "Managed directory is a symlink"
     );
-    if fs::symlink_metadata(dir.join("binding.json")).is_ok() {
-        let repository = resolve(&spec, &root)?;
+    if let Some(plan) = Journal::repository_binding(&j.db, &dir)? {
+        let repository = resolve(&j.db, &spec, &root)?;
+        save(j, r, &plan)?;
         if Path::new(&setup.repository_source).is_absolute()
             && spec.checkpoint.is_none()
             && !tokio::task::block_in_place(|| crate::workspace::has_plan(j, &r.command))?
@@ -127,6 +164,9 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
         }
         return Ok(());
     }
+    // Historical files are never adopted by the regular read/write path.
+    // A valid older journal imports its binding during its schema migration.
+    require_no_legacy_binding(&dir)?;
     let mut plan = if let Some(plan) = &r.repository {
         let expected = repository_path(&root, &dir, &spec, r.command.id);
         let previous_checkpoint = root
@@ -290,15 +330,10 @@ pub async fn ensure_repository(j: &Journal, r: &mut Record, args: &Args) -> Resu
             })?;
         }
         plan.ready = true;
-        save(j, r, &plan)?;
     }
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    file.write_all(&serde_json::to_vec(&plan)?)?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(dir.join("binding.json"))
-        .map_err(|_| anyhow::anyhow!("Managed binding occupied; nothing overwritten"))?;
-    factory_platform::sync_dir(&dir)?;
-    resolve(&spec, &root)?;
+    r.repository = Some(plan);
+    tokio::task::block_in_place(|| j.bind_repository(r))?;
+    resolve(&j.db, &spec, &root)?;
     Ok(())
 }
 
@@ -543,7 +578,7 @@ mod tests {
             assert_eq!(git(Path::new(&source), &["rev-list", "--count", "main"]).unwrap(), "1");
             assert!(git(Path::new(&source), &["ls-tree", "-r", "main"]).unwrap().is_empty());
         }
-        let resolved = resolve(c.workspace_spec.as_ref().unwrap(), &root).unwrap();
+        let resolved = resolve(&j.db, c.workspace_spec.as_ref().unwrap(), &root).unwrap();
         let head = git(&resolved, &["rev-parse", "main"]).unwrap();
         let CommandOutput::Workspace { workspace } = crate::workspace::prepare(&j, &c, None, &root)
         else {

@@ -1,0 +1,78 @@
+// Runner-Sollmodell: Kernausschnitt, kein vollstaendiges Schema.
+// Keine Factory-Profilhierarchie und keine generischen Objektbaeume.
+settings {
+    type: class
+    direction: left-to-right
+    allow-diagonal: true
+    relation-label: inline
+}
+semantics {
+    class commands {
+        id: UUID
+        workspace_spec_id: OptionalUUID
+        runtime_id: OptionalUUID
+        requested_model_id: OptionalText
+        state: CommandState
+    }
+    class workspace_specs <<immutable>> {
+        id: UUID
+        branch: Text
+        base_branch: Text
+    }
+    class runtimes {
+        id: UUID
+        container_id: Text
+        started_at: Instant
+    }
+    class results {
+        id: UUID
+        command_id: UUID
+        report_request_id: OptionalUUID
+        report_state: DeliveryState
+    }
+    class prompts <<immutable>> {
+        id: UUID
+        text_utf8: UTF8
+    }
+    class prompt_deliveries {
+        id: UUID
+        command_id: UUID
+        prompt_id: UUID
+        native_message_id: Text
+        state: DeliveryState
+    }
+    class operation_receipts {
+        id: UUID
+        request_id: OptionalUUID
+        command_id: UUID
+        kind: ReceiptKind
+        state: ReceiptState
+    }
+    @workspace workspace_specs "0..1" -- "0..*" commands : received workspace
+    @runtime runtimes "0..1" -- "0..*" commands : observed incarnation
+    @result commands "1" -- "0..*" results : recorded outcome
+    @operation commands "1" -- "0..*" operation_receipts : repeatable operation
+    @delivery commands "1" -- "0..*" prompt_deliveries : durable delivery
+    @prompt prompts "1" -- "0..*" prompt_deliveries : exact sent input
+}
+layout {
+    workspace_specs < commands : align=center; gap=240
+    runtimes ^ commands : align=left; gap=200
+    commands < results : align=center; gap=240
+    operation_receipts ^ results : align=left; gap=200
+    commands ^ prompt_deliveries : align=left; gap=200
+    prompts < prompt_deliveries : align=center; gap=240
+}
+styling {
+    node {
+        fill: "#172331"
+        border-color: "#68a7da"
+        color: "#e5edf5"
+        font-size: 13
+        padding: 18
+    }
+    relation {
+        color: "#7295b5"
+        font-size: 11
+    }
+}

@@ -239,12 +239,12 @@ fn candidates(tx: &Transaction<'_>, project: ProjectId) -> Result<Vec<RunnerComm
 }
 
 fn changed_locations(tx: &Transaction<'_>,project: ProjectId) -> Result<std::collections::BTreeSet<(StreamId,CommandId)>> {
-    let mut statement=tx.prepare("SELECT DISTINCT c.stream_id,COALESCE(ca.continuation_root,c.id)
+    let mut statement=tx.prepare(&super::structured_storage::archive_header_query("SELECT DISTINCT c.stream_id,COALESCE(ca.continuation_root,c.id)
         FROM archive_messages a
         JOIN commands c ON c.id=a.command_id
         LEFT JOIN command_agents ca ON ca.command_id=c.id
         JOIN streams s ON s.id=c.stream_id
-        WHERE s.project_id=$1 AND a.location_switched")?;
+        WHERE s.project_id=$1 AND a.location_switched"))?;
     let mut changed=std::collections::BTreeSet::new();
     for row in statement.query_map([project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))? {
         let (stream,root)=row?;
@@ -259,12 +259,12 @@ fn changed_locations(tx: &Transaction<'_>,project: ProjectId) -> Result<std::col
 fn session_location_changed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<bool> {
     let root = command.session_root().to_string();
     Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM commands c
+        &super::structured_storage::archive_header_query("SELECT EXISTS(SELECT 1 FROM commands c
             LEFT JOIN command_agents ca ON ca.command_id=c.id
             JOIN archive_messages a ON a.command_id=c.id
             WHERE c.stream_id=$1
               AND COALESCE(ca.continuation_root,c.id)=$2
-              AND a.location_switched)",
+               AND a.location_switched)"),
         params![command.stream_id.to_string(), root],
         |row| row.get(0),
     )?)
@@ -286,7 +286,7 @@ mod native_archive_tests {
             state: CommandState::Succeeded, result: None, workspace_spec: None,
             agent_spec: None, agent_progress: None, created_unix_ms: 1,
         };
-        super::command_storage::save(&tx, &command).unwrap();
+        super::command_storage::insert(&tx, &command).unwrap();
         for (index, (message, changed)) in [
             (serde_json::json!({"type":"assistant","content":[{"text":"U\u{0000}T\u{0000}F\u{0000}"}]}), false),
             (serde_json::json!({"type":"location-switched","previous":{"location":{"directory":"C:\\work"}},

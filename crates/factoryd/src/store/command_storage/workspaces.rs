@@ -5,12 +5,7 @@ const COLUMNS: &str = "command_id,project_id,branch,base_branch,checkpoint_comma
     git_present,git_resume,git_commit,git_commit_message,git_tag_kind,git_tag_name,git_push,git_remote";
 
 fn harness_mode(value: &Option<serde_json::Value>) -> Result<bool> {
-    match value {
-        None=>Ok(false),
-        Some(serde_json::Value::Object(fields)) if fields.is_empty()=>Ok(true),
-        Some(_)=>Err(StoreError::Invalid(
-            "Command harness needs a typed relational model; JSON storage is not authorized")),
-    }
+    Ok(super::super::harness_storage::parse(value.as_ref())?.is_some())
 }
 
 pub(super) fn write(tx: &Transaction<'_>,id: CommandId,value: Option<&WorkspaceSpec>) -> Result<()> {
@@ -39,6 +34,9 @@ pub(super) fn write(tx: &Transaction<'_>,id: CommandId,value: Option<&WorkspaceS
         tag_kind,tag_name,git.map(|g|g.push),git.and_then(|g|g.remote.clone())];
     let placeholders=(1..=21).map(|i|format!("${i}")).collect::<Vec<_>>().join(",");
     tx.execute(&format!("INSERT INTO command_workspaces({COLUMNS}) VALUES({placeholders})"),values)?;
+    let harness=super::super::harness_storage::parse(setup.and_then(|s|s.harness.as_ref()))?;
+    super::super::harness_storage::save(tx,super::super::harness_storage::Owner::Command,
+        &id.to_string(),harness.as_ref())?;
     Ok(())
 }
 
@@ -79,7 +77,20 @@ fn workspace(row: &pg::Row) -> pg::Result<WorkspaceSpec> {
 
 pub(super) fn read(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerCommand>,ids: Vec<pg::Value>) -> Result<()> {
     let columns=COLUMNS.replace("checkpoint_bytes","checkpoint_bytes::text AS checkpoint_bytes");
-    read_columns(db,commands,ids,&columns)
+    read_columns(db,commands,ids,&columns)?;
+    let selected_ids=commands.values().filter(|c|c.workspace_spec.as_ref()
+        .and_then(|w|w.setup.as_ref()).is_some_and(|s|s.harness.is_some()))
+        .map(|c|c.id.to_string()).collect();
+    let mut harnesses=super::super::harness_storage::load(db,
+        super::super::harness_storage::Owner::Command,selected_ids)?;
+    for command in commands.values_mut() {
+        if let Some(setup)=command.workspace_spec.as_mut().and_then(|w|w.setup.as_mut()) {
+            if setup.harness.is_some() {
+                setup.harness=Some(harnesses.remove(&command.id.to_string()).ok_or(StoreError::Internal)?);
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn read_metadata(db: &Connection,commands: &mut BTreeMap<CommandId,RunnerCommand>,ids: Vec<pg::Value>) -> Result<()> {

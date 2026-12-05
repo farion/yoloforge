@@ -70,8 +70,8 @@ impl Store {
             return Err(StoreError::WorkConflict);
         };
         let referenced: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM archive_message_file_refs WHERE sequence=$1 AND uri=$2)",
-            params![latest_seq, file.uri],
+            &super::structured_storage::archive_file_reference_query(),
+            params![latest_seq, file.uri.as_bytes().to_vec()],
             |r| r.get(0),
         )?;
         if !referenced {

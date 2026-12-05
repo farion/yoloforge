@@ -398,9 +398,14 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         repair.updated_unix_ms = repair.created_unix_ms;
                         super::relational::save_ticket(tx,&repair)?;
                         // Preserve the original explicit model/skill/MCP scope.
-                        for table in ["task_models", "task_skills", "task_local_mcps"] {
-                            tx.execute(&format!("INSERT INTO {table}(ticket_id,data) SELECT $1,data FROM {table} WHERE ticket_id=$2"),
-                                params![repair.id.to_string(),t.id.to_string()])?;
+                        if let Some(models) = super::catalog_storage::load_task_models(tx,t.id)? {
+                            super::catalog_storage::save_task_models(tx,repair.id,&models)?;
+                        }
+                        if let Some(skills) = super::catalog_storage::load_task_skills(tx,t.id)? {
+                            super::catalog_storage::save_task_skills(tx,repair.id,&skills)?;
+                        }
+                        if let Some((mcps,optional)) = super::catalog_storage::load_task_mcps(tx,t.id)? {
+                            super::catalog_storage::save_task_mcps(tx,repair.id,&mcps,&optional)?;
                         }
                         event(tx, "ticket.created", repair.id.to_string(), &repair)?;
                         e.repair = Some(repair.id);

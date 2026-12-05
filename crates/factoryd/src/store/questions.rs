@@ -29,10 +29,11 @@ pub(super) fn clarification_answer(
     let q = super::structured_storage::query_questions(
         tx,
         &format!(
-            "SELECT {} FROM questions q WHERE q.external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
-             AND q.clarification_ticket_id=$1
-             AND q.clarification_source_command=$2
-             AND q.clarification_stage=$3
+            "SELECT {} FROM questions q JOIN question_native n ON n.question_id=q.id
+             WHERE q.external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
+             AND n.clarification_ticket_id=convert_to($1,'UTF8')
+             AND n.clarification_source_command=convert_to($2,'UTF8')
+             AND n.clarification_stage=convert_to($3,'UTF8')
              AND q.state='answered' ORDER BY q.rowid DESC NULLS LAST LIMIT 1",
             super::structured_storage::QUESTION_HEADER_COLS,
         ),
@@ -43,8 +44,9 @@ pub(super) fn clarification_answer(
 
 pub(super) fn close_intent_clarifications(tx: &Transaction<'_>, ticket: TicketId) -> Result<()> {
     let ids = tx.prepare(
-        "SELECT id FROM questions WHERE external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
-         AND clarification_ticket_id=$1
+        "SELECT q.id FROM questions q JOIN question_native n ON n.question_id=q.id
+         WHERE q.external_id COLLATE \"C\" ILIKE 'intent-clarification-%'
+         AND n.clarification_ticket_id=convert_to($1,'UTF8')
          AND state='pending'",
     )?.query_map([ticket.to_string()], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;

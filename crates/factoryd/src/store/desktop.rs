@@ -482,7 +482,11 @@ impl Store {
                 "streams", "($1::text IS NULL OR project_id=$1)"),
             "commands" => ("id,kind,state,NULL::text,stream_id",
                 "commands", "($1::text IS NULL OR stream_id=$1)"),
-            "questions" => ("id,left(COALESCE(first_header,first_question,''),160),state,revision::text,command_id",
+            "questions" => ("id,left(COALESCE(
+                (SELECT factory_native_text(header) FROM question_legacy_items WHERE question_id=questions.id AND question_position=0),
+                (SELECT factory_native_text(title) FROM question_native WHERE question_id=questions.id),
+                (SELECT factory_native_text(question_text) FROM question_legacy_items WHERE question_id=questions.id AND question_position=0),
+                ''),160),state,revision::text,command_id",
                 "questions", "($1::text IS NULL OR command_id=$1)"),
             "tickets" => ("id,left(title,160),status,revision::text,project_id",
                 "tickets", "($1::text IS NULL OR project_id=$1) AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=tickets.id)"),

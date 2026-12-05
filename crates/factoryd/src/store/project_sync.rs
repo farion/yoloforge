@@ -324,6 +324,15 @@ mod tests {
                 {
                     let mut db = store.0.get().unwrap();
                     let tx = db.transaction().unwrap();
+                    if let Some(continuation) = command.agent_spec.as_ref().and_then(|a| a.continuation.as_ref()) {
+                        let mut predecessor = command.clone();
+                        predecessor.state = CommandState::Succeeded;
+                        predecessor.agent_spec.as_mut().unwrap().continuation = None;
+                        predecessor.id = continuation.root_command_id;
+                        super::super::command_storage::insert(&tx, &predecessor).unwrap();
+                        predecessor.id = continuation.previous_command_id;
+                        super::super::command_storage::insert(&tx, &predecessor).unwrap();
+                    }
                     super::super::work::save_command(&tx, &command, "pending").unwrap();
                     let mut ticket = ticket.clone();
                     ticket.status = TicketState::InProgress;
@@ -385,7 +394,8 @@ mod tests {
                     assert_eq!(ticket.status, TicketState::InProgress);
                     assert!(store.acknowledge(runner, command.id, ack()).is_ok(),
                         "An existing worktree must remain claimable after sync advances: {role}");
-                    assert_eq!(snapshot.commands.len(), 2, "Do not replace an approved or continuing job");
+                    assert_eq!(snapshot.commands.len(), if role == "continuation" { 4 } else { 2 },
+                        "Do not replace an approved or continuing job");
                 }
             }
         }

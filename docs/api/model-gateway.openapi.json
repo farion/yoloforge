@@ -1,0 +1,367 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "YoloForge Model Gateway",
+    "version": "0.2.21",
+    "description": "Provider-compatible model proxy hosted by factoryd. Requires a model key or authorized runner credential, not an operator token. No x-factory-protocol header."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "Local server / SSH tunnel; adjust to your deployment"
+    }
+  ],
+  "security": [
+    {
+      "ModelKey": []
+    }
+  ],
+  "paths": {
+    "/v1/model-gateway/catalog": {
+      "get": {
+        "operationId": "get_v1_model_gateway_catalog",
+        "tags": [
+          "model-gateway"
+        ],
+        "summary": "Catalog",
+        "description": "Implemented by `catalog` in `crates/factoryd/src/model_gateway.rs`.",
+        "x-rust-handler": "catalog",
+        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/protocol.models.ModelAccess"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway/provider error (400/401/403/404/413/429/502/503).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-gateway/{access}/responses": {
+      "post": {
+        "operationId": "post_v1_model_gateway_access_responses",
+        "tags": [
+          "model-gateway"
+        ],
+        "summary": "Responses",
+        "description": "Implemented by `responses` in `crates/factoryd/src/model_gateway.rs`. Stateless Responses only: previous_response_id and conversation are rejected; store=false and stream=true are enforced; max_output_tokens is removed. Maximum body: 4 MiB.",
+        "x-rust-handler": "responses",
+        "x-rust-source": "crates/factoryd/src/model_gateway.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider-compatible JSON or SSE response.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway/provider error (400/401/403/404/413/429/502/503).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Provider-native request. Model must be permitted for this access.",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "input": {}
+                },
+                "required": [
+                  "model"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-gateway/{access}/chat/completions": {
+      "post": {
+        "operationId": "post_v1_model_gateway_access_chat_completions",
+        "tags": [
+          "key_provider"
+        ],
+        "summary": "Chat",
+        "description": "Implemented by `key_provider::chat` in `crates/factoryd/src/model_gateway/key_provider.rs`.",
+        "x-rust-handler": "key_provider::chat",
+        "x-rust-source": "crates/factoryd/src/model_gateway/key_provider.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider-compatible JSON or SSE response.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway/provider error (400/401/403/404/413/429/502/503).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Provider-native request. Model must be permitted for this access."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-gateway/{access}/messages": {
+      "post": {
+        "operationId": "post_v1_model_gateway_access_messages",
+        "tags": [
+          "key_provider"
+        ],
+        "summary": "Messages",
+        "description": "Implemented by `key_provider::messages` in `crates/factoryd/src/model_gateway/key_provider.rs`.",
+        "x-rust-handler": "key_provider::messages",
+        "x-rust-source": "crates/factoryd/src/model_gateway/key_provider.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider-compatible JSON or SSE response.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway/provider error (400/401/403/404/413/429/502/503).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Provider-native request. Model must be permitted for this access."
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-gateway/{access}/models/{operation}": {
+      "post": {
+        "operationId": "post_v1_model_gateway_access_models_operation",
+        "tags": [
+          "key_provider"
+        ],
+        "summary": "Gemini",
+        "description": "Implemented by `key_provider::gemini` in `crates/factoryd/src/model_gateway/key_provider.rs`.",
+        "x-rust-handler": "key_provider::gemini",
+        "x-rust-source": "crates/factoryd/src/model_gateway/key_provider.rs",
+        "parameters": [
+          {
+            "name": "access",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operation",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Provider-compatible JSON or SSE response.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Gateway/provider error (400/401/403/404/413/429/502/503).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Provider-native request. Model must be permitted for this access."
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ModelKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Model key or runner device token"
+      }
+    },
+    "schemas": {
+      "protocol.models.ModelAccess": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "transports": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/protocol.models.ModelTransport"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "models"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/models.rs"
+      },
+      "protocol.models.ModelTransport": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "responses",
+          "messages"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/models.rs"
+      }
+    }
+  }
+}

@@ -491,17 +491,20 @@ pub fn execute(journal: &Journal, record: &mut Record, expected: Option<&str>) -
             ensure!(!record.target_git_started,
                 "Git-Schritte ohne Ausführungsjournal unterbrochen; Ziel-Checkout und Remote prüfen");
             let mut proven_preflight = false;
-            for (previous, explicitly_unstarted) in journal.prior_target_git_records(
+            let mut after=None;
+            while let Some(previous)=journal.prior_target_git_record(
                 record.command.id,
                 record.command.stream_id,
                 record.command.ownership_epoch,
+                after,
             )? {
+                after=Some(previous.id);
                 // The original v1 implementation emitted this exact pre-commit
                 // failure before any ref/push mutation. All other legacy
                 // outcomes lack sufficient evidence for automatic replay.
                 let preflight_only = matches!(&previous.result, Some(CommandOutput::TargetGit { git_succeeded: false, git_summary })
-                    if explicitly_unstarted || git_summary == "Git-Schritte angehalten: Keine gestagten Änderungen zum Committen");
-                let mut previous_spec = previous.command.workspace_spec.clone();
+                    if previous.explicitly_unstarted || git_summary == "Git-Schritte angehalten: Keine gestagten Änderungen zum Committen");
+                let mut previous_spec = previous.spec;
                 if let Some(plan) = previous_spec.as_mut().and_then(|s| s.target_git.as_mut()) {
                     plan.resume = false;
                 }

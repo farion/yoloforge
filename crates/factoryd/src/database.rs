@@ -27,7 +27,14 @@ impl std::fmt::Display for Error {
         }
     }
 }
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Driver(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 impl From<postgres::Error> for Error {
     fn from(value: postgres::Error) -> Self {
         Self::Driver(value)
@@ -183,6 +190,8 @@ pub struct Connection {
     url: String,
     broken: std::cell::Cell<bool>,
     embedded: Option<std::sync::Arc<embedded::Server>>,
+    #[cfg(test)]
+    statement_counts: std::cell::Cell<(u64,u64)>,
 }
 impl Connection {
     /// Dedicated integration-test database only. Paths select isolated schemas,
@@ -300,6 +309,8 @@ impl Connection {
             url,
             broken: std::cell::Cell::new(false),
             embedded: None,
+            #[cfg(test)]
+            statement_counts: std::cell::Cell::new((0,0)),
         })
     }
 
@@ -319,7 +330,39 @@ impl Connection {
         let sql = sql.to_owned();
         self.call(move |client| Ok(client.batch_execute(&sql)?))
     }
+    /// Keep a multi-relation journal write atomic, including the few callers
+    /// that append events without an enclosing Store mutation transaction.
+    /// Nested writes use a savepoint so a caller cannot commit a partial event
+    /// after handling an adapter/child-write failure.
+    pub(crate) fn atomic_journal_write<T, E: From<Error>>(
+        &self,
+        write: impl FnOnce(&Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let nested = self.in_transaction.get();
+        self.execute_batch(if nested { "SAVEPOINT factory_journal_write" } else {
+            "BEGIN; SELECT pg_advisory_xact_lock(74320001)"
+        })?;
+        self.in_transaction.set(true);
+        struct Guard<'a> { db: &'a Connection, nested: bool, finished: bool }
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                if !self.finished {
+                    let _ = self.db.execute_batch(if self.nested {
+                        "ROLLBACK TO factory_journal_write; RELEASE factory_journal_write"
+                    } else { "ROLLBACK" });
+                }
+                self.db.in_transaction.set(self.nested);
+            }
+        }
+        let mut guard = Guard { db: self, nested, finished: false };
+        let value = write(self)?;
+        self.execute_batch(if nested { "RELEASE factory_journal_write" } else { "COMMIT" })?;
+        guard.finished = true;
+        Ok(value)
+    }
     pub fn execute(&self, sql: &str, params: impl Params) -> Result<usize> {
+        #[cfg(test)]
+        self.statement_counts.set((self.statement_counts.get().0+1,self.statement_counts.get().1));
         let sql = sql.to_owned();
         let values = params.values();
         let standalone = !self.in_transaction.get();
@@ -332,6 +375,8 @@ impl Connection {
         })
     }
     fn rows(&self, sql: &str, params: impl Params) -> Result<Vec<Row>> {
+        #[cfg(test)]
+        self.statement_counts.set((self.statement_counts.get().0+1,self.statement_counts.get().1));
         let sql = sql.to_owned();
         let values = params.values();
         let standalone_write = !self.in_transaction.get()
@@ -357,6 +402,8 @@ impl Connection {
         map(rows.first().ok_or(Error::MissingRow)?)
     }
     pub fn prepare<'a>(&'a self, sql: &str) -> Result<Statement<'a>> {
+        #[cfg(test)]
+        self.statement_counts.set((self.statement_counts.get().0,self.statement_counts.get().1+1));
         let query = sql.to_owned();
         self.call(move |client| {
             client.prepare(&query)?;
@@ -366,6 +413,12 @@ impl Connection {
             connection: self,
             sql: sql.to_owned(),
         })
+    }
+    /// Driver query/execute calls and explicit prepare calls, not protocol
+    /// round-trips. Test-only so production connection behavior is unchanged.
+    #[cfg(test)]
+    pub(crate) fn test_statement_counts(&self)->(u64,u64) {
+        self.statement_counts.get()
     }
     pub fn transaction(&mut self) -> Result<Transaction<'_>> {
         // The previous Store serialized all access. Retain that invariant across

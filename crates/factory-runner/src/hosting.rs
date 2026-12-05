@@ -12,9 +12,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs::OpenOptions,
-    io::Write,
     path::{Path, PathBuf},
 };
+#[path = "hosting_receipts.rs"]
+pub(crate) mod receipts;
+#[cfg(test)]
+#[path = "hosting_receipts_tests.rs"]
+mod receipts_tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,6 +36,7 @@ struct Config {
     token_file: PathBuf,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Destination {
     provider: Provider,
     api_url: String,
@@ -39,6 +44,7 @@ struct Destination {
     git_remote: String,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Identity {
     server: String,
     runner: RunnerId,
@@ -49,7 +55,8 @@ struct Identity {
     commit: String,
     head: String,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Receipt {
     request_id: RequestId,
     identity: Identity,
@@ -128,14 +135,8 @@ fn validate(config: &Config) -> Result<Destination> {
         git_remote: config.git_remote.clone(),
     })
 }
-fn store(path: &Path, receipt: &Receipt) -> Result<()> {
-    let parent = path.parent().context("Receipt directory missing")?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(&serde_json::to_vec_pretty(receipt)?)?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
-    factory_platform::sync_dir(parent)?;
-    Ok(())
+fn store(db: &rusqlite::Connection, receipt: &Receipt) -> Result<()> {
+    receipts::save(db,receipt)
 }
 fn branch_tip(identity: &Identity) -> Result<Option<String>> {
     let reference = format!("refs/heads/{}", identity.head);
@@ -161,7 +162,7 @@ fn branch_tip(identity: &Identity) -> Result<Option<String>> {
         })
         .transpose()
 }
-fn push(path: &Path, receipt: &mut Receipt) -> Result<()> {
+fn push(path: &rusqlite::Connection, receipt: &mut Receipt) -> Result<()> {
     if let Some(commit) = branch_tip(&receipt.identity)? {
         ensure!(
             commit == receipt.identity.commit,
@@ -301,7 +302,7 @@ async fn lookup(client: &reqwest::Client, token: &str, i: &Identity) -> Result<O
 async fn publish_pull(
     client: &reqwest::Client,
     token: &str,
-    path: &Path,
+    path: &rusqlite::Connection,
     receipt: &mut Receipt,
 ) -> Result<String> {
     if let Some(url) = &receipt.url {
@@ -325,10 +326,10 @@ async fn publish_pull(
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ReviewEvidence {
-    job: ReviewJob,
-    repository: PathBuf,
-    exit: Option<i32>,
-    removed: Option<RemovalProof>,
+    pub(crate) job: ReviewJob,
+    pub(crate) repository: PathBuf,
+    pub(crate) exit: Option<i32>,
+    pub(crate) removed: Option<RemovalProof>,
 }
 
 impl ReviewEvidence {
@@ -427,23 +428,30 @@ async fn publish_pinned(
         .open(directory.join(format!("{id}.lock")))?;
     lock.try_lock_exclusive()
         .context("This review publication is already running")?;
-    let path = directory.join(format!("{id}.json"));
-    let mut receipt = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice::<Receipt>(&bytes)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Receipt {
+    let path = receipts::open(&journal, &args.server, args.id)?;
+    let mut receipt = match receipts::load(&path,id)? {
+        Some(receipt) => receipt,
+        None => {
+            match std::fs::symlink_metadata(directory.join(format!("{id}.json"))) {
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+                Ok(_) => anyhow::bail!("Unmigrated hosting receipt exists; restore and migrate its original Runner journal before publication"),
+            }
+            Receipt {
             request_id: RequestId::new(),
             identity: identity.clone(),
             push_attempted: false,
             push_connection_failed: false,
             create_attempted: false,
             url: None,
+            }
         },
-        Err(e) => return Err(e.into()),
     };
     ensure!(
         receipt.identity == identity,
         "Publication destination or review changed; refusing to retarget journaled writes"
     );
+    store(&path, &receipt)?;
     if let Some(url) = &receipt.url {
         report(client, &receipt, current.ownership_epoch).await?;
         println!("{url}");
@@ -619,6 +627,16 @@ mod tests {
             url: None,
         }
     }
+    fn receipt_journal(path: &Path, identity: &Identity) -> crate::journal::Journal {
+        let journal = crate::journal::Journal::open(path, &identity.server, identity.runner).unwrap();
+        journal.receive(RunnerCommand {
+            id: identity.review, stream_id: StreamId::new(), runner_id: identity.runner,
+            intent_key: None, ownership_epoch: 1, kind: CommandKind::ReviewCheckpoint,
+            state: CommandState::Pending, result: None, workspace_spec: None,
+            agent_spec: None, agent_progress: None, created_unix_ms: 1,
+        }).unwrap();
+        journal
+    }
     #[test]
     fn destination_validation_rejects_credentials_and_different_git_hosts_or_repositories() {
         let mut config = Config {
@@ -673,9 +691,12 @@ mod tests {
         i.commit = commit.clone();
         i.destination.git_remote = remote.to_str().unwrap().into();
         let mut receipt = receipt(i);
-        let path = dir.path().join("receipt.json");
-        push(&path, &mut receipt).unwrap();
-        let mut receipt: Receipt = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let journal_path = dir.path().join("runner.db");
+        let journal = receipt_journal(&journal_path,&receipt.identity);
+        push(&journal.db, &mut receipt).unwrap();
+        drop(journal);
+        let path = receipts::open(&journal_path,&receipt.identity.server,receipt.identity.runner).unwrap();
+        let mut receipt = receipts::load(&path,receipt.identity.review).unwrap().unwrap();
         assert!(receipt.push_attempted);
         push(&path, &mut receipt).unwrap();
         assert_eq!(git(&repo, &["rev-parse", "HEAD"]).unwrap().trim(), commit);
@@ -738,7 +759,7 @@ mod tests {
     async fn lost_pr_response_is_reconciled_without_a_duplicate_post_for_both_providers() {
         for provider in [Provider::Github, Provider::Forgejo] {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("receipt.json");
+            let journal_path = dir.path().join("runner.db");
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let mut i = identity(dir.path().into());
             i.destination.api_url = format!("http://{}", listener.local_addr().unwrap());
@@ -753,13 +774,17 @@ mod tests {
                 .with_state(state);
             let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
             let mut receipt = receipt(i);
+            let journal = receipt_journal(&journal_path,&receipt.identity);
+            drop(journal);
+            let path = receipts::open(&journal_path,&receipt.identity.server,receipt.identity.runner).unwrap();
             let http = reqwest::Client::new();
             assert!(publish_pull(&http, "test-token", &path, &mut receipt)
                 .await
                 .is_err());
             assert!(receipt.create_attempted);
-            let mut receipt: Receipt =
-                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            drop(path);
+            let path = receipts::open(&journal_path,&receipt.identity.server,receipt.identity.runner).unwrap();
+            let mut receipt = receipts::load(&path,receipt.identity.review).unwrap().unwrap();
             let url = publish_pull(&http, "test-token", &path, &mut receipt)
                 .await
                 .unwrap();

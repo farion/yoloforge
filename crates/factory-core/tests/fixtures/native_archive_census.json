@@ -1,0 +1,35 @@
+{
+  "id": "msg_synthetic_census",
+  "type": "assistant",
+  "metadata": {
+    "jobID": "job_fixture", "keepID": "", "notice": "\u0000界",
+    "shellID": "shell_fixture", "signal": "SIGTERM", "source": "fixture",
+    "state": "completed", "exit": 0, "timeout": false, "truncated": true,
+    "instructionSources": ["second", "", "first"]
+  },
+  "publication": {"outcome": "not_published", "unix_ms": 123},
+  "content": [
+    {"type": "tool", "name": "shell", "state": {"status": "completed",
+      "input": {"command": "fixture"}, "metadata": {
+        "status": "completed", "shellID": "", "pid": 42, "exit": 0}}},
+    {"type": "tool", "name": "question", "state": {"status": "completed",
+      "input": {"questions": []}, "metadata": {"answers": [["second", "\u0000界"], [], ["first"]]}}},
+    {"type": "tool", "name": "execute", "state": {"status": "completed",
+      "input": {"code": "fixture"}, "metadata": {"toolCalls": [
+        {"tool": "fixture_http", "status": "completed", "input": {"method": "GET", "url": "https://example.invalid"}},
+        {"tool": "fixture_search", "status": "completed", "input": {"query": "\u0000界", "limit": 16}},
+        {"tool": "fixture_empty", "status": "completed", "input": {}},
+        {"tool": "fixture_absent", "status": "completed"}
+      ]}}},
+    {"type": "tool", "name": "patch", "state": {"status": "completed",
+      "input": {"patchText": ""}, "metadata": {"files": [
+        {"file": "fixture", "status": "modified", "patch": "", "additions": 1, "deletions": 2}
+      ]}}},
+    {"type": "tool", "name": "webfetch", "state": {"status": "completed",
+      "input": {"url": "https://example.invalid"}, "metadata": {"contentType": "text/plain", "outputPath": ""}}},
+    {"type": "tool", "name": "skill", "state": {"status": "completed",
+      "input": {"id": "fixture"}, "metadata": {"name": "fixture", "directory": ""}}},
+    {"type": "tool", "name": "grep", "state": {"status": "completed",
+      "input": {"pattern": "", "glob": "*.rs", "hidden": true}, "metadata": {}}}
+  ]
+}

@@ -21,7 +21,14 @@ fn schema_61_to_71_upgrades_all_legacy_json_records_losslessly_to_zero_json() {
             id: pid, revision: Revision(1), key: "FAC".into(), name: "Factory".into(),
             repository: "git@github.com:example/factory.git".into(), base_branch: "main".into(),
             created_unix_ms: 1, profile: ExecutionProfile::default(), deleted: false,
-            max_sessions: 2, paused: false, logo: None, runner_mapping: None, setup: None,
+            max_sessions: 2, paused: false, logo: None, runner_mapping: None,
+            setup: Some(ProjectSetup {
+                runner_id:RunnerId::new(),repository_source:"/repo".into(),repository_path:"/repo".into(),
+                service_registration:"".into(),
+                // Schema 61's JSONB checks reject NUL before migration can run.
+                // Exact NUL scalars in the new writer are covered in setup.rs.
+                harness:Some(serde_json::json!({"instructions":["AGENTS.md","原始路径","AGENTS.md"],"mcp":{"servers":{}}})),
+            }),
             runner_bindings: Default::default(), mirrors: Default::default(),
         };
         db.execute("INSERT INTO projects(id,data) VALUES($1,$2)",
@@ -122,6 +129,28 @@ fn project() -> CreateProject {
         repository: "git@github.com:example/factory.git".into(),
         base_branch: "main".into(),
     }
+}
+
+#[test]
+fn schema_72_native_model_identifiers_migrate_as_exact_utf8_scalars() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model-identifiers");
+    let mut db = factoryd::database::Connection::open_test(&path).unwrap();
+    let (p,command)=factoryd::store::migration_fixture::legacy_project_command(&mut db,72,None);
+    let provider = "provider-ä";
+    let model = "模型\\u0000";
+    let original=serde_json::json!({"id":"original","type":"assistant",
+        "model":{"providerID":provider,"id":model},"content":[{"text":"Original model identity"}]});
+    factoryd::store::migration_fixture::archive_message(&mut db,command.id,&original);
+    assert_eq!(db.query_row("SELECT data_type FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='archive_messages' AND column_name='provider_id'",
+        [],|r|r.get::<_,String>(0)).unwrap(),"text");
+    let store = Store::open_test(&path).unwrap();
+    assert_eq!(store.snapshot().unwrap().projects,vec![p]);
+    assert!(native_value_exact_eq(&store.archive(command.id,0,None).unwrap().entries[0].message,&original));
+    drop(store);
+    let store=Store::open_test(&path).unwrap();
+    assert!(native_value_exact_eq(&store.archive(command.id,0,None).unwrap().entries[0].message,&original));
 }
 fn ticket(project_id: ProjectId) -> CreateTicket {
     CreateTicket {

@@ -353,7 +353,7 @@ impl Store {
     }
 
     pub(crate) fn prompt_manual_session_receipt(&self, root: CommandId, body: PromptSession) -> Result<ManualPromptReceipt> {
-        let result = self.mutate(
+        let result = self.mutate::<ManualPromptReceipt>(
             body.request_id,
             &format!("session.manual_prompt/{root}"),
             &body,

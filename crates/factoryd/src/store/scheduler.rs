@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 // Follow only the proposed dependency closure. UNION (not UNION ALL) also
 // terminates for an already-corrupt cycle without loading historical inputs.
 const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
-    SELECT unnest($1::text[])
+    SELECT unnest($1::text[]) COLLATE \"C\"
     UNION
     SELECT d.dependency_id FROM reachable r JOIN tickets t ON t.id=r.id
         JOIN ticket_dependencies d ON d.ticket_id=t.id
@@ -885,7 +885,9 @@ mod automatic_runner_tests {
                 store.report_runtime_binding(source, agent.id, binding.clone()).unwrap();
             }
             store.observe_automatic_runner(source, false, false, true).unwrap();
-            store.scheduler_tick().unwrap();
+            store.scheduler_tick().unwrap_or_else(|error| panic!(
+                "scheduler after source disconnect: accepted={accepted} started={started} contained={contained} rebooted={rebooted}: {error:?}"
+            ));
             if started {
                 assert!(store.pending(target).unwrap().is_empty());
                 assert!(store.termination(agent.id).unwrap().is_none());

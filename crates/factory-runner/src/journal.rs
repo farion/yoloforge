@@ -9,10 +9,58 @@ use std::{
 };
 
 mod storage;
+mod checkpoints;
+mod repositories;
+mod operations;
+mod observations;
+mod harnesses;
+mod executions;
+mod outcomes;
+mod review_evidence;
+mod predicates;
+mod records;
+mod command_inputs;
+mod question_receipts;
+mod archive_outbox;
+mod plan_bindings;
+#[cfg(test)]
+mod relational_tests;
+#[cfg(test)]
+pub(crate) mod legacy_fixtures_tests;
+#[cfg(test)]
+mod harnesses_tests;
+#[cfg(test)]
+mod observations_tests;
+#[cfg(test)]
+mod operations_tests;
+#[cfg(test)]
+mod repositories_tests;
+#[cfg(test)]
+mod checkpoints_tests;
+#[cfg(test)]
+mod atomicity_tests;
+
+#[cfg(test)]
+pub(crate) fn remove_harness_schema_for_test(db:&Connection) {
+    db.execute_batch("DROP TABLE workspace_harness_instructions; DROP TABLE git_harness_instructions;").unwrap();
+    for table in ["workspaces","target_git_executions"] {
+        for column in ["harness_instructions_present","harness_mcp_present","harness_servers_present"] {
+            db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column}")).unwrap();
+        }
+    }
+}
 
 pub struct Journal {
     pub(crate) db: Connection,
+    path: std::path::PathBuf,
     _lock: File,
+}
+pub(crate) struct TargetGitEvidence {
+    pub id: CommandId,
+    pub spec: Option<WorkspaceSpec>,
+    pub result: Option<CommandOutput>,
+    pub recovery_required: bool,
+    pub explicitly_unstarted: bool,
 }
 impl Drop for Journal {
     fn drop(&mut self) {
@@ -81,21 +129,47 @@ impl Journal {
             .open(path.with_extension("lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock)?;
         let mut db = Connection::open(path)?;
+        predicates::register(&db)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         let tx = db.transaction()?;
         let version: u32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        ensure!(version <= 12, "runner journal schema is too new");
+        ensure!(version <= 19, "runner journal schema is too new");
         if version == 0 {
             tx.execute_batch(storage::SCHEMA_DDL)?;
+            tx.execute_batch(harnesses::DDL)?;
             tx.execute(
                 "INSERT INTO identity VALUES(1,?1,?2)",
                 params![server.trim_end_matches('/'), runner.to_string()],
             )?;
-            tx.execute_batch("PRAGMA user_version=12;")?;
+            tx.execute_batch(checkpoints::DDL)?;
+            tx.execute_batch(repositories::DDL)?;
+            tx.execute_batch("PRAGMA user_version=18;")?;
         } else if version < 12 {
             storage::migrate_v12(&tx)?;
+            checkpoints::migrate(&tx)?;
+        } else if version == 12 {
+            checkpoints::migrate(&tx)?;
         }
+        if version > 0 && version < 14 {
+            repositories::migrate(&tx)?;
+        }
+        let hosting_locks = if version < 15 {
+            let locks = crate::hosting::receipts::migrate(&tx, path)?;
+            tx.execute_batch("PRAGMA user_version=15;")?;
+            locks
+        } else { Vec::new() };
+        if version < 16 {
+            operations::migrate(&tx)?;
+        }
+        if version < 17 {
+            observations::migrate(&tx)?;
+        }
+        if (12..18).contains(&version) {
+            tx.execute_batch(harnesses::DDL)?;
+        }
+        if version < 18 {tx.execute_batch("PRAGMA user_version=18")?;}
+        if version < 19 {records::migrate(&tx)?;}
         let json_artifacts: i64 = tx.query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND sql LIKE '%json_%'",
             [],
@@ -111,7 +185,12 @@ impl Journal {
             "journal belongs to a different runner or server"
         );
         tx.commit()?;
-        Ok(Self { db, _lock: lock })
+        drop(hosting_locks);
+        Ok(Self { db, path: path.canonicalize()?, _lock: lock })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn receive(&self, mut command: RunnerCommand) -> Result<Record> {
@@ -178,39 +257,54 @@ impl Journal {
     }
 
     pub fn save(&self, record: &Record) -> Result<()> {
-        storage::save_record_in(&self.db, record, true)
+        let tx = self.db.unchecked_transaction()?;
+        storage::save_record_in(&tx, record, true)?;
+        tx.commit()?;
+        Ok(())
     }
 
-    pub fn input_sources(&self, workspace: &Path) -> Result<Vec<Record>> {
+    pub(crate) fn repository_binding(db: &Connection, directory: &Path) -> Result<Option<crate::managed::Plan>> {
+        repositories::binding(db, directory)
+    }
+
+    pub(crate) fn bind_repository(&self, record: &Record) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        storage::save_record_in(&tx, record, true)?;
+        repositories::bind(&tx, record)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn input_source(&self, workspace: &Path, after: Option<CommandId>) -> Result<Option<Record>> {
         let path = workspace.to_str().context("Non-UTF8 input workspace")?;
-        let mut stmt = self.db.prepare(
-            "SELECT id FROM commands WHERE agent_workspace_path=?1 AND inputs_purged=0 ORDER BY rowid",
-        )?;
-        let ids = stmt
-            .query_map([path], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(rec) = storage::load_record_by_str(&self.db, &id)? {
-                out.push(rec);
-            }
-        }
-        Ok(out)
+        let id=self.db.query_row("SELECT c.id FROM agent_executions e JOIN commands c ON c.id=e.command_id
+            WHERE e.workspace_path=?1 AND c.inputs_purged=0 AND c.id>?2 ORDER BY c.id LIMIT 1",
+            params![path,after.map(|v|v.to_string()).unwrap_or_default()],|r|r.get::<_,String>(0)).optional()?;
+        id.map(|id|storage::load_record_by_str(&self.db,&id)).transpose().map(Option::flatten)
+    }
+
+    pub fn has_live_input_neighbor(&self, workspace:&Path, exclude:CommandId)->Result<bool> {
+        let path=workspace.to_str().context("Non-UTF8 input workspace")?;
+        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM agent_executions e JOIN commands c ON c.id=e.command_id
+            WHERE e.workspace_path=?1 AND c.id<>?2 AND c.inputs_purged=0
+            AND (c.reported=0 OR NOT EXISTS(SELECT 1 FROM command_outcomes o WHERE o.command_id=c.id AND o.source='local')))",
+            params![path,exclude.to_string()],|r|r.get(0))?)
     }
 
     pub fn input_cleanup_candidate(&self, now: u64) -> Result<Option<Record>> {
         let id: Option<String> = self
             .db
             .query_row(
-                "SELECT id FROM commands WHERE reported=1
-                 AND has_result=1
-                 AND (archive_finished=1 OR agent_prompt_attempted=0)
-                 AND COALESCE(agent_inputs_cleaned,0)=0
-                 AND COALESCE(agent_has_input_prompt,0)=1
-                 AND (COALESCE(agent_has_files,0)=1 OR COALESCE(agent_has_input_batches,0)=1)
-                 AND COALESCE(agent_input_cleanup_after_ms,0)<=?1
-                 ORDER BY COALESCE(agent_input_cleanup_after_ms,0), rowid LIMIT 1",
-                [now.min(i64::MAX as u64) as i64],
+                "SELECT c.id FROM agent_executions e JOIN commands c ON c.id=e.command_id
+                  JOIN command_outcomes o ON o.command_id=c.id AND o.source='local'
+                  JOIN archive_cursors a ON a.command_id=c.id
+                  WHERE c.reported=1 AND (a.finished=1 OR e.prompt_attempted=0)
+                  AND e.inputs_cleaned=0 AND e.input_prompt IS NOT NULL
+                  AND (EXISTS(SELECT 1 FROM command_agent_attachments f WHERE f.command_id=c.id AND f.kind='file')
+                    OR EXISTS(SELECT 1 FROM agent_input_batches b WHERE b.command_id=c.id))
+                  AND e.input_cleanup_after_ms<=?1
+                  ORDER BY e.input_cleanup_after_ms,c.rowid,c.id LIMIT 1",
+                [executions::unsigned(now)],
                 |r| r.get(0),
             )
             .optional()?;
@@ -220,39 +314,37 @@ impl Journal {
         }
     }
 
-    pub fn unreported(&self) -> Result<Vec<Record>> {
+    /// One metadata-only outbox page. The caller opens a command only when it
+    /// actually reports it; attachment/native detail never travels in this list.
+    pub fn unreported(&self) -> Result<Vec<CommandId>> {
         let mut stmt = self
             .db
-            .prepare("SELECT id FROM commands WHERE reported=0 AND has_result=1 ORDER BY rowid")?;
+            .prepare("SELECT c.id FROM commands c JOIN command_outcomes o ON o.command_id=c.id AND o.source='local'
+                WHERE c.reported=0 ORDER BY c.rowid,c.id LIMIT 32")?;
         let ids = stmt
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut out = Vec::with_capacity(ids.len());
-        for id in ids {
-            if let Some(rec) = storage::load_record_by_str(&self.db, &id)? {
-                out.push(rec);
-            }
-        }
-        Ok(out)
+        ids.into_iter().map(|id|id.parse().map_err(Into::into)).collect()
     }
 
     pub fn archive_backfill(&self, now: u64) -> Result<Option<Record>> {
-        let bound = now.min(i64::MAX as u64) as i64;
+        let bound = executions::unsigned(now);
         let id: Option<String> = self
             .db
             .query_row(
-                "SELECT id FROM commands WHERE reported=1
-                 AND kind='run_agent'
-                 AND has_result=1
-                 AND inputs_purged=0
-                 AND agent_prompt_attempted IN (0,1)
-                 AND (archive_finished=0 OR archive_supplement_complete=0 OR archive_has_incomplete_blobs=1)
-                 AND archive_retry_after_ms<=?1
-                 ORDER BY CASE WHEN archive_finished=0
-                     AND (COALESCE(agent_discussion,0)=1 OR agent_prompt_attempted=0)
-                     THEN 0 ELSE 1 END,
-                     archive_retry_after_ms, rowid LIMIT 1",
-                [bound],
+                "SELECT c.id FROM archive_cursors a JOIN commands c ON c.id=a.command_id
+                  JOIN agent_executions e ON e.command_id=c.id
+                  JOIN command_inputs i ON i.command_id=c.id
+                  JOIN command_outcomes o ON o.command_id=c.id AND o.source='local'
+                  WHERE c.reported=1 AND c.kind='run_agent' AND c.inputs_purged=0
+                  AND (a.finished=0 OR a.supplement_scan_complete=0
+                    OR EXISTS(SELECT 1 FROM archive_blobs b WHERE b.command_id=c.id AND b.received<b.bytes))
+                  AND a.retry_after_ms<=?1
+                  ORDER BY CASE WHEN a.finished=0
+                      AND (COALESCE(i.agent_discussion,0)=1 OR e.prompt_attempted=0)
+                      THEN 0 ELSE 1 END,
+                      a.retry_after_ms,c.rowid,c.id LIMIT 1",
+                [&bound],
                 |r| r.get(0),
             )
             .optional()?;
@@ -261,18 +353,17 @@ impl Journal {
             None => self
                 .db
                 .query_row(
-                    "SELECT id FROM commands WHERE reported=1
-                     AND kind='run_agent'
-                     AND has_result=1
-                     AND inputs_purged=0
-                     AND agent_prompt_attempted=1
-                     AND archive_finished=1
-                     AND archive_native_archived=0
-                     AND COALESCE(agent_read_only,0)=1
-                     AND agent_role IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer','reviewer')
-                     AND archive_retry_after_ms<=?1
-                     ORDER BY archive_retry_after_ms, rowid LIMIT 1",
-                    [bound],
+                    "SELECT c.id FROM archive_cursors a JOIN commands c ON c.id=a.command_id
+                      JOIN agent_executions e ON e.command_id=c.id
+                      JOIN command_inputs i ON i.command_id=c.id
+                      JOIN command_outcomes o ON o.command_id=c.id AND o.source='local'
+                      WHERE c.reported=1 AND c.kind='run_agent' AND c.inputs_purged=0
+                      AND e.prompt_attempted=1 AND a.finished=1 AND a.native_archived=0
+                      AND i.agent_read_only=1
+                      AND i.agent_role IN ('orchestrator','orchestrator-question','orchestrator-memory','supervisor','memorizer','reviewer')
+                      AND a.retry_after_ms<=?1
+                      ORDER BY a.retry_after_ms,c.rowid,c.id LIMIT 1",
+                    [&bound],
                     |r| r.get(0),
                 )
                 .optional()?,
@@ -283,34 +374,36 @@ impl Journal {
         }
     }
 
-    pub(crate) fn prior_target_git_records(
+    pub(crate) fn prior_target_git_record(
         &self,
         exclude: CommandId,
         stream: StreamId,
         epoch: u64,
-    ) -> Result<Vec<(Record, bool)>> {
-        let mut stmt = self.db.prepare(
-            "SELECT id, target_git_started, target_git_started_known FROM commands
-             WHERE id<>?1 AND stream_id=?2 AND ownership_epoch=?3 AND kind='target_git'
-             ORDER BY rowid",
-        )?;
-        let rows = stmt
-            .query_map(
-                params![exclude.to_string(), stream.to_string(), epoch as i64],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? != 0, r.get::<_, i64>(2)? != 0)),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut out = Vec::with_capacity(rows.len());
-        for (id, started, known) in rows {
-            if let Some(rec) = storage::load_record_by_str(&self.db, &id)? {
-                out.push((rec, known && !started));
-            }
-        }
-        Ok(out)
+        after: Option<CommandId>,
+    ) -> Result<Option<TargetGitEvidence>> {
+        let tx=self.db.unchecked_transaction()?;
+        let next=tx.query_row(
+            "SELECT c.id,c.target_git_started,c.target_git_started_known,c.recovery_required,i.workspace_spec_id
+              FROM commands c JOIN command_inputs i ON i.command_id=c.id
+              WHERE c.id<>?1 AND c.stream_id=?2 AND c.ownership_epoch=?3 AND c.kind='target_git'
+              AND c.id>?4 ORDER BY c.id LIMIT 1",
+            params![exclude.to_string(),stream.to_string(),epoch as i64,after.map(|v|v.to_string()).unwrap_or_default()],
+            |r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?,r.get::<_,bool>(3)?,r.get::<_,Option<String>>(4)?))).optional()?;
+        let result=if let Some((id,started,known,recovery_required,spec_id))=next {
+            let id=id.parse()?;
+            Some(TargetGitEvidence{id,recovery_required,explicitly_unstarted:known && !started,
+                spec:spec_id.map(|key|command_inputs::load_workspace_spec(&tx,&key)).transpose()?.flatten(),
+                result:outcomes::load(&tx,id,"local")?})
+        }else{None};
+        tx.commit()?;
+        Ok(result)
     }
 
     pub(crate) fn save_workspace_plan(&self, stream_key: &str, plan: &crate::workspace::Plan) -> Result<()> {
-        storage::save_workspace(&self.db, stream_key, plan)
+        let tx=self.db.unchecked_transaction()?;
+        storage::save_workspace(&tx, stream_key, plan)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn has_workspace_plan(&self, stream_key: &str) -> Result<bool> {
@@ -351,15 +444,21 @@ impl Journal {
         epoch: u64,
         managed: bool,
     ) -> Result<Option<(crate::publication::Plan, Record)>> {
+        let sql=if managed {
+            "SELECT p.command_id FROM publications p
+                JOIN command_inputs a INDEXED BY command_inputs_merger_policy ON a.command_id=p.command_id
+                WHERE p.stream=?1 AND p.epoch=?2 AND p.published=1
+                AND runner_merger_publication_eligible(a.agent_role,a.agent_prompt)=1
+                ORDER BY p.rowid DESC,p.command_id DESC LIMIT 1"
+        }else{
+            "SELECT p.command_id FROM publications p WHERE p.stream=?1 AND p.epoch=?2 AND p.published=1
+                ORDER BY p.rowid DESC,p.command_id DESC LIMIT 1"
+        };
         let cid: Option<String> = self
             .db
             .query_row(
-                "SELECT p.command_id FROM publications p JOIN commands c ON c.id=p.command_id
-                 WHERE p.stream=?1 AND p.epoch=?2 AND p.published=1
-                   AND (?3=0 OR (c.agent_role=?4
-                       AND (COALESCE(c.agent_reviewed_merger,0)=1 OR COALESCE(c.agent_direct_merge,0)=1)))
-                 ORDER BY p.rowid DESC LIMIT 1",
-                params![stream.to_string(), epoch.to_string(), i64::from(managed), MERGER_ROLE],
+                sql,
+                params![stream.to_string(), epoch.to_string()],
                 |r| r.get(0),
             )
             .optional()?;
@@ -401,13 +500,15 @@ impl Journal {
 
     pub(crate) fn publication_recovery_candidate(&self, position: usize) -> Result<Option<CommandId>> {
         const PREDICATE: &str = "FROM publications p JOIN commands c ON c.id=p.command_id
+            JOIN command_inputs a ON a.command_id=c.id
+            JOIN command_agent_results r INDEXED BY command_agent_result_recovery ON r.command_id=c.id
             WHERE c.reported=1
-              AND c.recovery_required=0
-              AND COALESCE(c.agent_defer_publication,0)=0
-              AND p.recovery_reported=0
-              AND c.result_agent_phase='succeeded'
-              AND p.snapshot IS NOT NULL
-              AND COALESCE(c.result_pub_blocked,0)=1";
+               AND c.recovery_required=0
+               AND COALESCE(a.agent_defer_publication,0)=0
+               AND p.recovery_reported=0
+               AND r.source='local' AND r.phase='succeeded'
+               AND p.snapshot IS NOT NULL
+               AND runner_publication_blocked(r.summary)=1";
         let candidates: i64 = self.db.query_row(&format!("SELECT COUNT(*) {PREDICATE}"), [], |r| r.get(0))?;
         if candidates == 0 {
             return Ok(None);
@@ -421,24 +522,17 @@ impl Journal {
     }
 
     pub(crate) fn review_snapshot_candidate(&self, position: usize) -> Result<Option<CommandId>> {
-        let mut stmt = self.db.prepare(
-            "SELECT id FROM commands
-             WHERE reported=1
-               AND recovery_required=0
-               AND COALESCE(agent_read_only,0)=0
-               AND COALESCE(agent_role,'') IN ('','implementer')
-               AND result_agent_phase='succeeded'
-               AND (COALESCE(result_pub_blocked,0)=1 OR COALESCE(result_pub_conflict,0)=1)
-               AND NOT EXISTS(SELECT 1 FROM publications p WHERE p.command_id=commands.id AND p.recovery_reported=1)
-             ORDER BY rowid DESC",
-        )?;
-        let ids = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if ids.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(ids[position % ids.len()].parse()?))
+        const PREDICATE:&str="FROM commands c JOIN command_inputs a ON a.command_id=c.id
+            JOIN command_agent_results r INDEXED BY command_agent_result_recovery ON r.command_id=c.id
+            WHERE c.reported=1 AND c.recovery_required=0
+            AND COALESCE(a.agent_read_only,0)=0 AND COALESCE(a.agent_role,'') IN ('','implementer')
+            AND r.source='local' AND r.phase='succeeded' AND runner_publication_blocked(r.summary)=1
+            AND NOT EXISTS(SELECT 1 FROM publications p WHERE p.command_id=c.id AND p.recovery_reported=1)";
+        let count:i64=self.db.query_row(&format!("SELECT COUNT(*) {PREDICATE}"),[],|r|r.get(0))?;
+        if count==0{return Ok(None)}
+        let id:String=self.db.query_row(&format!("SELECT c.id {PREDICATE} ORDER BY c.rowid DESC,c.id DESC LIMIT 1 OFFSET ?1"),
+            [(position as u64%count as u64) as i64],|r|r.get(0))?;
+        Ok(Some(id.parse()?))
     }
 
     pub(crate) fn target_git_execution(&self, key: &str) -> Result<Option<crate::target_git::Execution>> {
@@ -446,7 +540,10 @@ impl Journal {
     }
 
     pub(crate) fn save_target_git_execution(&self, key: &str, state: &crate::target_git::Execution) -> Result<()> {
-        storage::save_target_git(&self.db, key, state)
+        let tx=self.db.unchecked_transaction()?;
+        storage::save_target_git(&tx, key, state)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn input_purge_receipt(&self, request_id: RequestId) -> Result<Option<crate::input_purges::Receipt>> {
@@ -454,7 +551,10 @@ impl Journal {
     }
 
     pub(crate) fn save_input_purge_receipt(&self, receipt: &crate::input_purges::Receipt) -> Result<()> {
-        storage::save_purge_receipt(&self.db, receipt)
+        let tx = self.db.unchecked_transaction()?;
+        storage::save_purge_receipt(&tx, receipt)?;
+        tx.commit()?;
+        Ok(())
     }
 }
 
@@ -490,8 +590,9 @@ mod tests {
         let journal = Journal::open(&path, "http://localhost:7432", runner).unwrap();
         let outbox = journal.unreported().unwrap();
         assert_eq!(outbox.len(), 1);
-        assert_eq!(outbox[0].result, Some(OpenCodeStatus::NotConfigured.into()));
-        assert!(outbox[0].command.workspace_spec.is_none());
+        let record=journal.record(outbox[0]).unwrap().unwrap();
+        assert_eq!(record.result, Some(OpenCodeStatus::NotConfigured.into()));
+        assert!(record.command.workspace_spec.is_none());
         let count: u64 = journal
             .db
             .query_row("SELECT COUNT(*) FROM workspaces", [], |r| r.get(0))

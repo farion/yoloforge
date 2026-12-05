@@ -269,11 +269,12 @@ pub(super) fn native_reboot_stopped(tx: &Transaction<'_>, command: &RunnerComman
         return Ok(false);
     }
     let Some(current) = native_boot(tx, command.runner_id)? else { return Ok(false); };
-    let raw: Option<String> = tx.query_row("SELECT payload FROM events
+    let original = tx.query_row("SELECT boot_machine,boot_id FROM events
         WHERE aggregate_id=$1 AND kind='agent.native_start_boot' ORDER BY sequence NULLS FIRST LIMIT 1",
-        [command.id.to_string()], |row| row.get(0)).optional()?;
-    let Some(raw) = raw else { return Ok(false); };
-    let original: NativeRunnerBoot = serde_json::from_str(&raw)?;
+        [command.id.to_string()], |row| Ok(NativeRunnerBoot {
+            machine: row.get(0)?, boot: row.get(1)?,
+        })).optional()?;
+    let Some(original) = original else { return Ok(false); };
     Ok(original.machine == current.machine && original.boot != current.boot)
 }
 
@@ -529,11 +530,35 @@ pub(super) fn validate(c: &GitCheckpoint) -> Result<()> {
     {
         return Err(StoreError::Invalid("Invalid checkpoint bundle"));
     }
-    for path in [&c.bundle_path, &c.manifest_path] {
+    for path in std::iter::once(&c.bundle_path).chain(
+        (!c.manifest_path.is_empty()).then_some(&c.manifest_path),
+    ) {
         line(path, 4096)?;
         if !super::work::absolute_runner_path(path) {
             return Err(StoreError::Invalid("Absolute artifact path required"));
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relational_checkpoints_need_a_bundle_but_no_duplicate_manifest() {
+        let mut checkpoint = GitCheckpoint {
+            commit: "a".repeat(40), parent: "b".repeat(40), tree: "c".repeat(40),
+            bundle_path: "/checkpoints/checkpoint.bundle".into(), bundle_sha256: "d".repeat(64),
+            bundle_bytes: 123, manifest_path: String::new(),
+        };
+        assert!(validate(&checkpoint).is_ok());
+        checkpoint.manifest_path = "/checkpoints/legacy-manifest.json".into();
+        assert!(validate(&checkpoint).is_ok());
+        checkpoint.manifest_path = "relative-manifest.json".into();
+        assert!(validate(&checkpoint).is_err());
+        checkpoint.manifest_path.clear();
+        checkpoint.bundle_path.clear();
+        assert!(validate(&checkpoint).is_err());
+    }
 }

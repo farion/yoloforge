@@ -61,16 +61,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                         {
                             let replacement = if let Some(id) = extraction.supersedes {
                                 let candidate = e.candidates.iter().find(|n| n.id == id);
-                                let raw: Option<String> = tx
-                                    .query_row(
-                                        "SELECT data FROM knowledge WHERE id=$1",
-                                        [id.to_string()],
-                                        |r| r.get(0),
-                                    )
-                                    .optional()?;
-                                let old = raw
-                                    .map(|raw| serde_json::from_str::<KnowledgeNote>(&raw))
-                                    .transpose()?;
+                                let old = super::catalog_storage::load_knowledge(tx, id)?;
                                 if !matches!((candidate,old.as_ref()),(Some(candidate),Some(old)) if old.revision==candidate.expected_revision && !old.retired && old.superseded_by.is_none() && old.project_id==p.project_id && old.branch.as_deref()==Some(owner.branch.as_str()) && old.ticket_id.is_none() && old.priority==1)
                                 {
                                     e.outcome = "stale_or_unoffered_knowledge_replacement".into();

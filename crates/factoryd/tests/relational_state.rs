@@ -176,11 +176,7 @@ fn purge_job_migration_preserves_order_duplicates_and_empty_jobs() {
         .query_row("SELECT count(*) FROM input_purge_jobs", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 2);
-    assert!(db
-        .prepare("SELECT data FROM input_purge_jobs")
-        .unwrap()
-        .query_row([], |r| r.get::<_, String>(0))
-        .is_err());
+    assert!(db.prepare("SELECT data FROM input_purge_jobs").is_err());
 }
 
 #[test]

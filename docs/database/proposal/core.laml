@@ -1,0 +1,83 @@
+// Sollmodell: bewusst begrenzter fachlicher Kernausschnitt, kein Vollschema.
+// Jede gezeigte Entitaet genau einmal, keine Pakete oder Referenzkopien.
+settings {
+    type: class
+    direction: left-to-right
+    allow-diagonal: true
+    relation-label: near
+}
+semantics {
+    class configuration_versions(style-classes=immutable) <<immutable>> {
+        id: UUID
+        toolchain: Text
+    }
+    class execution_contexts(style-classes=immutable) <<immutable>> {
+        id: UUID
+        factory_configuration_id: UUID
+        project_version_id: UUID
+        intent_version_id: OptionalUUID
+    }
+    class instructions(style-classes=immutable) <<immutable>> {
+        id: UUID
+        body_utf8: UTF8
+    }
+    class session_turns {
+        id: UUID
+        instruction_id: UUID
+        execution_context_id: UUID
+        planning_state: TurnState
+    }
+    class agent_commands {
+        command_id: UUID
+        turn_id: UUID
+        role: AgentRole
+    }
+    class commands {
+        id: UUID
+        assignment_id: UUID
+        state: CommandState
+    }
+    class execution_results(style-classes=immutable) <<immutable>> {
+        id: UUID
+        command_id: UUID
+        kind: ResultKind
+    }
+    class termination_requests {
+        id: UUID
+        runtime_binding_id: UUID
+        result_id: OptionalUUID
+    }
+    @configuration configuration_versions "1" -- "0..*" execution_contexts : factory configuration
+    @context execution_contexts "1" -- "0..*" session_turns : pinned context
+    @instruction instructions "1" -- "0..*" session_turns : original input
+    @turn session_turns "1" -- "0..1" agent_commands : admitted turn
+    @subtype agent_commands "0..1" -- "1" commands : agent subtype
+    @result commands "1" -- "0..*" execution_results : immutable evidence
+    @termination execution_results "0..1" -- "0..*" termination_requests : referenced result
+}
+layout {
+    configuration_versions < execution_contexts : align=center; gap=240
+    execution_contexts < session_turns : align=center; gap=220
+    session_turns < agent_commands : align=center; gap=200
+    agent_commands < commands : align=center; gap=200
+    session_turns ^ instructions : align=center; gap=180
+    commands ^ execution_results : align=left; gap=200
+    execution_results < termination_requests : align=center; gap=240
+}
+styling {
+    node {
+        fill: "#172331"
+        border-color: "#68a7da"
+        color: "#e5edf5"
+        font-size: 13
+        padding: 18
+    }
+    node.immutable {
+        fill: "#25243a"
+        border-color: "#b49ae8"
+    }
+    relation {
+        color: "#7295b5"
+        font-size: 11
+    }
+}

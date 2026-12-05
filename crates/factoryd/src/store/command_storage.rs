@@ -306,6 +306,7 @@ pub(super) fn validate_output(result: &serde_json::Value) -> anyhow::Result<()> 
 /// Do not register until all callers/views/purge paths agree on this schema.
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/071_relational_commands.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/074_command_harness.sql"))?;
     tx.execute_batch("SET CONSTRAINTS ALL IMMEDIATE")?;
     let mut after=0u64;
     loop {
@@ -347,7 +348,7 @@ mod tests {
                     bundle_sha256:"b".repeat(64),bundle_bytes:u64::MAX}),
                 setup:Some(ProjectSetup {runner_id:runner,repository_source:"factory:managed".into(),
                     repository_path:"C:\\source\\λ".into(),service_registration:String::new(),
-                    harness:Some(serde_json::json!({}))}),
+                    harness:Some(serde_json::json!({"instructions":["AGENTS.md","原始\u{0}路径","AGENTS.md"],"mcp":{"servers":{}}}))}),
                 target_git:Some(TargetGitPlan {resume:true,commit:true,commit_message:Some("Original\ncommit".into()),
                     tag:Some(TargetTag::Named {name:"v1.2.3".into()}),push:true,remote:Some("origin".into())}),
             }),

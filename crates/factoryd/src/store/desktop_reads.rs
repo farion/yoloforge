@@ -56,7 +56,11 @@ fn intent_rows_sql(selected: &str) -> String {
         LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id ORDER BY t.created_ms DESC,t.id DESC")
 }
 const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::text AS revision,
-    q.state,q.answer_request,q.orchestration_note,q.external_id,q.kind,q.first_header,q.first_question";
+    q.state,q.answer_request,q.orchestration_note,q.external_id,q.kind,
+    (SELECT factory_native_text(header) FROM question_legacy_items WHERE question_id=q.id AND question_position=0) AS first_header,
+    COALESCE((SELECT factory_native_text(question_text) FROM question_legacy_items WHERE question_id=q.id AND question_position=0),
+        (SELECT factory_native_text(title) FROM question_native WHERE question_id=q.id),
+        (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)) AS first_question";
 
 pub struct DesktopRead {
     pub inbox_order: Vec<PageCursor>,
@@ -462,13 +466,18 @@ fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
             count(*) FILTER(WHERE q.state='answer_queued') AS queued,
             count(*) FILTER(WHERE q.state IN ('pending','rejected')) AS needs_answer
         FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id
+            JOIN question_native n ON n.question_id=q.id
+            LEFT JOIN question_legacy_items l ON l.question_id=q.id AND l.question_position=0
+            LEFT JOIN question_form_fields f ON f.question_id=q.id AND f.field_position=0
          WHERE ($1::text IS NULL OR s.project_id=$1) AND $3<>'problems'
             AND NOT (q.state='pending' AND q.orchestration_note='automation pending')
         GROUP BY c.id
         HAVING bool_and(q.state='answered')=$2::boolean
             AND ($4='' OR bool_or(strpos(factory_archive_lower(
-                COALESCE(q.first_question,'')||' '||
-                COALESCE(q.first_header,'')||' '||
+                 COALESCE(factory_native_text(l.question_text),'')||' '||
+                 COALESCE(factory_native_text(l.header),'')||' '||
+                 COALESCE(factory_native_text(n.title),'')||' '||
+                 COALESCE(factory_native_text(f.title),'')||' '||
                 COALESCE(c.intent_key,'')),factory_archive_lower($4))>0))
         UNION ALL
         SELECT 'problem',t.id,e.sequence,e.sequence::text,e.command_id,0::bigint,0::bigint,0::bigint,0::bigint
@@ -487,7 +496,7 @@ fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
                     OR (e.solution='reassign_session' AND t.status IN ('backlog','ready')
                         AND t.execution_command IS NULL
                         AND t.requested_session=e.command_id))),false)=$2::boolean
-            AND ($4='' OR strpos(factory_archive_lower(COALESCE(e.reason,'')||' '||
+            AND ($4='' OR strpos(factory_archive_lower(COALESCE(factory_native_text(e.reason),'')||' '||
                 t.key||' '||t.title),
                 factory_archive_lower($4))>0)
         UNION

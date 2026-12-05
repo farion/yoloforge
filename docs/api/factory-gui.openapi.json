@@ -1,0 +1,104 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "YoloForge GUI OAuth Loopback",
+    "version": "0.2.21",
+    "description": "Temporary native desktop OAuth callback, not a general REST service. Binds only to IPv4 loopback during login; closes after a matching callback, cancellation or 600 seconds. A connection has a two-second timeout and a 16384-byte request-header limit. No Factory authentication or protocol header."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:52818"
+    }
+  ],
+  "security": [],
+  "paths": {
+    "/mcp-oauth/callback": {
+      "get": {
+        "operationId": "gui_oauth_callback",
+        "summary": "Receive the browser OAuth redirect",
+        "description": "Requires the expected state and exactly one of code or error. Duplicate state/code/error parameters are rejected. Unknown query parameters are ignored. Invalid callbacks leave the listener waiting. Accepts HTTP/1.0 and HTTP/1.1; other paths/methods receive 400, not 404/405. Response text is localized and never echoes credentials.",
+        "x-rust-source": "crates/factory-gui/src/mcp_settings/oauth_loopback.rs",
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "description": "Must equal the state of the pending authorization attempt.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "description": "Required on success; mutually exclusive with error. Decoded UTF-8 length is limited to 4096 bytes.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "description": "OAuth failure; mutually exclusive with code. Internally normalized to authorization_failed.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching callback received, including OAuth denial; continue in YoloForge.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Referrer-Policy": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-referrer"
+                }
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request, unexpected state or invalid callback parameters.",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Referrer-Policy": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-referrer"
+                }
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
