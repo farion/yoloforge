@@ -16,6 +16,7 @@ COPY --from=build /src/target/release/factoryd /usr/local/bin/factoryd
 COPY deploy/install-opencode.sh /tmp/install-opencode.sh
 RUN sh /tmp/install-opencode.sh && rm /tmp/install-opencode.sh
 ENV FACTORY_OPENCODE_BIN=/usr/local/bin/opencode
+ENV FACTORY_FILESYSTEM_SCOPE=container
 COPY --chmod=0755 scripts/factory-backup.py /usr/local/bin/factory-backup
 COPY --chmod=0755 scripts/migrate-factory-store.py /usr/local/bin/migrate-factory-store
 USER 10001:10001

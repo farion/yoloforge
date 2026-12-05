@@ -112,6 +112,7 @@ fn local_path(raw: &str) -> Result<PathBuf> {
     result.with_context(|| format!("Projektordner {}", path.display()))
 }
 
+#[cfg(test)]
 fn verify_synced_checkout(path: &Path, branch: &str, head: &str) -> Result<()> {
     crate::publication::safe_checkout_filters(path)?;
     ensure!(git(path, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{branch}")
@@ -124,6 +125,28 @@ fn verify_synced_checkout(path: &Path, branch: &str, head: &str) -> Result<()> {
     Ok(())
 }
 
+fn verify_personal_path(raw: &str, base: &str, workspace_root: &Path) -> Result<()> {
+    ensure!(Path::new(raw).is_absolute() && valid_git_oid(base), "Invalid checkout verification request");
+    let path = local_path(raw)?;
+    ensure!(path == Path::new(raw), "Use the canonical checkout path");
+    let common = crate::workspace::common_dir(&path)?;
+    ensure!(!path.starts_with(workspace_root) && !common.starts_with(workspace_root),
+        "Runner-managed repositories cannot be registered as personal workspaces");
+    git_env(&path, &["merge-base", base, "HEAD"], &[("GIT_NO_REPLACE_OBJECTS", "1")])
+        .context("Arbeitskopie gehört nicht zum bestätigten Factory-Stand")?;
+    Ok(())
+}
+
+pub(crate) async fn check_personal_path(client: &FactoryClient, args: &Args, reg: RegistrationId) {
+    let Ok(Some(work)) = client.checkout_verification(args.id, reg).await else { return; };
+    let request = work.request;
+    let Some(root) = args.workspace_root.clone() else { return; };
+    let verified = tokio::task::spawn_blocking(move || verify_personal_path(&work.path, &work.base, &root))
+        .await.is_ok_and(|result| result.is_ok());
+    let _ = client.finish_checkout_verification(args.id, reg, &wire::CheckoutVerificationResult { request, verified }).await;
+}
+
+#[cfg(test)]
 fn align(path: &Path, cache: &Path, branch: &str, oid: &str, replaced: Option<&str>) -> Result<()> {
     let reference = format!("refs/heads/{branch}");
     let before = tip(path, &reference).context("Zielbranch fehlt; Branch im Projektordner anlegen und erneut synchronisieren")?;
@@ -236,35 +259,6 @@ async fn project(client: &FactoryClient, runner: RunnerId, root: &Path, reg: Reg
     result
 }
 
-async fn preserve_conflicts(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
-    p: &wire::Project, cache: &Path, locals: &[(String, PathBuf)],
-) -> Result<()> {
-    let mut commands = Vec::new();
-    for oid in &p.state.conflict {
-        tokio::task::block_in_place(|| init(cache, oid))?;
-        if tokio::task::block_in_place(|| tip(cache, oid).is_none()) {
-            let dir = tempfile::tempdir()?;
-            let path = dir.path().join("conflict.bundle");
-            client.sync_bundle(runner, reg, p.id, &wire::Download { oid: oid.clone(), from: None }, &path).await?;
-            tokio::task::block_in_place(|| import(cache, oid, &path))?;
-        }
-        let reference = format!("refs/yoloforge/sync-conflicts/{oid}");
-        tokio::task::block_in_place(|| -> Result<()> {
-            git(cache, &["update-ref", &reference, oid])?;
-            for (_, path) in locals {
-                fetch(path, cache, &format!("{oid}:{reference}"))
-                    .with_context(|| format!("Konfliktstand konnte nicht in {} gesichert werden", path.display()))?;
-            }
-            Ok(())
-        })?;
-        commands.push(format!("git merge --allow-unrelated-histories {reference}"));
-    }
-    anyhow::bail!("Projekt-main enthält Git-Konflikte. Alle Stände sind als Git-Referenzen gesichert. \
-        Im Projektordner lokale Änderungen sichern, auf den Basisbranch wechseln, dann die folgenden \
-        Merges einzeln ausführen und jeweils Dateikonflikte auflösen und committen: {}. \
-        Danach wird automatisch erneut synchronisiert", commands.join("; "));
-}
-
 /// A runner-private main is not proof of a Factory-wide publication.
 pub(crate) async fn confirm_publication(client: &FactoryClient, args: &Args, reg: RegistrationId,
     journal: &crate::journal::Journal, record: &crate::journal::Record,
@@ -275,6 +269,39 @@ pub(crate) async fn confirm_publication(client: &FactoryClient, args: &Args, reg
     let root = fs::canonicalize(args.workspace_root.as_deref().context("Workspace root missing")?)?;
     let (source, commit) = tokio::task::block_in_place(|| crate::publication::publication_sync_source(journal, record.command.id))?;
     confirm_commit(client, args.id, &root, reg, spec.project_id, &commit, Some(&source), journal.path()).await
+}
+
+pub(crate) async fn submit_reviewed(client: &FactoryClient, args: &Args, reg: RegistrationId,
+    journal: &crate::journal::Journal, record: &crate::journal::Record) -> Result<Option<wire::Integration>> {
+    let Some(spec) = record.command.workspace_spec.as_ref() else { return Ok(None); };
+    let project = client.sync_projects(args.id, reg).await?.into_iter().find(|p| p.id == spec.project_id && p.authoritative)
+        .context("Bestätigter Factory-Stand fehlt; die Projektquelle in Sync klären")?;
+    let (input, _dir, path) = tokio::task::block_in_place(|| -> Result<_> {
+        let (repo, oid, base) = crate::publication::integration_candidate(journal, record, args)?;
+        let (dir, path) = bundle(&repo, &oid, project.state.head.as_deref())?;
+        Ok((wire::IntentSubmission { oid, command: record.command.id, epoch: record.command.ownership_epoch, base }, dir, path))
+    })?;
+    Ok(Some(client.submit_integration(&format!("/v1/runners/{}/sync/{}/integrate", args.id, spec.project_id),
+        Some(reg), &input, &path).await?))
+}
+
+pub(crate) async fn fetch_personal_candidate(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
+    command: &RunnerCommand, worktree: &Path) -> Result<()> {
+    let Some((_, base, source)) = personal_merger(command) else { return Ok(()); };
+    let repo = tokio::task::block_in_place(|| crate::workspace::common_dir(worktree))?;
+    fetch_integration_commit(client, runner, reg, command, &repo, source, Some(base)).await
+}
+
+pub(crate) async fn fetch_integration_commit(client: &FactoryClient, runner: RunnerId, reg: RegistrationId,
+    command: &RunnerCommand, repo: &Path, oid: &str, from: Option<&str>) -> Result<()> {
+    let project = command.workspace_spec.as_ref().context("Integration workspace missing")?.project_id;
+    if tokio::task::block_in_place(|| tip(repo, oid).is_none()) {
+        let dir = tempfile::tempdir()?;
+        let bundle = dir.path().join("submission.bundle");
+        client.sync_bundle(runner, reg, project, &wire::Download { oid: oid.into(), from: from.map(str::to_owned) }, &bundle).await?;
+        tokio::task::block_in_place(|| import(repo, oid, &bundle))?;
+    }
+    tokio::task::block_in_place(|| pin_sync_commit(repo, oid))
 }
 
 async fn confirm_commit(client: &FactoryClient, runner: RunnerId, root: &Path,
@@ -351,6 +378,20 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
     let cache = repo(root, p.id);
     let reference = format!("refs/heads/{}", p.branch);
     let (current, applied) = tokio::task::block_in_place(|| (tip(&cache, &reference), tip(&cache, APPLIED)));
+    if p.authoritative {
+        let head = p.state.head.clone().context("Bestätigter Factory-Stand fehlt")?;
+        let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref());
+        if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
+            with_activity(client, runner, reg, p.id, &head, apply).await?;
+        } else { apply.await?; }
+        // Personal checkouts receive a tracking ref only. Never change HEAD,
+        // local branches, the index or files, and never block runner readiness.
+        for raw in &p.personal {
+            let result = tokio::task::block_in_place(|| update_personal_tracking(raw, &cache, &p.branch, &head));
+            if let Err(error) = result { eprintln!("Persönliche Arbeitskopie {}: {error:#}", p.id); }
+        }
+        return Ok(());
+    }
     if let Some(oid) = current.as_ref().filter(|oid| Some(*oid) != applied.as_ref()) {
         offer(client, runner, reg, &mut p, "cache".into(), format!("{runner}/cache"), &cache, oid.clone()).await?;
     }
@@ -373,23 +414,25 @@ async fn project_inner(client: &FactoryClient, runner: RunnerId, root: &Path, re
         let oid = tokio::task::block_in_place(|| seed(&cache))?;
         offer(client, runner, reg, &mut p, "cache".into(), format!("{runner}/cache"), &cache, oid).await?;
     }
-    if let Some(path) = old {
-        if path != cache && !locals.iter().any(|(_, local)| *local == path) {
-            locals.push((format!("{runner}/legacy"), path));
-        }
-    }
-    if !p.state.conflict.is_empty() {
-        preserve_conflicts(client, runner, reg, &p, &cache, &locals).await?;
-    }
-    let Some(head) = p.state.head.clone() else {
-        return Ok(());
-    };
-    let apply = apply_base(client, runner, reg, &p, &cache, &head, current.as_deref(), applied.as_deref(), locals);
-    if current.as_deref() != Some(&head) || applied.as_deref() != Some(&head) {
-        with_activity(client, runner, reg, p.id, &head, apply).await
-    } else {
-        apply.await
-    }
+    // Migration sources are evidence, not destinations. Only a subsequent
+    // authoritative pass is allowed to update the runner's private cache.
+    Ok(())
+}
+
+fn update_personal_tracking(raw: &str, cache: &Path, branch: &str, head: &str) -> Result<()> {
+    let path = local_path(raw)?;
+    ensure!(git(&path, &["rev-parse", "--is-inside-work-tree"])? == "true", "Pfad ist keine Arbeitskopie");
+    // At least one shared ancestor is required before registering a new ref.
+    // A branch and its original checkout are never repointed by this fetch.
+    let reference = format!("refs/remotes/factory/{branch}");
+    if tip(&path, &reference).as_deref() == Some(head) { return Ok(()); }
+    let probe = tempfile::tempdir()?;
+    init(probe.path(), head)?;
+    fetch(probe.path(), &path, "HEAD:refs/factory/personal-probe")?;
+    fetch(probe.path(), cache, head)?;
+    git(probe.path(), &["merge-base", head, "refs/factory/personal-probe"])
+        .context("Arbeitskopie gehört nicht zum bestätigten Factory-Stand")?;
+    fetch(&path, cache, &format!("+{head}:{reference}"))
 }
 
 async fn with_activity(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, id: ProjectId, head: &str,
@@ -415,7 +458,7 @@ async fn with_activity(client: &FactoryClient, runner: RunnerId, reg: Registrati
 }
 
 async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationId, p: &wire::Project,
-    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>, locals: Vec<(String, PathBuf)>,
+    cache: &Path, head: &str, current: Option<&str>, applied: Option<&str>,
 ) -> Result<()> {
     let input = wire::Input { registration: reg, source: String::new(), oid: head.into(), error: None };
     let missing = tokio::task::block_in_place(|| -> Result<bool> {
@@ -432,17 +475,9 @@ async fn apply_base(client: &FactoryClient, runner: RunnerId, reg: RegistrationI
     tokio::task::block_in_place(|| -> Result<()> {
         if let Some((_, path)) = &bundle { import(cache, head, path)?; }
         pin_sync_commit(cache, head)?;
-        align_cache(cache, &p.branch, head, current, applied,
-            p.state.replace.get(&format!("{runner}/cache")).map(String::as_str))?;
+        align_cache(cache, &p.branch, head, current, applied, current)?;
         Ok(())
     })?;
-    let mut failures = Vec::new();
-    for (key, path) in locals {
-        if let Err(error) = tokio::task::block_in_place(|| align(&path, cache, &p.branch, head, p.state.replace.get(&key).map(String::as_str))) {
-            failures.push(format!("{}: {error:#}", path.display()));
-        }
-    }
-    ensure!(failures.is_empty(), "Projektstand nicht synchronisiert: {}", failures.join("\n"));
     // A ready cache is not proof that the user's main was updated.
     client.sync_ack(runner, p.id, &input).await?;
     Ok(())
@@ -468,6 +503,57 @@ mod tests {
         git(path, &["add", "--", name]).unwrap();
         git(path, &["commit", "-m", name]).unwrap();
         tip(path, "HEAD").unwrap()
+    }
+
+    #[test]
+    fn path_verification_accepts_a_moved_dirty_checkout_without_writing_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let old = root.join("old");
+        let moved = root.join("moved");
+        let managed = root.join("runner");
+        fs::create_dir(&managed).unwrap();
+        let base = checkout(&old);
+        fs::write(old.join("base"), "not committed\n").unwrap();
+        fs::rename(&old, &moved).unwrap();
+
+        verify_personal_path(moved.to_str().unwrap(), &base, &managed).unwrap();
+        assert!(verify_personal_path(old.to_str().unwrap(), &base, &managed).is_err());
+        assert!(verify_personal_path(moved.to_str().unwrap(), &base, &root).is_err());
+        assert!(verify_personal_path(moved.to_str().unwrap(), &"f".repeat(40), &managed).is_err());
+        assert_eq!(tip(&moved, "refs/heads/main").as_deref(), Some(base.as_str()));
+        assert_eq!(git(&moved, &["show", ":base"]).unwrap(), "base");
+        assert_eq!(fs::read(moved.join("base")).unwrap(), b"not committed\n");
+        assert!(tip(&moved, "refs/remotes/factory/main").is_none());
+    }
+
+    #[test]
+    fn personal_tracking_updates_only_the_factory_ref_and_rejects_an_unrelated_checkout() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let personal = root.join("personal");
+        let base = checkout(&personal);
+        let upstream = root.join("upstream");
+        git_bulk(&root, &["clone", "--", &git_path(&personal).unwrap(), &git_path(&upstream).unwrap()]).unwrap();
+        git(&upstream, &["config", "user.name", "Test"]).unwrap();
+        git(&upstream, &["config", "user.email", "test@example.com"]).unwrap();
+        let confirmed = commit_file(&upstream, "confirmed", "factory\n");
+        let local = commit_file(&personal, "local", "private\n");
+        fs::write(personal.join("base"), "staged\n").unwrap();
+        git(&personal, &["add", "base"]).unwrap();
+        fs::write(personal.join("base"), "draft\n").unwrap();
+        update_personal_tracking(personal.to_str().unwrap(), &upstream, "main", &confirmed).unwrap();
+        assert_eq!(tip(&personal, "refs/remotes/factory/main"), Some(confirmed.clone()));
+        assert_eq!(tip(&personal, "HEAD"), Some(local));
+        assert_eq!(git(&personal, &["show", ":base"]).unwrap(), "staged");
+        assert_eq!(fs::read(personal.join("base")).unwrap(), b"draft\n");
+        let other = root.join("other");
+        checkout(&other);
+        git(&other, &["checkout", "--orphan", "unrelated"]).unwrap();
+        git(&other, &["commit", "-m", "different root"]).unwrap();
+        assert_ne!(tip(&other, "HEAD"), Some(base));
+        assert!(update_personal_tracking(other.to_str().unwrap(), &upstream, "main", &confirmed).is_err());
+        assert!(tip(&other, "refs/remotes/factory/main").is_none());
     }
 
     #[test]
@@ -684,7 +770,7 @@ mod tests {
         let lock = cache.join(format!("{pinned}.lock"));
         fs::create_dir_all(lock.parent().unwrap()).unwrap();
         fs::write(&lock, "").unwrap();
-        let repair = wire::Repair { request_id: RequestId::new(), revision: blocked.revision, runners: vec![b.id] };
+        let repair = wire::Repair { request_id: RequestId::new(), revision: blocked.revision, runners: vec![b.id], selected: None };
         client.request_sync_repair(p.id, &repair).await.unwrap();
         let spec = client.sync_projects(b.id, b_reg).await.unwrap().remove(0);
         assert_eq!(spec.state.repairs.get(&b.id.to_string()), Some(&repair.request_id));

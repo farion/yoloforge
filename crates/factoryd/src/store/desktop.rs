@@ -441,6 +441,9 @@ impl Store {
             |r| r.get(0),
         ).optional()?;
         let is_latest_stream_agent = latest_agent.as_deref() == Some(&id.to_string());
+        let factory_managed = tx.query_row("SELECT p.repository='factory:managed' OR EXISTS(
+            SELECT 1 FROM project_sync s WHERE s.project_id=p.id AND s.head IS NOT NULL)
+            FROM projects p WHERE p.id=$1", [stream.project_id.to_string()], |r| r.get(0))?;
         tx.commit()?;
         Ok(CommandExecutionContext {
             command,
@@ -448,6 +451,7 @@ impl Store {
             tickets,
             project_has_active_commands,
             is_latest_stream_agent,
+            factory_managed,
         })
     }
     pub fn hosting_candidates(&self, project: ProjectId, runner: RunnerId) -> Result<Vec<CommandId>> {

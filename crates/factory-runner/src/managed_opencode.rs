@@ -3,6 +3,7 @@ use anyhow::{bail, ensure, Context, Result};
 use factory_core::{OpenCodeStatus, RequestId};
 use factory_opencode::distribution::{self, VERSION};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::Write,
@@ -271,11 +272,42 @@ async fn write_config(settings: &Settings, output: &Path, factory_url: &str) -> 
     }
     content["plugins"].as_array_mut().context("Managed OpenCode plugins must be an array")?
         .push(serde_json::json!(plugin));
+    let cache_plugin = owned_dir(&output.parent().context("Missing configuration directory")?.join("yoloforge-build-cache"))?;
+    owned_dir(&cache_plugin.join("worktrees"))?;
+    for (name, bytes) in [
+        ("package.json", br#"{"name":"yoloforge-build-cache","type":"module","exports":"./index.js"}"#.as_slice()),
+        ("index.js", include_bytes!("build_cache.js").as_slice()),
+    ] {
+        let file = cache_plugin.join(name);
+        if !fs::read(&file).is_ok_and(|content| content == bytes) {
+            replace_private(&file, bytes)?;
+        }
+    }
+    content["plugins"].as_array_mut().unwrap().push(serde_json::json!(cache_plugin));
     let content = serde_json::to_vec(&content)?;
     if fs::read(output).is_ok_and(|existing| existing == content) {
         return Ok(());
     }
     replace_private(output, &content)
+}
+
+pub(crate) fn register_build_cache(args: &crate::Args, project: factory_core::ProjectId, worktree: &Path) -> Result<()> {
+    if args.managed_opencode.is_none() { return Ok(()); }
+    let root = args.workspace_root.as_deref().context("Missing runner workspace root")?;
+    let cache = owned_dir(&owned_dir(&root.join(".build-cache"))?.join(args.id.to_string()))?;
+    let cache = owned_dir(&cache.join(project.to_string()))?;
+    let registration = args.opencode_registration.as_deref().context("Missing managed OpenCode registration")?;
+    let entries = registration.parent().context("Missing managed runtime directory")?
+        .join("config/opencode/yoloforge-build-cache/worktrees");
+    let worktree = worktree.canonicalize()?;
+    let worktree = crate::workspace::git_path(&worktree)?;
+    let key = format!("{:x}", Sha256::digest(worktree.as_bytes()));
+    let file = entries.join(format!("{key}.json"));
+    let bytes = serde_json::to_vec(&serde_json::json!({"worktree": worktree, "cache": crate::workspace::git_path(&cache)?}))?;
+    if fs::read(&file).ok().as_deref() != Some(&bytes) {
+        replace_private(&file, &bytes)?;
+    }
+    Ok(())
 }
 
 fn direct_intent_plugin() -> String {

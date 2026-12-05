@@ -5,6 +5,151 @@ use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
 use std::collections::BTreeMap;
 
+#[derive(Default)]
+pub(crate) struct Details {
+    pub project: Option<ProjectId>,
+    generation: u64,
+    request: u64,
+    head: Option<String>,
+    folders: Vec<(RunnerId, String)>,
+    pub page: Option<wire::IntegrationPage>,
+    pub copies: Vec<crate::personal_checkout::Copy>,
+    pub loading: bool,
+    pub writing: bool,
+    pub refresh: bool,
+}
+
+impl Details {
+    pub fn matches(&self, project: ProjectId, request: u64) -> bool {
+        self.project == Some(project) && self.request == request
+    }
+}
+
+fn request_details(app: &mut App, project: ProjectId, before: Option<u64>) {
+    let details = &mut app.sync_details;
+    details.request = details.request.wrapping_add(1);
+    details.loading = true;
+    app.backend.integrations(project, details.request, before);
+    if let Some(head) = &details.head {
+        app.backend.inspect_personal(project, details.request, details.folders.clone(), head.clone());
+    }
+}
+
+fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
+    if !server_supports(snapshot, wire::INTEGRATION_CAPABILITY) { return; }
+    let mut folders = Vec::new();
+    if let Some(config) = snapshot.projects.iter().find(|p| p.id == project) {
+        for runner in app.local_runners.iter().filter(|r| r.visible(&app.server)) {
+            let path = config.mirrors.get(&runner.id).map(|p| p.path.as_str())
+                .or_else(|| config.runner_bindings.get(&runner.id).map(|p| p.repository_path.as_str()))
+                .filter(|s| !s.is_empty());
+            if let Some(path) = path { folders.push((runner.id, path.to_owned())); }
+        }
+    }
+    let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
+    if changed {
+        app.sync_details = Details { project: Some(project), generation: app.backend.generation, refresh: true, ..Default::default() };
+    }
+    if app.sync_details.head != state.head || app.sync_details.folders != folders {
+        app.sync_details.head = state.head.clone();
+        app.sync_details.folders = folders;
+        app.sync_details.copies.clear();
+        app.sync_details.refresh = true;
+    }
+    if app.sync_details.refresh && app.online {
+        app.sync_details.refresh = false;
+        request_details(app, project, None);
+    }
+
+    ui.collapsing(crate::tr!("Persönliche Arbeitskopien"), |ui| {
+        if app.sync_details.folders.is_empty() {
+            ui.label(crate::tr!("In den Projekteinstellungen eine persönliche Arbeitskopie registrieren."));
+        }
+        let mut submit = None;
+        for copy in &app.sync_details.copies {
+            ui.push_id(copy.runner, |ui| {
+                ui.label(&copy.path);
+                if copy.dirty { ui.label(crate::tr!("Uncommittete Änderungen werden nicht eingereicht.")); }
+                for (oid, subject) in &copy.commits {
+                    ui.push_id(oid, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!("{} · {subject}", short_commit(Some(oid)))).on_hover_text(oid);
+                            let blocker = design::offline(app.online).or(design::pending(app.sync_details.writing))
+                                .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären.")));
+                            if design::button(ui, egui::Button::new(crate::tr!("Commit einreichen")), blocker).clicked() {
+                                submit = Some((copy.runner, copy.path.clone(), oid.clone()));
+                            }
+                        });
+                    });
+                }
+            });
+        }
+        if let (Some((runner, path, oid)), Some(head)) = (submit, &state.head) {
+            app.sync_details.writing = true;
+            app.backend.submit_personal(project, runner, path, head.clone(), oid);
+        }
+    });
+
+    ui.heading(crate::tr!("Projektintegration"));
+    if design::button(ui, egui::Button::new(crate::tr!("Sync aktualisieren")), design::offline(app.online)
+        .or(design::pending(app.sync_details.loading))).clicked() { request_details(app, project, None); }
+    let Some(page) = &app.sync_details.page else { return; };
+    if let Some(path) = &page.factory_git_path {
+        ui.colored_label(MUTED, crate::tr!("Factory-Git-Pfad ({}): {}", filesystem_label(page.factory_filesystem), path));
+    }
+    let mut approval = None;
+    let mut retry = None;
+    for row in &page.entries {
+        use wire::IntegrationStatus::*;
+        let origin = if row.command.is_some() { crate::tr!("Intent") } else { crate::tr!("Persönliche Arbeitskopie") };
+        let status = match row.status {
+            Queued => crate::tr!("Wartet auf Integration"),
+            Conflict => crate::tr!("Git-Konflikt · Commit bleibt gespeichert"),
+            Proposed => crate::tr!("Merger-Vorschlag wartet auf Bestätigung"),
+            Integrated => crate::tr!("Im Factory-Stand bestätigt"),
+        };
+        ui.push_id(row.sequence, |ui| {
+            ui.separator();
+            ui.label(format!("{origin} · {} · {status}", short_commit(Some(&row.oid)))).on_hover_text(&row.oid);
+            if row.merger_retry_available {
+                ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
+                if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
+                    design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() { retry = Some(row.sequence); }
+            } else if row.command.is_none() && row.status == Conflict {
+                ui.label(crate::tr!("Für die Konfliktlösung braucht Factory einen synchronen Runner und ein konfiguriertes Merger-Modell."));
+            }
+            if let (Some(base), Some(resolution)) = (&row.base, &row.resolution) {
+                ui.label(format!("{} → {}", short_commit(Some(base)), short_commit(Some(resolution))))
+                    .on_hover_text(format!("{base} → {resolution}"));
+                if design::button(ui, egui::Button::new(crate::tr!("Konfliktlösung bestätigen")),
+                    design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() {
+                    approval = Some((row.sequence, wire::ApproveResolution { base: base.clone(), resolution: resolution.clone() }));
+                }
+            }
+        });
+    }
+    if let Some((id, input)) = approval {
+        app.sync_details.writing = true;
+        app.backend.approve_integration(project, id, input);
+    }
+    if let Some(id) = retry {
+        app.sync_details.writing = true;
+        app.backend.retry_personal_merger(project, id);
+    }
+    if let Some(before) = page.next_before {
+        if design::button(ui, egui::Button::new(crate::tr!("Ältere Integrationen")), design::offline(app.online)
+            .or(design::pending(app.sync_details.loading))).clicked() { request_details(app, project, Some(before)); }
+    }
+}
+
+fn filesystem_label(scope: wire::FilesystemScope) -> &'static str {
+    match scope {
+        wire::FilesystemScope::Host => crate::tr!("Host-Dateisystem"),
+        wire::FilesystemScope::Container => crate::tr!("Container-Dateisystem"),
+        wire::FilesystemScope::Unknown => crate::tr!("Dateisystem nicht gemeldet"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status { Failed, Syncing, Current, Offline, Queued, Unknown }
 
@@ -158,10 +303,10 @@ fn short_commit(oid: Option<&str>) -> String {
     })
 }
 
-fn request(app: &mut App, project: ProjectId, revision: u64, runners: Vec<RunnerId>) {
+fn request(app: &mut App, project: ProjectId, revision: u64, runners: Vec<RunnerId>, selected: Option<String>) {
     if pending_write(app, project).is_none() {
         app.write(crate::tr!("Sync-Reparatur einreihen"), "POST", repair_path(project),
-            serde_json::json!(wire::Repair { request_id: RequestId::new(), revision, runners }));
+            serde_json::json!(wire::Repair { request_id: RequestId::new(), revision, runners, selected }));
         let ctx = app.backend.context();
         ctx.request_discard("show sync repair progress in the click frame");
         ctx.request_repaint();
@@ -221,12 +366,13 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     let target = short_commit(state.head.as_deref());
     ui.label(RichText::new(crate::tr!("Factory-Stand: {commit}", commit = target)).strong())
         .on_hover_text(state.head.as_deref().unwrap_or_default());
-    ui.label(crate::tr!("Die Factory ist maßgeblich. Lokale Abweichungen werden vor dem Überschreiben automatisch wiederherstellbar gesichert."));
+    ui.label(crate::tr!("Sync-Reparaturen ändern nur den Git-Cache des Runners, keine persönlichen Arbeitskopien."));
     let common_blocker = design::offline(app.online)
         .or((!server_supports(snapshot, wire::REPAIR_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))
         .or((state.head.is_none() && state.conflict.is_empty()).then_some(crate::tr!("Noch kein gespeicherter Projektstand vorhanden.")));
     let targets: Vec<_> = rows.iter().filter(|r| r.status != Status::Current && !r.pending && r.supported).map(|r| r.id).collect();
     let all_blocker = common_blocker
+        .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst einen Projektstand auswählen.")))
         .or(rows.iter().any(|r| r.status != Status::Current && !r.supported)
             .then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
         .or((!rows.is_empty() && rows.iter().all(|r| r.status == Status::Current))
@@ -235,16 +381,37 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     let all = design::button(ui, egui::Button::new(crate::tr!("Alle Syncprobleme beheben")), all_blocker);
     #[cfg(test)]
     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
-    if all.clicked() { request(app, project, state.revision, targets); }
+    if all.clicked() { request(app, project, state.revision, targets, None); }
     ui.add_space(12.0);
-    if !state.conflict.is_empty() {
-        ui.colored_label(RED, crate::tr!("Widersprüchliche Projektstände"));
-        ui.label(crate::tr!("„Factory-Stand übernehmen“ löst den Konflikt zugunsten der Factory. Die anderen Commits bleiben gesichert."));
+    if state.head.is_none() || !state.conflict.is_empty() {
+        if !state.conflict.is_empty() {
+            ui.colored_label(RED, crate::tr!("Widersprüchliche Projektstände"));
+            ui.label(crate::tr!("Zuerst einen Projektstand auswählen. Andere Commits bleiben gespeichert."));
+        } else {
+            ui.label(crate::tr!("Kein Factory-Stand bestätigt. Ursprünglichen Runner verbinden und den alten Git-Pfad wieder bereitstellen oder eine bereits gespeicherte Quelle auswählen."));
+        }
+        let choices = if state.conflict.is_empty() {
+            state.observed.values().collect::<std::collections::BTreeSet<_>>()
+        } else {
+            state.conflict.iter().collect()
+        };
+        for oid in choices {
+            ui.push_id(oid, |ui| {
+                let source = state.observed.iter().filter(|(_, tip)| *tip == oid)
+                    .map(|(source, _)| source.as_str()).collect::<Vec<_>>().join(", ");
+                ui.label(format!("{} · {source}", short_commit(Some(oid)))).on_hover_text(oid);
+                if design::button(ui, egui::Button::new(crate::tr!("Als Factory-Stand übernehmen")), design::offline(app.online)
+                    .or((!server_supports(snapshot, wire::INTEGRATION_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))).clicked() {
+                    request(app, project, state.revision, vec![], Some(oid.clone()));
+                }
+            });
+        }
     }
     if rows.is_empty() {
         ui.label(crate::tr!("Noch kein Runner für dieses Projekt bekannt."));
     }
     egui::ScrollArea::vertical().id_salt(("project-sync-runners", project)).show(ui, |ui| {
+        show_integrations(ui, app, snapshot, project, state);
         for row in rows {
             let width = ui.available_width();
             let response = ui.push_id(row.id, |ui| {
@@ -276,14 +443,26 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 }
                 ui.colored_label(MUTED, crate::tr!("Bestätigter Stand: {commit}", commit = short_commit(row.applied.as_deref())))
                     .on_hover_text(row.applied.as_deref().unwrap_or_default());
+                let storage = app.sync_details.page.as_ref().and_then(|page| page.runner_storage.get(&row.id));
+                let scope = filesystem_label(storage.map_or(wire::FilesystemScope::Unknown, |storage| storage.filesystem));
+                if let Some(storage) = storage {
+                    ui.colored_label(MUTED, crate::tr!("Runner-Speicher ({}): {}", scope, storage.workspace_root));
+                }
+                for command in snapshot.commands.iter().filter(|c| c.runner_id == row.id
+                    && c.workspace_spec.as_ref().is_some_and(|s| s.project_id == project)) {
+                    if let Some(CommandOutput::Workspace { workspace }) = &command.result {
+                        ui.colored_label(MUTED, crate::tr!("Worktree ({}): {}", scope, workspace.path));
+                    }
+                }
                 if row.status != Status::Current {
                     let blocked = common_blocker
+                        .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst einen Projektstand auswählen.")))
                         .or((!row.supported).then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
                         .or(row.pending.then_some(crate::tr!("Für diesen Runner ist bereits eine Reparatur eingereiht.")));
                     let button = design::button(ui, egui::Button::new(crate::tr!("Factory-Stand übernehmen")), blocked);
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-repair-runner", row.id)), (button.rect, button.enabled())));
-                    if button.clicked() { request(app, project, state.revision, vec![row.id]); }
+                    if button.clicked() { request(app, project, state.revision, vec![row.id], None); }
                 }
                 ui.add_space(10.0);
             }).response;
@@ -407,7 +586,7 @@ mod tests {
         let project = app.settings.project.unwrap();
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let runner = s.runners[0].id;
-        s.project_sync.get_mut(&project).unwrap().conflict = vec!["b".repeat(40), "c".repeat(40)];
+        s.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "Sync blocked".into());
         for _ in 0..3 { frame(&mut app, size, vec![]); }
         let (button, enabled) = app.backend.context().data(|d| d.get_temp::<(egui::Rect, bool)>(
             egui::Id::new(("test-sync-repair-runner", runner)))).unwrap();
@@ -448,7 +627,7 @@ mod tests {
         snapshot.runners.push(other);
         let stale = snapshot.clone();
 
-        request(&mut app, project, 7, vec![runner, offline]);
+        request(&mut app, project, 7, vec![runner, offline], None);
         let write = &app.settings.pending[0];
         let id = write.id;
         let job: RequestId = serde_json::from_value(write.body["request_id"].clone()).unwrap();
@@ -504,7 +683,7 @@ mod tests {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         let runner = snapshot.runners[0].id;
         snapshot.project_sync.get_mut(&project).unwrap().blocked.insert(runner.to_string(), "Conflict".into());
-        request(&mut app, project, 7, vec![runner]);
+        request(&mut app, project, 7, vec![runner], None);
         let id = app.settings.pending[0].id;
         app.backend.emit_for_test(Event::Request(id, Err(Failure { message: "timeout".into(), uncertain: true })));
         app.receive();
