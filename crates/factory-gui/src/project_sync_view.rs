@@ -57,6 +57,29 @@ fn request_details(app: &mut App, project: ProjectId) {
     }
 }
 
+pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'static str) {
+    use crate::connection_info::SyncBar;
+    if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · Sync nicht bestätigt")); }
+    let copy=app.settings.project.and_then(|project|app.settings.local_copies.iter()
+        .find(|copy|copy.project==project && copy.server==app.server));
+    let Some(copy)=copy else {return (SyncBar::Unknown,crate::tr!("Keine lokale Kopie registriert"));};
+    let state=app.snapshot.as_ref().and_then(|snapshot|snapshot.project_sync.get(&copy.project));
+    if state.is_some_and(|state|!state.conflict.is_empty()) {
+        return (SyncBar::Failed,crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären."));
+    }
+    let Some(report)=app.local_copy_status.get(&copy.project).filter(|report|report.path==copy.path) else {
+        return (SyncBar::Unknown,crate::tr!("Abgleich ausstehend"));
+    };
+    match report.phase {
+        wire::TargetPhase::Unavailable=>(SyncBar::Failed,crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")),
+        wire::TargetPhase::Syncing=>(SyncBar::Syncing,crate::tr!("Sync läuft")),
+        wire::TargetPhase::LocalChanges=>(SyncBar::Action,crate::tr!("Lokale Änderungen einreichen")),
+        wire::TargetPhase::Current if report.commit.is_some()
+            && report.commit.as_ref()==state.and_then(|state|state.head.as_ref())=>(SyncBar::Current,crate::tr!("Synchron")),
+        _=>(SyncBar::Unknown,crate::tr!("Lokale Kopie weicht vom Factory-Stand ab")),
+    }
+}
+
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
     if !server_supports(snapshot, wire::INTEGRATION_CAPABILITY) { return; }
     let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
@@ -64,7 +87,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         app.sync_details = Details { project: Some(project), generation: app.backend.generation, refresh: true, ..Default::default() };
     }
     if app.sync_details.head != state.head {
-        app.sync_details.head = state.head.clone();
+        app.sync_details.head.clone_from(&state.head);
         app.sync_details.refresh = true;
     }
     if app.sync_details.page.is_none() && app.sync_details.polled.is_none() {
@@ -688,6 +711,32 @@ mod tests {
 
     fn all_button(app: &App) -> (egui::Rect, bool) {
         app.backend.context().data(|d| d.get_temp(egui::Id::new("test-sync-repair-all"))).unwrap()
+    }
+
+    #[test]
+    fn personal_header_requires_a_matching_checkout_and_confirmed_factory_commit() {
+        use crate::connection_info::SyncBar;
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        app.settings.local_copies.push(crate::persistence::LocalCopy {
+            server:app.server.clone(),project,path:"/checkout".into(),
+        });
+        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        let head=app.snapshot.as_ref().unwrap().project_sync[&project].head.clone();
+        let report=wire::TargetReport {
+            name:"Local".into(),path:"/checkout".into(),commit:head,phase:wire::TargetPhase::Current,
+        };
+        app.local_copy_status.insert(project,report.clone());
+        assert_eq!(personal_status(&app).0, SyncBar::Current);
+        for (phase,expected) in [(wire::TargetPhase::LocalChanges,SyncBar::Action),
+            (wire::TargetPhase::Syncing,SyncBar::Syncing),(wire::TargetPhase::Unavailable,SyncBar::Failed)] {
+            app.local_copy_status.get_mut(&project).unwrap().phase=phase;
+            assert_eq!(personal_status(&app).0,expected);
+        }
+        app.local_copy_status.insert(project,wire::TargetReport {path:"/stale".into(),..report.clone()});
+        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        app.local_copy_status.insert(project,wire::TargetReport {commit:Some("f".repeat(40)),..report});
+        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
     }
 
     #[test]

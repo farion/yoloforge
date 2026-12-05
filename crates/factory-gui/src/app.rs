@@ -3440,6 +3440,7 @@ impl App {
                             }
                         }
                         self.sync_details.refresh = true;
+                        self.local_copy_status.remove(&project);
                     }
                 }
                 Event::TaskHistory(dialog, before, result) => {

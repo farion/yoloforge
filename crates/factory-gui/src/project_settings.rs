@@ -1158,23 +1158,29 @@ pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
 mod tests {
     use super::*;
 
-    fn checked_checkout(app: &mut App, project: ProjectId) -> tempfile::TempDir {
-        let dir=tempfile::tempdir().unwrap();
-        let git=|args: &[&str]| {
-            let output=std::process::Command::new("git").current_dir(dir.path())
-                .args(["-c","core.hooksPath=/dev/null"]).args(args).output().unwrap();
-            assert!(output.status.success(),"{:?}",output);
+    fn personal_checkout(app: &mut App, project: ProjectId) -> (tempfile::TempDir, RunnerId, String) {
+        use std::{process::Command, sync::Arc};
+
+        let checkout = tempfile::tempdir().unwrap();
+        let root = checkout.path().canonicalize().unwrap();
+        let git = |args: &[&str]| {
+            let output = Command::new("git").current_dir(&root)
+                .args(["-c", "core.hooksPath=/dev/null"])
+                .args(args).output().unwrap();
+            assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
             String::from_utf8(output.stdout).unwrap().trim().to_owned()
         };
-        git(&["init","-b","main"]);
-        git(&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","base"]);
-        let head=git(&["rev-parse","HEAD"]);
-        let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.projects.iter_mut().find(|p|p.id==project).unwrap().repository="factory:managed".into();
-        snapshot.project_sync.insert(project,factory_protocol::project_sync::State {
-            head:Some(head),..Default::default()
+        git(&["init", "-b", "main"]);
+        git(&["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+            "commit", "--allow-empty", "-m", "Confirmed Factory base"]);
+
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let runner = snapshot.runners[0].id;
+        snapshot.project_sync.insert(project, factory_protocol::project_sync::State {
+            head: Some(git(&["rev-parse", "HEAD"])), ..Default::default()
         });
-        dir
+        app.local_runners.push(crate::local_runners::fixture(runner, &app.server));
+        (checkout, runner, root.into_os_string().into_string().unwrap())
     }
 
     fn edit(settings: &mut ProjectSettings, app: &mut App, section: ProjectSection, field: &str, value: Value) {
@@ -1197,10 +1203,22 @@ mod tests {
     fn project_save_resumes_same_request_after_close_and_restart() {
         let mut app = crate::tests::fixture();
         let mut project = app.project().unwrap().clone();
-        let checkout=checked_checkout(&mut app,project.id);
+        let (_checkout, runner, path) = personal_checkout(&mut app, project.id);
         let mut dialog = ProjectSettings::new(project.id);
         edit(&mut dialog, &mut app, ProjectSection::General, "name", json!("New name"));
-        edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!(checkout.path()));
+        let missing = std::path::Path::new(&path).join("missing-checkout");
+        edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!(missing));
+        dialog.start_save(&mut app, project.id);
+        assert!(app.settings.pending.is_empty());
+        assert!(app.settings.project_saves.is_empty());
+        assert!(!dialog.request_close(&app));
+        assert!(dialog.confirmation_open());
+        assert!(dialog.has_changes(&app, project.id));
+        assert!(app.notices.last().is_some_and(|toast| toast.0.contains(
+            crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen."))));
+
+        dialog.confirm_close = false;
+        edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!(path));
         dialog.start_save(&mut app, project.id);
         assert!(dialog.request_close(&app));
         let first = app.settings.pending[0].clone();
@@ -1209,9 +1227,9 @@ mod tests {
         // the batch processed it. Only the persisted batch is left.
         app.settings.pending.clear();
         let mut restarted = crate::tests::fixture();
-        std::sync::Arc::make_mut(restarted.snapshot.as_mut().unwrap()).project_sync=
-            app.snapshot.as_ref().unwrap().project_sync.clone();
         restarted.settings = serde_json::from_value(json!(app.settings)).unwrap();
+        restarted.snapshot = app.snapshot.clone();
+        restarted.local_runners = app.local_runners.clone();
         restarted.next_request = first.id + 1;
         let server = restarted.server.clone();
         restarted.server = "https://another-factory.invalid".into();
@@ -1230,11 +1248,15 @@ mod tests {
         assert_ne!(next.id, first.id);
         assert!(next.path.ends_with("/mirror"));
         assert_eq!(next.body["expected_revision"], json!(project.revision));
+        assert_eq!(next.body["runner_id"], json!(runner));
+        assert_eq!(next.body["path"], path);
 
         reply(&mut restarted, Err(crate::backend::Failure { message: "revision conflict".into(), uncertain: false }));
         advance_background(&mut restarted);
         assert!(restarted.settings.project_saves.is_empty());
-        assert!(restarted.settings.form_drafts.iter().any(|draft| draft.path.ends_with("/mirror")));
+        assert!(restarted.settings.form_drafts.iter().any(|draft| draft.path.ends_with("/mirror")
+            && draft.body["path"] == path && draft.body["runner_id"] == json!(runner)
+            && draft.body["expected_revision"] == json!(project.revision)));
     }
 
     #[test]
@@ -1287,14 +1309,13 @@ mod tests {
         let mut app = crate::tests::fixture();
         app.online = true;
         let mut project = app.project().unwrap().clone();
-        let checkout=checked_checkout(&mut app,project.id);
-        let runner = app.snapshot.as_ref().unwrap().runners[0].id;
+        let (_checkout, runner, path) = personal_checkout(&mut app, project.id);
         let mut dialog = Dialog::project_settings(project.id);
         let Dialog::ProjectSettings(settings) = &mut dialog else { unreachable!() };
         edit(settings, &mut app, ProjectSection::General, "name", json!("Neuer Name"));
-        edit(settings, &mut app, ProjectSection::Runner, "runner_mapping", json!(ProjectRunnerMapping::Runner(runner)));
-        edit(settings, &mut app, ProjectSection::Mirrors, "path", json!(checkout.path()));
-        settings.selected = ProjectSection::Runner;
+        edit(settings, &mut app, ProjectSection::Limits, "max_sessions", json!(3));
+        edit(settings, &mut app, ProjectSection::Mirrors, "path", json!(path));
+        settings.selected = ProjectSection::Limits;
 
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, dialog: &mut Dialog, events| {
@@ -1309,10 +1330,14 @@ mod tests {
             assert!(!draw(&mut app, &mut dialog, vec![]).0);
         }
         let (_, output) = draw(&mut app, &mut dialog, vec![]);
-        let labels = output.shapes.iter().filter(|shape| matches!(&shape.shape,
-            egui::epaint::Shape::Text(text) if text.galley.job.text == ProjectSection::Runner.title()
-        )).count();
-        assert_eq!(labels, 0, "Synced projects no longer expose a Runner mapping");
+        let mut text = vec![];
+        for shape in &output.shapes { crate::tests::shape_text(&shape.shape, &mut text); }
+        assert_eq!(text.iter().filter(|text| *text == ProjectSection::Limits.title()).count(), 2,
+            "The limits section appears in the sidebar and as the pane heading");
+        assert!(!text.iter().any(|text|text==ProjectSection::Mirrors.title()),
+            "Legacy mirror batches remain supported without restoring the removed settings pane");
+        assert!(!text.iter().any(|text| text == ProjectSection::Runner.title()),
+            "Synced projects do not use the legacy Runner mapping");
         let save: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-settings-save"))).unwrap();
         assert!(!draw(&mut app, &mut dialog, crate::tests::click_events(save.center())).0);
         assert_eq!(app.settings.pending.len(), 1);
@@ -1326,22 +1351,25 @@ mod tests {
         assert!(!draw(&mut app, &mut dialog, vec![]).0);
         assert_eq!(app.settings.pending.len(), 1);
         assert_eq!(app.settings.pending[0].body["expected_revision"], json!(project.revision));
-        assert_eq!(app.settings.pending[0].body["runner_mapping"], json!(ProjectRunnerMapping::Runner(runner)));
+        assert_eq!(app.settings.pending[0].path, format!("/v1/projects/{}/session-limit", project.id));
+        assert_eq!(app.settings.pending[0].body["max_sessions"], 3);
         project.revision.0 += 1;
-        project.runner_mapping = Some(ProjectRunnerMapping::Runner(runner));
+        project.max_sessions = 3;
         reply(&mut app, Ok(json!(project)));
         assert!(!draw(&mut app, &mut dialog, vec![]).0);
         assert_eq!(app.settings.pending.len(), 1);
         assert_eq!(app.settings.pending[0].path, format!("/v1/projects/{}/mirror", project.id));
         assert_eq!(app.settings.pending[0].body["expected_revision"], json!(project.revision));
-        let mirror_runner: RunnerId = serde_json::from_value(
-            app.settings.pending[0].body["runner_id"].clone(),
-        ).unwrap();
+        assert_eq!(app.settings.pending[0].body["runner_id"], json!(runner));
+        assert_eq!(app.settings.pending[0].body["path"], path);
+        let mirror = ProjectMirror { path };
         project.revision.0 += 1;
-        project.mirrors.insert(mirror_runner, ProjectMirror { path: checkout.path().to_str().unwrap().into() });
+        project.mirrors.insert(runner, mirror.clone());
         reply(&mut app, Ok(json!(project)));
         assert!(draw(&mut app, &mut dialog, vec![]).0);
-        assert!(!app.settings.form_drafts.iter().any(|draft| draft.path == format!("/v1/projects/{}", project.id)));
+        assert_eq!(app.project().unwrap().mirrors[&runner], mirror);
+        assert!(app.settings.project_saves.is_empty());
+        assert!(app.settings.form_drafts.is_empty());
     }
 
     #[test]

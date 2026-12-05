@@ -144,7 +144,14 @@ fn image_preview_stays_above_the_opencode_tab_and_new_intent_dialog() {
             let mut text = vec![];
             for shape in output.shapes { shape_text(&shape.shape, &mut text); }
             let parent_text = if opencode { "Nachricht mit Bild" } else { "Nicht abgeschickter Prompt" };
-            let parent = text.iter().position(|line| line == parent_text).expect("parent is still drawn");
+            // The persistent composer may clip an older transcript line on a
+            // small window. Its session stays visible and its archive intact.
+            let parent = text.iter().position(|line| line == parent_text).or_else(|| {
+                if !opencode {return None;}
+                assert!(app.tabs[0].archives[&root][0].message.to_string().contains(parent_text));
+                let title=&app.snapshot.as_ref().unwrap().tickets[0].title;
+                text.iter().position(|line|line==title)
+            }).expect("parent session or draft is still drawn");
             let overlay = text.iter().position(|line| line == &image.name).expect("image title is drawn");
             assert!(parent < overlay, "the image must be painted above the parent");
             if opencode {
@@ -1245,7 +1252,7 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
         draw(app, vec![]);
     };
     for _ in 0..3 { draw(&mut app, vec![]); }
-    assert!(!app.session_prompts.contains_key(&root));
+    assert!(app.session_prompts.contains_key(&root), "Factory turns keep the composer visible");
     open_menu(&mut app);
     assert!(action().1);
     draw(&mut app, click_events(action().0.center()));
@@ -2396,7 +2403,7 @@ fn factory_and_read_only_sessions_do_not_offer_a_prompt_target() {
         app.open_session(project, root);
         let ctx = app.backend.context().clone();
         for _ in 0..3 { let _ = ctx.run(egui::RawInput::default(), |ctx| app.draw_shell(ctx)); }
-        assert!(!app.session_prompts.contains_key(&root));
+        assert!(app.session_prompts.contains_key(&root), "Blocked sessions keep the composer visible");
         assert!(app.clipboard_image_target().is_none());
         assert!(app.settings.pending.is_empty(), "Opening the editor must not reactivate a session");
         assert_eq!(app.snapshot.as_ref().unwrap().session_closures.len(), usize::from(!read_only));
@@ -3825,7 +3832,8 @@ fn project_create_and_edit_render_basic_fields_and_automatic_runner_default() {
             if project.is_none() { "Projekt anlegen" } else { "Speichern" }] {
             assert!(text.iter().any(|text| text == label), "{text:?}");
         }
-        for hidden in ["Basisbranch", "Harness", "Request-ID", "Provider", "Toolchain",
+        for hidden in ["Projektquelle", "Factory-verwaltet", "Lokaler Ordner", "Pfad auf dem Runner", "Git-Repository",
+            "Basisbranch", "Harness", "Request-ID", "Provider", "Toolchain",
             "Die Runner-Zuordnung erfolgt automatisch."] {
             assert!(!text.iter().any(|text| text.contains(hidden)), "{text:?}");
         }
@@ -3835,6 +3843,7 @@ fn project_create_and_edit_render_basic_fields_and_automatic_runner_default() {
         assert!((name.right() - key.right()).abs() <= 1.0);
         assert_eq!(text.iter().any(|text| text == "Runner-Zuordnung"), project.is_none());
         if project.is_none() {
+            assert!(text.iter().any(|text| text == "Automatisch"), "{text:?}");
             let runner_select = ctx.data_mut(|d| {
                 d.get_temp::<egui::Rect>(egui::Id::new("test-project-runner-select"))
             }).unwrap();
@@ -4293,8 +4302,9 @@ fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let header_text: Vec<_> = output.shapes.iter().filter_map(|shape| {
         if let egui::epaint::Shape::Text(text) = &shape.shape { Some(text) } else { None }
     }).collect();
-    assert!(!header_text.iter().any(|text| text.galley.job.text == "Factory"
-        && text.pos.y < session.0.bottom()));
+    let factory = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-header-connect"))).unwrap();
+    assert!(header_text.iter().filter(|text| text.galley.job.text == "Factory"
+        && text.pos.y < session.0.bottom()).all(|text| factory.contains(text.pos)));
     assert!(!header_text.iter().any(|text| text.galley.job.text == egui_phosphor::regular::TERMINAL_WINDOW
         && text.pos.y <= session.0.bottom()));
     let status = task_display_status(app.snapshot.as_ref().unwrap(), &app.snapshot.as_ref().unwrap().tickets[0]);
@@ -4421,16 +4431,14 @@ fn header_shows_connection_attempts_and_live_server_details() {
     runner.connection = ConnectionState::Unreachable;
     snapshot.runners.push(runner);
     let output = draw(&mut app);
-    assert!(has_status(&output, "Verbunden"));
-    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
-        egui::Shape::Text(t) if t.galley.job.text == "Factory v0.1.11")));
+    assert!(has_status(&output, "Factory"));
+    assert!(has_status(&output, "v0.1.11"));
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.server_version = "v0.1.12".into();
     snapshot.runners.pop();
     let output = draw(&mut app);
-    assert!(has_status(&output, "Verbunden"));
-    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
-        egui::Shape::Text(t) if t.galley.job.text == "Factory v0.1.12")));
+    assert!(has_status(&output, "Factory"));
+    assert!(has_status(&output, "v0.1.12"));
     let snapshot = app.snapshot.as_deref().unwrap().clone();
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.receive();
@@ -4456,7 +4464,7 @@ fn header_shows_connection_attempts_and_live_server_details() {
     app.receive();
     let output = draw(&mut app);
     assert!(!app.connecting);
-    assert!(has_status(&output, "Verbunden"));
+    assert!(has_status(&output, "v0.1.12"));
 
     app.backend.emit_for_test(Event::Snapshot(Err("Server nicht erreichbar".into())));
     app.backend.emit_for_test(Event::ConnectionAttemptStarted);
@@ -4486,17 +4494,14 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
     assert!(status.right() < settings.left() && settings.right() < info.left());
     assert!((info.right() - 810.0).abs() < 1.0 && (info.top() - 10.0).abs() < 1.0);
     assert!((info.center().y - status.center().y).abs() < 1.0);
-    let underline = |output: &egui::FullOutput| {
-        output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if status.contains(text.pos) => Some(text.underline.width),
-            _ => None,
-        }).unwrap()
-    };
-    assert_eq!(underline(&idle), 0.0);
-    let hovered = draw(&mut app, vec![egui::Event::PointerMoved(status.center())]);
-    assert!(underline(&hovered) > 0.0);
+    let has_hover = |output: &egui::FullOutput| output.shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::Shape::Rect(r) if r.rect == status && r.fill == crate::design::HOVER_FILL));
+    assert!(!has_hover(&idle));
+    let padding = status.left_bottom() + egui::vec2(2.0, -2.0);
+    let hovered = draw(&mut app, vec![egui::Event::PointerMoved(padding)]);
+    assert!(has_hover(&hovered));
     assert_eq!(hovered.platform_output.cursor_icon, egui::CursorIcon::PointingHand);
-    let _ = draw(&mut app, click_events(status.center()));
+    let _ = draw(&mut app, click_events(padding));
     assert!(matches!(app.dialog.take(), Some(Dialog::ConnectionInfo)));
     for (button, icon) in [(settings, egui_phosphor::regular::GEAR), (info, egui_phosphor::regular::INFO)] {
         assert!(idle.shapes.iter().any(|s| matches!(&s.shape,
@@ -4516,7 +4521,7 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
 
 #[test]
 fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
-    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, GEAR_SIX, WARNING};
+    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, FACTORY, GEAR_SIX, HARD_DRIVE, WARNING};
     use crate::app::{AMBER, BLUE, GREEN, MUTED, RED};
     use factory_core::OpenCodeStatus;
 
@@ -4557,11 +4562,15 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     let settings = rect(egui::Id::new("test-header-settings"));
     let link = rect(egui::Id::new("test-header-connect"));
     let top = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(wide, settings.bottom()));
-    let factory = text(&output, top, |s| s == "Factory v0.2.13");
-    assert!(link.right() < factory.pos.x && factory.pos.x + factory.galley.size().x < local.left());
-    assert!(local.right() < cloud.left() && cloud.right() < settings.left());
+    let copy = rect(egui::Id::new("test-header-local-copy"));
+    let factory = text(&output, link, |s| s == "Factory");
+    assert!(text(&output, link, |s| s == "v0.2.13").pos.y > factory.pos.y);
+    text(&output, link, |s| s == FACTORY);
+    text(&output, copy, |s| s == HARD_DRIVE);
+    assert!(link.right() < local.left());
+    assert!(local.right() < cloud.left() && cloud.right() < copy.left() && copy.right() < settings.left());
     assert_eq!(output.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Text(t)
-        if top.contains(t.pos) && t.galley.job.text == "·")).count(), 2);
+        if top.contains(t.pos) && t.galley.job.text == "·")).count(), 0);
     assert_eq!(local.height(), crate::design::ICON_BUTTON_SIZE);
     assert_eq!((cloud.top(), cloud.bottom()), (settings.top(), settings.bottom()));
     let name = text(&output, local, |s| s.starts_with("Büro:"));
@@ -4585,11 +4594,21 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     assert_hover_tooltip(&ctx, local.center(), &format!(
         "{full_name}\nv0.2.11 · Online\nSync: 1 Projekt hinterher · Sync läuft\nAktivität: 1 wartet auf Antwort"
     ), |events| { time += 0.1; draw(&mut app, wide, time, events) });
-    for point in [factory.pos + factory.galley.size() / 2.0, local.center()] {
-        time += 0.1;
-        draw(&mut app, wide, time, click_events(point));
-        assert!(app.dialog.is_none());
-    }
+    let bar = |output: &egui::FullOutput, slot: egui::Rect| output.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if slot.contains_rect(r.rect) && r.rect.size() == egui::vec2(16.0, 4.0) => Some(r.fill),
+        _ => None,
+    }).unwrap();
+    let glyph = text(&output, local, |s| s == DESKTOP);
+    assert!((glyph.pos.y + glyph.galley.size().y / 2.0 - (name.pos.y + name.galley.size().y / 2.0)).abs() < 1.0);
+    time += 0.6;
+    let faded = draw(&mut app, wide, time, vec![]);
+    assert_ne!(bar(&output, local), bar(&faded, local));
+    time += 0.1;
+    let _ = draw(&mut app, wide, time, click_events(local.left_bottom() + egui::vec2(2.0, -2.0)));
+    assert!(matches!(app.dialog.take(), Some(Dialog::RunnerDetails(_))));
+    time += 0.1;
+    let _ = draw(&mut app, wide, time, click_events(copy.right_bottom() + egui::vec2(-2.0, -2.0)));
+    assert_eq!(app.page(), Page::Synchronization);
 
     let ready = OpenCodeStatus::Ready { version: "test".into() };
     for (connection, service, command, color) in [
@@ -4614,9 +4633,18 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
     }
 
+    for (blocked, expected) in [(0, GREEN), (1, RED)] {
+        let runner = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0];
+        runner.connection = ConnectionState::Online;
+        runner.project_sync = Some(project_sync::RunnerStatus { projects: 1, blocked, ..Default::default() });
+        time += 0.2;
+        assert_eq!(bar(&draw(&mut app, wide, time, vec![]), local), expected);
+    }
+
     let narrow = 530.0;
     let output = draw(&mut app, narrow, time + 1.0, vec![]);
-    text(&output, top, |s| s == "Factory v0.2.13");
+    text(&output, top, |s| s == "v0.2.13");
+    text(&output, top, |s| s == HARD_DRIVE);
     assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
         if top.contains(t.pos) && ["·", "v0.2.11", "v0.2.12"].contains(&t.galley.job.text.as_str()))));
     let link = rect(egui::Id::new("test-header-connect"));
@@ -9293,6 +9321,10 @@ fn project_settings_keep_general_and_runner_drafts_separate() {
                 }
                 if frame == 4 {
                     assert!(text.contains(&title), "{text:?}");
+                    if section == ProjectSection::Runner {
+                        assert_eq!(text.iter().filter(|label| *label == section.title()).count(), 2,
+                            "Legacy Runner mapping appears in the sidebar and above the dropdown: {text:?}");
+                    }
                     // In Allgemein the existing name is still painted inside its text field.
                     let name_count = text.iter().filter(|item| *item == &app.project().unwrap().name).count();
                     assert!(name_count <= usize::from(section == ProjectSection::General), "{text:?}");
@@ -10408,7 +10440,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     for _ in 0..3 { let _ = frame(&mut app, vec![]); }
     assert!(app.dialog.is_none());
     assert!(!opencode_indicator(&ctx).1);
-    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_none());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
     assert!(rect(submit_id).height() >= 30.0);
     assert!(app.clipboard_image_target().is_none());
     assert!(app.settings.question_drafts.is_empty(), "Reading must not create an empty draft");
@@ -10459,7 +10491,7 @@ fn opencode_session_answers_multiple_tabs_together_and_keeps_the_prompt_blocked_
     assert!(text.iter().any(|line| line == "Blue option"));
     assert!(text.iter().any(|line| line == question_status(QuestionState::AnswerQueued)));
     assert!(ctx.data(|d| d.get_temp::<egui::Rect>(submit_id)).is_none());
-    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_none());
+    assert!(ctx.data(|d| d.get_temp::<egui::Rect>(prompt_id)).is_some());
     assert!(inbox_question(&app.snapshot.as_ref().unwrap().questions[0]));
     assert_eq!(app.settings.question_drafts.len(), 1);
 

@@ -289,6 +289,7 @@ mod tests {
         let commit = |msg| git(path, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", msg]).unwrap();
         commit("base");
         let base = git(path, &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(local_phase(root,&base).unwrap().1,TargetPhase::Current);
         commit("selected");
         let selected = git(path, &["rev-parse", "HEAD"]).unwrap();
         commit("later");
