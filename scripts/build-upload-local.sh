@@ -35,6 +35,13 @@ if [[ -n $published ]]; then
     (cd -- "$build/packages" && sha256sum --check -- *.sha256)
     prefix=release
 else
+    source_ref=${local_tag:+refs/tags/$local_tag}
+    source_ref=${source_ref:-HEAD}
+    if git -C "$root" show-ref --verify --quiet refs/heads/main &&
+        ! git -C "$root" merge-base --is-ancestor refs/heads/main "$source_ref"; then
+        printf 'Release source %s omits commits already integrated in local main. Rebase the release branch onto main before building; do not deploy an older integration base.\n' "$source_ref" >&2
+        exit 1
+    fi
     if [[ -n $local_tag ]]; then
         git -C "$root" archive "refs/tags/$local_tag" | tar -x -C "$build/source"
     else

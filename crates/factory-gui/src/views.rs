@@ -315,9 +315,21 @@ impl App {
                             ui.separator();
                               ui.add_space(10.0);
                               ui.colored_label(MUTED, "FACTORY");
-                                let attention = self.online
-                                    .then(|| snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow, self.settings.project)))
-                                  .flatten();
+                                let attention = self.online.then(|| {
+                                    if snapshot.as_ref().is_some_and(|s| server_supports(s,
+                                        factory_protocol::desktop_reads::CAPABILITY)) {
+                                        self.navigation_counts.as_ref().and_then(|n| n.overview_attention).map(|state| {
+                                            use factory_protocol::desktop_reads::OverviewAttention as A;
+                                            use crate::overview::FactoryAttention as B;
+                                            match state { A::Completed=>B::Completed, A::Waiting=>B::Waiting,
+                                                A::Working=>B::Working, A::Questions=>B::Questions, A::Blocked=>B::Blocked }
+                                        })
+                                    } else {
+                                        snapshot.as_deref().and_then(|s| crate::overview::factory_attention(s, &self.factory_flow, self.settings.project))
+                                    }
+                                }).flatten();
+                                #[cfg(test)]
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
                                 Page::Overview,
                                 Page::Notifications,
@@ -444,7 +456,8 @@ impl App {
         {
             use factory_protocol::desktop_reads::{Bucket,ViewQuery};
             self.retain_indexed_contexts();
-            let mut query=ViewQuery { project:self.settings.project,navigation_project:self.settings.project,..Default::default() };
+            let mut query=ViewQuery { project:self.settings.project,navigation_project:self.settings.project,
+                overview_project:self.factory_flow.project_filter(self.settings.project),..Default::default() };
             if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                 query.view="intent".into();
                 query.intent=tab.intent;
@@ -2430,15 +2443,19 @@ impl App {
         });
     }
     fn notifications_view(&mut self, ui: &mut egui::Ui) {
-        if let Some(e) = &self.notification_error {
-            ui.colored_label(
-                AMBER,
-                crate::tr!("Benachrichtigungen nicht aktuell verfügbar: {e}", e = e),
-            );
+        let changed = ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.show_unread_notifications, false, crate::tr!("Alle"));
+            ui.selectable_value(&mut self.show_unread_notifications, true,
+                crate::tr!("Ungelesen ({count})", count = self.unread)).changed()
+        }).inner;
+        if changed && self.show_unread_notifications && !self.unread_notifications_loading {
+            self.unread_notifications_loading = true;
+            self.backend.unread_notifications(None);
         }
         let pending = self.notification_reads_pending();
-        let has_unread = self.notifications.iter().any(|n| !n.read);
-        let has_actionable = self.notifications.iter().any(|n| !n.read && !pending.contains(&n.id));
+        let notifications = if self.show_unread_notifications { &self.unread_notifications } else { &self.notifications };
+        let has_unread = notifications.iter().any(|n| !n.read);
+        let has_actionable = notifications.iter().any(|n| !n.read && !pending.contains(&n.id));
         let blocked = design::offline(self.online)
             .or((!has_unread).then_some(crate::tr!("Keine ungelesenen Benachrichtigungen vorhanden.")))
             .or(design::pending(!has_actionable));
@@ -2454,17 +2471,23 @@ impl App {
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-notifications-mark-all"), button.rect));
                 if button.on_hover_text(crate::tr!("Alle geladenen Benachrichtigungen als gelesen markieren")).clicked() {
-                    let ids = self.notifications.iter().filter(|n| !n.read).map(|n| n.id).collect::<Vec<_>>();
+                    let ids = (if self.show_unread_notifications { &self.unread_notifications } else { &self.notifications })
+                        .iter().filter(|n| !n.read).map(|n| n.id).collect::<Vec<_>>();
                     self.mark_notifications_read(ids);
                 }
             },
         );
-        if self.notifications.is_empty() {
+        let notifications = (if self.show_unread_notifications { &self.unread_notifications } else { &self.notifications }).clone();
+        if self.show_unread_notifications && self.unread_notifications_loading {
+            ui.spinner();
+        }
+        if notifications.is_empty() && !self.unread_notifications_loading {
             ui.label(crate::tr!("Noch keine Benachrichtigungen vorhanden. Der serverseitige Verlauf erfasst neue Fragen, Abschlüsse und Fehler ab dem GUI-Backend-Update."));
         }
         let snapshot = self.snapshot.clone();
         egui::ScrollArea::vertical().id_salt("notification-list").auto_shrink([false, false]).show(ui, |ui| {
-            for n in self.notifications.clone() {
+            for n in notifications {
+                if self.show_unread_notifications && (n.read || pending.contains(&n.id)) { continue; }
                 let read = n.read || pending.contains(&n.id);
                 let target = self.notification_target(&n);
                 ui.push_id(n.id, |ui| {
@@ -2552,7 +2575,16 @@ impl App {
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-notification-row", n.id)), _row.response.rect));
                 });
             }
-            if let Some(before) = self.notification_before { if design::button(ui, egui::Button::new(crate::tr!("Ältere Meldungen laden")), design::offline(self.online)).clicked() { self.backend.notifications(before); } }
+            let before = if self.show_unread_notifications { self.unread_notifications_before } else { self.notification_before };
+            if let Some(before) = before {
+                let blocked = design::offline(self.online).or(design::pending(self.unread_notifications_loading));
+                if design::button(ui, egui::Button::new(crate::tr!("Ältere Meldungen laden")), blocked).clicked() {
+                    if self.show_unread_notifications {
+                        self.unread_notifications_loading = true;
+                        self.backend.unread_notifications(Some(before));
+                    } else { self.backend.notifications(before); }
+                }
+            }
         });
     }
     fn session_sidebar(&mut self, ctx: &egui::Context) {
@@ -3122,6 +3154,13 @@ impl App {
                 .find(|c| c.id != command.id && command_publication_blocked(c)
                     && publication_session_source(s, c).is_some_and(|source| source.id == command.id)));
             let shown = delivery.unwrap_or(command);
+            let detail = self.tabs[index].execution_details.get(&shown.id);
+            let indexed = self.snapshot.as_ref().is_some_and(|s|
+                server_supports(s, factory_protocol::desktop_reads::CAPABILITY));
+            // Metadata previews are never an assistant answer. Until details
+            // arrive, the native archive alone is authoritative.
+            if indexed && detail.is_none() { return None; }
+            let shown = detail.unwrap_or(shown);
             let archived = self.tabs[index].archives.values().flatten().cloned().collect::<Vec<_>>();
             conversation::execution_outcome(shown, &archived, published)
         });

@@ -176,14 +176,17 @@ pub(super) fn insert_notification(tx: &Transaction<'_>, dedup: &str, n: &Notific
     Ok(())
 }
 
-pub(super) fn notifications_before(db: &Connection, owner: &str, ceiling: u64) -> Result<Vec<Notification>> {
+pub(super) fn notifications_filtered(db: &Connection, owner: &str, ceiling: u64, unread_only: bool) -> Result<Vec<Notification>> {
     let mut stmt = db.prepare(
         "SELECT n.id,n.project_id,n.command_id,n.question_id,n.ticket_id,n.title,n.kind,
             n.created_ms::text AS created_ms,
             EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id) AS is_read
-         FROM notifications n WHERE n.id<$2 ORDER BY n.id DESC NULLS LAST LIMIT 101",
+         FROM notifications n WHERE n.id<$2
+            AND (NOT $3::boolean OR NOT EXISTS(SELECT 1 FROM notification_reads r
+                WHERE r.owner=$1 AND r.notification_id=n.id))
+         ORDER BY n.id DESC NULLS LAST LIMIT 101",
     )?;
-    Ok(stmt.query_map(params![owner, ceiling], |row| {
+    Ok(stmt.query_map(params![owner, ceiling, unread_only], |row| {
         Ok(Notification {
             id: row.get("id")?,
             project_id: opt_id(row, "project_id")?,

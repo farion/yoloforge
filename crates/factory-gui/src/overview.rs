@@ -116,7 +116,7 @@ impl Motion {
 }
 
 impl FlowState {
-    fn project_filter(&self, selected_project: Option<ProjectId>) -> Option<ProjectId> {
+    pub(crate) fn project_filter(&self, selected_project: Option<ProjectId>) -> Option<ProjectId> {
         selected_project.filter(|_| self.project_only)
     }
 

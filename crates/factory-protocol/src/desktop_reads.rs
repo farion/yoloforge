@@ -174,6 +174,8 @@ pub struct ViewQuery {
     /// Sidebar selection, independent of the content's project filter.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub navigation_project: Option<ProjectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overview_project: Option<ProjectId>,
     /// Fetch the nearest newer page instead of the nearest older page.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reverse: bool,
@@ -218,6 +220,8 @@ pub struct ViewResponse {
 /// Project-wide navigation totals, never counts of the current list page.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NavigationCounts {
+    #[serde(default)]
+    pub overview_attention: Option<OverviewAttention>,
     pub project_id: ProjectId,
     pub intents: usize,
     pub drafts: usize,
@@ -229,6 +233,9 @@ pub struct NavigationCounts {
     pub activity_working: usize,
     pub activity_open: usize,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverviewAttention { Completed, Waiting, Working, Questions, Blocked }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionCounts {
     pub total: usize,
@@ -354,6 +361,7 @@ mod tests {
         .unwrap();
         let mut response = ViewResponse {
             navigation: Some(NavigationCounts {
+                overview_attention: Some(OverviewAttention::Blocked),
                 project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
                 questions:100_000,problems:100_000,discussions:100_000,
                 working_sessions:10_000,activity_working:10_000,activity_open:10_000,

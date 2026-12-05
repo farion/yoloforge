@@ -670,9 +670,12 @@ impl Store {
         event_history_page(events)
     }
     pub fn notifications(&self, owner: &str, before: Option<u64>) -> Result<NotificationPage> {
+        self.notifications_filtered(owner, before, false)
+    }
+    pub fn notifications_filtered(&self, owner: &str, before: Option<u64>, unread_only: bool) -> Result<NotificationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         let ceiling = before.unwrap_or(i64::MAX as u64).min(i64::MAX as u64);
-        let mut entries = super::catalog_storage::notifications_before(&db, owner, ceiling)?;
+        let mut entries = super::catalog_storage::notifications_filtered(&db, owner, ceiling, unread_only)?;
         let more = entries.len() > 100;
         entries.truncate(100);
         let unread = db.query_row("SELECT COUNT(*) FROM notifications n WHERE NOT EXISTS(SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)", [owner], |r| r.get(0))?;

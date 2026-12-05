@@ -374,7 +374,7 @@ impl Store {
     }
 
     pub(super) fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
-        let (previous, owner, mut ticket) = context_for_prompt(tx, root, true)?;
+        let (previous, mut owner, mut ticket) = context_for_prompt(tx, root, true)?;
         let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
         let discussion_reply = discussion
             && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
@@ -390,6 +390,9 @@ impl Store {
         }
         validate_prompt(body)?;
         super::sessions::reopen_for_prompt(tx, root, ticket.id)?;
+        // Reopening increments the stream revision in this same transaction.
+        // Enqueue must use that revision, not the pre-reopen context.
+        owner = super::work::stream(tx, owner.id)?;
         super::agent_handoff::supersede(tx, root)?;
         if !held(tx, owner.id)? {
             take_over(tx, &previous, &owner, &mut ticket)?;

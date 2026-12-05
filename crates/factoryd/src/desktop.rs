@@ -531,6 +531,8 @@ pub(super) async fn report_instances(
 #[derive(serde::Deserialize)]
 pub(super) struct NotificationQuery {
     before: Option<u64>,
+    #[serde(default)]
+    unread_only: bool,
 }
 pub(super) async fn event_history(
     State(app): State<App>,
@@ -551,7 +553,7 @@ pub(super) async fn notifications(
         .device_id
         .map_or_else(|| "bootstrap".to_string(), |id| id.to_string());
     db_call(RequestId::new(), move || {
-        app.store.notifications(&owner, query.before)
+        app.store.notifications_filtered(&owner, query.before, query.unread_only)
     })
     .await
 }

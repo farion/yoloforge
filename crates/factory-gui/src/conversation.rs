@@ -70,6 +70,9 @@ impl SubmittedPrompt {
         // The outer option controls visibility; the inner one explains a disabled link.
         action: Option<Option<&str>>,
     ) -> (egui::Response, bool) {
+        if self.text.trim().is_empty() && self.attachments.is_empty() {
+            return (ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover()), false);
+        }
         let width = ui.available_width();
         let background = ui.painter().add(egui::epaint::Shape::Noop);
         let frame = egui::Frame::new().inner_margin(egui::Margin::symmetric(22, 0)).show(ui, |ui| {
@@ -175,7 +178,7 @@ pub fn ordered_messages(
     let assistant_errors: BTreeSet<_> = entries.iter()
         .filter(|(_, e)| e.message["type"] == "assistant" && !e.message["error"].is_null())
         .map(|(id, _)| *id).collect();
-    entries.retain(|(id, e)| !empty_assistant(&e.message) && (e.message["type"] != "idle"
+    entries.retain(|(id, e)| !empty_assistant(&e.message) && !empty_user(&e.message) && (e.message["type"] != "idle"
         || (!assistant_errors.contains(id) && matches!(e.message["outcome"].as_str(), Some("error" | "failed")))));
     entries.sort_by_key(|(_, e)| (e.message["time"]["created"].as_u64().unwrap_or(e.captured_unix_ms), e.sequence));
     entries
@@ -194,6 +197,8 @@ pub(crate) fn restore_manual_prompt_history(
     for command in snapshot.commands.iter().filter(|command| command.session_root() == root
         && matches!(command.state, CommandState::Succeeded | CommandState::Failed)) {
         let Some(spec) = command.agent_spec.as_ref().filter(|spec| spec.manual_turn) else { continue; };
+        if spec.prompt.trim().is_empty() && spec.user_prompt.as_deref().is_none_or(|text| text.trim().is_empty())
+            && spec.images.is_empty() && spec.files.is_empty() { continue; }
         let id = agent_message_id(command.id);
         if !present.insert(id.clone()) { continue; }
         let attachments: Vec<_> = spec.images.iter().map(|file| file.name.as_str())
@@ -818,6 +823,15 @@ pub fn empty_assistant(message: &Value) -> bool {
         && archive_inline_files(message).is_empty()
 }
 
+fn empty_user(message: &Value) -> bool {
+    message["type"].as_str().or(message["role"].as_str()) == Some("user")
+        && message["error"].is_null()
+        && message[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty)
+        && archive_inline_files(message).is_empty()
+        && parts(message).iter().all(|part| matches!(part,
+            Part::Text(text) | Part::Reasoning(text) if text.trim().is_empty()))
+}
+
 fn error_message(error: &Value) -> &str {
     let message = error["message"]
         .as_str()
@@ -1408,6 +1422,16 @@ fn user_prompt_text(ui: &mut egui::Ui, text: &str, spec: Option<&AgentSpec>, nat
 }
 
 fn archived_prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec, native_prompt: bool) -> (Vec<&'a str>, Option<&'a str>) {
+    // Paged command metadata deliberately omits execution text. Do not treat
+    // its empty placeholder as a real prompt or expose harness instructions.
+    if spec.prompt.is_empty() && native_prompt && spec.factory_handoff {
+        if spec.manual_turn {
+            if let Some((user, _)) = text.split_once("\n\nFactory workflow handoff:\n") {
+                return (vec![&text[user.len()..]], (!user.trim().is_empty()).then_some(user));
+            }
+        }
+        return (vec![text], None);
+    }
     let Some(mut suffix) = text.strip_prefix(&spec.prompt) else { return (vec![], Some(text)); };
     if suffix.is_empty() {
         return prompt_layers(text, spec);
@@ -1714,6 +1738,9 @@ fn message_content(
     preview: bool,
 ) -> egui::Response {
     let value = &entry.message;
+    if empty_user(value) {
+        return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
+    }
     let role = value["type"]
         .as_str()
         .or(value["role"].as_str())
@@ -1721,7 +1748,15 @@ fn message_content(
     let user = role == "user";
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
-    let snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
+    let mut snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
+    if let Some(snapshot) = &mut snapshot {
+        let snapshot = std::sync::Arc::make_mut(snapshot);
+        for detail in app.tabs.iter().flat_map(|tab| tab.execution_details.values()) {
+            if let Some(command) = snapshot.commands.iter_mut().find(|c| c.id == detail.id) {
+                *command = detail.clone();
+            }
+        }
+    }
     let (agent_spec, native_prompt) = snapshot.as_ref().map_or((None, false), |s| {
         let archive_command = s.commands.iter().find(|c| c.id == command);
         // A continuation can archive the opening prompt again. The native message
@@ -2770,6 +2805,45 @@ mod tests {
         spec.user_prompt = Some(String::new());
         assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], None));
         assert_eq!(archived_prompt_layers("Unveränderte weitere Nachricht", &spec, false), (vec![], Some("Unveränderte weitere Nachricht")));
+    }
+
+    #[test]
+    fn empty_user_rows_are_not_conversation_blocks_but_files_and_failures_remain() {
+        for value in [json!({"type":"user","text":""}), json!({"role":"user","parts":[]}),
+            json!({"type":"user","text":" \n\t","parts":[{"type":"text","text":"  "}]})] {
+            assert!(empty_user(&value));
+        }
+        for value in [json!({"type":"user","parts":[{"type":"file","name":"spec.md"}]}),
+            json!({"type":"user","error":{"message":"failed"}}),
+            json!({"type":"user","text":"continue"})] {
+            assert!(!empty_user(&value));
+        }
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
+            let mut app = crate::tests::fixture();
+            let ctx = app.backend.context().clone();
+            let id = app.snapshot.as_ref().unwrap().commands[0].id;
+            let _ = ctx.run(egui::RawInput { screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                ..Default::default() }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
+                let entry = ArchivedMessage { sequence:1,sample_revision:1,captured_unix_ms:1,
+                    message:json!({"type":"user","text":""}) };
+                assert_eq!(message(ui,&mut app,id,&entry,false).rect.height(),0.0);
+                assert_eq!(SubmittedPrompt::new("",std::iter::empty()).show(ui,BLUE).rect.height(),0.0);
+            }); });
+        }
+    }
+
+    #[test]
+    fn metadata_prompt_placeholders_do_not_expose_internal_handoff_instructions() {
+        let app = crate::tests::fixture();
+        let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
+        spec.prompt.clear();
+        spec.user_prompt = None;
+        spec.factory_handoff = true;
+        let text = "continue\n\nFactory workflow handoff:\nInternal workflow instructions.";
+        assert_eq!(archived_prompt_layers(text,&spec,true),(vec![text],None));
+        spec.manual_turn = true;
+        assert_eq!(archived_prompt_layers(text,&spec,true).1,Some("continue"));
+        assert_eq!(archived_prompt_layers(text,&spec,false),(vec![],Some(text)));
     }
 
     #[test]

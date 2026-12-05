@@ -1,4 +1,6 @@
 {
+  "Ungelesen ({count})": ["Ungelesen ({count})", "Unread ({count})"],
+  "Benachrichtigungen konnten nicht geladen werden.": ["Benachrichtigungen konnten nicht geladen werden.", "Could not load notifications."],
   "Modellanfrage fehlgeschlagen": ["Modellanfrage fehlgeschlagen", "Model request failed"],
   "Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.": ["Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.", "Failed attempt · Check the prompt and send it again."],
   "Die OpenCode-Session wurde unterbrochen. Der Worktree ist erhalten. Zum manuellen Fortsetzen unten „continue“ senden.": ["Die OpenCode-Session wurde unterbrochen. Der Worktree ist erhalten. Zum manuellen Fortsetzen unten „continue“ senden.", "The OpenCode session was interrupted. The worktree is retained. Send “continue” below to resume manually."],

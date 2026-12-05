@@ -3105,6 +3105,7 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
         s.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         let project=app.settings.project.unwrap();
         app.navigation_counts=Some(factory_protocol::desktop_reads::NavigationCounts {
+            overview_attention: Some(factory_protocol::desktop_reads::OverviewAttention::Blocked),
             project_id:project,intents:123,drafts:4,questions:7,problems:2,discussions:3,
             sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,
         });
@@ -3128,6 +3129,10 @@ fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
             assert_eq!(badges(Page::Questions),vec![(13,AMBER)]);
             assert_eq!(badges(Page::Sessions),vec![(9,GREEN)]);
             assert_eq!(badges(Page::ProjectActivity),vec![(2,GREEN),(1,BLUE)]);
+            assert_eq!(ctx.data(|d| d.get_temp::<Option<crate::overview::FactoryAttention>>(
+                egui::Id::new("test-overview-navigation-attention"))).flatten(),
+                Some(crate::overview::FactoryAttention::Blocked),
+                "The Overview warning must survive unrelated and empty pages");
             if page==Page::Overview {
                 assert!(app.backend.desktop_query_is_current(&factory_protocol::desktop_reads::ViewQuery {
                     view:"overview".into(),navigation_project:Some(project),..Default::default()
@@ -3489,6 +3494,13 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
     for (role, tokens) in [("orchestrator", 42), ("supervisor", 0), ("memorizer", 81)] {
         let mut command = worker.clone();
         command.id = CommandId::new();
+        // These are independent role sessions, not competing current agents
+        // on one stream (whose winner otherwise depends on random UUID order).
+        let mut stream = snapshot.streams[0].clone();
+        stream.id = StreamId::new();
+        stream.ticket_ids.clear();
+        command.stream_id = stream.id;
+        snapshot.streams.push(stream);
         let spec = command.agent_spec.as_mut().unwrap();
         spec.read_only = true;
         spec.role = role.into();
@@ -8426,6 +8438,28 @@ fn factory_activity_distinguishes_running_work_from_queue_health_checks_and_paus
         previous_status: StreamState::Running,
     });
     assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
+}
+
+#[test]
+fn notification_read_refresh_updates_global_badge_without_counting_just_the_page() {
+    let mut app = fixture();
+    app.unread = 52;
+    app.notifications = (1..=52).map(|id| Notification {
+        id, project_id:None,command_id:None,question_id:None,ticket_id:None,
+        title:"Historical notification".into(),kind:"test".into(),created_unix_ms:id,read:false,
+    }).collect();
+    app.backend.emit_for_test(crate::backend::Event::NotificationStates(Ok(
+        (1..=51).map(|id| NotificationReadState {id,read:true}).collect())));
+    app.receive();
+    assert_eq!(app.unread,1);
+    app.backend.emit_for_test(crate::backend::Event::NotificationStates(Ok(
+        (1..=51).map(|id| NotificationReadState {id,read:true}).collect())));
+    app.receive();
+    assert_eq!(app.unread,1,"Repeated status responses must be idempotent");
+    // A server total can legitimately exceed the visible page.
+    app.notifications.truncate(1);
+    app.unread=52;
+    assert_eq!(app.visible_unread_notifications(&std::collections::BTreeSet::new()),52);
 }
 
 #[test]

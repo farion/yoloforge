@@ -20,6 +20,8 @@ fn attach_project_details(projects: &mut [Project], details: &std::collections::
 }
 
 pub enum Event {
+    UnreadNotifications(Result<NotificationPage, String>, bool),
+    SessionExecution(CommandId, CommandId, Result<RunnerCommand, String>),
     ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
     SnapshotAuthRejected,
@@ -507,6 +509,14 @@ impl Backend {
             sender.send(Event::SessionContext(root,before,client.session_context(root,before).await.map_err(|e|e.to_string())));
         });
     }
+    pub fn session_execution(&self, root: CommandId, id: CommandId) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            sender.send(Event::SessionExecution(root, id,
+                client.command_execution_context(id).await.map(|context| context.command).map_err(|e| e.to_string())));
+        });
+    }
     pub fn disconnect(&mut self) {
         self.desktop_pending=false;
         self.desktop_scope.send_replace(Default::default());
@@ -748,6 +758,14 @@ impl Backend {
                     .map_err(|e| e.to_string()),
                 true,
             ));
+        });
+    }
+    pub fn unread_notifications(&self, before: Option<u64>) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            sender.send(Event::UnreadNotifications(client.unread_notifications(before).await
+                .map_err(|e| e.to_string()), before.is_some()));
         });
     }
     pub fn notification_states(&self, ids: Vec<u64>) {

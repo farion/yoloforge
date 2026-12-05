@@ -136,6 +136,8 @@ pub struct SessionTab {
     pub title: String,
     intent_caption: Option<String>,
     pub archives: BTreeMap<CommandId, Vec<std::sync::Arc<ArchivedMessage>>>,
+    pub(crate) execution_details: BTreeMap<CommandId, RunnerCommand>,
+    execution_details_loading: BTreeSet<CommandId>,
     pub cursors: BTreeMap<CommandId, u64>,
     pub(crate) older_cursors: BTreeMap<CommandId, u64>,
     pub(crate) history_prepended: bool,
@@ -272,6 +274,10 @@ pub struct App {
     pub client_error: Option<String>,
     pub instance_error: Option<String>,
     pub notifications: Vec<Notification>,
+    pub(crate) unread_notifications: Vec<Notification>,
+    pub(crate) unread_notifications_before: Option<u64>,
+    pub(crate) unread_notifications_loading: bool,
+    pub(crate) show_unread_notifications: bool,
     pub notification_states_loading: bool,
     pub next_notification_states: Instant,
     pub notification_states_updated: Option<Instant>,
@@ -424,6 +430,10 @@ impl App {
             client_error: None,
             instance_error: None,
             notifications: vec![],
+            unread_notifications: vec![],
+            unread_notifications_before: None,
+            unread_notifications_loading: false,
+            show_unread_notifications: false,
             notification_states_loading: false,
             next_notification_states: Instant::now(),
             notification_states_updated: None,
@@ -589,6 +599,9 @@ impl App {
         self.lists.clear();
         self.view_states.clear();
         self.notifications.clear();
+        self.unread_notifications.clear();
+        self.unread_notifications_before = None;
+        self.unread_notifications_loading = false;
         self.notification_states_loading = false;
         self.notification_states_updated = None;
         self.events.clear();
@@ -992,6 +1005,8 @@ impl App {
 
     fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
         SessionTab {
+            execution_details: BTreeMap::new(),
+            execution_details_loading: BTreeSet::new(),
             intent_caption: None,
             intent: None,
             sidebar_visible: false,
@@ -2238,6 +2253,26 @@ impl App {
                         self.clients.clear();
                     }
                 },
+                Event::UnreadNotifications(result, append) => {
+                    self.unread_notifications_loading = false;
+                    match result {
+                        Ok(page) => {
+                            self.unread = page.unread;
+                            if !append { self.unread_notifications.clear(); }
+                            for notification in page.entries {
+                                if !self.unread_notifications.iter().any(|n| n.id == notification.id) {
+                                    self.unread_notifications.push(notification);
+                                }
+                            }
+                            self.unread_notifications.truncate(500);
+                            self.unread_notifications_before = page.next_before;
+                        }
+                        Err(error) => {
+                            self.record_connection_log(crate::diagnostics::Severity::Error, error);
+                            self.notice_error(crate::tr!("Benachrichtigungen konnten nicht geladen werden."));
+                        }
+                    }
+                }
                 Event::Notifications(result, append) => match result {
                     Ok(page) => {
                         if !append {
@@ -2270,12 +2305,22 @@ impl App {
                             }
                         }
                         self.unread = page.unread;
+                        if self.show_unread_notifications && !self.unread_notifications_loading {
+                            self.unread_notifications_loading = true;
+                            self.backend.unread_notifications(None);
+                        }
                         if append || self.notifications.len() <= 100 {
                             self.notification_before = page.next_before;
                         }
                         self.notification_error = None;
                     }
-                    Err(e) => self.notification_error = Some(e),
+                    Err(e) => {
+                        if self.notification_error.as_ref() != Some(&e) {
+                            self.record_connection_log(crate::diagnostics::Severity::Error, e.clone());
+                            self.notice_error(crate::tr!("Benachrichtigungen konnten nicht geladen werden."));
+                        }
+                        self.notification_error = Some(e);
+                    }
                 },
                 Event::Events(result) => {
                     self.events_loading = false;
@@ -2301,6 +2346,10 @@ impl App {
                                 .collect::<BTreeMap<_, _>>();
                             for notification in &mut self.notifications {
                                 if let Some(read) = states.get(&notification.id) {
+                                    if notification.read != *read {
+                                        self.unread = if *read { self.unread.saturating_sub(1) }
+                                            else { self.unread.saturating_add(1) };
+                                    }
                                     notification.read = *read;
                                 }
                             }
@@ -2365,14 +2414,15 @@ impl App {
                     {
                         match &result {
                             Ok(_) => {
-                                let mut changed = 0;
-                                for notification in &mut self.notifications {
+                                let mut changed = BTreeSet::new();
+                                for notification in self.notifications.iter_mut().chain(self.unread_notifications.iter_mut()) {
                                     if read.ids.contains(&notification.id) && notification.read != read.read {
                                         notification.read = read.read;
-                                        changed += 1;
+                                        changed.insert(notification.id);
                                     }
                                 }
-                                self.unread = if read.read { self.unread.saturating_sub(changed) } else { self.unread + changed };
+                                self.unread = if read.read { self.unread.saturating_sub(changed.len() as u64) }
+                                    else { self.unread + changed.len() as u64 };
                             }
                             Err(error) => self.action_errors.push((crate::overview::now_ms(), error.message.clone())),
                         }
@@ -3296,6 +3346,27 @@ impl App {
                         }
                     }
                 }
+                Event::SessionExecution(root, id, result) => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
+                        tab.execution_details_loading.remove(&id);
+                        match result {
+                            Ok(command) if command.id == id && command.session_root() == root => {
+                                if tab.execution_details.len() >= 8 && !tab.execution_details.contains_key(&id) {
+                                    if let Some(old) = tab.execution_details.keys().copied().find(|old| *old != id) {
+                                        tab.execution_details.remove(&old);
+                                    }
+                                }
+                                tab.execution_details.insert(id, command);
+                            }
+                            Ok(_) => {}
+                            Err(error) => {
+                                self.record_connection_log(crate::diagnostics::Severity::Error,
+                                    format!("Session execution {id}: {error}"));
+                                self.notice_error(crate::tr!("Archivierter Intent konnte nicht geöffnet werden."));
+                            }
+                        }
+                    }
+                }
                 Event::SessionContext(root,before,result) => {
                     self.session_context_loading.remove(&root);
                     match result {
@@ -3475,6 +3546,14 @@ impl App {
                 return;
             }
             tab.next_poll = Instant::now() + Duration::from_secs(2);
+            if let Some(command) = viewed_execution(snapshot, tab.root, tab.selected_execution) {
+                let stale = tab.execution_details.get(&command.id).is_none_or(|detail|
+                    detail.state != command.state || detail.agent_progress.as_ref().map(|p| p.phase)
+                        != command.agent_progress.as_ref().map(|p| p.phase));
+                if stale && tab.execution_details_loading.insert(command.id) {
+                    self.backend.session_execution(tab.root, command.id);
+                }
+            }
             // Start with just the newest run. Older runs belong to backward
             // pagination; only follow live changes for runs we have opened.
             let mut commands = tab.archive_sources(snapshot).into_iter().enumerate().filter_map(|(i, id)|

@@ -118,7 +118,7 @@ impl Store {
                 runner_bindings:Default::default(),mirrors:Default::default(),
              }))?.collect::<pg::Result<Vec<_>>>()?;
             navigation=query.navigation_project.or(query.project)
-                .map(|project| navigation_counts(&db,project)).transpose()?;
+                .map(|project| navigation_counts(&db,project,query.overview_project)).transpose()?;
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"questions"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
@@ -429,7 +429,7 @@ impl Store {
     }
 }
 
-fn navigation_counts(db: &Connection, project: ProjectId) -> Result<NavigationCounts> {
+fn navigation_counts(db: &Connection, project: ProjectId, overview_project: Option<ProjectId>) -> Result<NavigationCounts> {
     let (intents,drafts,sync_attention)=db.query_row(&format!(
         "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft'),
             EXISTS(SELECT 1 FROM project_sync_conflicts WHERE project_id=$1)
@@ -476,6 +476,27 @@ fn navigation_counts(db: &Connection, project: ProjectId) -> Result<NavigationCo
     result.working_sessions=working;
     result.activity_working=activity_working;
     result.activity_open=activity_open;
+    let rank: Option<i32> = db.query_row(
+        "SELECT max(CASE
+            WHEN t.status='blocked' OR c.state='failed' THEN 5
+            WHEN EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id
+                AND q.state IN ('pending','rejected','answer_queued')
+                AND NOT (q.state='pending' AND q.orchestration_note='automation pending')) THEN 4
+            WHEN c.state='accepted' AND progress.phase IN ('starting','running','finalizing') THEN 3
+            WHEN t.status IN ('backlog','ready','in_progress','validating','rework_queued') THEN 2
+            ELSE 1 END)
+         FROM tickets t JOIN active_projects p ON p.id=t.project_id
+         LEFT JOIN commands c ON c.id=t.execution_command
+         LEFT JOIN command_progress progress ON progress.command_id=c.id
+         WHERE ($1::text IS NULL OR t.project_id=$1) AND NOT t.draft
+            AND t.status NOT IN ('done','cancelled')
+            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
+        [overview_project.map(|id| id.to_string())], |r| r.get(0))?;
+    result.overview_attention = rank.map(|rank| match rank {
+        5 => OverviewAttention::Blocked, 4 => OverviewAttention::Questions,
+        3 => OverviewAttention::Working, 2 => OverviewAttention::Waiting,
+        _ => OverviewAttention::Completed,
+    });
     Ok(result)
 }
 
@@ -526,7 +547,7 @@ fn inbox_candidates_sql() -> &'static str {
          WHERE ($1::text IS NULL OR s.project_id=$1) AND $3<>'problems'
             AND NOT (q.state='pending' AND q.orchestration_note='automation pending')
         GROUP BY c.id
-        HAVING bool_and(q.state='answered')=$2::boolean
+        HAVING (NOT bool_or(q.state IN ('pending','rejected','answer_queued')))=$2::boolean
             AND ($4='' OR bool_or(strpos(factory_archive_lower(
                  COALESCE(factory_native_text(l.question_text),'')||' '||
                  COALESCE(factory_native_text(l.header),'')||' '||
@@ -711,6 +732,12 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_inbox_uses_the_same_actionable_states_as_the_desktop() {
+        let sql=inbox_candidates_sql();
+        assert!(sql.contains("NOT bool_or(q.state IN ('pending','rejected','answer_queued'))"));
+        assert!(!sql.contains("bool_and(q.state='answered')"));
+    }
     // Compile-only unless database tests are explicitly authorized.
     #[test]
     fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_search() {
@@ -735,7 +762,8 @@ mod tests {
                 requested_session:None,prompt:"Unsent draft".into(),images:vec![],
             },
         }).unwrap();
-        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,..Default::default()};
+        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,
+            overview_attention:Some(OverviewAttention::Waiting),..Default::default()};
         for (view,filter,search,bucket) in [
             ("overview",None,"",Bucket::Active),
             ("tasks",Some(selected.id),"",Bucket::Draft),
