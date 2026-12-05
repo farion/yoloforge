@@ -59,6 +59,8 @@ struct Entry {
     unix_ms: u64,
     registered_unix_ms: u64,
     sync_activity: std::sync::Mutex<BTreeMap<(ProjectId, RequestId), (Instant, String)>>,
+    checkout_verification: std::sync::Mutex<Option<project_sync_routes::PendingCheckoutVerification>>,
+    sync_storage: std::sync::Mutex<Option<project_sync::RunnerStorage>>,
 }
 const SYNC_ACTIVITY_LEASE: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -200,10 +202,16 @@ pub fn router_with_shutdown(
             post(model_gateway::cancel),
         )
         .route("/v1/runners/{id}/project-sync", get(project_sync_routes::list))
+        .route("/v1/runners/{id}/checkout-verification", get(project_sync_routes::checkout_verification).post(project_sync_routes::finish_checkout_verification))
+        .route("/v1/runners/{id}/sync-storage", post(project_sync_routes::report_sync_storage))
         .route("/v1/runners/{id}/project-sync/{project}", axum::routing::get(project_sync_routes::download)
             .put(project_sync_routes::offer).post(project_sync_routes::ack))
         .route("/v1/runners/{id}/project-sync/{project}/activity", post(project_sync_routes::activity))
         .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
+        .route("/v1/projects/{id}/integrations", get(project_sync_routes::integrations).put(project_sync_routes::personal_submission))
+        .route("/v1/projects/{id}/integrations/{sequence}/approve", post(project_sync_routes::approve_resolution))
+        .route("/v1/projects/{id}/integrations/{sequence}/retry", post(project_sync_routes::retry_personal_merger))
+        .route("/v1/runners/{runner}/sync/{project}/integrate", axum::routing::put(project_sync_routes::intent_submission))
         .route("/v1/projects/{id}/sync-repair", post(project_sync_routes::repair))
         .route("/v1/runners/{runner}/sync/{project}/repair", post(project_sync_routes::repair_receipt))
         .route(
@@ -865,6 +873,8 @@ async fn register(
             unix_ms: registered_unix_ms,
             registered_unix_ms,
             sync_activity: Default::default(),
+            checkout_verification: Default::default(),
+            sync_storage: Default::default(),
             resources: None,
         },
     );
@@ -1073,6 +1083,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
         let response = factory_protocol::desktop_reads::ViewResponse { snapshot,rows:read.rows,next:read.next,
             inbox_order:read.inbox_order,
             previous:read.previous,
@@ -1238,6 +1249,9 @@ async fn create_project(
             "Invalid project JSON",
         );
     };
+    if body.repository != "factory:managed" {
+        return error(StatusCode::BAD_REQUEST, ErrorCode::InvalidRequest, "New projects must be Factory-managed");
+    }
     db_call(body.request_id, move || app.store.create_project(body)).await
 }
 async fn set_project_mirror(
@@ -1252,7 +1266,7 @@ async fn set_project_mirror(
             "Invalid project mirror JSON",
         );
     };
-    db_call(body.request_id, move || app.store.set_project_mirror(id, body)).await
+    project_sync_routes::set_verified_mirror(app, id, body).await
 }
 async fn create_ticket(
     State(app): State<App>,

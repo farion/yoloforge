@@ -2294,6 +2294,9 @@ impl FormDialog {
         if self.path.ends_with("/mirror") && self.folder_picker.is_some() {
             return Err(crate::tr!("Die Ordnerauswahl ist noch geöffnet.").into());
         }
+        if self.path.ends_with("/mirror") {
+            return self.personal_path_payload(app);
+        }
         if self.is_project_editor() {
             if self.logo_picker.busy() {
                 return Err(crate::tr!("Die Bildauswahl ist noch geöffnet.").into());
@@ -2308,6 +2311,21 @@ impl FormDialog {
         } else {
             Ok(self.body.clone())
         }
+    }
+
+    fn personal_path_payload(&self, app: &App) -> Result<Value, String> {
+        let mut body = self.body.clone();
+        let path = body["path"].as_str().unwrap_or_default().trim();
+        if path.is_empty() { return Ok(body); }
+        let state = self.path.strip_prefix("/v1/projects/").and_then(|tail| tail.strip_suffix("/mirror"))
+            .and_then(|id| id.parse::<ProjectId>().ok())
+            .and_then(|id| app.snapshot.as_ref()?.project_sync.get(&id));
+        let verified = state.filter(|s| s.conflict.is_empty()).and_then(|s| s.head.as_deref())
+            .and_then(|head| crate::personal_checkout::checked_copy(path, head).ok())
+            .and_then(|path| path.into_os_string().into_string().ok())
+            .ok_or_else(|| crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.").to_owned())?;
+        body["path"] = json!(verified);
+        Ok(body)
     }
 
     pub(crate) fn saves_project_settings(&self) -> bool {
@@ -2394,34 +2412,9 @@ impl FormDialog {
     }
 
     fn project_fields(&mut self, ui: &mut egui::Ui, app: &mut App) -> Option<&'static str> {
-        use std::sync::mpsc::TryRecvError;
-
-        if let Some(picker) = &self.folder_picker {
-            match picker.try_recv() {
-                Ok(path) => {
-                    if let Some(path) = path {
-                        self.body["repository"] = json!(path);
-                        self.error = None;
-                    }
-                    self.folder_picker = None;
-                }
-                Err(TryRecvError::Empty) => {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
-                }
-                Err(TryRecvError::Disconnected) => self.folder_picker = None,
-            }
-        }
         let editing = self.method == "PATCH";
-        let path_locked = self.path.strip_prefix("/v1/projects/")
-            .and_then(|id| id.parse::<ProjectId>().ok())
-            .is_some_and(|id| app.snapshot.as_ref().is_some_and(|s|
-                s.streams.iter().any(|stream| stream.project_id == id)));
         let mut name = self.body["name"].as_str().unwrap_or("").to_owned();
         let mut key = self.body["key"].as_str().unwrap_or("").to_owned();
-        let mut path = self.body["repository"].as_str().unwrap_or("").to_owned();
-        let mut branch = self.body["base_branch"].as_str().unwrap_or("main").to_owned();
-        let mut source = self.body["_repository_kind"].as_str()
-            .unwrap_or_else(|| repository_kind(&path)).to_owned();
         let mut changed = false;
         let name_field = design::settings_field(ui, "Name", |ui| {
             ui.add(design::singleline(&mut name).desired_width(f32::INFINITY))
@@ -2438,106 +2431,7 @@ impl FormDialog {
             egui::Id::new("test-project-basic-field-rects"),
             [name_field.rect, key_field.rect],
         ));
-        design::settings_field(ui, crate::tr!("Projektquelle"), |ui| {
-            let selected = match source.as_str() {
-                "local" => crate::tr!("Lokaler Ordner"),
-                "runner" => crate::tr!("Pfad auf dem Runner"),
-                "git" => crate::tr!("Git-Repository"),
-                _ => crate::tr!("Factory-verwaltet"),
-            };
-            let blocked = path_locked.then_some(crate::tr!("Die Projektquelle ist durch bestehende Arbeitsbereiche gesperrt."));
-            design::action_scope(ui, blocked, |ui| {
-                let selector = egui::ComboBox::from_id_salt("project-repository-kind")
-                    .selected_text(selected)
-                    .width(ui.available_width())
-                    .show_ui(ui, |ui| {
-                        for (value, label) in [
-                            ("managed", crate::tr!("Factory-verwaltet")),
-                            ("local", crate::tr!("Lokaler Ordner")),
-                            ("runner", crate::tr!("Pfad auf dem Runner")),
-                            ("git", crate::tr!("Git-Repository")),
-                        ] {
-                            if design::navigation_row(ui, &label, source == value, None).clicked() {
-                                source = value.into();
-                                path = if value == "managed" { "factory:managed".into() } else { String::new() };
-                                branch = "main".into();
-                                changed = true;
-                                ui.close();
-                            }
-                        }
-                    });
-                design::action_tooltip(ui, selector.response, None);
-            });
-        });
-        if source == "local" {
-            design::settings_field(ui, crate::tr!("Lokaler Ordner"), |ui| {
-                ui.add_enabled_ui(!path_locked && self.folder_picker.is_none(), |ui| {
-                    ui.horizontal(|ui| {
-                        let width = (ui.available_width() - design::ICON_BUTTON_SIZE
-                            - ui.spacing().item_spacing.x - design::INPUT_MARGIN.sum().x).max(1.0);
-                        let path_field = ui.add(
-                            design::singleline(&mut path)
-                                .hint_text(design::input_hint(crate::tr!("/pfad/zum/projekt")))
-                                .desired_width(width),
-                        );
-                        changed |= path_field.changed();
-                        let folder = design::icon_button(
-                            ui, egui_phosphor::regular::FOLDER_OPEN, crate::tr!("Projektordner auswählen"),
-                            design::pending(self.request.is_some()).or(design::picking(self.folder_picker.is_some()))
-                                .or(path_locked.then_some(crate::tr!("Die Projektquelle ist durch bestehende Arbeitsbereiche gesperrt."))),
-                        );
-                        #[cfg(test)]
-                        ui.ctx().data_mut(|d| d.insert_temp(
-                            egui::Id::new("test-project-field-rects"),
-                            [name_field.rect, key_field.rect, path_field.rect, folder.rect],
-                        ));
-                        if folder.clicked() {
-                            let (send, receive) = std::sync::mpsc::channel();
-                            let ctx = ui.ctx().clone();
-                            let current = std::path::PathBuf::from(path.trim());
-                            std::thread::spawn(move || {
-                                let mut picker = rfd::FileDialog::new().set_title(crate::tr!("Projektordner auswählen"));
-                                if current.is_dir() {
-                                    picker = picker.set_directory(current);
-                                }
-                                let _ = send.send(picker.pick_folder().and_then(|path| path.into_os_string().into_string().ok()));
-                                ctx.request_repaint();
-                            });
-                            self.folder_picker = Some(receive);
-                        }
-                    });
-                });
-            });
-        } else if source == "runner" {
-            design::settings_field(ui, crate::tr!("Pfad auf dem Runner"), |ui| {
-                changed |= ui.add_enabled(!path_locked, design::singleline(&mut path)
-                    .hint_text(design::input_hint(crate::tr!("/srv/projekte/mein-projekt")))
-                    .desired_width(f32::INFINITY)).changed();
-            });
-            design::settings_field(ui, crate::tr!("Basisbranch"), |ui| {
-                changed |= ui.add_enabled(!path_locked, design::singleline(&mut branch)
-                    .hint_text(design::input_hint("main"))
-                    .desired_width(f32::INFINITY)).changed();
-            });
-        } else if source == "git" {
-            design::settings_field(ui, crate::tr!("Git-Repository"), |ui| {
-                changed |= ui.add_enabled(!path_locked, design::singleline(&mut path)
-                    .hint_text(design::input_hint("https://github.com/organisation/projekt.git"))
-                    .desired_width(f32::INFINITY)).changed();
-            });
-            design::settings_field(ui, crate::tr!("Basisbranch"), |ui| {
-                changed |= ui.add_enabled(!path_locked, design::singleline(&mut branch)
-                    .hint_text(design::input_hint("main"))
-                    .desired_width(f32::INFINITY)).changed();
-            });
-        } else {
-            ui.colored_label(MUTED, crate::tr!("Das Repository wird vom ausgewählten Runner verwaltet."));
-        }
-        if path_locked {
-            ui.colored_label(MUTED, crate::tr!("Die Projektquelle ist nach dem Anlegen von Workspaces festgeschrieben."));
-        } else if editing && path.is_empty() {
-            ui.colored_label(MUTED, crate::tr!("Ohne neuen Pfad bleibt das bisherige Repository unverändert."));
-        }
+        ui.colored_label(MUTED, crate::tr!("Das Repository wird von der Factory verwaltet."));
         if !editing {
             ui.add_space(8.0);
             design::settings_field(ui, crate::tr!("Runner-Zuordnung"), |ui| {
@@ -2551,14 +2445,9 @@ impl FormDialog {
             self.error = None;
             self.body["name"] = json!(name);
             self.body["key"] = json!(key);
-            self.body["repository"] = json!(path);
-            self.body["base_branch"] = json!(branch);
-            self.body["_repository_kind"] = json!(source);
         }
-        design::picking(self.folder_picker.is_some() || self.logo_picker.busy())
+        design::picking(self.logo_picker.busy())
             .or(name.trim().is_empty().then_some(crate::tr!("Gib einen Namen ein.")))
-            .or((source != "managed" && path.trim().is_empty())
-                .then_some(crate::tr!("Gib die Repository-Adresse oder den lokalen Repository-Pfad ein.")))
     }
 
     fn runner_mapping_field(&mut self, ui: &mut egui::Ui, app: &App) {
@@ -2693,27 +2582,7 @@ impl FormDialog {
         });
         self.body["runner_id"] = json!(runner);
         self.body["path"] = json!(path.trim());
-        if !path.trim().is_empty() {
-            let state = app.snapshot.as_ref().and_then(|snapshot| {
-                snapshot.commands.iter()
-                    .filter(|command| command.runner_id == runner)
-                    .filter(|command| command.workspace_spec.as_ref()
-                        .and_then(|spec| spec.setup.as_ref())
-                        .is_some_and(|setup| setup.repository_source == CHECKPOINT_RETURN
-                            && setup.repository_path == path.trim()))
-                    .max_by_key(|command| command.created_unix_ms)
-                    .map(|command| command.state)
-            });
-            let status = match state {
-                Some(CommandState::Pending) => crate::tr!("Spiegelung wartet auf den lokalen Runner."),
-                Some(CommandState::Accepted) => crate::tr!("Spiegelung läuft."),
-                Some(CommandState::Succeeded) => crate::tr!("Spiegelung zuletzt erfolgreich bestätigt."),
-                Some(CommandState::Failed) => crate::tr!("Spiegelung ist blockiert. Details stehen im Log."),
-                None => crate::tr!("Spiegelung wird nach dem nächsten bestätigten Projektstand eingeplant."),
-            };
-            ui.colored_label(MUTED, status);
-        }
-        ui.colored_label(MUTED, crate::tr!("Leer speichern entfernt die Spiegelkopie. Lokale Änderungen werden nie überschrieben."));
+        ui.colored_label(MUTED, crate::tr!("Die Arbeitskopie selbst verschieben; hier nur den neuen Pfad registrieren."));
         self.folder_picker.is_none()
     }
 
@@ -2724,30 +2593,6 @@ impl FormDialog {
         }
         let name = body["name"].as_str().unwrap_or("").trim().to_owned();
         let key = body["key"].as_str().unwrap_or("").trim().to_ascii_uppercase();
-        let source = body["_repository_kind"].as_str()
-            .unwrap_or_else(|| repository_kind(body["repository"].as_str().unwrap_or("")));
-        let mut path = body["repository"].as_str().unwrap_or("").trim().to_owned();
-        let mut branch = body["base_branch"].as_str().unwrap_or("main").trim().to_owned();
-        match source {
-            "managed" => {
-                path = "factory:managed".into();
-                branch = "main".into();
-            }
-            "local" => branch = local_project_branch(&path)?,
-            "runner" => {
-                if !absolute_repository_path(&path) {
-                    return Err(crate::tr!("Bitte einen absoluten Pfad auf dem Runner angeben.").into());
-                }
-                validate_base_branch(&branch)?;
-            }
-            "git" => {
-                if path.is_empty() || absolute_repository_path(&path) || path == "factory:managed" {
-                    return Err(crate::tr!("Bitte eine Git-Repository-URL angeben.").into());
-                }
-                validate_base_branch(&branch)?;
-            }
-            _ => return Err(crate::tr!("Bitte eine gültige Projektquelle auswählen.").into()),
-        }
         body.as_object_mut().unwrap().remove("_repository_kind");
         let existing = self.path.strip_prefix("/v1/projects/")
             .and_then(|id| id.parse::<ProjectId>().ok())
@@ -2766,14 +2611,12 @@ impl FormDialog {
             return Err(crate::tr!("Das Projektkürzel darf nicht leer sein.").into());
         }
         body["key"] = json!((!key.is_empty()).then_some(key));
-        if self.method == "PATCH"
-            && (path.is_empty() || existing.is_some_and(|p| p.repository == path))
-        {
+        if self.method == "PATCH" {
             body["repository"] = Value::Null;
             body["base_branch"] = Value::Null;
         } else {
-            body["base_branch"] = json!(branch);
-            body["repository"] = json!(path);
+            body["base_branch"] = json!("main");
+            body["repository"] = json!("factory:managed");
         }
         Ok(body)
     }
@@ -3100,6 +2943,11 @@ impl FormDialog {
                         return false;
                     }
                 }
+            } else if self.path.ends_with("/mirror") {
+                match self.personal_path_payload(app) {
+                    Ok(body) => body,
+                    Err(error) => { app.notice_error(error); return false; }
+                }
             } else {
                 self.body.clone()
             };
@@ -3228,31 +3076,6 @@ pub(crate) fn same_form_body(method: &str, path: &str, first: &Value, second: &V
     }
     first.get("project_id") == second.get("project_id")
         && (!is_project_update(method, path) || first.get("name").is_some() == second.get("name").is_some())
-}
-
-fn absolute_repository_path(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    path.starts_with('/') || path.starts_with("\\\\")
-        || (bytes.first().is_some_and(u8::is_ascii_alphabetic)
-            && matches!(bytes.get(1..3), Some(b":\\" | b":/")))
-}
-
-fn repository_kind(repository: &str) -> &'static str {
-    if repository == "factory:managed" || repository.is_empty() {
-        "managed"
-    } else if absolute_repository_path(repository) {
-        if std::path::Path::new(repository).exists() { "local" } else { "runner" }
-    } else {
-        "git"
-    }
-}
-
-fn validate_base_branch(branch: &str) -> Result<(), String> {
-    if branch.is_empty() || branch.len() > 200 || branch.chars().any(char::is_control) {
-        Err(crate::tr!("Bitte einen gültigen Basisbranch angeben.").into())
-    } else {
-        Ok(())
-    }
 }
 
 /// Read only: preparing or creating a missing repository remains a runner job.
@@ -4249,7 +4072,7 @@ mod tests {
     }
 
     #[test]
-    fn project_editor_supports_managed_local_runner_and_git_sources() {
+    fn project_editor_creates_managed_projects_even_with_legacy_drafts() {
         let mut app = crate::tests::fixture();
         app.project_editor(None);
         let Some(Dialog::Form(mut form)) = app.dialog.take() else { panic!("expected project form") };
@@ -4274,8 +4097,8 @@ mod tests {
         let request = form.project_request(&app).unwrap();
         assert_eq!(request["name"], "Neues Projekt");
         assert_eq!(request["key"], "WOAI");
-        assert_eq!(request["repository"], path);
-        assert_eq!(request["base_branch"], "develop");
+        assert_eq!(request["repository"], "factory:managed");
+        assert_eq!(request["base_branch"], "main");
         assert!(request.get("setup").is_none());
         assert!(request.get("runner_id").is_none());
         assert!(request.get("runner_mapping").is_none());
@@ -4283,14 +4106,14 @@ mod tests {
         form.body["repository"] = json!("/srv/projects/example");
         form.body["base_branch"] = json!("release");
         let request = form.project_request(&app).unwrap();
-        assert_eq!(request["repository"], "/srv/projects/example");
-        assert_eq!(request["base_branch"], "release");
+        assert_eq!(request["repository"], "factory:managed");
+        assert_eq!(request["base_branch"], "main");
         form.body["_repository_kind"] = json!("git");
         form.body["repository"] = json!("git@example.test:team/project.git");
         form.body["base_branch"] = json!("develop");
         let request = form.project_request(&app).unwrap();
-        assert_eq!(request["repository"], "git@example.test:team/project.git");
-        assert_eq!(request["base_branch"], "develop");
+        assert_eq!(request["repository"], "factory:managed");
+        assert_eq!(request["base_branch"], "main");
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         form.body["runner_mapping"] = json!(ProjectRunnerMapping::Runner(runner));
         let request = form.project_request(&app).unwrap();

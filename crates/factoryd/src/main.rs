@@ -17,6 +17,9 @@ struct Args {
     /// Local state prefix, including bundled PostgreSQL when DATABASE_URL is absent.
     #[arg(long, default_value = ".factory-data/factory")]
     database: PathBuf,
+    /// Persistent bare Git repository directory. Copy and verify the current directory before switching.
+    #[arg(long)]
+    project_sync_root: Option<PathBuf>,
     /// Permit a container interface bind. Publish its port on host loopback only.
     #[arg(long)]
     allow_container_network: bool,
@@ -69,7 +72,7 @@ async fn main() -> Result<()> {
         args.listen.ip().is_loopback() || args.allow_container_network,
         "foundation server requires loopback binding; use an SSH tunnel"
     );
-    let store = factoryd::store::Store::open(&args.database)
+    let store = factoryd::store::Store::open_with_git_root(&args.database, args.project_sync_root.as_deref())
         .context("cannot initialize Factory database")?;
     let mut mcp_key = args.database.as_os_str().to_os_string();
     mcp_key.push(".mcp-key");
@@ -174,6 +177,7 @@ async fn main() -> Result<()> {
             if !matches!(
                 tokio::task::spawn_blocking(move || {
                     store.expire_releases()?;
+                    store.integration_tick()?;
                     store.merger_tick()?;
                     if periodic {
                         store.supervisor_tick(now)?;

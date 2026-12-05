@@ -40,6 +40,9 @@ pub enum Event {
     SessionContext(CommandId, Option<u64>, Result<factory_protocol::desktop_reads::SessionContext,String>),
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
+    IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
+    PersonalCopies(ProjectId, u64, Vec<crate::personal_checkout::Copy>, bool),
+    IntegrationWrite(ProjectId, Result<project_sync::Integration, Failure>),
 }
 
 pub struct Envelope {
@@ -531,6 +534,59 @@ impl Backend {
                 id,
                 perform_request(&client, &method, &path, &body).await,
             ));
+        });
+    }
+    pub(crate) fn integrations(&self, project: ProjectId, revision: u64, before: Option<u64>) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let mut path = format!("/v1/projects/{project}/integrations");
+            if let Some(before) = before { path.push_str(&format!("?before={before}")); }
+            let result = perform_request(&client, "GET", &path, &Value::Null).await.and_then(decode_integration);
+            sender.send(Event::IntegrationPage(project, revision, result));
+        });
+    }
+    pub(crate) fn inspect_personal(&self, project: ProjectId, revision: u64, registered: Vec<(RunnerId, String)>, head: String) {
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let result = tokio::task::spawn_blocking(move || {
+                let mut failed = false;
+                let copies = registered.into_iter().filter_map(|(runner, path)| match crate::personal_checkout::inspect(runner, path, &head) {
+                    Ok(copy) => Some(copy), Err(_) => { failed = true; None }
+                }).collect();
+                (copies, failed)
+            }).await.unwrap_or_default();
+            sender.send(Event::PersonalCopies(project, revision, result.0, result.1));
+        });
+    }
+    pub(crate) fn submit_personal(&self, project: ProjectId, runner: RunnerId, path: String, head: String, oid: String) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let result = match tokio::task::spawn_blocking({ let oid = oid.clone(); move || crate::personal_checkout::bundle(&path, &head, &oid) }).await {
+                Ok(Ok((_dir, bundle))) => client.submit_integration(&format!("/v1/projects/{project}/integrations"), None,
+                    &project_sync::PersonalSubmission { oid, runner }, &bundle).await.map_err(Failure::from),
+                _ => Err(Failure { uncertain: false, message: "Could not bundle selected commit".into() }),
+            };
+            sender.send(Event::IntegrationWrite(project, result));
+        });
+    }
+    pub(crate) fn approve_integration(&self, project: ProjectId, sequence: u64, input: project_sync::ApproveResolution) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let path = format!("/v1/projects/{project}/integrations/{sequence}/approve");
+            let result = perform_request(&client, "POST", &path, &serde_json::json!(input)).await.and_then(decode_integration);
+            sender.send(Event::IntegrationWrite(project, result));
+        });
+    }
+    pub(crate) fn retry_personal_merger(&self, project: ProjectId, sequence: u64) {
+        let Some(client) = self.client.clone() else { return; };
+        let sender = self.sender();
+        self.runtime.spawn(async move {
+            let path = format!("/v1/projects/{project}/integrations/{sequence}/retry");
+            let result = perform_request(&client, "POST", &path, &serde_json::json!({})).await.and_then(decode_integration);
+            sender.send(Event::IntegrationWrite(project, result));
         });
     }
     pub fn reconcile(&self, id: u64, method: String, path: String, body: Value) {
@@ -1477,6 +1533,10 @@ async fn oauth_completion_status(client: &FactoryClient, path: &str, body: &Valu
     } else if matches!(outcome["state"].as_str(), Some("completing" | "not_started")) {
         Err(Failure { message: format!("OAuth completion status: {}", outcome["state"]), uncertain: true })
     } else { Err(malformed()) }
+}
+
+fn decode_integration<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
+    serde_json::from_value(value).map_err(|error| Failure { message: error.to_string(), uncertain: true })
 }
 
 async fn perform_request(

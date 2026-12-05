@@ -1,8 +1,89 @@
-use factory_core::{ProjectId, RegistrationId, RequestId, RunnerId};
+use factory_core::{CommandId, ProjectId, RegistrationId, RequestId, RunnerId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const REPAIR_CAPABILITY: &str = "project-sync-repair-v1";
+pub const INTEGRATION_CAPABILITY: &str = "project-integration-v1";
+pub const CHECKOUT_VERIFICATION_CAPABILITY: &str = "personal-checkout-verification-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CheckoutVerification {
+    pub request: RequestId,
+    pub path: String,
+    pub base: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CheckoutVerificationResult {
+    pub request: RequestId,
+    pub verified: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesystemScope {
+    #[default]
+    Unknown,
+    Host,
+    Container,
+}
+
+impl FilesystemScope {
+    pub fn current() -> Self {
+        if std::env::var_os("FACTORY_FILESYSTEM_SCOPE").is_some_and(|scope| scope == "container")
+            || std::path::Path::new("/.dockerenv").exists()
+            || std::path::Path::new("/run/.containerenv").exists()
+        { Self::Container } else { Self::Host }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RunnerStorage {
+    pub workspace_root: String,
+    pub filesystem: FilesystemScope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IntegrationStatus { Queued, Conflict, Proposed, Integrated }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Integration {
+    pub sequence: u64,
+    pub source: String,
+    pub command: Option<CommandId>,
+    pub oid: String,
+    pub status: IntegrationStatus,
+    pub base: Option<String>,
+    pub resolution: Option<String>,
+    pub result: Option<String>,
+    #[serde(default)]
+    pub merger_retry_available: bool,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct IntegrationQuery { pub before: Option<u64> }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct IntegrationPage {
+    pub entries: Vec<Integration>,
+    pub next_before: Option<u64>,
+    #[serde(default)]
+    pub factory_git_path: Option<String>,
+    #[serde(default)]
+    pub factory_filesystem: FilesystemScope,
+    #[serde(default)]
+    pub runner_storage: BTreeMap<RunnerId, RunnerStorage>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PersonalSubmission { pub oid: String, pub runner: RunnerId }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct IntentSubmission { pub oid: String, pub command: CommandId, pub epoch: u64, pub base: Option<String> }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ApproveResolution { pub base: String, pub resolution: String }
 
 /// Per-project evidence. An observed cache tip alone is not a checkout receipt.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -18,6 +99,8 @@ pub struct Repair {
     pub request_id: RequestId,
     pub revision: u64,
     pub runners: Vec<RunnerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -66,6 +149,12 @@ pub struct Project {
     pub legacy: Option<String>,
     pub external: Option<String>,
     pub initialize: bool,
+    /// Only bootstrap sources can be offered automatically. After bootstrap
+    /// a published commit must enter through an explicit integration request.
+    #[serde(default)]
+    pub authoritative: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub personal: Vec<String>,
     pub state: State,
 }
 

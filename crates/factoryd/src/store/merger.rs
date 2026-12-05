@@ -143,6 +143,27 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             || owner.runner_id != latest.runner_id || owner.ownership_epoch != latest.ownership_epoch
             || super::sessions::closed(tx, source.session_root())?
         { continue; }
+        use factory_protocol::project_sync::IntegrationStatus;
+        let integration = super::project_integrations::intent_entry(tx, source.id)?;
+        let central_conflict = integration.as_ref().is_some_and(|row| row.status == IntegrationStatus::Conflict);
+        if let Some(row) = &integration {
+            if row.status == IntegrationStatus::Integrated {
+                super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis im Factory-Stand bestätigt.")?;
+                super::delivery::clear(tx, ticket.id, "integration")?;
+                continue;
+            }
+            if ticket.routing_note != INTEGRATION_WAITING_NOTE {
+                ticket.status = TicketState::InProgress;
+                ticket.routing_note = INTEGRATION_WAITING_NOTE.into();
+                super::scheduler::save_ticket(tx, &mut ticket)?;
+            }
+            if row.status == IntegrationStatus::Proposed {
+                super::desktop::require_intent_attention(tx, &ticket,
+                    "Der Merger hat einen Lösungsvorschlag erstellt. In Sync prüfen und die Konfliktlösung bestätigen.")?;
+                continue;
+            }
+            if !central_conflict { continue; }
+        }
         if publication_was_confirmed(summary) && latest.state == CommandState::Succeeded {
             super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;
             super::delivery::clear(tx, ticket.id, "integration")?;
@@ -162,7 +183,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         if ticket.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
             super::delivery::clear(tx, ticket.id, "integration")?;
         }
-        let note = INTEGRATION_RETRY_NOTE;
+        let note = if central_conflict { INTEGRATION_WAITING_NOTE } else { INTEGRATION_RETRY_NOTE };
         if ticket.status != TicketState::InProgress || ticket.routing_note != note {
             ticket.status = TicketState::InProgress;
             ticket.routing_note = note.into();
@@ -170,20 +191,31 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         }
         if !super::delivery::ready(tx, ticket.id, "integration")? { continue; }
         super::delivery::defer(tx, ticket.id, "integration")?;
-        let merge = !summary.lines().take(2).any(|line| line.contains(LOCAL_PUBLICATION_CLEAN_PREVIEW))
+        let merge = central_conflict || !summary.lines().take(2).any(|line| line.contains(LOCAL_PUBLICATION_CLEAN_PREVIEW))
             && (summary.starts_with(PUBLICATION_CONFLICT_PREFIX)
                 || reviewed_merger(&latest)
                 || (checkout_overlap && !summary.contains("Git output exceeds inspection limit")));
         let (model, prompt) = if merge {
+            if central_conflict && tx.query_row("SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
+                JOIN command_agents a ON a.command_id=c.id WHERE s.project_id=$1 AND c.state IN ('pending','accepted')
+                AND a.role=$2)",
+                params![owner.project_id.to_string(),MERGER_ROLE], |r| r.get::<_, bool>(0))? { continue; }
             let model = match super::models::role_selection(tx, owner.project_id, MERGER_ROLE) {
                 Ok(model) => model,
                 Err(StoreError::Invalid(_)) => continue,
                 Err(error) => return Err(error),
             };
+            if central_conflict && model.is_none() {
+                super::desktop::require_intent_attention(tx, &ticket,
+                    "Git-Konflikt. In den Projekteinstellungen ein Merger-Modell auswählen; der gespeicherte Commit bleibt in Sync sichtbar.")?;
+                continue;
+            }
             // Retry in the same worktree, against a newly pinned target.
             let diagnosis: String = summary.split("\n\nAgentenergebnis:").next().unwrap_or("")
                 .chars().filter(|c| !c.is_control() || *c == '\n').take(2048).collect();
-            (model, format!("{MERGE_PARENT_PREFIX}{}\n{MERGER_RECOVERY_PROMPT_MARKER}\n{REVIEWED_MERGER_POLICY}\n{}",
+            let pin = integration.as_ref().and_then(|row| row.base.as_deref())
+                .map_or_else(String::new, |base| format!("{INTEGRATION_BASE_PREFIX}{base}\n"));
+            (model, format!("{MERGE_PARENT_PREFIX}{}\n{pin}{MERGER_RECOVERY_PROMPT_MARKER}\n{REVIEWED_MERGER_POLICY}\n{}",
                 approval.id, embedded_prompt!("merger/retry-reviewed-delivery.md", diagnosis = diagnosis)))
         } else {
             (None, format!("{DIRECT_MERGE_PREFIX}{}", source.id))
@@ -220,7 +252,8 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                     params![next.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                 ticket.execution_command = Some(next.id);
-                ticket.routing_note = if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
+                ticket.routing_note = if central_conflict { INTEGRATION_WAITING_NOTE }
+                else if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
                     else { "Übernahme des geprüften Stands eingereiht." }.into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
                 event(tx, "publication.retry_queued", ticket.id.to_string(), &serde_json::json!({

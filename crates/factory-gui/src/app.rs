@@ -219,6 +219,7 @@ pub struct App {
     reported_session_failures: BTreeSet<CommandId>,
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
+    pub(crate) sync_details: crate::project_sync_view::Details,
     pub local_runners_busy: bool,
     pub(crate) restarting_runner: Option<RunnerId>,
     pub action_errors: Vec<(u64, String)>,
@@ -365,6 +366,7 @@ impl App {
         let mut app = Self {
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
+            sync_details: Default::default(),
             session_prompts: BTreeMap::new(),
             queued_session_prompts: BTreeMap::new(),
             rejected_session_prompts: BTreeMap::new(),
@@ -3210,6 +3212,31 @@ impl App {
                     }
                     Err(e) => self.notice_error(e),
                 },
+                Event::IntegrationPage(project, revision, result) => {
+                    if self.sync_details.matches(project, revision) {
+                        self.sync_details.loading = false;
+                        match result {
+                            Ok(page) => self.sync_details.page = Some(page),
+                            Err(_) => self.notice_error(crate::tr!("Integrationsverlauf konnte nicht geladen werden. Erneut abrufen.")),
+                        }
+                    }
+                }
+                Event::PersonalCopies(project, revision, copies, failed) => {
+                    if self.sync_details.matches(project, revision) {
+                        self.sync_details.copies = copies;
+                        if failed { self.notice_error(crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")); }
+                    }
+                }
+                Event::IntegrationWrite(project, result) => {
+                    if self.sync_details.project == Some(project) {
+                        self.sync_details.writing = false;
+                        match result {
+                            Ok(_) => self.notice(crate::tr!("Integrationsauftrag gespeichert.")),
+                            Err(_) => self.notice_error(crate::tr!("Integration nicht bestätigt. Sync aktualisieren und bei Bedarf erneut versuchen.")),
+                        }
+                        self.sync_details.refresh = true;
+                    }
+                }
                 Event::TaskHistory(dialog, before, result) => {
                     if let Some(Dialog::Task(task) | Dialog::IntentHistory { task, .. }) = &mut self.dialog {
                         if task.id == dialog {

@@ -91,6 +91,26 @@ impl FactoryClient {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-sync", self.base))
             .header(RUNNER_HEADER, reg.to_string()).send().await).await
     }
+    pub async fn checkout_verification(&self, runner: RunnerId, reg: RegistrationId) -> Result<Option<project_sync::CheckoutVerification>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/checkout-verification", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).send().await).await
+    }
+    pub async fn report_sync_storage(&self, runner: RunnerId, reg: RegistrationId, storage: &project_sync::RunnerStorage) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/sync-storage", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).json(storage).send().await).await
+    }
+    pub async fn finish_checkout_verification(&self, runner: RunnerId, reg: RegistrationId, result: &project_sync::CheckoutVerificationResult) -> Result<(), ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/checkout-verification", self.base))
+            .header(RUNNER_HEADER, reg.to_string()).json(result).send().await).await
+    }
+    pub async fn submit_integration<T: Serialize + ?Sized>(&self, path: &str, registration: Option<RegistrationId>,
+        input: &T, bundle: &std::path::Path) -> Result<project_sync::Integration, ClientError> {
+        let file = tokio::fs::File::open(bundle).await.map_err(|_| ClientError::InvalidResponse)?;
+        let len = file.metadata().await.map_err(|_| ClientError::InvalidResponse)?.len();
+        let mut request = self.bundles.put(format!("{}{path}", self.base)).query(input);
+        if let Some(registration) = registration { request = request.header(RUNNER_HEADER, registration.to_string()); }
+        Self::decode(request.header(header::CONTENT_LENGTH, len).body(file).send().await).await
+    }
     pub async fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input, path: Option<&std::path::Path>) -> Result<project_sync::State> {
         let request = self.bundles.put(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
             .header(RUNNER_HEADER, input.registration.to_string()).query(input);
@@ -360,6 +380,8 @@ impl FactoryClient {
         let request = if method == "POST" && path.starts_with("/v1/model-settings/accesses/")
             && path.ends_with("/openai/oauth/complete") {
             request.timeout(Duration::from_secs(310))
+        } else if method == "PUT" && path.starts_with("/v1/projects/") && path.ends_with("/mirror") {
+            request.timeout(Duration::from_secs(25))
         } else {
             request
         };

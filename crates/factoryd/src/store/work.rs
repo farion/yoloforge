@@ -409,6 +409,19 @@ impl Store {
             source.intent_key.as_deref().or(Some(intent_key)))
     }
 
+    pub(super) fn enqueue_personal_merger(
+        tx: &Transaction<'_>, owner: &Workstream, body: &EnqueueCommand,
+        model: &factory_protocol::models::ModelSelection, prepare: &RunnerCommand,
+    ) -> Result<RunnerCommand> {
+        let workspace = prepare.workspace_spec.as_ref().ok_or(StoreError::WorkConflict)?;
+        if prepare.stream_id != owner.id || prepare.runner_id != owner.runner_id
+            || prepare.ownership_epoch != owner.ownership_epoch || workspace.project_id != owner.project_id {
+            return Err(StoreError::WorkConflict);
+        }
+        Self::enqueue_with_result_origin(tx, owner.id, body, None, MERGER_ROLE, Some(model),
+            Some((&Default::default(), &McpProfile::default())), None, None, false, false, false, Some(workspace), false, None)
+    }
+
     pub(super) fn enqueue_manual_turn(
         tx: &Transaction<'_>, id: StreamId, body: &EnqueueCommand, previous: CommandId,
         pinned: &factory_protocol::models::ModelSelection,
@@ -1168,7 +1181,8 @@ impl Store {
                 if merger || approved_publication {
                     let (state, note) = if publication_blocked {
                         if approved_publication || reviewed_merge {
-                            (TicketState::InProgress, INTEGRATION_RETRY_NOTE)
+                            (TicketState::InProgress, if matches!(&value.result, Some(CommandOutput::Agent { agent })
+                                if agent.summary.starts_with(INTEGRATION_WAITING_NOTE)) { INTEGRATION_WAITING_NOTE } else { INTEGRATION_RETRY_NOTE })
                         } else {
                             (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
                         }
@@ -1235,7 +1249,7 @@ pub(super) fn can_continue_after(parent: &RunnerCommand, recover_failed: bool) -
                 if agent.phase == AgentPhase::Interrupted || (recover_failed && agent.phase == AgentPhase::Failed))))
 }
 
-pub(super) fn absolute_runner_path(path: &str) -> bool {
+pub(crate) fn absolute_runner_path(path: &str) -> bool {
     let bytes = path.as_bytes();
     path.starts_with('/') || path.starts_with("\\\\")
         || (bytes.first().is_some_and(u8::is_ascii_alphabetic)

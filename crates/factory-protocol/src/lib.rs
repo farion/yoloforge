@@ -541,6 +541,8 @@ pub struct CommandExecutionContext {
     pub tickets: Vec<Ticket>,
     pub project_has_active_commands: bool,
     pub is_latest_stream_agent: bool,
+    #[serde(default)]
+    pub factory_managed: bool,
 }
 
 impl Snapshot {

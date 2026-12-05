@@ -17,6 +17,8 @@ COPY --from=build /src/target/release/factory-runner /usr/local/bin/factory-runn
 COPY deploy/install-opencode.sh /tmp/install-opencode.sh
 RUN sh /tmp/install-opencode.sh && rm /tmp/install-opencode.sh
 ENV FACTORY_OPENCODE_BIN=/usr/local/bin/opencode
+ENV FACTORY_FILESYSTEM_SCOPE=container
 WORKDIR /data
+VOLUME ["/data"]
 USER 10001:10001
 ENTRYPOINT ["/usr/local/bin/factory-runner"]

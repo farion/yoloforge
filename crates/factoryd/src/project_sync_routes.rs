@@ -5,6 +5,147 @@ use futures_util::StreamExt;
 use tokio::io::AsyncWriteExt;
 use tokio_util::io::ReaderStream;
 
+const INTEGRATION_BUNDLE_LIMIT: u64 = 512 * 1024 * 1024;
+
+pub(super) struct PendingCheckoutVerification {
+    work: wire::CheckoutVerification,
+    reply: tokio::sync::oneshot::Sender<bool>,
+}
+
+pub(super) async fn set_verified_mirror(app: App, id: ProjectId, body: SetProjectMirror) -> Response {
+    let request = body.request_id;
+    if body.path.is_empty() {
+        return db_call(request, move || app.store.set_project_mirror(id, body)).await;
+    }
+    if body.path.len() > 4096 || body.path.chars().any(char::is_control) || !store::work::absolute_runner_path(&body.path) {
+        return db_error(StoreError::Invalid("Ungültiger Pfad zur persönlichen Arbeitskopie"), request);
+    }
+    let store = app.store.clone();
+    let base = match tokio::task::spawn_blocking(move || store.mirror_checkout_base(id)).await {
+        Ok(Ok(base)) => base,
+        Ok(Err(err)) => return db_error(err, request),
+        Err(_) => return db_error(StoreError::Internal, request),
+    };
+    let (reply, result) = tokio::sync::oneshot::channel();
+    let registration = {
+        let registry = app.registry.read().await;
+        let Some(entry) = registry.entries.get(&body.runner_id).filter(|entry|
+            ConnectionState::from_age(entry.seen.elapsed()) == ConnectionState::Online
+                && entry.input.capabilities.iter().any(|c| c == wire::CHECKOUT_VERIFICATION_CAPABILITY))
+        else { return db_error(StoreError::Invalid("Zuständigen Runner aktualisieren und verbinden, um die Arbeitskopie zu prüfen"), request); };
+        let mut pending = entry.checkout_verification.lock().unwrap();
+        if pending.as_ref().is_some_and(|job| !job.reply.is_closed()) {
+            return db_error(StoreError::Invalid("Der Runner prüft bereits eine Arbeitskopie. Danach erneut versuchen."), request);
+        }
+        *pending = Some(PendingCheckoutVerification {
+            work: wire::CheckoutVerification { request: RequestId::new(), path: body.path.clone(), base: base.clone() }, reply,
+        });
+        entry.registration
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(18), result).await {
+        Ok(Ok(true)) => {},
+        Ok(Ok(false)) => return db_error(StoreError::Invalid("Arbeitskopie auf dem Runner nicht geprüft. Checkout-Hauptordner und bestätigten Git-Stand prüfen."), request),
+        _ => return db_error(StoreError::Invalid("Runner hat den Pfad nicht rechtzeitig geprüft. Verbindung prüfen und erneut speichern."), request),
+    }
+    let registry = app.registry.read().await;
+    if registry.entries.get(&body.runner_id).is_none_or(|entry| entry.registration != registration) {
+        return db_error(StoreError::WorkConflict, request);
+    }
+    drop(registry);
+    db_call(request, move || app.store.set_verified_project_mirror(id, body, &base)).await
+}
+
+pub(super) async fn checkout_verification(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap) -> Response {
+    let registry = match runner_access(&app, runner, &headers).await { Ok(registry) => registry, Err(error) => return *error };
+    let pending = registry.entries[&runner].checkout_verification.lock().unwrap();
+    Json(pending.as_ref().filter(|job| !job.reply.is_closed()).map(|job| &job.work)).into_response()
+}
+
+pub(super) async fn finish_checkout_verification(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+    Json(input): Json<wire::CheckoutVerificationResult>) -> Response {
+    let registry = match runner_access(&app, runner, &headers).await { Ok(registry) => registry, Err(error) => return *error };
+    let mut pending = registry.entries[&runner].checkout_verification.lock().unwrap();
+    if pending.as_ref().is_none_or(|job| job.work.request != input.request || job.reply.is_closed()) {
+        return db_error(StoreError::WorkConflict, input.request);
+    }
+    if let Some(job) = pending.take() { let _ = job.reply.send(input.verified); }
+    Json(()).into_response()
+}
+
+async fn integration_bundle(body: Body) -> Result<tempfile::TempPath, StoreError> {
+    let (file, path) = tempfile::NamedTempFile::new().map_err(|_| StoreError::Internal)?.into_parts();
+    let mut file = tokio::fs::File::from_std(file);
+    let mut stream = body.into_data_stream();
+    let mut size = 0u64;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+    loop {
+        match tokio::time::timeout_at(deadline, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                size += chunk.len() as u64;
+                if size > INTEGRATION_BUNDLE_LIMIT { return Err(StoreError::Invalid("Git-Bundle ist größer als 512 MiB")); }
+                file.write_all(&chunk).await.map_err(|_| StoreError::Internal)?;
+            }
+            Ok(None) if size != 0 => break,
+            _ => return Err(StoreError::Invalid("Unvollständiger Git-Bundle-Upload")),
+        }
+    }
+    file.flush().await.map_err(|_| StoreError::Internal)?;
+    Ok(path)
+}
+
+pub(super) async fn integrations(State(app): State<App>, Path(project): Path<ProjectId>,
+    Query(input): Query<wire::IntegrationQuery>) -> Response {
+    let mut storage = BTreeMap::new();
+    {
+        let registry = app.registry.read().await;
+        storage.extend(registry.entries.iter().filter_map(|(&runner, entry)| {
+            if entry.seen.elapsed() >= UNREACHABLE_AFTER { return None; }
+            entry.sync_storage.lock().unwrap().clone().map(|storage| (runner, storage))
+        }).take(24));
+    }
+    db_call(RequestId::new(), move || {
+        let mut page = app.store.integrations(project, input)?;
+        page.runner_storage = storage;
+        Ok(page)
+    }).await
+}
+
+pub(super) async fn report_sync_storage(State(app): State<App>, Path(runner): Path<RunnerId>, headers: HeaderMap,
+    Json(input): Json<wire::RunnerStorage>) -> Response {
+    let registry = match runner_access(&app, runner, &headers).await { Ok(registry) => registry, Err(error) => return *error };
+    if input.workspace_root.len() > 2048 || input.workspace_root.chars().any(char::is_control)
+        || !store::work::absolute_runner_path(&input.workspace_root) {
+        return db_error(StoreError::Invalid("Ungültiger Runner-Speicherpfad"), RequestId::new());
+    }
+    *registry.entries[&runner].sync_storage.lock().unwrap() = Some(input);
+    Json(()).into_response()
+}
+
+pub(super) async fn personal_submission(State(app): State<App>, Path(project): Path<ProjectId>,
+    Query(input): Query<wire::PersonalSubmission>, body: Body) -> Response {
+    let request = RequestId::new();
+    let bundle = match integration_bundle(body).await { Ok(b) => b, Err(e) => return db_error(e, request) };
+    db_call(request, move || app.store.submit_personal(project, input, &bundle)).await
+}
+
+pub(super) async fn intent_submission(State(app): State<App>, Path((runner, project)): Path<(RunnerId, ProjectId)>,
+    headers: HeaderMap, Query(input): Query<wire::IntentSubmission>, body: Body) -> Response {
+    if let Err(e) = runner_access(&app, runner, &headers).await { return *e; }
+    let request = RequestId::new();
+    let bundle = match integration_bundle(body).await { Ok(b) => b, Err(e) => return db_error(e, request) };
+    if let Err(e) = runner_access(&app, runner, &headers).await { return *e; }
+    db_call(request, move || app.store.submit_intent(project, runner, input, &bundle)).await
+}
+
+pub(super) async fn approve_resolution(State(app): State<App>, Path((project, sequence)): Path<(ProjectId, u64)>,
+    Json(input): Json<wire::ApproveResolution>) -> Response {
+    db_call(RequestId::new(), move || app.store.approve_resolution(project, sequence, input)).await
+}
+
+pub(super) async fn retry_personal_merger(State(app): State<App>, Path((project, sequence)): Path<(ProjectId, u64)>) -> Response {
+    db_call(RequestId::new(), move || app.store.retry_personal_merger(project, sequence)).await
+}
+
 pub(super) async fn list(State(app): State<App>, Path(id): Path<RunnerId>, headers: HeaderMap) -> Response {
     if let Err(e) = runner_access(&app, id, &headers).await { return *e; }
     db_call(RequestId::new(), move || app.store.sync_projects(id)).await

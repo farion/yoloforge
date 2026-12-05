@@ -1635,9 +1635,10 @@ impl Store {
                     Err(error) => return Err(error),
                 }
                 tx.execute_batch("RELEASE automatic_failover")?;
-                export_portable_results(&tx, p.project_id, since)?;
-                return_portable_result(&tx, p.project_id, since)?;
-                return_project_mirrors(&tx, p.project_id, since)?;
+                if sync.is_none() {
+                    export_portable_results(&tx, p.project_id, since)?;
+                    return_portable_result(&tx, p.project_id, since)?;
+                }
             }
             // Recovery may update the execution command or commission a repair.
             // Advance only our own prepared streams; never adopt a manual assignment.
