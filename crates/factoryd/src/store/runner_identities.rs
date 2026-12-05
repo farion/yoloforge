@@ -99,7 +99,7 @@ impl Store {
         let key = id.to_string();
         if is_removed(&tx, id)? { return Ok(()); }
         let now = super::super::unix_ms();
-        if tx.query_row(super::runner_restart::WORK_STATUS_SQL, [&key], |r| r.get::<_, bool>(0))?
+        if tx.query_row(super::runner_restart::WORK_STATUS_SQL, params![key,now], |r| r.get::<_, bool>(0))?
             || tx.query_row("SELECT EXISTS(SELECT 1 FROM project_releases WHERE runner_id=$1 AND active=1)
                 OR EXISTS(SELECT 1 FROM runner_restart_holds WHERE runner_id=$1 AND expires_ms>$2)
                 OR EXISTS(SELECT 1 FROM publication_recovery_holds WHERE runner_id=$1 AND expires_ms>$2)",

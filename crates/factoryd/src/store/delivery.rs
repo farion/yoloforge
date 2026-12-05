@@ -9,13 +9,10 @@ pub(super) fn ready(tx: &Connection, ticket: TicketId, step: &str) -> Result<boo
 }
 
 pub(super) fn defer(tx: &Connection, ticket: TicketId, step: &str) -> Result<()> {
-    let attempt: Option<u32> = tx.query_row(
-        "SELECT attempt FROM delivery_retries WHERE ticket_id=$1 AND step=$2",
-        params![ticket.to_string(), step], |r| r.get(0)).optional()?;
-    let attempt = attempt.unwrap_or(0).saturating_add(1);
-    tx.execute("INSERT INTO delivery_retries(ticket_id,step,attempt,next_ms) VALUES($1,$2,$3,$4)
-        ON CONFLICT(ticket_id,step) DO UPDATE SET attempt=excluded.attempt,next_ms=excluded.next_ms",
-        params![ticket.to_string(), step, attempt, super::super::unix_ms().saturating_add(RETRY_DELAY_MS)])?;
+    tx.execute("INSERT INTO delivery_retries(ticket_id,step,attempt,next_ms) VALUES($1,$2,1,$3)
+        ON CONFLICT(ticket_id,step) DO UPDATE SET attempt=LEAST(delivery_retries.attempt+1,4294967295),
+            next_ms=excluded.next_ms",
+        params![ticket.to_string(), step,super::super::unix_ms().saturating_add(RETRY_DELAY_MS)])?;
     Ok(())
 }
 

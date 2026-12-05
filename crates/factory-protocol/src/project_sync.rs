@@ -7,6 +7,112 @@ pub const INTEGRATION_CAPABILITY: &str = "project-integration-v1";
 pub const CHECKOUT_VERIFICATION_CAPABILITY: &str = "personal-checkout-verification-v1";
 pub const TARGETS_CAPABILITY: &str = "project-sync-targets-v1";
 pub const FACTORY_MERGER_CAPABILITY: &str = "factory-owned-merger-v1";
+pub const MAIN_DELIVERY_CAPABILITY: &str = "verified-target-main-v1";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MainTarget {
+    pub runner: RunnerId,
+    pub path: String,
+    pub branch: String,
+    pub revision: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SetMainTarget {
+    pub request_id: RequestId,
+    pub expected_revision: u64,
+    pub runner: RunnerId,
+    pub path: String,
+}
+
+/// One durable, identity-fenced publication job, not a Runner cache sync.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MainDelivery {
+    pub request: RequestId,
+    #[serde(default)]
+    pub lease: Option<RequestId>,
+    pub project: ProjectId,
+    pub integration: u64,
+    pub target: MainTarget,
+    pub required: String,
+    pub factory_head: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MainDeliveryReceipt {
+    #[serde(default)]
+    pub lease: Option<RequestId>,
+    pub target_revision: u64,
+    pub path: String,
+    pub branch: String,
+    pub required: String,
+    pub factory_head: String,
+    pub head: Option<String>,
+    pub clean: bool,
+    pub checked_out: bool,
+    pub error: Option<String>,
+}
+
+impl MainDelivery {
+    pub fn accepts(&self, runner: RunnerId, receipt: &MainDeliveryReceipt) -> bool {
+        self.lease.is_some() && self.lease==receipt.lease
+            && runner==self.target.runner && receipt.target_revision==self.target.revision
+            && receipt.path==self.target.path && receipt.branch==self.target.branch
+            && receipt.required==self.required && receipt.factory_head==self.factory_head
+            && receipt.head.as_deref()==Some(self.factory_head.as_str())
+            && receipt.clean && receipt.checked_out && receipt.error.is_none()
+    }
+}
+
+#[cfg(test)]
+mod main_delivery_tests {
+    use super::*;
+    #[test]
+    fn a_cache_ack_or_wrong_checkout_cannot_confirm_target_main() {
+        let job=MainDelivery {request:RequestId::new(),lease:Some(RequestId::new()),project:ProjectId::new(),integration:5,
+            target:MainTarget {runner:RunnerId::new(),path:"/target".into(),branch:"main".into(),revision:3},
+            required:"a".repeat(40),factory_head:"b".repeat(40)};
+        let receipt=MainDeliveryReceipt {lease:job.lease,target_revision:3,path:"/target".into(),branch:"main".into(),
+            required:job.required.clone(),factory_head:job.factory_head.clone(),head:Some(job.factory_head.clone()),
+            clean:true,checked_out:true,error:None};
+        assert!(job.accepts(job.target.runner,&receipt));
+        assert!(!job.accepts(RunnerId::new(),&receipt));
+        for field in 0..10 {
+            let mut other=receipt.clone();
+            match field {
+                0=>other.path="/cache".into(),1=>other.branch="feature".into(),
+                2=>other.target_revision=2,3=>other.required="c".repeat(40),
+                4=>other.factory_head="c".repeat(40),5=>other.head=None,
+                6=>other.clean=false,7=>other.checked_out=false,8=>other.error=Some("blocked".into()),
+                _=>other.lease=Some(RequestId::new()),
+            }
+            assert!(!job.accepts(job.target.runner,&other),"field {field}");
+        }
+    }
+
+    #[test]
+    fn integrated_without_target_confirmation_is_not_a_completed_intent() {
+        for status in [IntegrationStatus::Queued,IntegrationStatus::Conflict,IntegrationStatus::Proposed,IntegrationStatus::Integrated] {
+            for target_confirmed in [false,true] {
+                let row=Integration {sequence:5,source:"intent".into(),command:None,oid:"a".repeat(40),
+                    status,base:None,resolution:None,result:Some("b".repeat(40)),
+                    merger_retry_available:false,working:false,blocker:None,delivery_reason:None,target_confirmed};
+                assert_eq!(row.target_main_confirmed(),status==IntegrationStatus::Integrated && target_confirmed);
+            }
+        }
+    }
+
+    #[test]
+    fn one_main_delivery_is_metadata_only_and_well_below_the_normal_response_limit() {
+        let job=MainDelivery {request:RequestId::new(),lease:Some(RequestId::new()),project:ProjectId::new(),integration:u64::MAX,
+            target:MainTarget {runner:RunnerId::new(),path:format!("C:\\{}", "\\".repeat(4093)),
+                branch:format!("main/{}","x".repeat(123)),revision:u64::MAX},
+            required:"a".repeat(64),factory_head:"b".repeat(64)};
+        let bytes=serde_json::to_vec(&job).unwrap();
+        assert!(bytes.len()<20_000);
+        assert_eq!(serde_json::from_slice::<MainDelivery>(&bytes).unwrap().target.path,job.target.path);
+    }
+}
 pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
 pub const TARGET_PAGE_SIZE: usize = 16;
 
@@ -163,6 +269,10 @@ pub enum IntegrationStatus { Queued, Conflict, Proposed, Integrated }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Integration {
+    #[serde(default)]
+    pub target_confirmed: bool,
+    #[serde(default,skip_serializing_if="Option::is_none")]
+    pub delivery_reason: Option<String>,
     pub sequence: u64,
     pub source: String,
     pub command: Option<CommandId>,
@@ -177,6 +287,11 @@ pub struct Integration {
     pub working: bool,
     #[serde(default)]
     pub blocker: Option<String>,
+}
+impl Integration {
+    pub fn target_main_confirmed(&self) -> bool {
+        self.status==IntegrationStatus::Integrated && self.target_confirmed
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]

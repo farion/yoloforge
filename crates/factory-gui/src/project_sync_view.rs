@@ -46,7 +46,8 @@ impl Details {
 }
 
 fn request_details(app: &mut App, project: ProjectId) {
-    if !app.snapshot.as_ref().is_some_and(|s|server_supports(s,wire::FACTORY_MERGER_CAPABILITY)) {return;}
+    if !app.snapshot.as_ref().is_some_and(|s|server_supports(s,wire::FACTORY_MERGER_CAPABILITY)
+        && server_supports(s,wire::MAIN_DELIVERY_CAPABILITY)) {return;}
     let details = &mut app.sync_details;
     details.request = details.request.wrapping_add(1);
     details.loading = true;
@@ -101,7 +102,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         request_details(app, project);
     }
     let active=app.sync_details.page.as_ref().and_then(|page|page.entries.iter()
-        .find(|row|row.status!=wire::IntegrationStatus::Integrated)).cloned();
+        .find(|row|row.status!=wire::IntegrationStatus::Integrated || !row.target_confirmed)).cloned();
     let color=if state.integration.blocked || !state.conflict.is_empty() || active.as_ref().is_some_and(|r|r.blocker.is_some() || r.merger_retry_available) {RED}
         else if state.integration.working || active.as_ref().is_some_and(|r|r.working) {BLUE}
         else if state.integration.waiting>0 || active.is_some() {crate::app::AMBER}
@@ -111,7 +112,8 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else if state.integration.waiting>0 {crate::tr!("Wartet auf Integration")}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
     },|row| {
-        if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Blockiert")}
+        if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {crate::tr!("Wartet auf Ziel-main")}
+        else if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Blockiert")}
         else if row.working {crate::tr!("Projekt-Merger synchronisiert.")}
         else if row.status==wire::IntegrationStatus::Conflict {crate::tr!("Git-Konflikt · Commit bleibt gespeichert")}
         else {crate::tr!("Wartet auf Integration")}
@@ -121,15 +123,22 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         if !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
+        if !server_supports(snapshot,wire::MAIN_DELIVERY_CAPABILITY) {
+            ui.label(crate::tr!("Factory und Runner für bestätigtes Ziel-main gemeinsam aktualisieren."));
+        }
         let detail=app.sync_details.page.as_ref().and_then(|p|p.factory_git_path.as_deref()).unwrap_or_default();
         ui.label(crate::tr!("Factory-Stand: {commit}",commit=short_commit(state.head.as_deref())))
             .on_hover_text(format!("{}\n{detail}",state.head.as_deref().unwrap_or_default()));
         if let Some(row)=&active {
+            if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {
+                if let Some(reason)=&row.delivery_reason {ui.label(reason);}
+            }
             if row.merger_retry_available {
                 ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
                 if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
                     design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() { retry = Some(row.sequence); }
             } else if let Some(reason)=&row.blocker {
+                if reason!="target_main" {
                 let message=match reason.as_str() {
                     "prompt_unconfirmed"=>crate::tr!("Der Merger-Prompt wurde nicht bestätigt. Zustellung erneut prüfen; es wird kein laufender Turn doppelt gestartet."),
                     "execution_idle"=>crate::tr!("OpenCode ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab mit einem Prompt fortsetzen."),
@@ -142,6 +151,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
                     _=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
                 };
                 ui.label(message);
+                }
             }
         }
     });
@@ -591,14 +601,16 @@ mod tests {
 
     #[test]
     fn sync_tiles_fill_the_width_and_merger_action_precedes_the_tiles_without_commit_history() {
-        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
+        for (size,target_confirmed) in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)]
+            .into_iter().flat_map(|size|[false,true].map(move |confirmed|(size,confirmed))) {
             let mut app=fixture();
             let project=app.settings.project.unwrap();
             Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities
-                .extend([wire::INTEGRATION_CAPABILITY.into(),wire::TARGETS_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into()]);
+                .extend([wire::INTEGRATION_CAPABILITY.into(),wire::TARGETS_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into(),wire::MAIN_DELIVERY_CAPABILITY.into()]);
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
                 head:Some("a".repeat(40)),page:Some(wire::IntegrationPage {
                     entries:vec![wire::Integration {
+                        target_confirmed,delivery_reason:None,
                         sequence:1,source:"desktop/previous".into(),command:None,oid:"d".repeat(40),
                         status:wire::IntegrationStatus::Integrated,base:None,resolution:None,result:Some("d".repeat(40)),
                         merger_retry_available:false,working:false,blocker:None,
@@ -610,7 +622,8 @@ mod tests {
             let action=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-project-merger"))).unwrap();
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
-            assert_eq!(color,GREEN);
+            assert_eq!(color,if target_confirmed {GREEN} else {crate::app::AMBER});
+            assert_eq!(occurrences(&output,crate::tr!("Wartet auf Ziel-main"))>0,!target_confirmed);
             let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");
@@ -640,7 +653,7 @@ mod tests {
         for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
             let mut app=fixture();let project=app.settings.project.unwrap();
             let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
-            snapshot.server_capabilities.extend([wire::INTEGRATION_CAPABILITY.into(),wire::TARGETS_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into()]);
+            snapshot.server_capabilities.extend([wire::INTEGRATION_CAPABILITY.into(),wire::TARGETS_CAPABILITY.into(),wire::FACTORY_MERGER_CAPABILITY.into(),wire::MAIN_DELIVERY_CAPABILITY.into()]);
             let desktop=app.backend.desktop_id.unwrap_or_else(RequestId::new);
             app.backend.desktop_id=Some(desktop);
             app.settings.local_copies.push(crate::persistence::LocalCopy {

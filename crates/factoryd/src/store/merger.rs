@@ -107,20 +107,23 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
     let rows = {
         let mut stmt = tx.prepare("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
+            LEFT JOIN delivery_retries scan ON scan.ticket_id=t.id AND scan.step='main-confirmation'
             WHERE t.status IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
               AND NOT p.paused AND NOT t.draft
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
               AND NOT EXISTS(SELECT 1 FROM commands n WHERE n.stream_id=c.stream_id AND n.rowid>c.rowid
                   AND (n.state IN ('pending','accepted') OR n.kind='run_agent'))
-            ORDER BY c.rowid NULLS FIRST")?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+               AND t.routing_note<>$2 AND COALESCE(scan.next_ms,0)<=$1
+             ORDER BY COALESCE(scan.next_ms,0),c.rowid NULLS FIRST,c.id LIMIT 16")?;
+        let rows = stmt.query_map(params![crate::unix_ms(),MERGER_ATTEMPTS_EXHAUSTED_NOTE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<pg::Result<Vec<_>>>()?
     };
     let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
     let cmd_ids=rows.iter().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<CommandId>>>()?;
     let latest_commands=super::command_storage::for_ids(tx,&cmd_ids)?;
     for (latest,mut ticket) in latest_commands.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
+        super::delivery::defer(tx,ticket.id,"main-confirmation")?;
         if ticket.routing_note == MERGER_ATTEMPTS_EXHAUSTED_NOTE { continue; }
         let summary = match &latest.result { Some(CommandOutput::Agent { agent }) => agent.summary.as_str(), _ => "" };
         if is_implementer(&latest)
@@ -141,15 +144,25 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let owner = super::work::stream(tx, latest.stream_id)?;
         if owner.runner_id != source.runner_id || owner.ownership_epoch != source.ownership_epoch
             || owner.runner_id != latest.runner_id || owner.ownership_epoch != latest.ownership_epoch
-            || super::sessions::closed(tx, source.session_root())?
         { continue; }
         use factory_protocol::project_sync::IntegrationStatus;
         let integration = super::project_integrations::intent_entry(tx, source.id)?;
         let central_conflict = integration.as_ref().is_some_and(|row| row.status == IntegrationStatus::Conflict);
         if let Some(row) = &integration {
             if row.status == IntegrationStatus::Integrated {
-                super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, INTEGRATION_CONFIRMED_NOTE)?;
-                super::delivery::clear(tx, ticket.id, "integration")?;
+                if row.target_main_confirmed() {
+                    super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, INTEGRATION_CONFIRMED_NOTE)?;
+                    super::delivery::clear(tx, ticket.id, "integration")?;
+                    super::delivery::clear(tx,ticket.id,"main-confirmation")?;
+                } else {
+                    let reason=row.delivery_reason.clone().ok_or(StoreError::Internal)?;
+                    if ticket.status!=TicketState::InProgress || ticket.routing_note!=reason {
+                        ticket.status=TicketState::InProgress;
+                        ticket.routing_note=reason.clone();
+                        super::scheduler::save_ticket(tx,&mut ticket)?;
+                    }
+                    super::desktop::require_intent_attention(tx,&ticket,&reason)?;
+                }
                 continue;
             }
             if ticket.routing_note != INTEGRATION_WAITING_NOTE {
@@ -175,6 +188,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             // the originating Intent's runner/worktree.
             continue;
         }
+        if super::sessions::closed(tx,source.session_root())? {continue;}
         if publication_was_confirmed(summary) && latest.state == CommandState::Succeeded {
             super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;
             super::delivery::clear(tx, ticket.id, "integration")?;

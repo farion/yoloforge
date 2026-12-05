@@ -160,8 +160,12 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Colo
     let detail = app.snapshot.as_ref().filter(|_| app.online).map_or_else(|| status.to_owned(),
         |snapshot| version_text(Some(&snapshot.server_version), None));
     let sync = if let Some(snapshot) = app.snapshot.as_ref().filter(|_| app.online) {
-        if snapshot.project_sync.values().any(|state| !state.conflict.is_empty()) {
+        if snapshot.project_sync.values().any(|state| !state.conflict.is_empty() || state.integration.blocked) {
             SyncBar::Failed
+        } else if snapshot.project_sync.values().any(|state|state.integration.working) {
+            SyncBar::Syncing
+        } else if snapshot.project_sync.values().any(|state|state.integration.waiting>0) {
+            SyncBar::Action
         } else if snapshot.runners.iter().any(|runner| !app.runner_removed(runner.id)
             && runner.connection == ConnectionState::Online && runner.project_sync.is_some_and(|sync| sync.syncing)) {
             SyncBar::Syncing
@@ -173,6 +177,7 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Colo
         SyncBar::Current => crate::tr!("Factory-Stand bestätigt"),
         SyncBar::Failed => crate::tr!("Sync fehlgeschlagen"),
         SyncBar::Syncing => crate::tr!("Sync läuft"),
+        SyncBar::Action => crate::tr!("Wartet auf Ziel-main"),
         _ => crate::tr!("Sync-Status unbekannt"),
     };
     let title = crate::tr!("Verbindungsübersicht");

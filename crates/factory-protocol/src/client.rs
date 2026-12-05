@@ -91,6 +91,15 @@ impl FactoryClient {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/project-sync", self.base))
             .header(RUNNER_HEADER, reg.to_string()).send().await).await
     }
+    pub async fn main_delivery(&self, runner: RunnerId, reg: RegistrationId) -> Result<Option<project_sync::MainDelivery>, ClientError> {
+        Self::decode(self.http.get(format!("{}/v1/runners/{runner}/main-delivery",self.base))
+            .header(RUNNER_HEADER,reg.to_string()).send().await).await
+    }
+    pub async fn main_delivery_receipt(&self,runner: RunnerId,reg: RegistrationId,request: RequestId,
+        receipt: &project_sync::MainDeliveryReceipt) -> Result<(),ClientError> {
+        Self::decode(self.http.post(format!("{}/v1/runners/{runner}/main-delivery/{request}",self.base))
+            .header(RUNNER_HEADER,reg.to_string()).json(receipt).send().await).await
+    }
     pub async fn checkout_verification(&self, runner: RunnerId, reg: RegistrationId) -> Result<Option<project_sync::CheckoutVerification>, ClientError> {
         Self::decode(self.http.get(format!("{}/v1/runners/{runner}/checkout-verification", self.base))
             .header(RUNNER_HEADER, reg.to_string()).send().await).await

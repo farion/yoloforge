@@ -181,6 +181,7 @@ async fn main() -> Result<()> {
                 tokio::task::spawn_blocking(move || {
                     store.expire_releases()?;
                     store.integration_tick()?;
+                    store.main_delivery_tick()?;
                     store.merger_tick()?;
                     if periodic {
                         store.supervisor_tick(now)?;
