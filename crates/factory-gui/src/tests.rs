@@ -3586,13 +3586,65 @@ fn task_pill_reflects_orchestration_before_worker_execution() {
 }
 
 #[test]
+fn abbreviated_question_shows_loading_not_an_unsupported_format() {
+    let app=fixture();
+    let mut question=app.snapshot.as_ref().unwrap().questions[0].clone();
+    question.external.kind=QuestionKind::Form;
+    for payload in [
+        serde_json::json!({"_factory_metadata_only":true,"questions":[{"header":"Title","question":"Choose"}]}),
+        serde_json::json!({"questions":[{"header":"Title","question":"Choose"}]}),
+    ] {
+        question.external.payload=payload;
+        assert!(question_metadata_only(&question));
+        let ctx=egui::Context::default();
+        let output=ctx.run(Default::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                crate::conversation::question(ui,&question,None);
+            });
+        });
+        let mut labels=vec![];
+        for shape in &output.shapes {shape_text(&shape.shape,&mut labels);}
+        assert!(labels.iter().any(|label|label.contains("Frage wird geladen")));
+        assert!(!labels.iter().any(|label|label.contains("Frageformat")));
+    }
+}
+
+#[test]
+fn implementation_label_requires_running_evidence_and_manual_idle_is_discussion() {
+    let app=fixture();
+    let mut s=(*app.snapshot.unwrap()).clone();
+    s.questions.clear();
+    s.tickets[0].status=TicketState::InProgress;
+    s.tickets[0].routing_note.clear();
+    let id=s.commands[0].id;
+    s.tickets[0].execution_command=Some(id);
+    for (state,phase,expected) in [
+        (CommandState::Pending,AgentPhase::Starting,"Wartet auf Start"),
+        (CommandState::Accepted,AgentPhase::Starting,"Wird gestartet"),
+        (CommandState::Accepted,AgentPhase::Running,"Implementieren"),
+        (CommandState::Accepted,AgentPhase::WaitingInput,"Braucht Antwort"),
+        (CommandState::Accepted,AgentPhase::Finalizing,"Wird abgeschlossen"),
+        (CommandState::Succeeded,AgentPhase::Succeeded,"Wartet auf Review"),
+        (CommandState::Failed,AgentPhase::Failed,"Fehlgeschlagen"),
+    ] {
+        s.commands[0].state=state;
+        s.commands[0].agent_progress.as_mut().unwrap().phase=phase;
+        assert_eq!(task_display_status(&s,&s.tickets[0]),expected);
+    }
+    s.commands[0].state=CommandState::Succeeded;
+    s.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
+    s.manual_sessions.push(s.commands[0].session_root());
+    assert_eq!(task_display_status(&s,&s.tickets[0]),"Diskussion: Antwort benötigt");
+}
+
+#[test]
 fn failed_attempt_does_not_label_the_intent_as_failed() {
     let app = fixture();
     let mut snapshot = (*app.snapshot.unwrap()).clone();
     snapshot.questions.clear();
     snapshot.commands[0].state = CommandState::Failed;
     snapshot.tickets[0].status = TicketState::Blocked;
-    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Implementieren"));
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Blockiert"));
 
     snapshot.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
     assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Warten auf Merger"));
@@ -4548,8 +4600,11 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert_eq!(rect(egui::Id::new("test-dialog-close-rect")), close);
         let mut labels = Vec::new();
         for shape in &output.shapes { shape_text(&shape.shape, &mut labels); }
-        for expected in ["Verbindungsübersicht", "Trennen", full_name, "Cloud Build", "v0.2.12"] {
+        for expected in ["Verbindungsübersicht", "Trennen"] {
             assert!(labels.iter().any(|label| label.contains(expected)), "{width}: {expected}: {labels:?}");
+        }
+        for removed in [full_name,"Cloud Build","Sync:","Aktivität:"] {
+            assert!(!labels.iter().any(|label|label.contains(removed)),"{width}: {labels:?}");
         }
     }
 }

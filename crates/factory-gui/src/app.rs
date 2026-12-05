@@ -137,6 +137,9 @@ pub struct SessionTab {
     intent_caption: Option<String>,
     pub archives: BTreeMap<CommandId, Vec<std::sync::Arc<ArchivedMessage>>>,
     pub(crate) execution_details: BTreeMap<CommandId, RunnerCommand>,
+    pub(crate) question_details: BTreeMap<QuestionId, Question>,
+    pub(crate) question_details_failed: bool,
+    pub(crate) question_details_loading: BTreeSet<QuestionId>,
     execution_details_loading: BTreeSet<CommandId>,
     pub cursors: BTreeMap<CommandId, u64>,
     pub(crate) older_cursors: BTreeMap<CommandId, u64>,
@@ -344,6 +347,24 @@ pub struct CachedList {
     version: u64,
 }
 impl App {
+    pub(crate) fn load_question_details(&mut self, question: &Question, retry: bool) {
+        let Some(tab)=self.tabs.iter_mut().find(|tab|self.snapshot.as_ref().is_some_and(|s|
+            s.commands.iter().any(|c|c.id==question.command_id && c.session_root()==tab.root))) else {return;};
+        if retry {tab.question_details_failed=false;}
+        if tab.question_details_failed || !tab.question_details_loading.is_empty() {return;}
+        let mut ids=vec![question.id];
+        if let Some(snapshot)=&self.snapshot {
+            for q in &snapshot.questions {
+                if ids.len()>=25 {break;}
+                if q.id!=question.id && question_metadata_only(q)
+                    && snapshot.commands.iter().any(|c|c.id==q.command_id && c.session_root()==tab.root) {
+                    ids.push(q.id);
+                }
+            }
+        }
+        tab.question_details_loading.extend(ids.iter().copied());
+        self.backend.session_questions(tab.root,ids);
+    }
     pub fn new(
         ctx: &egui::Context,
         server: String,
@@ -1006,6 +1027,9 @@ impl App {
     fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
         SessionTab {
             execution_details: BTreeMap::new(),
+            question_details: BTreeMap::new(),
+            question_details_failed: false,
+            question_details_loading: BTreeSet::new(),
             execution_details_loading: BTreeSet::new(),
             intent_caption: None,
             intent: None,
@@ -2013,17 +2037,19 @@ impl App {
                                     if !s.streams.iter().any(|w| w.id==stream.id) { s.streams.push(stream.clone()); }
                                 }
                                 for question in &mut s.questions {
-                                    if let Some(full)=old.questions.iter().find(|q|q.id==question.id
-                                        && q.update_seq==question.update_seq && q.state==question.state) {
+                                    if let Some(full)=tab.question_details.get(&question.id)
+                                        .filter(|q|q.update_seq==question.update_seq && q.state==question.state
+                                            && !question_metadata_only(q))
+                                        .or_else(||old.questions.iter().find(|q|q.id==question.id
+                                            && q.update_seq==question.update_seq && q.state==question.state
+                                            && !question_metadata_only(q))) {
                                         *question=full.clone();
-                                    } else if self.session_context_loading.insert(tab.root) {
-                                        self.backend.session_context(tab.root,None);
                                     }
                                 }
                                 if old.questions.iter().any(|q|q.state!=QuestionState::Answered
                                     && old.commands.iter().any(|c|c.id==q.command_id && c.session_root()==tab.root)
                                     && !s.questions.iter().any(|new|new.id==q.id))
-                                    && self.session_context_loading.insert(tab.root) {
+                                    && !tab.question_details_failed && self.session_context_loading.insert(tab.root) {
                                     self.backend.session_context(tab.root,None);
                                 }
                             }
@@ -3175,6 +3201,34 @@ impl App {
                 Event::OverviewArchive(root, request, result) => {
                     crate::overview::receive_activity(self, root, request, result);
                 }
+                Event::SessionQuestions(root,ids,result) => {
+                    if let Some(tab)=self.tabs.iter_mut().find(|tab|tab.root==root) {
+                        for id in &ids {tab.question_details_loading.remove(id);}
+                        match result {
+                            Ok(questions)=>{
+                                tab.question_details_failed=false;
+                                for question in questions {
+                                    if !ids.contains(&question.id) || question_metadata_only(&question) {continue;}
+                                    if let Some(current)=self.snapshot.as_mut().and_then(|s|
+                                        std::sync::Arc::make_mut(s).questions.iter_mut().find(|q|q.id==question.id)) {
+                                        if current.update_seq!=question.update_seq || current.state!=question.state {continue;}
+                                        *current=question.clone();
+                                    }
+                                    tab.question_details.insert(question.id,question);
+                                }
+                                if tab.question_details.len()>64 {
+                                    let visible=self.snapshot.as_ref().map(|s|s.questions.iter().map(|q|q.id).collect::<BTreeSet<_>>()).unwrap_or_default();
+                                    tab.question_details.retain(|id,_|visible.contains(id));
+                                }
+                            }
+                            Err(error)=>{
+                                tab.question_details_failed=true;
+                                self.notice_error(crate::tr!("Frage konnte nicht geladen werden. Bitte erneut versuchen."));
+                                self.record_connection_log(crate::diagnostics::Severity::Error,error);
+                            }
+                        }
+                    }
+                }
                 Event::Archive(id, request, mode, result) => {
                     let mut failed_history = None;
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.loading.get(&id) == Some(&(request, mode))) {
@@ -3400,6 +3454,18 @@ impl App {
                     self.session_context_loading.remove(&root);
                     match result {
                         Ok(context) => {
+                            if let Some(tab)=self.tabs.iter_mut().find(|tab|tab.root==root) {
+                                tab.question_details_failed=false;
+                                for question in &context.questions {
+                                    if !question_metadata_only(question) {
+                                        tab.question_details.insert(question.id,question.clone());
+                                    }
+                                }
+                                if tab.question_details.len()>64 {
+                                    let keep=context.questions.iter().map(|q|q.id).collect::<BTreeSet<_>>();
+                                    tab.question_details.retain(|id,q|keep.contains(id) || question_blocks_prompt(q));
+                                }
+                            }
                             self.session_context_loaded.insert(root);
                             if let Some(next)=context.next_before { self.session_context_next.insert(root,next); }
                             else { self.session_context_next.remove(&root); }

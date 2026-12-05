@@ -117,6 +117,67 @@ pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
     )
 }
 
+/// A recovery-only conversation must not strand a Factory implementation in
+/// manual ownership. Explicit conversational input (including interviews) keeps
+/// that ownership; only standalone recovery directions opt into this path.
+pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<()> {
+    let roots=tx.prepare("SELECT m.root_id FROM manual_sessions m
+        JOIN tickets t ON t.id=m.ticket_id
+        JOIN active_projects p ON p.id=t.project_id
+        JOIN commands c ON c.id=t.execution_command AND c.stream_id=m.stream_id
+        JOIN command_agents a ON a.command_id=c.id
+        JOIN archive_status ar ON ar.command_id=c.id
+        WHERE m.held=1 AND m.review_source IS NULL AND t.status='in_progress'
+          AND NOT p.paused AND c.state IN ('succeeded','failed')
+          AND a.manual_turn AND NOT a.discussion AND ar.final_scan_complete
+          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+          AND NOT EXISTS(SELECT 1 FROM deferred_manual_turns d WHERE d.root_id=m.root_id AND d.state='pending')
+          AND NOT EXISTS(SELECT 1 FROM controls k WHERE k.stream_id=m.stream_id AND k.state!='released')
+          AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state IN ('pending','answer_queued','rejected'))
+          AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=m.root_id)
+          AND EXISTS(SELECT 1 FROM manual_session_turns mt WHERE mt.command_id=c.id AND mt.root_id=m.root_id)
+          AND NOT EXISTS(SELECT 1 FROM commands mc
+              JOIN manual_session_turns mt ON mt.command_id=mc.id
+              JOIN command_agents ca ON ca.command_id=mt.command_id
+              WHERE mc.stream_id=m.stream_id AND mt.root_id=m.root_id AND
+              lower(btrim(convert_from(COALESCE(ca.user_prompt_utf8,ca.prompt_utf8),'UTF8'))) NOT IN ('continue',lower($1)))
+        ORDER BY c.rowid,c.id LIMIT 25")?
+        .query_map([INTENT_RECOVERY_PROMPT],|r|r.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for root in roots {
+        let root=root.parse().map_err(|_|StoreError::Internal)?;
+        let (command,owner,mut ticket)=match context(tx,root) {
+            Ok(context)=>context,
+            Err(StoreError::WorkConflict|StoreError::NotFound)=>continue,
+            Err(error)=>return Err(error),
+        };
+        if has_deferred(tx,root)? || !idle(tx,&command)?
+            || super::controls::load(tx,owner.id)?.is_some_and(|c|c.state!=PauseState::Released) {
+            continue;
+        }
+        if recovery_ready_for_review(&command) {
+            tx.execute("UPDATE manual_sessions SET held=0,review_source=$1 WHERE root_id=$2 AND held=1",
+                params![command.id.to_string(),root.to_string()])?;
+            ticket.status=TicketState::Validating;
+            ticket.routing_note.clear();
+            super::scheduler::save_ticket(tx,&mut ticket)?;
+            event(tx,"session.manual",root.to_string(),&false)?;
+        } else {
+            ticket.status=TicketState::Blocked;
+            ticket.routing_note="Automatische Fortsetzung beendet, aber kein erfolgreicher Review-Snapshot vorhanden. Fehler im Session-Verlauf prüfen und die Session fortsetzen oder „Jetzt implementieren“ wählen.".into();
+            super::scheduler::save_ticket(tx,&mut ticket)?;
+            super::desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;
+        }
+    }
+    Ok(())
+}
+
+fn recovery_ready_for_review(command: &RunnerCommand) -> bool {
+    command.state==CommandState::Succeeded
+        && matches!(&command.result,Some(CommandOutput::Agent{agent})
+            if agent.summary.lines().next()==Some(PUBLICATION_PREPARED_PREFIX))
+}
+
 fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
     if !matches!(ticket.status, TicketState::InProgress | TicketState::Validating
         | TicketState::ReworkQueued | TicketState::Blocked)

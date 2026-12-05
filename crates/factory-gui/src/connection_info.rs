@@ -221,14 +221,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                 ui.end_row();
             }
         });
-    let mut runners = runners(app).peekable();
-    if runners.peek().is_some() {
-        ui.separator();
-        ui.label(egui::RichText::new("Runner").strong());
-        for runner in runners {
-            ui.add(egui::Label::new(runner.tooltip()).wrap());
-        }
-    }
 }
 
 pub fn actions(ui: &mut egui::Ui, app: &mut App) {

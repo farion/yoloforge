@@ -413,6 +413,19 @@ impl Store {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         super::structured_storage::load_question(&db, id)
     }
+    pub fn question_payloads(&self, ids: &[QuestionId]) -> Result<Vec<Question>> {
+        if ids.is_empty() || ids.len()>25 {return Err(StoreError::Invalid("Expected 1 to 25 selected questions"));}
+        let keys=ids.iter().map(ToString::to_string).collect::<std::collections::BTreeSet<_>>();
+        let mut db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let tx=db.read_transaction()?;
+        let questions=super::structured_storage::query_questions(&tx,&format!(
+            "SELECT {} FROM questions q WHERE q.id=ANY($1::text[]) ORDER BY q.rowid DESC,q.id DESC",
+            super::structured_storage::QUESTION_HEADER_COLS),
+            [keys.iter().cloned().collect::<Vec<_>>()])?;
+        if questions.len()!=keys.len() {return Err(StoreError::NotFound);}
+        tx.commit()?;
+        Ok(questions)
+    }
     pub fn command_execution_context(&self, id: CommandId) -> Result<CommandExecutionContext> {
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;

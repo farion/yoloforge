@@ -158,6 +158,11 @@ pub struct SessionContext {
     pub questions: Vec<factory_core::Question>,
     pub next_before: Option<u64>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuestionDetailQuery {
+    pub ids: Vec<factory_core::QuestionId>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentCounts {

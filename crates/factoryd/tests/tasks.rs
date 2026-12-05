@@ -56,6 +56,33 @@ fn handoff_ack(s: &Store, command: &RunnerCommand, question: &Question) {
 }
 
 #[test]
+fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
+    for prompt in ["continue","interviewe mich weiter"] {
+        let (dir,s,ticket,first)=handoff_fixture();
+        handoff_start(&s,&first);
+        agent_reply(&s,&first,&format!("{PUBLICATION_PREPARED_PREFIX}\nInitial work"));
+        final_archive(&s,&first);
+        let next=s.prompt_manual_session(first.id,PromptSession {
+            request_id:RequestId::new(),prompt:prompt.into(),images:vec![],files:vec![],
+        }).unwrap();
+        handoff_start(&s,&next);
+        agent_reply(&s,&next,&format!("{PUBLICATION_PREPARED_PREFIX}\nWork retained"));
+        s.scheduler_tick().unwrap();
+        assert!(s.snapshot().unwrap().manual_sessions.contains(&first.id),"Final archive required");
+        final_archive(&s,&next);
+        drop(s);
+        let s=Store::open_test(&dir.path().join("db")).unwrap();
+        s.scheduler_tick().unwrap();
+        let automatic=prompt=="continue";
+        assert_eq!(s.snapshot().unwrap().manual_sessions.contains(&first.id),!automatic);
+        assert_eq!(s.task_payload(ticket.id).unwrap().status,
+            if automatic {TicketState::Validating} else {TicketState::InProgress});
+        s.scheduler_tick().unwrap();
+        assert_eq!(s.snapshot().unwrap().manual_sessions.contains(&first.id),!automatic);
+    }
+}
+
+#[test]
 fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archived_snapshot() {
     for manual in [false, true] {
         let (dir, s, ticket, first) = handoff_fixture();

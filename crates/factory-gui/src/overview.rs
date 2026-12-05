@@ -1861,15 +1861,15 @@ mod tests {
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
         let tile = card(&s, &s.tickets[0]);
         assert_eq!(tile.stage, Stage::Execution);
-        assert_eq!(tile.status(&s), crate::tr!("Implementieren"));
+        assert_eq!(tile.status(&s), crate::tr!("Wird abgeschlossen"));
         assert_eq!(tile.color(&s), BLUE);
         assert!(!tile.success);
 
         s.questions.clear();
         s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
         let tile = card(&s, &s.tickets[0]);
-        assert_eq!(tile.status(&s), crate::tr!("Implementieren"));
-        assert_eq!(tile.color(&s), BLUE);
+        assert_eq!(tile.status(&s), crate::tr!("Factory prüft den OpenCode-Lauf"));
+        assert_eq!(tile.color(&s), AMBER);
 
         complete(&mut s);
         let tile = card(&s, &s.tickets[0]);
@@ -1933,7 +1933,7 @@ mod tests {
 
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.runners[0].opencode = OpenCodeStatus::Ready { version: "test".into() };
-        assert_eq!(card(s, &s.tickets[0]).status_label(s), crate::tr!("Implementieren"));
+        assert_eq!(card(s, &s.tickets[0]).status_label(s), crate::tr!("Wartet auf Start"));
         s.runners[0].opencode = OpenCodeStatus::Unavailable;
         s.runners[0].connection = ConnectionState::Unreachable;
         assert_eq!(card(s, &s.tickets[0]).status_label(s), crate::tr!("Runner offline"));

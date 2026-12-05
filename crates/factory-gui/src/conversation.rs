@@ -499,6 +499,30 @@ pub fn question(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>) {
 }
 
 pub(crate) fn question_with_choice_blocker(ui: &mut egui::Ui, question: &Question, app: Option<&mut App>, choice_blocked: Option<&'static str>) {
+    if crate::model::question_metadata_only(question) {
+        if let Some(app)=app {
+            let cached=app.tabs.iter().find_map(|tab|tab.question_details.get(&question.id))
+                .filter(|q|q.update_seq==question.update_seq && q.state==question.state).cloned();
+            if let Some(full)=cached {
+                question_with_choice_blocker(ui,&full,Some(app),choice_blocked);
+                return;
+            }
+            app.load_question_details(question,false);
+            let failed=app.tabs.iter().any(|tab|tab.question_details_failed
+                && app.snapshot.as_ref().is_some_and(|s|s.commands.iter().any(|c|
+                    c.id==question.command_id && c.session_root()==tab.root)));
+            if failed {
+                if ui.button(crate::tr!("Erneut versuchen")).clicked() {
+                    app.load_question_details(question,true);
+                }
+            } else {
+                ui.horizontal(|ui|{ui.spinner();ui.label(crate::tr!("Frage wird geladen …"));});
+            }
+        } else {
+            ui.horizontal(|ui|{ui.spinner();ui.label(crate::tr!("Frage wird geladen …"));});
+        }
+        return;
+    }
     let editing = app.is_some() && crate::model::needs_answer(question);
     let background = (!editing).then(|| ui.painter().add(egui::Shape::Noop));
     let width = ui.available_width();

@@ -441,6 +441,9 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     }
     let command = task_command(s, t);
     let routing = intent_routing_command(s, t);
+    if command.is_some_and(|c|s.manual_sessions.contains(&c.session_root())) {
+        return discussion_status(s,t);
+    }
     if routing.into_iter().chain(command).any(|c| runner_offline_for_command(s, c)) {
         return crate::tr!("Runner offline");
     }
@@ -495,7 +498,16 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
                 return crate::tr!("Wartet auf Start");
             }
         }
-        return crate::tr!("Implementieren");
+        return match command.state {
+            CommandState::Pending => crate::tr!("Wartet auf Start"),
+            CommandState::Failed => if t.status==TicketState::Blocked {
+                crate::tr!("Blockiert")
+            } else {crate::tr!("Fehlgeschlagen")},
+            CommandState::Succeeded => crate::tr!("Wartet auf Review"),
+            CommandState::Accepted if command.agent_progress.as_ref()
+                .is_some_and(|p|p.phase==AgentPhase::Running) => crate::tr!("Implementieren"),
+            CommandState::Accepted => command_status(command),
+        };
     }
     if routing.is_some_and(|c| matches!(c.state, CommandState::Accepted | CommandState::Pending))
         || t.routing_note.starts_with("Orchestrator entscheidet")
@@ -714,6 +726,13 @@ fn manually_completed_merger(s: &Snapshot, ticket: &Ticket) -> bool {
 
 pub fn needs_answer(q: &Question) -> bool {
     matches!(q.state, QuestionState::Pending | QuestionState::Rejected)
+}
+pub(crate) fn question_metadata_only(q: &Question) -> bool {
+    q.external.payload["_factory_metadata_only"]==true
+        // Older indexed servers did not tag their abbreviated Form payload.
+        || (q.external.kind==QuestionKind::Form && q.external.payload.get("fields").is_none()
+            && q.external.payload["questions"].as_array().is_some_and(|questions|
+                questions.iter().all(|q|q.get("options").is_none())))
 }
 
 pub fn question_under_automation(q: &Question) -> bool {

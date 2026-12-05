@@ -518,6 +518,7 @@ pub(super) fn list_questions_metadata(db: &Connection, sql: &str, values: impl p
                 external_id: r.get("external_id")?,
                 kind: read_question_kind(&r.get::<_, String>("kind")?)?,
                 payload: serde_json::json!({
+                    "_factory_metadata_only": true,
                     "questions": [{
                         "header": header.chars().take(160).collect::<String>(),
                         "question": question.chars().take(320).collect::<String>(),

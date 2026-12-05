@@ -416,6 +416,7 @@ pub fn router_with_shutdown(
         .route("/v1/projects/{id}/mirror", axum::routing::put(set_project_mirror))
         .route("/v1/questions/{id}/answer", post(answer_question))
         .route("/v1/questions/{id}", get(scoped_question_detail))
+        .route("/v1/questions/details", post(scoped_question_details))
         .route(
             "/v1/runners/{runner}/commands/{command}/questions",
             post(sync_questions),
@@ -1030,6 +1031,9 @@ async fn scoped_questions(State(app): State<App>, Query(q): Query<ScopedCommandF
 }
 async fn scoped_question_detail(State(app): State<App>, Path(id): Path<QuestionId>) -> Response {
     db_call(RequestId::new(), move || app.store.question_payload(id)).await
+}
+async fn scoped_question_details(State(app): State<App>, Json(body): Json<factory_protocol::desktop_reads::QuestionDetailQuery>) -> Response {
+    db_call(RequestId::new(),move ||app.store.question_payloads(&body.ids)).await
 }
 async fn scoped_tickets(State(app): State<App>, Query(q): Query<ScopedProjectFilter>) -> Response {
     db_call(RequestId::new(), move || app.store.resource_page("tickets",q.project.map(|id|id.to_string()),q.before)).await

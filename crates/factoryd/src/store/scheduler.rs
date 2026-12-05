@@ -1524,6 +1524,7 @@ impl Store {
         super::question_orchestrator::expire_checks(&tx, super::super::unix_ms())?;
         super::manual_sessions::advance_deferred(&tx)?;
         super::agent_handoff::advance(&tx)?;
+        super::manual_sessions::advance_recovered_implementations(&tx)?;
         let policies=super::scheduler_policy::query(&tx,"WHERE p.enabled ORDER BY p.rowid NULLS FIRST",[])?;
         for mut p in policies {
             if !p.enabled || super::releases::locked(&tx, p.project_id)? {

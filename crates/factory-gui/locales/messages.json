@@ -1,4 +1,6 @@
 {
+  "Frage wird geladen …": ["Frage wird geladen …", "Loading question …"],
+  "Frage konnte nicht geladen werden. Bitte erneut versuchen.": ["Frage konnte nicht geladen werden. Bitte erneut versuchen.", "Could not load question. Please try again."],
   "Der Modellzugang ist nicht bereit. Factory versucht die Anmeldung zu erneuern. Falls das fehlschlägt, in Settings → Provider erneut anmelden und danach die Session fortsetzen.": ["Der Modellzugang ist nicht bereit. Factory versucht die Anmeldung zu erneuern. Falls das fehlschlägt, in Settings → Provider erneut anmelden und danach die Session fortsetzen.", "The model access is not ready. Factory attempts to renew authentication. If that fails, sign in again in Settings → Provider, then resume the session."],
   "Alle Benachrichtigungen als gelesen markieren, auch noch nicht geladene.": ["Alle Benachrichtigungen als gelesen markieren, auch noch nicht geladene.", "Mark all notifications as read, including those not loaded yet."],
   "Ungelesen ({count})": ["Ungelesen ({count})", "Unread ({count})"],

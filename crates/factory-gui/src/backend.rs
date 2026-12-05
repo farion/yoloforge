@@ -20,6 +20,7 @@ fn attach_project_details(projects: &mut [Project], details: &std::collections::
 }
 
 pub enum Event {
+    SessionQuestions(CommandId, Vec<QuestionId>, Result<Vec<Question>,String>),
     NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
     SessionExecution(CommandId, CommandId, Result<RunnerCommand, String>),
@@ -520,6 +521,16 @@ impl Backend {
         let sender=self.sender();
         self.runtime.spawn(async move {
             sender.send(Event::SessionContext(root,before,client.session_context(root,before).await.map_err(|e|e.to_string())));
+        });
+    }
+    pub fn session_questions(&self,root: CommandId,ids: Vec<QuestionId>) {
+        let Some(client)=self.client.clone() else {return;};
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            let result=client.management_request("POST","/v1/questions/details",
+                &serde_json::json!(desktop_reads::QuestionDetailQuery {ids:ids.clone()})).await
+                .map_err(|e|e.to_string()).and_then(|value|serde_json::from_value(value).map_err(|e|e.to_string()));
+            sender.send(Event::SessionQuestions(root,ids,result));
         });
     }
     pub fn session_execution(&self, root: CommandId, id: CommandId) {
