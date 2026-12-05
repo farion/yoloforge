@@ -585,8 +585,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     RunnerNodeAction::Details(id) => {
                         if let Some(node) = infra.columns.iter().flat_map(|(_, nodes)| nodes).find(|node| node.id == runner_key(id)) {
                             let metadata = [node.status.as_str(), node.address.as_deref().unwrap_or_default(), node.detail.as_str()].join("\n");
-                            app.dialog = Some(crate::dialogs::Dialog::RunnerDetails(Box::new(
-                                crate::dialogs::RunnerEditor::new(app, id, node.title.clone(), metadata))));
+                            crate::dialogs::RunnerEditor::open(app, id, node.title.clone(), metadata);
                         }
                         return;
                     }

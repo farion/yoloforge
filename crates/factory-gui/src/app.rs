@@ -220,6 +220,7 @@ pub struct App {
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub(crate) sync_details: crate::project_sync_view::Details,
+    pub(crate) personal_details: crate::project_sync_view::PersonalDetails,
     pub local_runners_busy: bool,
     pub(crate) restarting_runner: Option<RunnerId>,
     pub action_errors: Vec<(u64, String)>,
@@ -367,6 +368,7 @@ impl App {
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
             sync_details: Default::default(),
+            personal_details: Default::default(),
             session_prompts: BTreeMap::new(),
             queued_session_prompts: BTreeMap::new(),
             rejected_session_prompts: BTreeMap::new(),
@@ -3223,10 +3225,7 @@ impl App {
                     }
                 }
                 Event::PersonalCopies(project, revision, copies, failed) => {
-                    if self.sync_details.matches(project, revision) {
-                        self.sync_details.copies = copies;
-                        if failed { self.notice_error(crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")); }
-                    }
+                    crate::project_sync_view::receive_personal(self, project, revision, copies, failed);
                 }
                 Event::IntegrationWrite(project, result) => {
                     if self.sync_details.project == Some(project) {
@@ -3236,6 +3235,7 @@ impl App {
                             Err(_) => self.notice_error(crate::tr!("Integration nicht bestätigt. Sync aktualisieren und bei Bedarf erneut versuchen.")),
                         }
                         self.sync_details.refresh = true;
+                        self.personal_details.invalidate();
                     }
                 }
                 Event::TaskHistory(dialog, before, result) => {

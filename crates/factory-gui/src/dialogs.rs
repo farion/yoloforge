@@ -25,7 +25,11 @@ pub struct RunnerEditor {
 }
 
 impl RunnerEditor {
-    pub(crate) fn new(app: &mut App, id: RunnerId, name: String, metadata: String) -> Self {
+    pub(crate) fn open(app: &mut App, id: RunnerId, name: String, metadata: String) {
+        app.dialog = Some(Dialog::RunnerDetails(Box::new(Self::new(app, id, name, metadata))));
+    }
+
+    fn new(app: &mut App, id: RunnerId, name: String, metadata: String) -> Self {
         let draft = egui::Id::new(("runner-name-draft", &app.server, id));
         let edited = app.backend.context().data(|data| data.get_temp::<String>(draft));
         let registered = app.snapshot.as_ref().is_some_and(|s| s.runners.iter().any(|r| r.id == id));

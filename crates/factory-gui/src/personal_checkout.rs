@@ -8,6 +8,7 @@ pub(crate) struct Copy {
     pub path: String,
     pub commits: Vec<(String, String)>,
     pub dirty: bool,
+    pub at_factory_head: bool,
 }
 
 fn git(path: &Path, args: &[&str]) -> Result<String> {
@@ -39,7 +40,8 @@ pub(crate) fn inspect(runner: RunnerId, path: String, head: &str) -> Result<Copy
     let commits = log.lines().filter_map(|line| line.split_once('\t'))
         .filter(|(oid,_)| valid_git_oid(oid)).map(|(oid,subject)| (oid.into(), subject.chars().take(240).collect())).collect();
     let dirty = !git(&checkout, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty();
-    Ok(Copy { runner, path, commits, dirty })
+    let at_factory_head = git(&checkout, &["rev-parse", "HEAD"])? == head;
+    Ok(Copy { runner, path, commits, dirty, at_factory_head })
 }
 
 pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
@@ -75,12 +77,15 @@ mod tests {
         let commit = |msg| git(path, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", msg]).unwrap();
         commit("base");
         let base = git(path, &["rev-parse", "HEAD"]).unwrap();
+        let base_copy = inspect(RunnerId::new(), root.into(), &base).unwrap();
+        assert!(base_copy.at_factory_head && base_copy.commits.is_empty() && !base_copy.dirty);
         commit("selected");
         let selected = git(path, &["rev-parse", "HEAD"]).unwrap();
         commit("later");
         let later = git(path, &["rev-parse", "HEAD"]).unwrap();
         std::fs::write(path.join("draft"), b"not committed").unwrap();
         let copy = inspect(RunnerId::new(), root.into(), &base).unwrap();
+        assert!(!copy.at_factory_head);
         assert!(copy.dirty);
         assert_eq!(copy.commits.len(), 2);
         let (_bundle_dir, bundle) = bundle(root, &base, &selected).unwrap();
