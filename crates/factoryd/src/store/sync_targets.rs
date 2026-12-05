@@ -3,10 +3,18 @@ use super::*;
 use factory_protocol::project_sync as wire;
 
 pub(super) fn changed(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
-    let revision:u64=db.query_row("UPDATE project_sync SET revision=revision+1 WHERE project_id=$1 RETURNING revision",
-        [project.to_string()],|r|r.get(0))?;
+    let revision:u64=db.query_row("UPDATE project_sync SET revision=revision+1 WHERE project_id=$1 RETURNING revision::text",
+        [project.to_string()],decode_revision)?;
     append_event(db,"project.sync",&project.to_string(),&revision)?;
     Ok(())
+}
+
+pub(super) fn decode_revision(row: &pg::Row) -> pg::Result<u64> {
+    parse_revision(&row.get::<_,String>(0)?)
+}
+
+fn parse_revision(value: &str) -> pg::Result<u64> {
+    value.parse().map_err(|_|pg::Error::Conversion)
 }
 
 impl Store {
@@ -86,6 +94,24 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sync_revision_decodes_full_unsigned_numeric_range() {
+        assert_eq!(super::parse_revision("0").unwrap(),0);
+        assert_eq!(super::parse_revision("18446744073709551615").unwrap(),u64::MAX);
+        for invalid in ["-1","18446744073709551616","1.5",""] {
+            assert!(super::parse_revision(invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn sync_revision_updates_return_numeric_as_text() {
+        for source in [include_str!("sync_targets.rs"),include_str!("project_integrations.rs")] {
+            let source=source.split("#[cfg(test)]").next().unwrap();
+            assert!(source.contains("RETURNING revision::text"));
+            assert!(source.contains("decode_revision"));
+        }
+    }
+
     #[test]
     fn stateless_sync_schema_keeps_targets_queues_and_claims_relational() {
         let schema=include_str!("../../postgres/081_sync_targets.sql");

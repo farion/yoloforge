@@ -45,7 +45,7 @@ fn base(db: &Connection, project: ProjectId) -> Result<String> {
 fn advance(db: &Transaction<'_>, project: ProjectId, old: &str, new: &str) -> Result<()> {
     if old == new { return Ok(()); }
     let revision: u64 = db.query_row("UPDATE project_sync SET head=$1,revision=revision+1
-        WHERE project_id=$2 AND head=$3 RETURNING revision", params![new,project.to_string(),old], |r| r.get(0))?;
+        WHERE project_id=$2 AND head=$3 RETURNING revision::text", params![new,project.to_string(),old], super::sync_targets::decode_revision)?;
     append_event(db, "project.sync", &project.to_string(), &revision)?;
     Ok(())
 }
