@@ -4,7 +4,7 @@ use crate::{
     dialogs::{json_read, Dialog},
     model::*,
 };
-use egui::{self, emath::GuiRounding, Color32, Galley, RichText};
+use egui::{self, emath::GuiRounding, Color32, RichText};
 use factory_core::*;
 use factory_protocol::*;
 use serde_json::json;
@@ -14,21 +14,11 @@ const HEADER_PADDING: i8 = 10;
 const HEADER_LOGO_HEIGHT: f32 =
     (design::SECTION_TAB_HEIGHT + 2.0 * HEADER_PADDING as f32) * 4.0 / 3.0
     - 2.0 * HEADER_PADDING as f32;
-const HEADER_STATUS_MAX_WIDTH: f32 = 320.0;
 
 struct SessionPromptState {
     show_composer: bool,
     send_blocked: Option<&'static str>,
     finishing_factory_turn: bool,
-}
-
-struct HeaderConnection<'a> {
-    status: &'a str,
-    color: Color32,
-    link: std::sync::Arc<Galley>,
-    factory: Option<std::sync::Arc<Galley>>,
-    runners: Vec<crate::connection_info::HeaderRunner<'a>>,
-    width: f32,
 }
 
 #[derive(Default)]
@@ -612,8 +602,19 @@ impl App {
         }
     }
 
-    fn header_actions(&self, ui: &mut egui::Ui, header: HeaderConnection<'_>) -> Option<Dialog> {
-        let HeaderConnection { status, color, link, factory, runners, width } = header;
+    fn header_actions(&mut self, ui: &mut egui::Ui, budget: f32) {
+        use crate::connection_info::{header_factory, header_personal, header_runners, HeaderItem};
+        let gap = ui.spacing().item_spacing.x;
+        let buttons = 2.0 * design::ICON_BUTTON_SIZE + 3.0 * gap;
+        let available = (budget - buttons).max(2.0 * HeaderItem::MIN_WIDTH);
+        let (status, color) = self.header_connection_status();
+        let factory = header_factory(ui, self, &status, color, (available - HeaderItem::MIN_WIDTH).min(320.0));
+        let personal = header_personal(ui, self, (available - factory.width()).min(155.0));
+        let mut width = buttons + factory.width() + personal.width();
+        let runners = header_runners(ui, self);
+        let runner_width = runners.iter().map(|(_, item)| item.width() + gap).sum::<f32>();
+        let show_runners = width + runner_width <= budget;
+        if show_runners { width += runner_width; }
         let rect = ui.available_rect_before_wrap();
         let left = rect.right() - width;
         let mut actions = ui.new_child(egui::UiBuilder::new()
@@ -629,42 +630,41 @@ impl App {
             &mut actions, egui_phosphor::regular::GEAR,
             crate::tr!("Factory-Einstellungen"), design::offline(self.online),
         );
-        for runner in runners.iter().rev() {
-            runner.show(&mut actions);
-            actions.label(RichText::new("·").color(MUTED));
+        let local = actions.push_id("local-copy", |ui| personal.show(ui)).inner;
+        let mut runner_clicked = None;
+        if show_runners {
+            for (id, runner) in runners.iter().rev() {
+                let response = actions.push_id(id, |ui| runner.show(ui)).inner;
+                if response.clicked() { runner_clicked = Some((*id, runner.tooltip())); }
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-header-runner", *id)), response.rect));
+            }
         }
-        if let Some(factory) = factory {
-            let (rect, _) = actions.allocate_exact_size(factory.size(), egui::Sense::hover());
-            actions.painter().galley(rect.min, factory, MUTED);
-        }
-        let (rect, connection) = actions.allocate_exact_size(link.size(), egui::Sense::click());
-        let title = crate::tr!("Verbindungsübersicht");
-        connection.widget_info(|| egui::WidgetInfo::labeled(
-            egui::WidgetType::Link, true, format!("{title}: {status}"),
-        ));
-        let mut text = egui::epaint::TextShape::new(rect.min, link, color);
-        if connection.hovered() || connection.has_focus() {
-            let link_color = actions.visuals().hyperlink_color;
-            text = text.with_override_text_color(link_color)
-                .with_underline(egui::Stroke::new(1.0_f32, link_color));
-        }
-        actions.painter().add(text);
-        let connection = connection.on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("{status}\n{title}"));
+        let connection = actions.push_id("factory", |ui| factory.show(ui)).inner;
         #[cfg(test)]
         ui.ctx().data_mut(|d| {
             d.insert_temp(egui::Id::new("test-header-about"), about.rect);
             d.insert_temp(egui::Id::new("test-header-settings"), settings.rect);
             d.insert_temp(egui::Id::new("test-header-connect"), connection.rect);
+            d.insert_temp(egui::Id::new("test-header-local-copy"), local.rect);
         });
         if about.clicked() {
-            Some(Dialog::About)
+            self.dialog = Some(Dialog::About);
         } else if settings.clicked() {
-            Some(Dialog::FactorySettings)
+            self.dialog = Some(Dialog::FactorySettings);
         } else if connection.clicked() {
-            Some(Dialog::ConnectionInfo)
-        } else {
-            None
+            self.dialog = Some(Dialog::ConnectionInfo);
+        } else if let Some((id, metadata)) = runner_clicked {
+            if let Some(name) = self.snapshot.as_ref().and_then(|s| s.runners.iter().find(|r| r.id == id)).map(|r| r.name.clone()) {
+                crate::dialogs::RunnerEditor::open(self, id, name, metadata.to_owned());
+            }
+        } else if local.clicked() {
+            if self.online && self.project().is_some() {
+                self.personal_details.reveal = true;
+                self.set_page(Page::Synchronization);
+            } else {
+                self.dialog = Some(Dialog::ConnectionInfo);
+            }
         }
     }
 
@@ -686,41 +686,8 @@ impl App {
             egui::vec2(ui.available_width(), row_height),
             egui::Layout::left_to_right(egui::Align::Max),
             |ui| {
-            let (status, color) = self.header_connection_status();
-            let gap = ui.spacing().item_spacing.x;
-            let budget = ui.available_width() - logo_size.x.ceil() - LOGO_GAP;
-            let buttons = 2.0 * (design::ICON_BUTTON_SIZE + gap);
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let link = ui.painter().layout_job(design::elided_text_job(
-                status.clone(), font.clone(), color,
-                (budget - buttons).clamp(0.0, HEADER_STATUS_MAX_WIDTH), 1,
-            ));
-            let mut width = buttons + link.size().x.ceil();
-            let factory = self.snapshot.as_ref().filter(|_| self.online).map(|snapshot| {
-                let version = crate::infrastructure::version_text(Some(&snapshot.server_version), None);
-                ui.painter().layout_job(design::elided_text_job(
-                    format!("Factory {version}"), font.clone(), MUTED, HEADER_STATUS_MAX_WIDTH, 1,
-                ))
-            }).filter(|factory| width + factory.size().x.ceil() + gap <= budget);
-            let runners = if let Some(factory) = &factory {
-                width += factory.size().x.ceil() + gap;
-                let runners = crate::connection_info::header_runners(ui, self);
-                let dot = ui.painter().layout_no_wrap("·".into(), font, MUTED).size().x.ceil();
-                let group_width = runners.iter().map(|runner| runner.width() + dot + 2.0 * gap).sum::<f32>();
-                if width + group_width <= budget {
-                    width += group_width;
-                    runners
-                } else {
-                    Vec::new()
-                }
-            } else {
-                Vec::new()
-            };
-            if let Some(dialog) = self.header_actions(ui, HeaderConnection {
-                status: &status, color, link, factory, runners, width,
-            }) {
-                self.dialog = Some(dialog);
-            }
+            crate::project_sync_view::refresh_personal(ui.ctx(), self);
+            self.header_actions(ui, ui.available_width() - logo_size.x.ceil() - LOGO_GAP);
             let (logo_id, logo_slot) = ui.allocate_space(egui::vec2(logo_size.x, row_height));
             let logo_rect = egui::Rect::from_min_size(
                 egui::pos2(logo_slot.left(), logo_slot.center().y - (logo_size.y + HEADER_PADDING as f32) / 2.0),

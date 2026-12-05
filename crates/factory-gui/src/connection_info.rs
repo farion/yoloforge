@@ -7,7 +7,7 @@ use crate::{
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandState, ConnectionState, OpenCodeStatus, RunnerLocation};
+use factory_core::{CommandState, ConnectionState, OpenCodeStatus, RunnerId, RunnerLocation};
 use factory_protocol::RunnerView;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
@@ -109,53 +109,132 @@ impl RunnerDetails<'_> {
     }
 }
 
-pub(crate) struct HeaderRunner<'a> {
-    details: RunnerDetails<'a>,
-    name: Arc<Galley>,
-    version: Arc<Galley>,
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SyncBar { Unknown, Current, Syncing, Failed, Action }
+
+impl SyncBar {
+    fn color(self, ctx: &egui::Context) -> Color32 {
+        match self {
+            Self::Unknown => MUTED.gamma_multiply(0.5),
+            Self::Current => GREEN,
+            Self::Syncing => {
+                if ctx.style().animation_time == 0.0 { return BLUE; }
+                ctx.request_repaint_after(std::time::Duration::from_millis(32));
+                let wave = ctx.input(|i| (i.time * std::f64::consts::TAU / 1.4).cos()) as f32;
+                BLUE.gamma_multiply(0.72 + 0.28 * wave)
+            }
+            Self::Failed => RED,
+            Self::Action => AMBER,
+        }
+    }
 }
 
-pub(crate) fn header_runners<'a>(ui: &egui::Ui, app: &'a App) -> Vec<HeaderRunner<'a>> {
+pub(crate) struct HeaderItem {
+    icon: &'static str,
+    icon_color: Color32,
+    detail_color: Color32,
+    sync: SyncBar,
+    name: Arc<Galley>,
+    detail: Arc<Galley>,
+    tooltip: String,
+}
+
+pub(crate) fn header_runners(ui: &egui::Ui, app: &App) -> Vec<(RunnerId, HeaderItem)> {
     runners(app).map(|details| {
         let color = if details.online() { ui.visuals().text_color() } else { MUTED };
         let name = design::faded_single_line(ui, design::single_line_title(&details.runner.name),
-            FontId::proportional(12.0), color, HeaderRunner::TEXT_MAX_WIDTH);
-        let version = ui.painter().layout_job(design::elided_text_job(
-            version_text(Some(&details.runner.version), None), FontId::proportional(11.0), MUTED,
-            HeaderRunner::TEXT_MAX_WIDTH, 1,
-        ));
-        HeaderRunner { details, name, version }
+            FontId::proportional(12.0), color, 120.0);
+        let detail = HeaderItem::line(ui, version_text(Some(&details.runner.version), None), 11.0, MUTED, 120.0);
+        let sync = match details.runner.project_sync {
+            Some(status) if status.blocked > 0 => SyncBar::Failed,
+            Some(status) if details.online() && status.syncing => SyncBar::Syncing,
+            Some(status) if details.online() && status.projects > 0 && status.behind == 0 => SyncBar::Current,
+            _ => SyncBar::Unknown,
+        };
+        (details.runner.id, HeaderItem { icon: details.icon(), icon_color: details.icon_color(), detail_color: MUTED,
+            sync, name, detail, tooltip: details.tooltip() })
     }).collect()
 }
 
-impl HeaderRunner<'_> {
-    const TEXT_MAX_WIDTH: f32 = 120.0;
-    const TEXT_INSET: f32 = 26.0;
+pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Color32, width: f32) -> HeaderItem {
+    let detail = app.snapshot.as_ref().filter(|_| app.online).map_or_else(|| status.to_owned(),
+        |snapshot| version_text(Some(&snapshot.server_version), None));
+    let sync = if let Some(snapshot) = app.snapshot.as_ref().filter(|_| app.online) {
+        if snapshot.project_sync.values().any(|state| !state.conflict.is_empty()) {
+            SyncBar::Failed
+        } else if snapshot.runners.iter().any(|runner| !app.runner_removed(runner.id)
+            && runner.connection == ConnectionState::Online && runner.project_sync.is_some_and(|sync| sync.syncing)) {
+            SyncBar::Syncing
+        } else if !snapshot.project_sync.is_empty() && snapshot.project_sync.values().all(|state| state.head.is_some()) {
+            SyncBar::Current
+        } else { SyncBar::Unknown }
+    } else { SyncBar::Unknown };
+    let sync_text = match sync {
+        SyncBar::Current => crate::tr!("Factory-Stand bestätigt"),
+        SyncBar::Failed => crate::tr!("Sync fehlgeschlagen"),
+        SyncBar::Syncing => crate::tr!("Sync läuft"),
+        _ => crate::tr!("Sync-Status unbekannt"),
+    };
+    let title = crate::tr!("Verbindungsübersicht");
+    let detail_color = if app.online { MUTED } else { color };
+    let overview = if detail == status { status.to_owned() } else { format!("{detail}\n{status}") };
+    HeaderItem::new(ui, icons::FACTORY, color, sync, "Factory", (&detail, detail_color), width,
+        format!("Factory\n{overview}\n{sync_text}\n{title}"))
+}
 
-    pub(crate) fn width(&self) -> f32 {
-        Self::TEXT_INSET + self.name.size().x.max(self.version.size().x).min(Self::TEXT_MAX_WIDTH).ceil()
+pub(crate) fn header_personal(ui: &egui::Ui, app: &App, width: f32) -> HeaderItem {
+    let name = crate::tr!("Lokale Kopie");
+    let (sync, status) = crate::project_sync_view::personal_status(app);
+    let project = app.project().map(|project| project.name.as_str()).unwrap_or(crate::tr!("Kein Projekt ausgewählt"));
+    HeaderItem::new(ui, icons::HARD_DRIVE, MUTED, sync, name, (project, MUTED), width,
+        format!("{name}\n{project}\n{status}"))
+}
+
+impl HeaderItem {
+    const TEXT_INSET: f32 = 29.0;
+    pub(crate) const MIN_WIDTH: f32 = Self::TEXT_INSET + 6.0;
+
+    fn line(ui: &egui::Ui, text: String, size: f32, color: Color32, max_width: f32) -> Arc<Galley> {
+        ui.painter().layout_job(design::elided_text_job(text, FontId::proportional(size), color, max_width, 1))
     }
 
-    pub(crate) fn show(&self, ui: &mut egui::Ui) {
+    fn new(ui: &egui::Ui, icon: &'static str, icon_color: Color32, sync: SyncBar,
+        name: &str, (detail, detail_color): (&str, Color32), width: f32, tooltip: String) -> Self {
+        let text_width = (width - Self::MIN_WIDTH).max(0.0);
+        Self { icon, icon_color, detail_color, sync, tooltip,
+            name: Self::line(ui, name.into(), 12.0, ui.visuals().text_color(), text_width),
+            detail: Self::line(ui, detail.into(), 11.0, detail_color, text_width),
+        }
+    }
+
+    pub(crate) fn width(&self) -> f32 {
+        Self::MIN_WIDTH + self.name.size().x.max(self.detail.size().x).ceil()
+    }
+
+    pub(crate) fn tooltip(&self) -> &str { &self.tooltip }
+
+    pub(crate) fn show(&self, ui: &mut egui::Ui) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(
-            egui::vec2(self.width(), design::ICON_BUTTON_SIZE), egui::Sense::hover(),
+            egui::vec2(self.width(), design::ICON_BUTTON_SIZE), egui::Sense::click(),
         );
-        let color = if self.details.online() { ui.visuals().text_color() } else { MUTED };
-        let center = rect.center().y;
+        if response.hovered() || response.has_focus() || response.is_pointer_button_down_on() {
+            ui.painter().rect_filled(rect, 4, design::HOVER_FILL);
+        }
+        let y = rect.center().y - (self.name.size().y + self.detail.size().y) / 2.0;
+        let icon_x = rect.left() + 14.0;
+        let line_center = y + self.name.size().y / 2.0;
         ui.painter().text(
-            egui::pos2(rect.left() + 10.0, center), egui::Align2::CENTER_CENTER,
-            self.details.icon(), FontId::proportional(20.0), self.details.icon_color(),
+            egui::pos2(icon_x, line_center), egui::Align2::CENTER_CENTER,
+            self.icon, FontId::proportional(18.0), self.icon_color,
         );
+        let bar = egui::Rect::from_center_size(egui::pos2(icon_x, rect.bottom() - 9.0), egui::vec2(16.0, 4.0));
+        ui.painter().rect_filled(bar, 2, self.sync.color(ui.ctx()));
         let x = rect.left() + Self::TEXT_INSET;
-        let y = center - (self.name.size().y + self.version.size().y) / 2.0;
         let text_painter = ui.painter().with_clip_rect(rect);
-        text_painter.galley(egui::pos2(x, y), self.name.clone(), color);
-        text_painter.galley(egui::pos2(x, y + self.name.size().y), self.version.clone(), MUTED);
-        let tooltip = self.details.tooltip();
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tooltip));
-        response.on_hover_text(tooltip);
-        #[cfg(test)]
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-header-runner", self.details.runner.id)), rect));
+        text_painter.galley(egui::pos2(x, y), self.name.clone(), ui.visuals().text_color());
+        text_painter.galley(egui::pos2(x, y + self.name.size().y), self.detail.clone(), self.detail_color);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &self.tooltip));
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&self.tooltip)
     }
 }
 

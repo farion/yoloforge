@@ -605,7 +605,7 @@ impl Backend {
                     Ok(copy) => Some(copy), Err(_) => { failed = true; None }
                 }).collect();
                 (copies, failed)
-            }).await.unwrap_or_default();
+            }).await.unwrap_or_else(|_| (Vec::new(), true));
             sender.send(Event::PersonalCopies(project, revision, result.0, result.1));
         });
     }

@@ -4,6 +4,7 @@ use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(crate) struct Details {
@@ -11,9 +12,7 @@ pub(crate) struct Details {
     generation: u64,
     request: u64,
     head: Option<String>,
-    folders: Vec<(RunnerId, String)>,
     pub page: Option<wire::IntegrationPage>,
-    pub copies: Vec<crate::personal_checkout::Copy>,
     pub loading: bool,
     pub writing: bool,
     pub refresh: bool,
@@ -30,30 +29,110 @@ fn request_details(app: &mut App, project: ProjectId, before: Option<u64>) {
     details.request = details.request.wrapping_add(1);
     details.loading = true;
     app.backend.integrations(project, details.request, before);
-    if let Some(head) = &details.head {
-        app.backend.inspect_personal(project, details.request, details.folders.clone(), head.clone());
+}
+
+#[derive(Default)]
+pub(crate) struct PersonalDetails {
+    generation: u64,
+    scope: Option<(ProjectId, Option<String>)>,
+    folders: Vec<(RunnerId, String)>,
+    copies: Vec<crate::personal_checkout::Copy>,
+    request: Option<u64>,
+    in_flight: Option<u64>,
+    checked: Option<Instant>,
+    failed: bool,
+    pub(crate) reveal: bool,
+}
+
+impl PersonalDetails {
+    pub(crate) fn invalidate(&mut self) {
+        self.request = None;
+        self.checked = None;
+        self.copies.clear();
+        self.failed = false;
     }
+}
+
+pub(crate) fn refresh_personal(ctx: &egui::Context, app: &mut App) {
+    let selected = app.snapshot.as_deref().zip(app.settings.project)
+        .filter(|(snapshot, _)| app.online && server_supports(snapshot, wire::INTEGRATION_CAPABILITY));
+    let mut folders = Vec::new();
+    let scope = selected.map(|(snapshot, project)| {
+        if let Some(config) = snapshot.projects.iter().find(|p| p.id == project) {
+            for runner in app.local_runners.iter().filter(|r| r.visible(&app.server)) {
+                let path = config.mirrors.get(&runner.id).map(|p| p.path.as_str())
+                    .or_else(|| config.runner_bindings.get(&runner.id).map(|p| p.repository_path.as_str()))
+                    .filter(|s| !s.is_empty());
+                if let Some(path) = path { folders.push((runner.id, path.to_owned())); }
+            }
+        }
+        (project, snapshot.project_sync.get(&project).and_then(|state| state.head.clone()))
+    });
+    let details = &mut app.personal_details;
+    if details.generation != app.backend.generation {
+        details.generation = app.backend.generation;
+        details.in_flight = None;
+        details.invalidate();
+    }
+    if details.scope != scope || details.folders != folders {
+        details.scope = scope;
+        details.folders = folders;
+        details.invalidate();
+    }
+    let Some((project, Some(head))) = &details.scope else { return; };
+    if details.folders.is_empty() || details.in_flight.is_some() { return; }
+    const INTERVAL: Duration = Duration::from_secs(10);
+    if let Some(wait) = details.checked.and_then(|checked| INTERVAL.checked_sub(checked.elapsed())) {
+        ctx.request_repaint_after(wait);
+        return;
+    }
+    // At most one background Git check at a time; no integration history or server request.
+    let request = app.next_request;
+    app.next_request += 1;
+    details.request = Some(request);
+    details.in_flight = Some(request);
+    app.backend.inspect_personal(*project, request, details.folders.clone(), head.clone());
+}
+
+pub(crate) fn receive_personal(app: &mut App, project: ProjectId, request: u64, copies: Vec<crate::personal_checkout::Copy>, failed: bool) {
+    let details = &mut app.personal_details;
+    if details.in_flight != Some(request) { return; }
+    details.in_flight = None;
+    if details.request != Some(request) || app.settings.project != Some(project) { return; }
+    details.checked = Some(Instant::now());
+    details.copies = copies;
+    details.failed = failed;
+}
+
+pub(crate) fn personal_status(app: &App) -> (crate::connection_info::SyncBar, &'static str) {
+    use crate::connection_info::SyncBar;
+    let details = &app.personal_details;
+    if !app.online { return (SyncBar::Unknown, crate::tr!("Offline · Sync nicht bestätigt")); }
+    if details.folders.is_empty() { return (SyncBar::Unknown, crate::tr!("Keine lokale Kopie registriert")); }
+    if details.failed { return (SyncBar::Failed, crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")); }
+    if details.checked.is_none() {
+        return (SyncBar::Unknown, crate::tr!("Abgleich ausstehend"));
+    }
+    let conflict = app.settings.project.and_then(|p| app.snapshot.as_ref()?.project_sync.get(&p))
+        .is_some_and(|state| !state.conflict.is_empty());
+    if conflict { return (SyncBar::Failed, crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären.")); }
+    if details.copies.iter().any(|copy| !copy.commits.is_empty()) {
+        return (SyncBar::Action, crate::tr!("Commits können eingereicht werden"));
+    }
+    if !details.copies.is_empty() && details.copies.iter().all(|copy| copy.at_factory_head && !copy.dirty) {
+        return (SyncBar::Current, crate::tr!("Synchron"));
+    }
+    (SyncBar::Unknown, crate::tr!("Lokale Kopie weicht vom Factory-Stand ab"))
 }
 
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
     if !server_supports(snapshot, wire::INTEGRATION_CAPABILITY) { return; }
-    let mut folders = Vec::new();
-    if let Some(config) = snapshot.projects.iter().find(|p| p.id == project) {
-        for runner in app.local_runners.iter().filter(|r| r.visible(&app.server)) {
-            let path = config.mirrors.get(&runner.id).map(|p| p.path.as_str())
-                .or_else(|| config.runner_bindings.get(&runner.id).map(|p| p.repository_path.as_str()))
-                .filter(|s| !s.is_empty());
-            if let Some(path) = path { folders.push((runner.id, path.to_owned())); }
-        }
-    }
     let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
     if changed {
         app.sync_details = Details { project: Some(project), generation: app.backend.generation, refresh: true, ..Default::default() };
     }
-    if app.sync_details.head != state.head || app.sync_details.folders != folders {
-        app.sync_details.head = state.head.clone();
-        app.sync_details.folders = folders;
-        app.sync_details.copies.clear();
+    if app.sync_details.head != state.head {
+        app.sync_details.head.clone_from(&state.head);
         app.sync_details.refresh = true;
     }
     if app.sync_details.refresh && app.online {
@@ -61,12 +140,14 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         request_details(app, project, None);
     }
 
-    ui.collapsing(crate::tr!("Persönliche Arbeitskopien"), |ui| {
-        if app.sync_details.folders.is_empty() {
+    let reveal = std::mem::take(&mut app.personal_details.reveal);
+    egui::CollapsingHeader::new(crate::tr!("Persönliche Arbeitskopien"))
+        .open(reveal.then_some(true)).show(ui, |ui| {
+        if app.personal_details.folders.is_empty() {
             ui.label(crate::tr!("In den Projekteinstellungen eine persönliche Arbeitskopie registrieren."));
         }
         let mut submit = None;
-        for copy in &app.sync_details.copies {
+        for copy in &app.personal_details.copies {
             ui.push_id(copy.runner, |ui| {
                 ui.label(&copy.path);
                 if copy.dirty { ui.label(crate::tr!("Uncommittete Änderungen werden nicht eingereicht.")); }
@@ -92,7 +173,10 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
 
     ui.heading(crate::tr!("Projektintegration"));
     if design::button(ui, egui::Button::new(crate::tr!("Sync aktualisieren")), design::offline(app.online)
-        .or(design::pending(app.sync_details.loading))).clicked() { request_details(app, project, None); }
+        .or(design::pending(app.sync_details.loading))).clicked() {
+        app.personal_details.invalidate();
+        request_details(app, project, None);
+    }
     let Some(page) = &app.sync_details.page else { return; };
     if let Some(path) = &page.factory_git_path {
         ui.colored_label(MUTED, crate::tr!("Factory-Git-Pfad ({}): {}", filesystem_label(page.factory_filesystem), path));
@@ -514,6 +598,40 @@ mod tests {
 
     fn all_button(app: &App) -> (egui::Rect, bool) {
         app.backend.context().data(|d| d.get_temp(egui::Id::new("test-sync-repair-all"))).unwrap()
+    }
+
+    #[test]
+    fn personal_header_distinguishes_commits_from_drafts_and_discards_stale_checks() {
+        use crate::connection_info::SyncBar;
+        let mut app = fixture();
+        let project = app.settings.project.unwrap();
+        let runner = app.snapshot.as_ref().unwrap().runners[0].id;
+        let mut copy = crate::personal_checkout::Copy {
+            runner, path: "/checkout".into(), commits: vec![], dirty: false, at_factory_head: true,
+        };
+        app.personal_details.folders.push((runner, copy.path.clone()));
+        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        let receive = |app: &mut App, request, copy, failed| {
+            app.personal_details.request = Some(request);
+            app.personal_details.in_flight = Some(request);
+            receive_personal(app, project, request, vec![copy], failed);
+        };
+        receive(&mut app, 1, copy.clone(), false);
+        assert_eq!(personal_status(&app).0, SyncBar::Current);
+        copy.dirty = true;
+        receive(&mut app, 2, copy.clone(), false);
+        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        copy.at_factory_head = false;
+        copy.commits.push(("b".repeat(40), "Change".into()));
+        receive(&mut app, 3, copy.clone(), false);
+        assert_eq!(personal_status(&app).0, SyncBar::Action);
+        receive(&mut app, 4, copy.clone(), true);
+        assert_eq!(personal_status(&app).0, SyncBar::Failed);
+        app.personal_details.invalidate();
+        app.personal_details.in_flight = Some(5);
+        receive_personal(&mut app, project, 5, vec![copy], false);
+        assert_eq!(personal_status(&app).0, SyncBar::Unknown);
+        assert!(app.personal_details.in_flight.is_none());
     }
 
     #[test]
