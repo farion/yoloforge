@@ -13,6 +13,8 @@ use std::collections::{BTreeMap, VecDeque};
 pub enum ProjectSection {
     General,
     Runner,
+    // Legacy mirror forms are retained only for saved-batch regression fixtures.
+    #[cfg(test)]
     Mirrors,
     Models,
     DefaultModels,
@@ -47,6 +49,7 @@ impl ProjectSection {
         match self {
             Self::General => crate::tr!("Allgemein"),
             Self::Runner => crate::tr!("Runner-Zuordnung"),
+            #[cfg(test)]
             Self::Mirrors => crate::tr!("Lokale Spiegelkopie"),
             Self::Models => crate::tr!("Modell-Anbieter"),
             Self::DefaultModels => crate::tr!("Default-Modelle"),
@@ -825,7 +828,7 @@ impl ProjectSettings {
                     return;
                 }
                   if self.project.is_some() && matches!(self.selected,
-                      ProjectSection::General | ProjectSection::Runner | ProjectSection::Mirrors
+                      ProjectSection::General | ProjectSection::Runner
                           | ProjectSection::Limits | ProjectSection::Supervisor
                   ) {
                      design::section_heading(ui, self.selected.title());
@@ -1048,6 +1051,7 @@ fn content(app: &mut App, id: Option<ProjectId>, section: ProjectSection) -> Opt
                 }),
             ))
         }
+        #[cfg(test)]
         ProjectSection::Mirrors => {
             let local = app.local_runners.iter().find(|runner| runner.visible(&app.server));
             let runner = local.map(|runner| runner.id).unwrap_or_else(RunnerId::new);

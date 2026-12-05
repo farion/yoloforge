@@ -3228,6 +3228,7 @@ pub(crate) fn same_form_body(method: &str, path: &str, first: &Value, second: &V
 }
 
 /// Read only: preparing or creating a missing repository remains a runner job.
+#[cfg(test)]
 fn local_project_branch(path: &str) -> Result<String, String> {
     if path.len() > 2048 || path.chars().any(char::is_control) {
         return Err(crate::tr!("Der lokale Pfad ist zu lang oder enthält ungültige Zeichen.").into());

@@ -835,6 +835,7 @@ pub fn question_field_count(q: &Question) -> usize {
         .filter(|field| field["hidden"] != true).count()
 }
 
+#[cfg(test)]
 pub fn question_summary(q: &Question) -> String {
     if let Some(title) = q.external.payload["title"].as_str()
         .map(str::trim).filter(|title| !title.is_empty() && !generic_question_title(title))

@@ -545,62 +545,6 @@ fn return_portable_result(tx: &Transaction<'_>, project_id: ProjectId, since: u6
     let command = Store::enqueue_portable_return(tx, &stream, path)?;
     event(tx, "scheduler.project_return", project.id.to_string(), &command)
 }
-fn return_project_mirrors(tx: &Transaction<'_>, project_id: ProjectId, since: u64) -> Result<()> {
-    let project=super::relational::load_project(tx,project_id)?;
-    if project.repository != "factory:managed" || project.mirrors.is_empty() {
-        return Ok(());
-    }
-    let Some(source) = &project.setup else { return Ok(()); };
-    let Some(seed) = super::checkpoints::offline_project_seed(tx, &project, source)? else { return Ok(()); };
-    if !super::checkpoints::load(tx, seed.command_id)?.is_some_and(|spec| spec.project_result.is_some()) {
-        return Ok(());
-    }
-    let now = super::super::unix_ms();
-    for (runner, mirror) in &project.mirrors {
-        let ready: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM live_automatic_runners
-             WHERE runner_id=$1 AND seen_ms>=$2 AND local_source=1 AND checkpoint=1)",
-            params![runner.to_string(), since], |row| row.get(0),
-        )?;
-        if !ready || !super::work::absolute_runner_path(&mirror.path) {
-            continue;
-        }
-        let obsolete = super::command_storage::select(tx, "SELECT c.id FROM commands c
-            JOIN streams s ON s.id=c.stream_id JOIN command_workspaces w ON w.command_id=c.id
-            WHERE s.project_id=$1 AND c.runner_id=$2 AND c.state='pending'
-              AND w.setup_source=$3 AND w.setup_path=$4 AND w.checkpoint_command<>$5",
-            params![project.id.to_string(), runner.to_string(),
-                CHECKPOINT_RETURN, mirror.path, seed.command_id.to_string()])?;
-        for mut command in obsolete {
-            command.state = CommandState::Failed;
-            super::work::save_command(tx, &command, "failed")?;
-            let mut stream = super::work::stream(tx, command.stream_id)?;
-            super::work::save_stream(tx, &mut stream, StreamState::Blocked)?;
-        }
-        let scheduled: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM commands c JOIN streams s ON s.id=c.stream_id
-             JOIN command_workspaces w ON w.command_id=c.id
-             WHERE s.project_id=$1 AND c.runner_id=$2
-               AND w.setup_source=$3 AND w.setup_path=$4 AND w.checkpoint_command=$5
-               AND (c.state IN ('pending','accepted','succeeded')
-                    OR (c.state='failed' AND c.created_ms>$6)))",
-            params![project.id.to_string(), runner.to_string(), CHECKPOINT_RETURN,
-                mirror.path, seed.command_id.to_string(), now.saturating_sub(300_000)],
-            |row| row.get(0),
-        )?;
-        if scheduled {
-            continue;
-        }
-        let mut stream = Store::create_stream_in(tx, &CreateStream {
-            request_id: RequestId::new(), project_id, runner_id: *runner,
-            goal: "Factory-Projekt lokal spiegeln".into(), ticket_ids: vec![],
-        })?;
-        super::checkpoints::seed_stream(tx, &mut stream, Some(&seed))?;
-        let command = Store::enqueue_portable_return(tx, &stream, &mirror.path)?;
-        event(tx, "scheduler.project_mirror", project.id.to_string(), &command)?;
-    }
-    Ok(())
-}
 pub(super) fn set_limit(tx: &Transaction<'_>, id: ProjectId, limit: u8) -> Result<()> {
     if let Some(mut p) = policy(tx, id)? {
         p.max_parallel = limit;

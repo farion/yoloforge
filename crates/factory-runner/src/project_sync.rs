@@ -5,6 +5,8 @@ use factory_protocol::{client::FactoryClient, project_sync as wire};
 use sha2::{Digest, Sha256};
 use std::{fs, path::{Path, PathBuf}};
 
+// Only the legacy checkout-repair fixtures exercise this backup implementation.
+#[cfg(test)]
 #[path = "sync_checkout.rs"]
 mod checkout;
 #[path = "sync_repair.rs"]

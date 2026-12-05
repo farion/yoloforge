@@ -297,7 +297,7 @@ fn unknown_native_migration_preserves_original_version_and_every_record_on_rollb
 fn result_outbox_is_a_bounded_metadata_page_and_advances_only_after_acknowledgement() {
     let root=tempfile::tempdir().unwrap();
     let runner=RunnerId::new();
-    let mut journal=Journal::open(&root.path().join("journal.db"),"http://test",runner).unwrap();
+    let journal=Journal::open(&root.path().join("journal.db"),"http://test",runner).unwrap();
     for _ in 0..40 {
         let mut input=command(runner);
         input.agent_spec.as_mut().unwrap().prompt="large original input\n".repeat(4096);
@@ -305,11 +305,13 @@ fn result_outbox_is_a_bounded_metadata_page_and_advances_only_after_acknowledgem
         record.result=Some(OpenCodeStatus::NotConfigured.into());
         journal.save(&record).unwrap();
     }
-    journal.db.trace(Some(count_select));
+    journal.db.trace_v2(rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,Some(|event| {
+        if let rusqlite::trace::TraceEvent::Stmt(_,sql)=event {count_select(sql);}
+    }));
     SELECTS.with(|count|count.set(0));
     let first=journal.unreported().unwrap();
     assert_eq!(SELECTS.with(|count|count.get()),1,"outbox must execute one metadata SELECT");
-    journal.db.trace(None);
+    journal.db.trace_v2(rusqlite::trace::TraceEventCodes::empty(),None);
     assert_eq!(first.len(),32);
     let bytes=serde_json::to_vec(&first).unwrap().len();
     assert!(bytes<=200_000,"metadata page {bytes} bytes");
