@@ -1182,15 +1182,7 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             let language = language.as_deref().or_else(|| inferred_code_language(code));
-                            if let Some(language) = language.filter(|_| code.len() <= 16 * 1024) {
-                                use egui_extras::syntax_highlighting::{highlight, CodeTheme};
-                                let mut job = highlight(ui.ctx(), ui.style(), &CodeTheme::dark(CLI_FONT_SIZE), code, language);
-                                job.wrap.max_width = ui.available_width();
-                                job.wrap.break_anywhere = true;
-                                ui.add(egui::Label::new(job).wrap().selectable(true));
-                            } else {
-                                read_text(ui, code, true);
-                            }
+                            read_code(ui, code, language);
                         });
                     copy_block(ui, &block.response, || code.to_owned());
                     if !safe[range.end..].trim().is_empty() {
@@ -1213,10 +1205,38 @@ fn inferred_code_language(code: &str) -> Option<&'static str> {
     // also rendered as code. These markers identify Rust snippets.
     (code.contains("embedded_prompt!(") || code.contains("format!(")
         || code.lines().any(|line| {
-            let line = line.trim_start();
+            // `rg -n` can interleave numbered matches with raw source from `sed`.
+            let line = line.split_once(':')
+                .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+                .map_or(line, |(_, source)| source)
+                .trim_start();
             line.starts_with("use ") && line.ends_with(';') && line.contains("::")
                 || (line.starts_with("fn ") || line.starts_with("pub fn ")) && line.contains('(')
         })).then_some("rs")
+}
+
+const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
+
+fn read_code(ui: &mut egui::Ui, code: &str, language: Option<&str>) {
+    if let Some(language) = language.filter(|_| code.len() <= MAX_HIGHLIGHT_BYTES) {
+        use egui_extras::syntax_highlighting::{highlight, CodeTheme};
+
+        let mut job = highlight(ui.ctx(), ui.style(), &CodeTheme::dark(CLI_FONT_SIZE), code, language);
+        job.wrap.max_width = ui.available_width();
+        job.wrap.break_anywhere = true;
+        ui.add(egui::Label::new(job).wrap().selectable(true));
+    } else {
+        read_text(ui, code, true);
+    }
+}
+
+fn read_activity_output(ui: &mut egui::Ui, output: &str, shell: bool) {
+    let language = if shell && output.len() <= MAX_HIGHLIGHT_BYTES {
+        inferred_code_language(output)
+    } else {
+        None
+    };
+    read_code(ui, output, language);
 }
 
 fn markdown_needs_plain_wrap(ui: &egui::Ui, text: &str) -> bool {
@@ -1986,7 +2006,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
         if let Some(output) = output.filter(|text| !text.is_empty()) {
             let height = line_height(ui);
             ui.add_space(height);
-            read_text(ui, output, true);
+            read_activity_output(ui, output, role == Some("shell") || result.is_some());
         }
     });
     copy_block(ui, &block, || match output.filter(|text| !text.is_empty()) {
@@ -2080,7 +2100,7 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
         if !output.is_empty() {
             let height = line_height(ui);
             ui.add_space(height);
-            read_text(ui, &output, true);
+            read_activity_output(ui, &output, matches!(name, "shell" | "bash"));
         }
         if let Some(error) = error {
             ui.colored_label(RED, crate::tr!("Toolfehler"));
@@ -2496,6 +2516,49 @@ mod tests {
         }).unwrap();
         let first = job.sections[0].format.color;
         assert!(job.sections.iter().any(|section| section.format.color != first));
+    }
+
+    #[test]
+    fn shell_activity_highlights_rust_without_rewriting_output() {
+        let ctx = egui::Context::default();
+        let command = "sed -n '750,780p' app.rs; rg -n 'pub fn set_project' store.rs";
+        // The only complete Rust signature is in a numbered search match.
+        let source = "\n        self.settings_dirty = true;\n    }\n459:    pub fn set_project(&self) {\n";
+        let log = "12:34 Compiling factory-gui\nFinished successfully";
+        for (contents, colored) in [(source, true), (log, false)] {
+            let tool = json!({"name":"shell", "state":{
+                "status":"completed", "input":{"command":command},
+                "content":[{"type":"text", "text":contents}]
+            }});
+            let native = json!({"type":"shell", "command":command, "output":{"output":contents}});
+            let background = json!({"type":"synthetic", "content":[{"type":"text", "text":format!(
+                "<background-result kind=\"shell\" command=\"{command}\">\n{contents}\n</background-result>"
+            )}]});
+            for (index, expected) in [contents, contents, contents.trim_matches('\n')].into_iter().enumerate() {
+                let output = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        transcript_style(ui);
+                        match index {
+                            0 => tool_row(ui, &tool),
+                            1 => native_activity(ui, &native),
+                            _ => native_activity(ui, &background),
+                        }
+                    });
+                });
+                let shape = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == expected => Some(text),
+                    _ => None,
+                }).expect("original shell output should be painted");
+                let sections = &shape.galley.job.sections;
+                assert!(sections.iter().all(|section| section.format.font_id == FontId::monospace(CLI_FONT_SIZE)));
+                if colored {
+                    assert!(sections.iter().any(|section| section.format.color != sections[0].format.color));
+                    assert_eq!(shape.override_text_color, None);
+                } else {
+                    assert!(sections.iter().all(|section| section.format.color == TOOL_OUTPUT));
+                }
+            }
+        }
     }
 
     #[test]
