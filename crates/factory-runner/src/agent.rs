@@ -1138,6 +1138,10 @@ fn manual_continue_after_provider_failure_preserves_role_and_completion_guards()
 fn transient_provider_failure(message: &serde_json::Value) -> bool {
     let error = &message["error"];
     let text = error["message"].as_str().or_else(|| error.as_str()).unwrap_or_default();
+    if matches!(error["status"].as_u64(),Some(502|503|504))
+        && error["type"].as_str().is_some_and(|kind|kind.starts_with("provider.")) {
+        return true;
+    }
     text.contains("Provider request failed with HTTP")
         && (text.contains("HTTP 404: 404 page not found")
             || [502, 503, 504].iter().any(|status| text.contains(&format!("HTTP {status}:"))))
@@ -1145,6 +1149,8 @@ fn transient_provider_failure(message: &serde_json::Value) -> bool {
 
 #[test]
 fn rollout_provider_errors_are_recoverable_but_model_and_auth_errors_are_not() {
+    assert!(transient_provider_failure(&serde_json::json!({"error":{
+        "type":"provider.internal","status":503,"message":"Factory model access not ready"}})));
     for text in ["Provider request failed with HTTP 404: 404 page not found",
         "Provider request failed with HTTP 503: unavailable"] {
         assert!(transient_provider_failure(&serde_json::json!({"error":{"message":text}})));

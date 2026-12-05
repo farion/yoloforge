@@ -451,6 +451,22 @@ impl Store {
             )
             .optional()?)
     }
+    pub(crate) fn refresh_model_binding(&self,alias: &str,previous: &str,current: &str) -> Result<bool> {
+        let mut db=self.0.get().map_err(|_|StoreError::Internal)?;
+        let tx=db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed=tx.execute("UPDATE model_access_bindings SET credential_id=$3
+            WHERE access_id=$1 AND credential_id=$2",params![alias,previous,current])?==1;
+        if changed {
+            event(&tx,"models.access_bound",alias.into(),&serde_json::json!({"access_id":alias}))?;
+        }
+        tx.commit()?;
+        Ok(changed)
+    }
+    pub(crate) fn model_credential_bound(&self,id: &str) -> Result<bool> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM model_access_bindings WHERE credential_id=$1)",
+            [id],|r|r.get(0))?)
+    }
 
     pub(crate) fn model_bindings(&self) -> Result<HashSet<String>> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;

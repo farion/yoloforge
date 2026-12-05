@@ -19,6 +19,7 @@ use url::Url;
 
 pub(super) mod key_provider;
 mod copilot;
+mod oauth_refresh;
 pub(super) mod opencode_free;
 
 const CODEX: &str = "https://chatgpt.com/backend-api/codex/responses";
@@ -36,6 +37,8 @@ struct Inner {
     keys: Vec<[u8; 32]>,
     client: reqwest::Client,
     upstream: String,
+    oauth_refresh_url: String,
+    oauth_refresh: tokio::sync::Mutex<()>,
     #[cfg(test)]
     copilot_test_upstream: Option<String>,
     pending: tokio::sync::Mutex<BTreeMap<String, PendingAuth>>,
@@ -83,6 +86,8 @@ impl Gateway {
                 .read_timeout(Duration::from_secs(310))
                 .build()?,
             upstream: CODEX.into(),
+            oauth_refresh_url: "https://auth.openai.com/oauth/token".into(),
+            oauth_refresh: Default::default(),
             #[cfg(test)]
             copilot_test_upstream: None,
             pending: Default::default(),
@@ -162,13 +167,13 @@ impl Gateway {
         }
         let provider = factory_protocol::models::KeyModelProvider::from_access_id(&alias);
         let copilot = is_copilot_access(&alias);
-        let Some(credential_id) = self.binding(store, alias).await else {
+        let Some(credential_id) = self.binding(store.clone(), alias.clone()).await else {
             return "not_connected";
         };
         let ready = match provider {
             Some(provider) => key_provider::credential(self, provider, &credential_id).await.is_some(),
             None if copilot => copilot::credential(self, &credential_id).await.is_some(),
-            None => self.credential(&credential_id).await.is_some(),
+            None => oauth_refresh::resolve(self,store.clone(),&alias,&credential_id).await.is_some(),
         };
         if ready {
             "ready"
@@ -288,7 +293,8 @@ async fn responses(
     let Some(credential_id) = gateway.binding(store.clone(), alias.clone()).await else {
         return error(StatusCode::NOT_FOUND, "Factory model access unavailable");
     };
-    let Ok(Ok(settings)) = tokio::task::spawn_blocking(move || store.factory_models()).await else {
+    let catalog_store=store.clone();
+    let Ok(Ok(settings)) = tokio::task::spawn_blocking(move || catalog_store.factory_models()).await else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Factory model catalog unavailable",
@@ -312,7 +318,7 @@ async fn responses(
     body.remove("max_output_tokens");
     body.entry("instructions")
         .or_insert_with(|| json!(factory_core::embedded_prompt!("shared/responses-instructions.md")));
-    let Some(credential) = gateway.credential(&credential_id).await else {
+    let Some(credential) = oauth_refresh::resolve(&gateway,store.clone(),&alias,&credential_id).await else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "Factory model access not ready",
@@ -1469,6 +1475,8 @@ mod tests {
                 .collect(),
             client: reqwest::Client::builder().no_proxy().build().unwrap(),
             upstream: format!("{mock}/responses"),
+            oauth_refresh_url: format!("{mock}/oauth/token"),
+            oauth_refresh: Default::default(),
             copilot_test_upstream: None,
             pending: Default::default(),
         }));

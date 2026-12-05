@@ -1905,6 +1905,9 @@ fn message_content(
 }
 
 fn design_error_line(error: &Value) -> String {
+    if error_message(error)=="Factory model access not ready" {
+        return crate::tr!("Der Modellzugang ist nicht bereit. Factory versucht die Anmeldung zu erneuern. Falls das fehlschlägt, in Settings → Provider erneut anmelden und danach die Session fortsetzen.").into();
+    }
     if error_message(error).contains("HTTP 404: 404 page not found") {
         return crate::tr!("Die Modellverbindung wurde unterbrochen, zum Beispiel durch einen Factory-Rollout. Sobald die Verbindung wieder verfügbar ist, kann dieselbe Session fortgesetzt werden. Falls sie nicht automatisch weiterläuft, unten „continue“ senden.").into();
     }
