@@ -1,13 +1,13 @@
 //! Connection overview using only already observed status, never credentials.
 use crate::{
-    app::{App, AMBER, BLUE, GREEN, MUTED},
+    app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     design,
     dialogs::Dialog,
     infrastructure::{runner_sync, version_text, Activity},
 };
 use egui::{Color32, FontId, Galley};
 use egui_phosphor::regular as icons;
-use factory_core::{CommandState, ConnectionState, RunnerLocation};
+use factory_core::{CommandState, ConnectionState, OpenCodeStatus, RunnerLocation};
 use factory_protocol::RunnerView;
 use std::sync::Arc;
 pub(crate) use factory_protocol::network::public_peer;
@@ -33,7 +33,7 @@ fn runners(app: &App) -> impl Iterator<Item = RunnerDetails<'_>> {
         snapshot.runners.iter().filter(|runner| !app.runner_removed(runner.id)).map(|runner| {
             RunnerDetails {
                 runner,
-                online: app.online && runner.connection == ConnectionState::Online,
+                connection: if app.online { runner.connection } else { ConnectionState::Unreachable },
                 activity: Activity::from_commands(snapshot, snapshot.commands.iter().filter(|c|
                     c.runner_id == runner.id && matches!(c.state, CommandState::Pending | CommandState::Accepted))),
             }
@@ -43,11 +43,15 @@ fn runners(app: &App) -> impl Iterator<Item = RunnerDetails<'_>> {
 
 struct RunnerDetails<'a> {
     runner: &'a RunnerView,
-    online: bool,
+    connection: ConnectionState,
     activity: Activity,
 }
 
 impl RunnerDetails<'_> {
+    fn online(&self) -> bool {
+        self.connection == ConnectionState::Online
+    }
+
     fn icon(&self) -> &'static str {
         match self.runner.location {
             RunnerLocation::Local => icons::DESKTOP,
@@ -57,27 +61,51 @@ impl RunnerDetails<'_> {
 
     fn tooltip(&self) -> String {
         let version = version_text(Some(&self.runner.version), None);
-        let connection = if self.online { "Online" } else { crate::tr!("Offline") };
-        let sync = runner_sync(self.runner.project_sync, self.online).0;
+        let connection = match self.connection {
+            ConnectionState::Online => "Online",
+            ConnectionState::Suspect => crate::tr!("Kontakt ungeklärt"),
+            ConnectionState::Unreachable => crate::tr!("Offline"),
+        };
+        let sync = runner_sync(self.runner.project_sync, self.online()).0;
         let activity = self.activity.text();
-        let activity = if self.online { activity } else {
+        let activity = if self.online() { activity } else {
             crate::tr!("{activity} (letzter Stand)", activity = activity)
         };
         let details = crate::tr!("Sync: {sync}\nAktivität: {activity}", sync = sync, activity = activity);
-        format!("{}\n{version} · {connection}\n{details}", self.runner.name)
+        let mut tooltip = format!("{}\n{version} · {connection}\n{details}", self.runner.name);
+        if self.online() {
+            let issue = match self.runner.opencode {
+                OpenCodeStatus::Ready { .. } => None,
+                OpenCodeStatus::Unavailable => Some(crate::tr!("OpenCode: nicht erreichbar")),
+                OpenCodeStatus::Unsupported { .. } => Some(crate::tr!("OpenCode: Version nicht unterstützt")),
+                OpenCodeStatus::NotConfigured => Some(crate::tr!("OpenCode: nicht eingerichtet")),
+            };
+            if let Some(issue) = issue {
+                tooltip.push('\n');
+                tooltip.push_str(issue);
+            }
+        }
+        tooltip
     }
 
-    fn sync_marker(&self) -> Option<(&'static str, Color32)> {
-        let sync = self.runner.project_sync?;
-        if sync.projects == 0 { return None; }
-        let (icon, color) = if sync.syncing {
-            (icons::ARROWS_CLOCKWISE, BLUE)
-        } else if sync.behind > 0 {
-            (icons::WARNING, AMBER)
+    fn icon_color(&self) -> Color32 {
+        match self.connection {
+            ConnectionState::Unreachable => return MUTED,
+            ConnectionState::Suspect => return AMBER,
+            ConnectionState::Online => {}
+        }
+        let sync = self.runner.project_sync.unwrap_or_default();
+        if sync.blocked > 0 || matches!(self.runner.opencode,
+            OpenCodeStatus::Unavailable | OpenCodeStatus::Unsupported { .. })
+        {
+            RED
+        } else if self.activity.running > 0 || sync.syncing {
+            BLUE
+        } else if sync.behind > 0 || self.runner.opencode == OpenCodeStatus::NotConfigured {
+            AMBER
         } else {
-            return None;
-        };
-        Some((icon, if self.online { color } else { MUTED }))
+            GREEN
+        }
     }
 }
 
@@ -89,7 +117,7 @@ pub(crate) struct HeaderRunner<'a> {
 
 pub(crate) fn header_runners<'a>(ui: &egui::Ui, app: &'a App) -> Vec<HeaderRunner<'a>> {
     runners(app).map(|details| {
-        let color = if details.online { ui.visuals().text_color() } else { MUTED };
+        let color = if details.online() { ui.visuals().text_color() } else { MUTED };
         let name = design::faded_single_line(ui, design::single_line_title(&details.runner.name),
             FontId::proportional(12.0), color, HeaderRunner::TEXT_MAX_WIDTH);
         let version = ui.painter().layout_job(design::elided_text_job(
@@ -102,7 +130,7 @@ pub(crate) fn header_runners<'a>(ui: &egui::Ui, app: &'a App) -> Vec<HeaderRunne
 
 impl HeaderRunner<'_> {
     const TEXT_MAX_WIDTH: f32 = 120.0;
-    const TEXT_INSET: f32 = 32.0;
+    const TEXT_INSET: f32 = 26.0;
 
     pub(crate) fn width(&self) -> f32 {
         Self::TEXT_INSET + self.name.size().x.max(self.version.size().x).min(Self::TEXT_MAX_WIDTH).ceil()
@@ -112,23 +140,12 @@ impl HeaderRunner<'_> {
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(self.width(), design::ICON_BUTTON_SIZE), egui::Sense::hover(),
         );
-        let color = if self.details.online { ui.visuals().text_color() } else { MUTED };
-        let glyph = |pos, text, size, color| {
-            ui.painter().text(pos, egui::Align2::CENTER_CENTER, text, FontId::proportional(size), color);
-        };
+        let color = if self.details.online() { ui.visuals().text_color() } else { MUTED };
         let center = rect.center().y;
-        glyph(egui::pos2(rect.left() + 10.0, center), self.details.icon(), 20.0, color);
-        if let Some((icon, color)) = self.details.sync_marker() {
-            glyph(egui::pos2(rect.left() + 23.0, center - 7.0), icon, 11.0, color);
-        }
-        let activity = &self.details.activity;
-        let activity_center = egui::pos2(rect.left() + 23.0, center + 7.0);
-        if activity.running > 0 {
-            design::paint_gear(ui, activity_center, 11.0, if self.details.online { BLUE } else { MUTED },
-                design::gear_angle(ui, self.details.online && ui.is_rect_visible(rect)));
-        } else if activity.waiting > 0 || activity.queued > 0 {
-            glyph(activity_center, icons::CLOCK, 11.0, MUTED);
-        }
+        ui.painter().text(
+            egui::pos2(rect.left() + 10.0, center), egui::Align2::CENTER_CENTER,
+            self.details.icon(), FontId::proportional(20.0), self.details.icon_color(),
+        );
         let x = rect.left() + Self::TEXT_INSET;
         let y = center - (self.name.size().y + self.version.size().y) / 2.0;
         let text_painter = ui.painter().with_clip_rect(rect);

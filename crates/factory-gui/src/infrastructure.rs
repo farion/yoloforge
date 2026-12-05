@@ -101,7 +101,9 @@ pub(crate) fn runner_sync(status: Option<factory_protocol::project_sync::RunnerS
     let behind = if status.behind == 1 { crate::tr!("1 Projekt hinterher").into() }
         else { crate::tr!("{} Projekte hinterher", status.behind) };
     if !online { return (behind, MUTED); }
-    if status.syncing {
+    if status.blocked > 0 && status.syncing {
+        (crate::tr!("{} · Sync blockiert · Andere Syncs laufen", behind), AMBER)
+    } else if status.syncing {
         (crate::tr!("{} · Sync läuft", behind), BLUE)
     } else if status.blocked > 0 {
         (crate::tr!("{} · Sync blockiert", behind), AMBER)
@@ -1087,19 +1089,20 @@ mod tests {
     }
 
     #[test]
-    fn runner_sync_labels_and_header_markers_follow_confirmed_project_state() {
+    fn runner_sync_labels_and_header_color_follow_confirmed_project_state() {
         use factory_protocol::project_sync::RunnerStatus;
         let mut app = live_fixture();
         app.settings.page = crate::model::Page::Infrastructure;
         let ctx = app.backend.context().clone();
         let mut slot = None;
-        use egui_phosphor::regular::{ARROWS_CLOCKWISE, WARNING};
+        use egui_phosphor::regular::DESKTOP;
         let id = app.snapshot.as_ref().unwrap().runners[0].id;
-        for (frame, (behind, blocked, syncing, marker, label)) in [
-            (3, 0, false, Some((WARNING, AMBER)), "3 Projekte hinterher"),
-            (3, 1, false, Some((WARNING, AMBER)), "3 Projekte hinterher · Sync blockiert"),
-            (3, 0, true, Some((ARROWS_CLOCKWISE, BLUE)), "3 Projekte hinterher · Sync läuft"),
-            (0, 0, false, None, "Sync aktuell"),
+        for (frame, (behind, blocked, syncing, color, label)) in [
+            (3, 0, false, AMBER, "3 Projekte hinterher"),
+            (3, 1, false, RED, "3 Projekte hinterher · Sync blockiert"),
+            (3, 1, true, RED, "3 Projekte hinterher · Sync blockiert · Andere Syncs laufen"),
+            (3, 0, true, BLUE, "3 Projekte hinterher · Sync läuft"),
+            (0, 0, false, GREEN, "Sync aktuell"),
         ].into_iter().enumerate() {
             Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync = Some(RunnerStatus {
                 projects: 3, behind, blocked, syncing,
@@ -1112,12 +1115,11 @@ mod tests {
             let rect: Rect = ctx.data(|data| data.get_temp(egui::Id::new(("test-header-runner", id)))).unwrap();
             assert_eq!(rect, *slot.get_or_insert(rect), "Sync changes must not reflow the header");
             let painted = output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if rect.contains(text.pos)
-                    && [WARNING, ARROWS_CLOCKWISE].contains(&text.galley.job.text.as_str()) =>
-                        Some((text.galley.job.text.as_str(), text.galley.job.sections[0].format.color)),
+                egui::Shape::Text(text) if rect.contains(text.pos) && text.galley.job.text == DESKTOP =>
+                    Some(text.galley.job.sections[0].format.color),
                 _ => None,
             });
-            assert_eq!(painted, marker, "{label}");
+            assert_eq!(painted, Some(color), "{label}");
             assert!(output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(text)
                 if text.galley.job.text == label)), "{label}");
         }

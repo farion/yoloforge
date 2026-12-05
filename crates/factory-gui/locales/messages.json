@@ -82,6 +82,7 @@
   "{} Projekte hinterher": ["{} Projekte hinterher", "{} projects behind"],
   "{} · Sync läuft": ["{} · Sync läuft", "{} · Syncing"],
   "{} · Sync blockiert": ["{} · Sync blockiert", "{} · Sync blocked"],
+  "{} · Sync blockiert · Andere Syncs laufen": ["{} · Sync blockiert · Andere Syncs laufen", "{} · Sync blocked · Other syncs running"],
   "Vergleicht die bestätigten Git-Projektstände des Runners mit der Factory.": ["Vergleicht die bestätigten Git-Projektstände des Runners mit der Factory.", "Compares the runner's confirmed Git project bases with the Factory."],
   "Git-Projektkonflikt": ["Git-Projektkonflikt", "Project Git conflict"],
   "Projekt kann noch nicht starten": ["Projekt kann noch nicht starten", "Project cannot start yet"],

@@ -4347,8 +4347,9 @@ fn header_actions_are_flat_until_hover_and_status_opens_connection_overview() {
 
 #[test]
 fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
-    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, GEAR_SIX};
-    use crate::app::{BLUE, MUTED};
+    use egui_phosphor::regular::{ARROWS_CLOCKWISE, CLOCK, CLOUD, DESKTOP, GEAR_SIX, WARNING};
+    use crate::app::{AMBER, BLUE, GREEN, MUTED, RED};
+    use factory_core::OpenCodeStatus;
 
     #[track_caller]
     fn text(output: &egui::FullOutput, rect: egui::Rect, label: impl Fn(&str) -> bool) -> &egui::epaint::TextShape {
@@ -4401,10 +4402,14 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
     let alphas: Vec<_> = name.galley.job.sections.iter().map(|s| s.format.color.a()).collect();
     assert_eq!(alphas.len(), 6);
     assert!(alphas.windows(2).all(|a| a[0] > a[1]));
-    for (slot, glyph) in [(local, DESKTOP), (local, CLOCK), (cloud, CLOUD), (cloud, ARROWS_CLOCKWISE)] {
-        text(&output, slot, |s| s == glyph);
-    }
-    for label in ["Cloud Build", "v0.2.12", CLOUD, ARROWS_CLOCKWISE] {
+    let assert_icon = |output: &egui::FullOutput, slot, glyph, color| {
+        assert_eq!(text(output, slot, |s| s == glyph).galley.job.sections[0].format.color, color);
+        assert!(!output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if slot.contains(t.pos) && [ARROWS_CLOCKWISE, CLOCK, GEAR_SIX, WARNING].contains(&t.galley.job.text.as_str()))));
+    };
+    assert_icon(&output, local, DESKTOP, BLUE);
+    assert_icon(&output, cloud, CLOUD, MUTED);
+    for label in ["Cloud Build", "v0.2.12"] {
         assert_eq!(text(&output, cloud, |s| s == label).galley.job.sections[0].format.color, MUTED);
     }
     let mut time = 0.1;
@@ -4417,20 +4422,26 @@ fn header_runner_group_fits_as_a_unit_and_details_remain_accessible() {
         assert!(app.dialog.is_none());
     }
 
-    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-    snapshot.questions.clear();
-    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    let gear = |output: &egui::FullOutput| {
-        let t = text(output, local, |s| s == GEAR_SIX);
-        (t.angle, t.galley.job.sections[0].format.color)
-    };
-    let first = gear(&draw(&mut app, wide, time + 0.2, vec![]));
-    let second = gear(&draw(&mut app, wide, time + 0.4, vec![]));
-    assert_ne!(first.0, second.0);
-    assert_eq!((first.1, second.1), (BLUE, BLUE));
-    Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].connection = ConnectionState::Unreachable;
-    for delta in [0.6, 0.8] {
-        assert_eq!(gear(&draw(&mut app, wide, time + delta, vec![])), (0.0, MUTED));
+    let ready = OpenCodeStatus::Ready { version: "test".into() };
+    for (connection, service, command, color) in [
+        (ConnectionState::Online, ready.clone(), CommandState::Accepted, BLUE),
+        (ConnectionState::Online, ready.clone(), CommandState::Failed, GREEN),
+        (ConnectionState::Online, OpenCodeStatus::Unavailable, CommandState::Accepted, RED),
+        (ConnectionState::Online, OpenCodeStatus::Unsupported { version: "old".into() }, CommandState::Accepted, RED),
+        (ConnectionState::Online, OpenCodeStatus::NotConfigured, CommandState::Failed, AMBER),
+        (ConnectionState::Suspect, ready, CommandState::Accepted, AMBER),
+        (ConnectionState::Unreachable, OpenCodeStatus::Unavailable, CommandState::Accepted, MUTED),
+    ] {
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.runners[0].project_sync = None;
+        snapshot.runners[0].connection = connection;
+        snapshot.runners[0].opencode = service;
+        snapshot.questions.clear();
+        snapshot.tickets[0].status = if command == CommandState::Failed { TicketState::Blocked } else { TicketState::InProgress };
+        snapshot.commands[0].state = command;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+        time += 0.2;
+        assert_icon(&draw(&mut app, wide, time, vec![]), local, DESKTOP, color);
         assert_eq!(rect(egui::Id::new(("test-header-runner", local_id))), local);
     }
 
