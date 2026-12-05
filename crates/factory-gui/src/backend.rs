@@ -57,8 +57,12 @@ pub enum Event {
     OpenArchivedIntent(u64, Result<Ticket, String>),
     TaskHistory(RequestId, Option<u64>, Result<TaskHistoryPage, String>),
     IntegrationPage(ProjectId, u64, Result<project_sync::IntegrationPage, Failure>),
-    PersonalCopies(ProjectId, u64, Vec<crate::personal_checkout::Copy>, bool),
     IntegrationWrite(ProjectId, Result<project_sync::Integration, Failure>),
+    LocalTarget(ProjectId, project_sync::TargetReport),
+    LocalSyncFailure(ProjectId,String),
+    LocalTargets(ProjectId, u64, Result<project_sync::TargetPage, Failure>),
+    LocalCopyFolder(ProjectId, Option<String>),
+    Merger(ProjectId, Result<project_sync::MergerView, Failure>),
 }
 
 pub struct Envelope {
@@ -70,6 +74,9 @@ pub struct Envelope {
 pub struct Failure {
     pub message: String,
     pub uncertain: bool,
+}
+fn local_failure(error: impl std::fmt::Display) -> Failure {
+    Failure {message:error.to_string(),uncertain:false}
 }
 impl From<ClientError> for Failure {
     fn from(error: ClientError) -> Self {
@@ -166,6 +173,8 @@ pub struct Backend {
     client: Option<FactoryClient>,
     pub(crate) desktop_id: Option<RequestId>,
     connection: Option<tokio::task::JoinHandle<()>>,
+    local_sync: Option<AbortTask>,
+    local_copies: Vec<crate::persistence::LocalCopy>,
     intent_archive_read: Option<AbortTask>,
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
     desktop_pending: bool,
@@ -217,6 +226,8 @@ impl Backend {
             client: None,
             desktop_id: None,
             connection: None,
+            local_sync: None,
+            local_copies: vec![],
             intent_archive_read: None,
             desktop_scope,
             desktop_pending: false,
@@ -545,6 +556,8 @@ impl Backend {
         });
     }
     pub fn disconnect(&mut self) {
+        self.local_sync=None;
+        self.local_copies.clear();
         self.desktop_pending=false;
         self.desktop_scope.send_replace(Default::default());
         self.cancel_intent_archive_read();
@@ -596,37 +609,100 @@ impl Backend {
             sender.send(Event::IntegrationPage(project, revision, result));
         });
     }
-    pub(crate) fn inspect_personal(&self, project: ProjectId, revision: u64, registered: Vec<(RunnerId, String)>, head: String) {
-        let sender = self.sender();
+    pub(crate) fn local_targets(&self, project: ProjectId, request: u64, after: Option<String>) {
+        let Some(client)=self.client.clone() else {return;};
+        let sender=self.sender();
         self.runtime.spawn(async move {
-            let result = tokio::task::spawn_blocking(move || {
-                let mut failed = false;
-                let copies = registered.into_iter().filter_map(|(runner, path)| match crate::personal_checkout::inspect(runner, path, &head) {
-                    Ok(copy) => Some(copy), Err(_) => { failed = true; None }
-                }).collect();
-                (copies, failed)
-            }).await.unwrap_or_default();
-            sender.send(Event::PersonalCopies(project, revision, result.0, result.1));
+            let mut path=format!("/v1/projects/{project}/local-targets");
+            if let Some(after)=after {path.push_str(&format!("?after={after}"));}
+            let result=perform_request(&client,"GET",&path,&Value::Null).await.and_then(|value|
+                serde_json::from_value(value).map_err(|e|Failure {message:e.to_string(),uncertain:false}));
+            sender.send(Event::LocalTargets(project,request,result));
         });
     }
-    pub(crate) fn submit_personal(&self, project: ProjectId, runner: RunnerId, path: String, head: String, oid: String) {
-        let Some(client) = self.client.clone() else { return; };
-        let sender = self.sender();
+    pub(crate) fn choose_local_copy(&self, project: ProjectId) {
+        let sender=self.sender();
         self.runtime.spawn(async move {
-            let result = match tokio::task::spawn_blocking({ let oid = oid.clone(); move || crate::personal_checkout::bundle(&path, &head, &oid) }).await {
-                Ok(Ok((_dir, bundle))) => client.submit_integration(&format!("/v1/projects/{project}/integrations"), None,
-                    &project_sync::PersonalSubmission { oid, runner }, &bundle).await.map_err(Failure::from),
-                _ => Err(Failure { uncertain: false, message: "Could not bundle selected commit".into() }),
-            };
-            sender.send(Event::IntegrationWrite(project, result));
+            let folder=tokio::task::spawn_blocking(||rfd::FileDialog::new().pick_folder()
+                .and_then(|path|path.into_os_string().into_string().ok())).await.ok().flatten();
+            sender.send(Event::LocalCopyFolder(project,folder));
         });
     }
-    pub(crate) fn approve_integration(&self, project: ProjectId, sequence: u64, input: project_sync::ApproveResolution) {
+    pub(crate) fn project_merger(&self, project: ProjectId, requests: Vec<RequestId>) {
+        let Some(client)=self.client.clone() else {return;};
+        let sender=self.sender();
+        self.runtime.spawn(async move {
+            let result=perform_request(&client,"POST",&format!("/v1/projects/{project}/merger/open"),
+                &serde_json::json!(project_sync::MergerQuery {requests}))
+                .await.and_then(|value|serde_json::from_value(value)
+                    .map_err(|e|Failure {message:e.to_string(),uncertain:false}));
+            sender.send(Event::Merger(project,result));
+        });
+    }
+
+    pub(crate) fn configure_local_copies(&mut self, server: &str, settings: &[crate::persistence::LocalCopy]) {
+        let copies=settings.iter().filter(|c|c.server.trim_end_matches('/')==server.trim_end_matches('/')).cloned().collect::<Vec<_>>();
+        if self.local_copies==copies && self.local_sync.is_some() {return;}
+        let Some(client)=self.client.clone() else {return;};
+        #[cfg(test)]
+        if self.manual_snapshots {return;}
+        self.local_sync=None;
+        for removed in self.local_copies.iter().filter(|old|!copies.iter().any(|c|c.project==old.project)) {
+            let client=client.clone();let project=removed.project;
+            self.runtime.spawn(async move {let _=perform_request(&client,"DELETE",&format!("/v1/projects/{project}/local-targets"),&Value::Null).await;});
+        }
+        self.local_copies=copies.clone();
+        let sender=self.sender();
+        self.local_sync=Some(AbortTask(self.runtime.spawn(async move {
+            let name=std::env::var("COMPUTERNAME").or_else(|_|std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_|"Desktop".into()).chars().take(80).collect::<String>();
+            loop {
+                for copy in &copies {
+                    let mut report=project_sync::TargetReport {name:name.clone(),path:copy.path.clone(),
+                        commit:None,phase:project_sync::TargetPhase::Waiting};
+                    let result=sync_local_copy(&client,copy,&mut report,&sender).await;
+                    if matches!(result,Ok(false)) {continue;}
+                    if let Err(error)=result {
+                        eprintln!("Local checkout {}/{}: {error:#}",copy.project,copy.path);
+                        sender.send(Event::LocalSyncFailure(copy.project,error.to_string()));
+                        report.phase=project_sync::TargetPhase::Unavailable;
+                    }
+                    let _=perform_request(&client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report)).await;
+                    sender.send(Event::LocalTarget(copy.project,report));
+                }
+                tokio::time::sleep(Duration::from_secs(5)).await;
+            }
+        })));
+    }
+    pub(crate) fn submit_personal(&self, project: ProjectId, path: String, head: String) {
         let Some(client) = self.client.clone() else { return; };
+        let desktop=self.desktop_id;
         let sender = self.sender();
         self.runtime.spawn(async move {
-            let path = format!("/v1/projects/{project}/integrations/{sequence}/approve");
-            let result = perform_request(&client, "POST", &path, &serde_json::json!(input)).await.and_then(decode_integration);
+            let result=async {
+                let check_path=path.clone();let check_head=head.clone();
+                let (lock,present)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    Ok((crate::personal_checkout::lock(&check_path)?,crate::personal_checkout::contains(&check_path,&check_head)))
+                }).await.map_err(local_failure)?.map_err(local_failure)?;
+                if !present {
+                    let dir=tempfile::tempdir().map_err(local_failure)?;
+                    let bundle=dir.path().join("factory.bundle");
+                    client.local_sync_bundle(project,&project_sync::Download {oid:head.clone(),from:None},&bundle)
+                        .await.map_err(local_failure)?;
+                    let import_path=path.clone();let import_head=head.clone();
+                    tokio::task::spawn_blocking(move ||crate::personal_checkout::import(&import_path,&import_head,&bundle))
+                        .await.map_err(local_failure)?.map_err(local_failure)?;
+                }
+                let (oid,_dir,bundle)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    let oid=crate::personal_checkout::commit_all(&path,&head)?;
+                    let (dir,bundle)=crate::personal_checkout::bundle(&path,&head,&oid)?;
+                    Ok((oid,dir,bundle))
+                }).await.map_err(local_failure)?.map_err(local_failure)?;
+                let result=client.submit_integration(&format!("/v1/projects/{project}/integrations"),None,
+                    &project_sync::PersonalSubmission {oid,runner:None,desktop},&bundle).await.map_err(Failure::from);
+                drop(lock);
+                result
+            }.await;
             sender.send(Event::IntegrationWrite(project, result));
         });
     }
@@ -1592,6 +1668,44 @@ struct DurableRequest {
     path: String,
     body: Value,
 }
+async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
+    report: &mut project_sync::TargetReport, sender: &Sender) -> anyhow::Result<bool> {
+    let response=match perform_request(client,"GET",&format!("/v1/projects/{}/local-sync",copy.project),&Value::Null).await {
+        Ok(value)=>value,Err(error)=>{
+            eprintln!("Local checkout connection {}/{}: {}",copy.project,copy.path,error.message);
+            return Ok(false);
+        },
+    };
+    let state:project_sync::CheckoutState=serde_json::from_value(response)?;
+    let head=state.head.ok_or_else(||anyhow::anyhow!("Bestätigter Factory-Stand fehlt; Synchronisation prüfen"))?;
+    anyhow::ensure!(!state.conflicted,"Factory-Stand widersprüchlich; Synchronisation prüfen");
+    let path=copy.path.clone();let branch=state.branch;let target=head.clone();
+    let (lock,commit,phase,present)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        crate::personal_checkout::prepare(&path,&branch)?;
+        let lock=crate::personal_checkout::lock(&path)?;
+        let (commit,phase)=crate::personal_checkout::local_phase(&path,&target)?;
+        let present=crate::personal_checkout::contains(&path,&target);
+        Ok((lock,commit,phase,present))
+    }).await??;
+    report.commit=commit;
+    report.phase=phase;
+    if phase==project_sync::TargetPhase::Current || phase==project_sync::TargetPhase::LocalChanges && present {return Ok(true);}
+    report.phase=project_sync::TargetPhase::Syncing;
+    sender.send(Event::LocalTarget(copy.project,report.clone()));
+    perform_request(client,"PUT",&format!("/v1/projects/{}/local-targets",copy.project),&serde_json::json!(&report))
+        .await.map_err(|e|anyhow::anyhow!(e.message))?;
+    let dir=tempfile::tempdir()?;
+    let bundle=dir.path().join("factory.bundle");
+    client.local_sync_bundle(copy.project,&project_sync::Download {oid:head.clone(),from:report.commit.clone()},&bundle).await?;
+    let path=copy.path.clone();
+    let (commit,phase)=tokio::task::spawn_blocking(move || {
+        let _lock=lock;
+        crate::personal_checkout::apply(&path,&head,&bundle)
+    }).await??;
+    report.commit=commit;report.phase=phase;
+    Ok(true)
+}
+
 struct AbortTask(tokio::task::JoinHandle<()>);
 pub(crate) fn oauth_completion_path(method: &str, path: &str) -> bool {
     method == "POST" && path.starts_with("/v1/model-settings/accesses/") && path.ends_with("/oauth/complete")

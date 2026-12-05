@@ -459,9 +459,13 @@ impl App {
             let mut query=ViewQuery { project:self.settings.project,navigation_project:self.settings.project,
                 overview_project:self.factory_flow.project_filter(self.settings.project),..Default::default() };
             if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
-                query.view="intent".into();
-                query.intent=tab.intent;
-                query.session=Some(tab.root);
+                if tab.merger && tab.awaiting_session {
+                    query.view="metadata".into();
+                } else {
+                    query.view="intent".into();
+                    query.intent=tab.intent;
+                    query.session=Some(tab.root);
+                }
             } else {
                 query.view=match self.page() {
                     Page::Tasks=>"tasks",
@@ -902,6 +906,34 @@ impl App {
         ui.add_enabled_ui(project.is_some(),|ui| {
         let blocked = design::no_project(project.is_none());
         let settings=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekteinstellungen …"),false,None), blocked);
+        let merger=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt-Merger öffnen"),false,None),
+            blocked.or(design::offline(self.online)).or(self.snapshot.as_ref().is_none_or(|s|
+                !server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY))
+                .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
+        ui.menu_button(crate::tr!("Lokale Kopie"),|ui| {
+            let copy=self.settings.local_copies.iter().find(|c|c.server==self.server
+                && project.as_ref().is_some_and(|p|p.id==c.project)).cloned();
+            if let Some(copy)=&copy {
+                ui.add(egui::Label::new(&copy.path).wrap());
+            }
+            let unsupported=self.snapshot.as_ref().is_none_or(|s|!server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY));
+            let select=design::button(ui,egui::Button::new(crate::tr!("Ordner auswählen …")),
+                blocked.or(unsupported.then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
+            if select.clicked() {
+                if let Some(p)=&project {self.backend.choose_local_copy(p.id);}
+                ui.close();
+            }
+            if let Some(copy)=copy {
+                if design::button(ui,egui::Button::new(crate::tr!("Zuordnung entfernen")),None).clicked() {
+                    self.settings.local_copies.retain(|c|c!=&copy);
+                    self.local_copy_status.remove(&copy.project);
+                    self.backend.persist(self.settings.clone());
+                    self.sync_details.refresh=true;
+                    ui.close();
+                }
+                ui.label(crate::tr!("Entfernt nur die Zuordnung. Dateien bleiben erhalten."));
+            }
+        });
         let pause_blocked = blocked.or(design::offline(self.online))
             .or(design::pending(project.as_ref().is_some_and(|p| self.project_pause_pending(p.id))));
         let pause=ui.add_enabled_ui(pause_blocked.is_none(), |ui|
@@ -913,6 +945,10 @@ impl App {
         #[cfg(test)]
         ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new("test-project-menu-rows"),[create.rect,settings.rect,pause.rect,usage.rect,delete.rect]));
         let Some(p)=project else {return;};
+        if merger.clicked() {
+            crate::project_merger_view::open(self,p.id);
+            ui.close();
+        }
         if settings.clicked() {
             self.dialog=Some(Dialog::project_settings(p.id));
             ui.close();
@@ -2675,6 +2711,20 @@ impl App {
             self.active_tab = 0;
             return;
         }
+        if self.tabs[index].merger && self.tabs[index].awaiting_session {
+            ui.heading(&self.tabs[index].title);
+            if self.tabs[index].merger_blocker.is_some() {
+                crate::project_merger_view::blocker(ui,self,index);
+            } else {
+                ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger wird vorbereitet."));});
+            }
+            for (_, (prompt,color)) in crate::project_merger_view::pending_entries(self,index) {prompt.show(ui,color);}
+            let mut footer=crate::dialogs::SessionPromptFooter::default();
+            crate::project_merger_view::composer(ui,self,index,&mut footer);
+            footer.paint(self.tabs[index].merger_prompt_request.is_some());
+            return;
+        }
+        if self.tabs[index].merger {crate::project_merger_view::blocker(ui,self,index);}
         let intent=self.tabs[index].intent;
         let root=self.tabs[index].root;
         if let Some((id,before))=intent.and_then(|id|self.intent_context_next.get(&id).map(|before|(id,*before))) {
@@ -2703,9 +2753,22 @@ impl App {
             let ticket = full_intent.as_deref().filter(|full| current.is_none_or(|t| t.revision == full.revision)).or(current)?;
             Some((s, ticket))
         });
-        let status = intent.map(|(s, ticket)| (
-            crate::overview::intent_status_label(s, ticket), intent_pill_color(task_display_status(s, ticket)),
-        ));
+        let status = if tab.merger {
+            snapshot.as_ref().and_then(|s|s.project_sync.get(&tab.project)).map(|state| {
+                let activity=&state.integration;
+                let (label,color)=if activity.working && activity.blocked {
+                    (crate::tr!("Synchronisieren · Eingriff nötig"),AMBER)
+                } else if activity.working {(crate::tr!("Synchronisieren"),BLUE)}
+                else if activity.blocked {(crate::tr!("Blockiert"),RED)}
+                else if activity.waiting>0 {(crate::tr!("Warte auf Sync"),MUTED)}
+                else {(crate::tr!("Bereit"),GREEN)};
+                (std::borrow::Cow::Borrowed(label),color)
+            })
+        } else {
+            intent.map(|(s, ticket)| (
+                crate::overview::intent_status_label(s, ticket), intent_pill_color(task_display_status(s, ticket)),
+            ))
+        };
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
         let sidebar_action = if tab.sidebar_visible {
             (egui_phosphor::regular::SIDEBAR, crate::tr!("Sidebar ausblenden"))
@@ -3188,7 +3251,8 @@ impl App {
         // A second layout pass must not replay interaction with the question or composer.
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
-        let has_prompt_bar = awaiting_session || show_composer || radio_answer.is_some();
+        let merger_tab=self.tabs[index].merger;
+        let has_prompt_bar = awaiting_session || show_composer || radio_answer.is_some() || merger_tab;
         let panel_id = ui.make_persistent_id(("session-prompt", root, has_prompt_bar));
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
@@ -3200,9 +3264,11 @@ impl App {
                 .show_inside(ui, |ui| {
                     let direct_prompt = direct.as_ref().and_then(|direct|
                         crate::directs::tab_controls(ui, self, index, direct, prompt_blocked, &mut footer));
-                     if let Some((question, schema)) = radio_answer {
-                         ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema, &mut footer));
-                     } else if awaiting_session && !show_composer {
+                      if let Some((question, schema)) = radio_answer {
+                          ui.push_id(root, |ui| crate::dialogs::session_radio_prompt(ui, self, root, question, schema, &mut footer));
+                      } else if merger_tab {
+                          return crate::project_merger_view::composer(ui,self,index,&mut footer);
+                      } else if awaiting_session && !show_composer {
                          let blocked = design::offline(self.online)
                              .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));
                          ui.push_id(root, |ui| crate::dialogs::waiting_session_prompt(ui, root, &mut footer, blocked));
@@ -3225,7 +3291,8 @@ impl App {
         if has_prompt_bar {
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
         }
-        let working = starting || self.session_working(index, &active_questions);
+        let working = starting || self.session_working(index, &active_questions)
+            || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some();
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
@@ -3265,6 +3332,7 @@ impl App {
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         let mut submitted = self.submitted_session_prompts(index);
+        if self.tabs[index].merger {submitted.extend(crate::project_merger_view::pending_entries(self,index));}
         let restored = if submitted.is_empty() {
             self.queued_session_entries(index)
         } else {

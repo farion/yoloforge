@@ -15,6 +15,12 @@ fn legacy(raw: &str) -> anyhow::Result<wire::State> {
 }
 
 pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
+    let mut states=query_base(db,suffix,values)?;
+    if !states.is_empty() {activity(db,&mut states)?;}
+    Ok(states)
+}
+
+fn query_base(db: &Connection,suffix: &str,values: impl pg::Params) -> Result<BTreeMap<ProjectId,wire::State>> {
     let mut statement=db.prepare(&format!("SELECT p.project_id,p.head,p.revision::text AS revision,
         p.bootstrap_ms::text AS bootstrap_ms FROM project_sync p {suffix}"))?;
     let mut states=statement.query_map(values,|row|Ok((
@@ -51,6 +57,56 @@ pub(super) fn query(db: &Connection,suffix: &str,values: impl pg::Params) -> Res
         if let Some(request)=repair {state.repairs.insert(key,request.parse().map_err(|_|StoreError::Internal)?);}
     }
     Ok(states)
+}
+
+fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Result<()> {
+        let keys=states.keys().map(ToString::to_string).collect::<Vec<_>>();
+        let now=super::super::unix_ms();
+        let mut statement=db.prepare("SELECT i.project_id,COUNT(*),
+            bool_or(i.processing_until_ms>$2 OR
+                (c.state='accepted' AND EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$2-30000))
+                OR (p.state='accepted' AND EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=p.runner_id AND w.seen_ms>=$2-30000))),
+            bool_or(i.processing_failed OR (i.status='conflict' AND c.state IS DISTINCT FROM 'pending'
+                AND c.state IS DISTINCT FROM 'accepted' AND p.state IS DISTINCT FROM 'pending' AND p.state IS DISTINCT FROM 'accepted')
+                OR (i.status='conflict' AND NOT EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.seen_ms>=$2-30000)))
+            FROM project_integrations i LEFT JOIN commands c ON c.id=i.merger_command
+            LEFT JOIN commands p ON p.id=i.merger_prepare
+            WHERE i.project_id=ANY($1::text[]) AND i.status<>'integrated' GROUP BY i.project_id")?;
+        for row in statement.query_map(params![keys.clone(),now],|r|Ok((r.get::<_,String>(0)?,
+            wire::IntegrationActivity {waiting:r.get(1)?,working:r.get::<_,Option<bool>>(2)?.unwrap_or(false),blocked:r.get(3)?})))? {
+            let (id,activity)=row?;selected(states,&id)?.integration=activity;
+        }
+        let mut statement=db.prepare("SELECT m.project_id,
+            ((c.state='accepted' OR p.state='accepted') AND EXISTS(SELECT 1 FROM factory_merger_workers w
+                WHERE w.runner_id=p.runner_id AND w.seen_ms>=$2)),
+            NOT EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=p.runner_id AND w.seen_ms>=$2)
+            FROM project_mergers m
+            LEFT JOIN commands c ON c.id=m.command_id JOIN commands p ON p.id=m.prepare_id
+            WHERE m.project_id=ANY($1::text[]) AND (c.state IN ('pending','accepted') OR p.state IN ('pending','accepted'))")?;
+        for row in statement.query_map(params![keys.clone(),now.saturating_sub(30_000)],|r|
+            Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?.unwrap_or(false),r.get::<_,bool>(2)?)))? {
+            let (id,working,blocked)=row?;
+            let activity=&mut selected(states,&id)?.integration;
+            activity.waiting+=1;
+            activity.working|=working;
+            activity.blocked|=blocked;
+        }
+        let mut statement=db.prepare("SELECT project_id,COUNT(*),bool_or(blocker IS NOT NULL AND blocker<>'busy') FROM project_merger_prompts
+            WHERE project_id=ANY($1::text[]) AND command_id IS NULL GROUP BY project_id")?;
+        for row in statement.query_map([keys.clone()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?,r.get::<_,bool>(2)?)))? {
+            let (id,count,blocked)=row?;let activity=&mut selected(states,&id)?.integration;
+            activity.waiting+=count;activity.blocked|=blocked;
+        }
+        let mut statement=db.prepare("SELECT t.project_id,COUNT(*) FILTER(WHERE t.commit_oid IS DISTINCT FROM s.head),
+            bool_or(t.phase='syncing' AND t.seen_ms>=$2),
+            bool_or(t.phase IN ('local_changes','unavailable'))
+            FROM project_local_targets t JOIN project_sync s ON s.project_id=t.project_id
+            WHERE t.project_id=ANY($1::text[]) GROUP BY t.project_id")?;
+        for row in statement.query_map(params![keys,now.saturating_sub(30_000)],|r|Ok((r.get::<_,String>(0)?,
+            wire::IntegrationActivity {waiting:r.get(1)?,working:r.get(2)?,blocked:r.get(3)?})))? {
+            let (id,activity)=row?;selected(states,&id)?.local_targets=activity;
+        }
+    Ok(())
 }
 
 fn selected<'a>(states: &'a mut BTreeMap<ProjectId,wire::State>,project: &str) -> Result<&'a mut wire::State> {
@@ -100,7 +156,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
                 anyhow::anyhow!("Project sync migration blocked at row {rowid}: {error}"))?;
             save(tx,project,&state).map_err(|error|
                 anyhow::anyhow!("Project sync migration write failed at row {rowid}: {error:?}"))?;
-            let restored=query(tx,"WHERE p.project_id=$1",[key]).map_err(|error|
+            let restored=query_base(tx,"WHERE p.project_id=$1",[key]).map_err(|error|
                 anyhow::anyhow!("Project sync migration readback failed at row {rowid}: {error:?}"))?;
             anyhow::ensure!(restored.get(&project)==Some(&state),
                 "Project sync migration blocked: relational round-trip differs at row {rowid}");
@@ -124,6 +180,7 @@ mod tests {
             replace:[("replace-only".into(),"d".repeat(40)),("runner/local/λ".into(),"e".repeat(40))].into(),
             blocked:[("runner".into(),"Commit local changes — retry\\n".into()),("blocked-only".into(),String::new())].into(),
             repairs:[("runner".into(),RequestId::new()),("repair-only".into(),RequestId::new())].into(),
+            ..Default::default()
         }
     }
 

@@ -289,6 +289,7 @@ pub(crate) async fn fetch_personal_candidate(client: &FactoryClient, runner: Run
     command: &RunnerCommand, worktree: &Path) -> Result<()> {
     let Some((_, base, source)) = personal_merger(command) else { return Ok(()); };
     let repo = tokio::task::block_in_place(|| crate::workspace::common_dir(worktree))?;
+    fetch_integration_commit(client,runner,reg,command,&repo,base,None).await?;
     fetch_integration_commit(client, runner, reg, command, &repo, source, Some(base)).await
 }
 

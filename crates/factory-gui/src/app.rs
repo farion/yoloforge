@@ -120,6 +120,12 @@ impl Toast {
 }
 
 pub struct SessionTab {
+    pub(crate) merger: bool,
+    pub(crate) merger_draft: String,
+    pub(crate) merger_prompt_request: Option<u64>,
+    pub(crate) merger_sent_prompt: Option<String>,
+    pub(crate) merger_poll: Instant,
+    pub(crate) merger_blocker: Option<String>,
     pub intent: Option<TicketId>,
     pub(crate) sidebar_visible: bool,
     pub awaiting_session: bool,
@@ -182,6 +188,7 @@ impl SessionTab {
     }
 
     pub(crate) fn display_title(&self, snapshot: Option<&Snapshot>) -> Cow<'_, str> {
+        if self.merger {return Cow::Borrowed(&self.title);}
         snapshot.and_then(|snapshot| self.intent_title(snapshot))
             .map_or_else(|| Cow::Borrowed(self.intent_caption.as_deref().unwrap_or(&self.title)), Cow::Owned)
     }
@@ -232,6 +239,8 @@ pub struct App {
     pub confirmed_session_prompts: BTreeMap<RequestId, Ticket>,
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub(crate) sync_details: crate::project_sync_view::Details,
+    pub(crate) local_copy_status: BTreeMap<ProjectId, factory_protocol::project_sync::TargetReport>,
+    local_copy_generation: u64,
     pub local_runners_busy: bool,
     pub(crate) restarting_runner: Option<RunnerId>,
     pub action_errors: Vec<(u64, String)>,
@@ -397,11 +406,14 @@ impl App {
         let stored_credential = settings.credential_for(&server).cloned();
         let backend = Backend::new(ctx.clone());
         let next_request = settings.pending.iter().map(|r| r.id)
+            .chain(settings.merger_submissions.iter().map(|s|s.local_request))
             .chain(settings.project_saves.iter().map(|s| s.request())).max().unwrap_or(0) + 1;
         let mut app = Self {
             factory_flow: crate::overview::FlowState::default(),
             local_runners: vec![],
             sync_details: Default::default(),
+            local_copy_status: Default::default(),
+            local_copy_generation:0,
             session_prompts: BTreeMap::new(),
             queued_session_prompts: BTreeMap::new(),
             rejected_session_prompts: BTreeMap::new(),
@@ -1021,13 +1033,19 @@ impl App {
             self.push_session_tab(direct.project_id, direct.root_command_id.unwrap_or(direct.id), title, Some(direct.id));
         }
     }
-    fn push_session_tab(&mut self, project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) {
+    pub(crate) fn push_session_tab(&mut self, project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) {
         self.tabs.push(Self::new_session_tab(project, root, title, direct_id));
         self.active_tab = self.tabs.len();
     }
 
-    fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
+    pub(crate) fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
         SessionTab {
+            merger:false,
+            merger_draft:String::new(),
+            merger_prompt_request:None,
+            merger_sent_prompt:None,
+            merger_poll:Instant::now(),
+            merger_blocker:None,
             execution_details: BTreeMap::new(),
             question_details: BTreeMap::new(),
             question_details_failed: false,
@@ -3367,10 +3385,39 @@ impl App {
                         }
                     }
                 }
-                Event::PersonalCopies(project, revision, copies, failed) => {
-                    if self.sync_details.matches(project, revision) {
-                        self.sync_details.copies = copies;
-                        if failed { self.notice_error(crate::tr!("Arbeitskopie nicht verfügbar. Pfad und bestätigten Git-Stand prüfen.")); }
+                Event::LocalCopyFolder(project,Some(path)) => {
+                    self.settings.local_copies.retain(|c|c.server!=self.server || c.project!=project);
+                    self.settings.local_copies.push(crate::persistence::LocalCopy {server:self.server.clone(),project,path});
+                    self.backend.persist(self.settings.clone());
+                    self.sync_details.refresh=true;
+                }
+                Event::LocalCopyFolder(_,None)=>{}
+                Event::Merger(project,result)=>crate::project_merger_view::receive(self,project,result),
+                Event::LocalTargets(project,request,result)=>{
+                    if self.sync_details.matches(project,request) {
+                        match result {
+                            Ok(page)=>self.sync_details.targets=Some(page),
+                            Err(error)=>{
+                                self.action_errors.push((crate::overview::now_ms(),error.message));
+                                if self.action_errors.len()>50 {self.action_errors.remove(0);}
+                                self.notice_error(crate::tr!("Sync-Targets konnten nicht geladen werden. Erneut abrufen."));
+                            }
+                        }
+                    }
+                }
+                Event::LocalTarget(project,report)=>{
+                    let failed=report.phase==factory_protocol::project_sync::TargetPhase::Unavailable;
+                    let changed=self.local_copy_status.get(&project).is_none_or(|old|old.phase!=report.phase);
+                    self.local_copy_status.insert(project,report);
+                    if failed && changed {
+                        self.project_notice(ToastKind::Error,Some(project),crate::tr!("Lokale Kopie konnte nicht synchronisiert werden. Pfad, Dateirechte und Git-Zustand prüfen."));
+                    }
+                }
+                Event::LocalSyncFailure(project,error)=>{
+                    let error=format!("Local checkout {project}: {error}");
+                    if self.action_errors.last().is_none_or(|(_,old)|old!=&error) {
+                        self.action_errors.push((crate::overview::now_ms(),error));
+                        if self.action_errors.len()>50 {self.action_errors.remove(0);}
                     }
                 }
                 Event::IntegrationWrite(project, result) => {
@@ -3378,7 +3425,11 @@ impl App {
                         self.sync_details.writing = false;
                         match result {
                             Ok(_) => self.notice(crate::tr!("Integrationsauftrag gespeichert.")),
-                            Err(_) => self.notice_error(crate::tr!("Integration nicht bestätigt. Sync aktualisieren und bei Bedarf erneut versuchen.")),
+                            Err(error) => {
+                                self.action_errors.push((crate::overview::now_ms(),error.message));
+                                if self.action_errors.len()>50 {self.action_errors.remove(0);}
+                                self.notice_error(crate::tr!("Lokale Änderungen konnten nicht eingereicht werden. Sie bleiben in der Arbeitskopie erhalten; Details stehen im Log."));
+                            }
                         }
                         self.sync_details.refresh = true;
                     }
@@ -3792,13 +3843,23 @@ impl App {
         if (ctx.zoom_factor() - zoom).abs() > 0.01 {
             ctx.set_zoom_factor(zoom);
         }
+        if self.local_copy_generation!=self.backend.generation {
+            self.local_copy_generation=self.backend.generation;
+            self.local_copy_status.clear();
+        }
         self.receive();
+        crate::project_merger_view::tick(self);
+        if self.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY)) {
+            crate::project_sync_view::migrate_local_copy(self);
+            self.backend.configure_local_copies(&self.server,&self.settings.local_copies);
+        }
         // Delivery recovery must not depend on snapshot events: a timed-out
         // write may produce no event at all, especially on a quiet Factory.
         self.reconcile_deliveries(Instant::now(), false);
         crate::model_settings::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
+                if tab.merger {continue;}
                 if let Some(caption) = tab.intent_title(snapshot) {
                     tab.intent_caption = Some(caption);
                 }

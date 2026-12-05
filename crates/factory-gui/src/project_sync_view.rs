@@ -5,18 +5,39 @@ use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
 use std::collections::BTreeMap;
 
+/// Existing mappings are retained on the server for older clients. Adopt only
+/// this GUI's known local runner mapping, never a remote machine's path.
+pub(crate) fn migrate_local_copy(app: &mut App) {
+    let Some(project)=app.settings.project else {return;};
+    let key=(app.server.clone(),project);
+    if app.settings.local_copy_migrations.contains(&key) {return;}
+    let Some(config)=app.snapshot.as_ref().and_then(|s|s.projects.iter().find(|p|p.id==project)) else {return;};
+    if config.repository.is_empty() {return;}
+    if !app.settings.local_copies.iter().any(|c|c.server==app.server && c.project==project) {
+        let path=app.local_runners.iter().filter(|r|r.visible(&app.server))
+            .find_map(|r|config.mirrors.get(&r.id).map(|m|m.path.clone()));
+        if let Some(path)=path.filter(|p|!p.is_empty()) {
+            app.settings.local_copies.push(crate::persistence::LocalCopy {server:app.server.clone(),project,path});
+        }
+    }
+    app.settings.local_copy_migrations.insert(key);
+    app.backend.persist(app.settings.clone());
+}
+
 #[derive(Default)]
 pub(crate) struct Details {
     pub project: Option<ProjectId>,
     generation: u64,
     request: u64,
     head: Option<String>,
-    folders: Vec<(RunnerId, String)>,
     pub page: Option<wire::IntegrationPage>,
-    pub copies: Vec<crate::personal_checkout::Copy>,
+    pub targets: Option<wire::TargetPage>,
     pub loading: bool,
     pub writing: bool,
     pub refresh: bool,
+    polled: Option<std::time::Instant>,
+    before: Option<u64>,
+    target_after: Option<String>,
 }
 
 impl Details {
@@ -29,83 +50,57 @@ fn request_details(app: &mut App, project: ProjectId, before: Option<u64>) {
     let details = &mut app.sync_details;
     details.request = details.request.wrapping_add(1);
     details.loading = true;
+    details.polled=Some(std::time::Instant::now());
+    details.before=before;
     app.backend.integrations(project, details.request, before);
-    if let Some(head) = &details.head {
-        app.backend.inspect_personal(project, details.request, details.folders.clone(), head.clone());
+    if app.snapshot.as_ref().is_some_and(|s|server_supports(s,wire::TARGETS_CAPABILITY)) {
+        app.backend.local_targets(project,details.request,details.target_after.clone());
     }
 }
 
 fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: ProjectId, state: &wire::State) {
     if !server_supports(snapshot, wire::INTEGRATION_CAPABILITY) { return; }
-    let mut folders = Vec::new();
-    if let Some(config) = snapshot.projects.iter().find(|p| p.id == project) {
-        for runner in app.local_runners.iter().filter(|r| r.visible(&app.server)) {
-            let path = config.mirrors.get(&runner.id).map(|p| p.path.as_str())
-                .or_else(|| config.runner_bindings.get(&runner.id).map(|p| p.repository_path.as_str()))
-                .filter(|s| !s.is_empty());
-            if let Some(path) = path { folders.push((runner.id, path.to_owned())); }
-        }
-    }
     let changed = app.sync_details.project != Some(project) || app.sync_details.generation != app.backend.generation;
     if changed {
         app.sync_details = Details { project: Some(project), generation: app.backend.generation, refresh: true, ..Default::default() };
     }
-    if app.sync_details.head != state.head || app.sync_details.folders != folders {
+    if app.sync_details.head != state.head {
         app.sync_details.head = state.head.clone();
-        app.sync_details.folders = folders;
-        app.sync_details.copies.clear();
         app.sync_details.refresh = true;
+    }
+    if !app.sync_details.loading && app.sync_details.polled.is_some_and(|t|t.elapsed().as_secs()>=3) {
+        app.sync_details.refresh=true;
     }
     if app.sync_details.refresh && app.online {
         app.sync_details.refresh = false;
-        request_details(app, project, None);
+        request_details(app, project, app.sync_details.before);
+    }
+    if server_supports(snapshot,wire::TARGETS_CAPABILITY) {
+        show_local_targets(ui,app,project,state);
+    } else {
+        ui.label(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."));
     }
 
-    ui.collapsing(crate::tr!("Persönliche Arbeitskopien"), |ui| {
-        if app.sync_details.folders.is_empty() {
-            ui.label(crate::tr!("In den Projekteinstellungen eine persönliche Arbeitskopie registrieren."));
-        }
-        let mut submit = None;
-        for copy in &app.sync_details.copies {
-            ui.push_id(copy.runner, |ui| {
-                ui.label(&copy.path);
-                if copy.dirty { ui.label(crate::tr!("Uncommittete Änderungen werden nicht eingereicht.")); }
-                for (oid, subject) in &copy.commits {
-                    ui.push_id(oid, |ui| {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(format!("{} · {subject}", short_commit(Some(oid)))).on_hover_text(oid);
-                            let blocker = design::offline(app.online).or(design::pending(app.sync_details.writing))
-                                .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst den widersprüchlichen Factory-Stand in der Inbox klären.")));
-                            if design::button(ui, egui::Button::new(crate::tr!("Commit einreichen")), blocker).clicked() {
-                                submit = Some((copy.runner, copy.path.clone(), oid.clone()));
-                            }
-                        });
-                    });
-                }
-            });
-        }
-        if let (Some((runner, path, oid)), Some(head)) = (submit, &state.head) {
-            app.sync_details.writing = true;
-            app.backend.submit_personal(project, runner, path, head.clone(), oid);
-        }
-    });
-
     ui.heading(crate::tr!("Projektintegration"));
+    if design::button(ui,egui::Button::new(crate::tr!("Projekt-Merger öffnen")),design::offline(app.online)
+        .or((!server_supports(snapshot,wire::TARGETS_CAPABILITY)).then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren.")))).clicked() {
+        crate::project_merger_view::open(app,project);
+    }
     if design::button(ui, egui::Button::new(crate::tr!("Sync aktualisieren")), design::offline(app.online)
         .or(design::pending(app.sync_details.loading))).clicked() { request_details(app, project, None); }
     let Some(page) = &app.sync_details.page else { return; };
     if let Some(path) = &page.factory_git_path {
         ui.colored_label(MUTED, crate::tr!("Factory-Git-Pfad ({}): {}", filesystem_label(page.factory_filesystem), path));
     }
-    let mut approval = None;
     let mut retry = None;
     for row in &page.entries {
         use wire::IntegrationStatus::*;
-        let origin = if row.command.is_some() { crate::tr!("Intent") } else { crate::tr!("Persönliche Arbeitskopie") };
+        let origin = if row.source.starts_with("merger/") {"Merger"} else if row.command.is_some() { crate::tr!("Intent") } else { crate::tr!("Lokale Kopie") };
         let status = match row.status {
+            _ if row.working => crate::tr!("Synchronisieren"),
             Queued => crate::tr!("Wartet auf Integration"),
             Conflict => crate::tr!("Git-Konflikt · Commit bleibt gespeichert"),
-            Proposed => crate::tr!("Merger-Vorschlag wartet auf Bestätigung"),
+            Proposed => crate::tr!("Merger-Lösung wird integriert"),
             Integrated => crate::tr!("Im Factory-Stand bestätigt"),
         };
         ui.push_id(row.sequence, |ui| {
@@ -115,22 +110,22 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
                 ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
                 if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
                     design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() { retry = Some(row.sequence); }
-            } else if row.command.is_none() && row.status == Conflict {
-                ui.label(crate::tr!("Für die Konfliktlösung braucht Factory einen synchronen Runner und ein konfiguriertes Merger-Modell."));
+            } else if let Some(reason)=&row.blocker {
+                let message=match reason.as_str() {
+                    "worker_missing"=>crate::tr!("Factory-Merger-Worker fehlt. Factory mit installiertem factory-runner starten."),
+                    "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
+                    "git_failed"=>crate::tr!("Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt."),
+                    "paused"=>crate::tr!("Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen."),
+                    "project_merger_failed"=>crate::tr!("Vorherigen Merge im Projekt-Merger-Tab fortsetzen. Sein Arbeitsstand bleibt erhalten."),
+                    _=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
+                };
+                ui.label(message);
             }
             if let (Some(base), Some(resolution)) = (&row.base, &row.resolution) {
                 ui.label(format!("{} → {}", short_commit(Some(base)), short_commit(Some(resolution))))
                     .on_hover_text(format!("{base} → {resolution}"));
-                if design::button(ui, egui::Button::new(crate::tr!("Konfliktlösung bestätigen")),
-                    design::offline(app.online).or(design::pending(app.sync_details.writing))).clicked() {
-                    approval = Some((row.sequence, wire::ApproveResolution { base: base.clone(), resolution: resolution.clone() }));
-                }
             }
         });
-    }
-    if let Some((id, input)) = approval {
-        app.sync_details.writing = true;
-        app.backend.approve_integration(project, id, input);
     }
     if let Some(id) = retry {
         app.sync_details.writing = true;
@@ -139,6 +134,77 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
     if let Some(before) = page.next_before {
         if design::button(ui, egui::Button::new(crate::tr!("Ältere Integrationen")), design::offline(app.online)
             .or(design::pending(app.sync_details.loading))).clicked() { request_details(app, project, Some(before)); }
+    }
+}
+
+fn target_label(phase: wire::TargetPhase, current: bool, connected: bool) -> &'static str {
+    if !connected {return crate::tr!("Warte auf Sync · GUI offline");}
+    match phase {
+        wire::TargetPhase::Syncing=>crate::tr!("Synchronisieren"),
+        wire::TargetPhase::LocalChanges=>crate::tr!("Warte auf Sync · lokale Änderungen"),
+        wire::TargetPhase::Unavailable=>crate::tr!("Warte auf Sync · Kopie nicht verfügbar"),
+        _ if current=>crate::tr!("Synchron"),
+        _=>crate::tr!("Warte auf Sync"),
+    }
+}
+
+fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, state: &wire::State) {
+    let own=app.settings.local_copies.iter().find(|c|c.server==app.server && c.project==project).cloned();
+    let mut targets=app.sync_details.targets.as_ref().map(|p|p.entries.clone()).unwrap_or_default();
+    if let (Some(copy),Some(desktop))=(&own,app.backend.desktop_id) {
+        let report=app.local_copy_status.get(&project);
+        targets.retain(|t|t.desktop!=desktop);
+        targets.insert(0,wire::LocalTarget {desktop,name:crate::tr!("Lokale Kopie · dieses Gerät").into(),
+            path:copy.path.clone(),commit:report.and_then(|r|r.commit.clone()),
+            phase:report.map_or(wire::TargetPhase::Waiting,|r|r.phase),seen_ms:crate::overview::now_ms()});
+    }
+    ui.heading(crate::tr!("Lokale Kopien"));
+    if targets.is_empty() {
+        ui.label(crate::tr!("Im Projektmenü eine lokale Kopie einrichten."));
+    }
+    for target in targets {
+        ui.push_id(target.desktop,|ui| {
+            ui.separator();
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(&target.name).strong());
+            ui.add(egui::Label::new(&target.path).wrap());
+            let current=target.commit.is_some() && target.commit==state.head;
+            let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<30_000;
+            if connected && target.phase==wire::TargetPhase::Syncing {ui.spinner();}
+            ui.label(target_label(target.phase,current,connected));
+            ui.label(crate::tr!("Aktueller Commit: {}",short_commit(target.commit.as_deref())));
+            if app.backend.desktop_id==Some(target.desktop) {
+                if let Some(copy)=&own {
+                    if target.phase==wire::TargetPhase::Unavailable {
+                        ui.label(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht."));
+                        if design::button(ui,egui::Button::new(crate::tr!("Ordner auswählen …")),None).clicked() {
+                            app.backend.choose_local_copy(project);
+                        }
+                    }
+                    let blocker=design::offline(app.online).or(design::pending(app.sync_details.writing))
+                        .or((target.phase==wire::TargetPhase::Syncing).then_some(crate::tr!("Die lokale Kopie wird gerade synchronisiert.")))
+                        .or((state.head.is_none() || !state.conflict.is_empty()).then_some(crate::tr!("Zuerst den Factory-Stand in Synchronisation klären.")))
+                        .or((current && target.phase==wire::TargetPhase::Current).then_some(crate::tr!("Keine lokalen Änderungen vorhanden.")));
+                    let submit=design::button(ui,egui::Button::new(crate::tr!("Lokale Änderungen einreichen")),blocker);
+                    #[cfg(test)]
+                    ui.ctx().data_mut(|d|d.insert_temp(egui::Id::new("test-submit-local-copy"),(submit.rect,submit.enabled())));
+                    if submit.clicked() {
+                        if let Some(head)=&state.head {
+                            app.sync_details.writing=true;
+                            app.backend.submit_personal(project,copy.path.clone(),head.clone());
+                        }
+                    }
+                }
+            } else if target.phase==wire::TargetPhase::LocalChanges {
+                ui.label(crate::tr!("Änderungen in der zugehörigen GUI einreichen."));
+            }
+        });
+    }
+    if let Some(next)=app.sync_details.targets.as_ref().and_then(|p|p.next.clone()) {
+        if design::button(ui,egui::Button::new(crate::tr!("Weitere lokale Kopien")),design::offline(app.online)).clicked() {
+            app.sync_details.target_after=Some(next.clone());
+            app.backend.local_targets(project,app.sync_details.request,Some(next));
+        }
     }
 }
 
@@ -157,11 +223,11 @@ impl Status {
     fn label(self) -> &'static str {
         match self {
             Self::Failed => crate::tr!("Sync fehlgeschlagen"),
-            Self::Syncing => crate::tr!("Sync läuft"),
+            Self::Syncing => crate::tr!("Synchronisieren"),
             Self::Current => crate::tr!("Synchron"),
             Self::Offline => crate::tr!("Offline · Sync nicht bestätigt"),
-            Self::Queued => crate::tr!("Reparatur eingereiht"),
-            Self::Unknown => crate::tr!("Abgleich ausstehend"),
+            Self::Queued => crate::tr!("Warte auf Sync"),
+            Self::Unknown => crate::tr!("Warte auf Sync"),
         }
     }
     fn color(self) -> Color32 {
@@ -192,6 +258,7 @@ fn rows(app: &App, snapshot: &Snapshot, project: ProjectId) -> Vec<Row> {
     let state = snapshot.project_sync.get(&project);
     let mut result = BTreeMap::new();
     for runner in snapshot.runners.iter().filter(|r| !app.runner_removed(r.id)) {
+        if runner.capabilities.iter().any(|c|c==wire::MERGER_WORKER_CAPABILITY) {continue;}
         let evidence = runner.project_sync_status.get(&project);
         let error = state.and_then(|s| s.blocked.get(&runner.id.to_string())).cloned();
         let pending = state.is_some_and(|s| s.repairs.contains_key(&runner.id.to_string()));
@@ -280,6 +347,19 @@ fn summary(app: &App) -> Status {
     if snapshot.project_sync.get(&project).is_some_and(|s| !s.conflict.is_empty() || !s.blocked.is_empty())
         || rows.iter().any(|r| r.status == Status::Failed) { return Status::Failed; }
     if !app.online { return Status::Offline; }
+    if let Some(s)=snapshot.project_sync.get(&project) {
+        if s.integration.blocked || s.local_targets.blocked {return Status::Failed;}
+        if s.integration.working || s.local_targets.working {return Status::Syncing;}
+        if s.integration.waiting>0 || s.local_targets.waiting>0 {return Status::Queued;}
+    }
+    if let Some(copy)=app.local_copy_status.get(&project) {
+        match copy.phase {
+            wire::TargetPhase::Syncing=>return Status::Syncing,
+            wire::TargetPhase::LocalChanges|wire::TargetPhase::Unavailable=>return Status::Failed,
+            wire::TargetPhase::Waiting=>return Status::Unknown,
+            wire::TargetPhase::Current=>{},
+        }
+    }
     if rows.iter().any(|r| r.status == Status::Syncing) { return Status::Syncing; }
     if !rows.is_empty() && rows.iter().all(|r| r.status == Status::Current) { return Status::Current; }
     if rows.iter().any(|r| r.pending) { return Status::Queued; }
@@ -288,9 +368,14 @@ fn summary(app: &App) -> Status {
 
 pub(crate) fn navigation(ui: &mut egui::Ui, app: &App, selected: bool) -> egui::Response {
     let status = summary(app);
-    if status == Status::Syncing {
+    let working=app.online && app.snapshot.as_deref().zip(app.settings.project).is_some_and(|(s,p)|
+        s.project_sync.get(&p).is_some_and(|state|state.integration.working || state.local_targets.working)
+            || rows(app,s,p).iter().any(|r|r.status==Status::Syncing)
+            || app.local_copy_status.get(&p).is_some_and(|t|t.phase==wire::TargetPhase::Syncing));
+    if status == Status::Syncing || working {
+        let label=if status==Status::Failed {crate::tr!("Synchronisieren · Eingriff nötig")} else {Status::Syncing.label()};
         design::navigation_row_with_activity(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
-            selected, true, status.label())
+            selected, true, label)
     } else {
         design::navigation_row_with_status_icon(ui, Page::Synchronization.icon(), Page::Synchronization.title(),
             selected, status.icon(), status.color(), status.label())
@@ -366,7 +451,10 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
     let target = short_commit(state.head.as_deref());
     ui.label(RichText::new(crate::tr!("Factory-Stand: {commit}", commit = target)).strong())
         .on_hover_text(state.head.as_deref().unwrap_or_default());
-    ui.label(crate::tr!("Sync-Reparaturen ändern nur den Git-Cache des Runners, keine persönlichen Arbeitskopien."));
+    if state.integration.working {
+        ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger synchronisiert."));});
+    }
+    ui.label(crate::tr!("Runner und lokale Kopien übernehmen den Factory-Stand automatisch. Lokale Änderungen bleiben geschützt."));
     let common_blocker = design::offline(app.online)
         .or((!server_supports(snapshot, wire::REPAIR_CAPABILITY)).then_some(crate::tr!("Server für sichere Sync-Reparaturen aktualisieren.")))
         .or((state.head.is_none() && state.conflict.is_empty()).then_some(crate::tr!("Noch kein gespeicherter Projektstand vorhanden.")));
@@ -378,10 +466,13 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
         .or((!rows.is_empty() && rows.iter().all(|r| r.status == Status::Current))
             .then_some(crate::tr!("Alle Runner sind bereits synchron.")))
         .or((targets.is_empty() && state.conflict.is_empty()).then_some(crate::tr!("Keine weiteren Syncprobleme behebbar.")));
-    let all = design::button(ui, egui::Button::new(crate::tr!("Alle Syncprobleme beheben")), all_blocker);
-    #[cfg(test)]
-    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
-    if all.clicked() { request(app, project, state.revision, targets, None); }
+    if state.head.is_none() || !state.conflict.is_empty() || pending_write(app,project).is_some()
+        || rows.iter().any(|r|r.status==Status::Failed || r.pending) {
+        let all = design::button(ui, egui::Button::new(crate::tr!("Alle Syncprobleme beheben")), all_blocker);
+        #[cfg(test)]
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-sync-repair-all"), (all.rect, all.enabled())));
+        if all.clicked() { request(app, project, state.revision, targets, None); }
+    }
     ui.add_space(12.0);
     if state.head.is_none() || !state.conflict.is_empty() {
         if !state.conflict.is_empty() {
@@ -446,15 +537,11 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                 let storage = app.sync_details.page.as_ref().and_then(|page| page.runner_storage.get(&row.id));
                 let scope = filesystem_label(storage.map_or(wire::FilesystemScope::Unknown, |storage| storage.filesystem));
                 if let Some(storage) = storage {
-                    ui.colored_label(MUTED, crate::tr!("Runner-Speicher ({}): {}", scope, storage.workspace_root));
+                    let sep=if storage.workspace_root.contains('\\') {'\\'} else {'/'};
+                    let path=format!("{}{sep}.project-sync{sep}{project}",storage.workspace_root.trim_end_matches(['\\','/']));
+                    ui.colored_label(MUTED, crate::tr!("Runner-Speicher ({}): {}", scope, path));
                 }
-                for command in snapshot.commands.iter().filter(|c| c.runner_id == row.id
-                    && c.workspace_spec.as_ref().is_some_and(|s| s.project_id == project)) {
-                    if let Some(CommandOutput::Workspace { workspace }) = &command.result {
-                        ui.colored_label(MUTED, crate::tr!("Worktree ({}): {}", scope, workspace.path));
-                    }
-                }
-                if row.status != Status::Current {
+                if row.status == Status::Failed || row.pending {
                     let blocked = common_blocker
                         .or((!state.conflict.is_empty()).then_some(crate::tr!("Zuerst einen Projektstand auswählen.")))
                         .or((!row.supported).then_some(crate::tr!("Runner für sichere Sync-Reparaturen aktualisieren.")))
@@ -463,6 +550,11 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-sync-repair-runner", row.id)), (button.rect, button.enabled())));
                     if button.clicked() { request(app, project, state.revision, vec![row.id], None); }
+                } else if row.status==Status::Offline {
+                    if design::button(ui,egui::Button::new(crate::tr!("Runner verbinden")),design::offline(app.online)).clicked() {
+                        app.settings.page=Page::Infrastructure;
+                        app.active_tab=0;
+                    }
                 }
                 ui.add_space(10.0);
             }).response;
@@ -477,6 +569,63 @@ fn show_details(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, project: 
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn merger_activity_and_local_blockers_drive_navigation_without_loading_history() {
+        let mut app=fixture();
+        let project=app.settings.project.unwrap();
+        let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
+        state.integration=wire::IntegrationActivity {waiting:1,working:true,blocked:false};
+        assert_eq!(summary(&app),Status::Syncing);
+        let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
+        state.integration.working=false;
+        assert_eq!(summary(&app),Status::Queued);
+        let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
+        state.integration=Default::default();
+        state.local_targets=wire::IntegrationActivity {waiting:1,working:false,blocked:true};
+        assert_eq!(summary(&app),Status::Failed);
+        assert!(app.sync_details.page.is_none(),"Navigation does not fetch integration history");
+    }
+
+    #[test]
+    fn local_copy_is_one_target_with_one_submit_action_in_small_and_large_windows() {
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,900.0)] {
+            let mut app=fixture();let project=app.settings.project.unwrap();
+            let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+            snapshot.server_capabilities.extend([wire::INTEGRATION_CAPABILITY.into(),wire::TARGETS_CAPABILITY.into()]);
+            let desktop=app.backend.desktop_id.unwrap_or_else(RequestId::new);
+            app.backend.desktop_id=Some(desktop);
+            app.settings.local_copies.push(crate::persistence::LocalCopy {
+                server:app.server.clone(),project,path:"/local/project".into(),
+            });
+            app.local_copy_status.insert(project,wire::TargetReport {
+                name:"Desktop".into(),path:"/local/project".into(),commit:Some("b".repeat(40)),phase:wire::TargetPhase::LocalChanges,
+            });
+            app.sync_details=Details {project:Some(project),generation:app.backend.generation,
+                head:Some("a".repeat(40)),..Default::default()};
+            let mut output=frame(&mut app,size,vec![]);
+            for _ in 0..2 {output=frame(&mut app,size,vec![]);}
+            assert_eq!(occurrences(&output,crate::tr!("Lokale Änderungen einreichen")),1);
+            assert_eq!(occurrences(&output,crate::tr!("Commit einreichen")),0);
+            assert!(shows(&output,crate::tr!("Warte auf Sync · lokale Änderungen")));
+            let (button,enabled)=app.backend.context().data(|d|d.get_temp::<(egui::Rect,bool)>(
+                egui::Id::new("test-submit-local-copy"))).unwrap();
+            assert!(enabled);
+            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(button));
+        }
+    }
+
+    #[test]
+    fn reintegration_is_the_same_intent_state_in_list_and_overview_even_if_source_runner_is_offline() {
+        let mut app=fixture();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let mut ticket=snapshot.tickets[0].clone();
+        ticket.status=TicketState::InProgress;
+        ticket.routing_note=INTEGRATION_WAITING_NOTE.into();
+        for runner in &mut snapshot.runners {runner.connection=ConnectionState::Unreachable;}
+        assert_eq!(crate::model::task_display_status(snapshot,&ticket),crate::tr!("Reintegrieren"));
+        assert_eq!(crate::overview::intent_status_label(snapshot,&ticket),crate::tr!("Reintegrieren"));
+    }
 
     fn fixture() -> App {
         let mut app = crate::tests::fixture();

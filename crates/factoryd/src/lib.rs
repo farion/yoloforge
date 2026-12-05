@@ -212,6 +212,13 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{id}/project-sync/{project}/activity", post(project_sync_routes::activity))
         .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
         .route("/v1/projects/{id}/integrations", get(project_sync_routes::integrations).put(project_sync_routes::personal_submission))
+        .route("/v1/projects/{id}/local-targets", get(project_sync_routes::local_targets)
+            .put(project_sync_routes::report_local_target).delete(project_sync_routes::remove_local_target))
+        .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
+        .route("/v1/projects/{id}/local-sync/bundle", get(project_sync_routes::local_bundle))
+        .route("/v1/projects/{id}/merger/open", post(project_sync_routes::open_merger))
+        .route("/v1/projects/{id}/merger/prompt", post(project_sync_routes::merger_prompt))
+        .route("/v1/projects/{id}/merger/retry", post(project_sync_routes::retry_merger_workspace))
         .route("/v1/projects/{id}/integrations/{sequence}/approve", post(project_sync_routes::approve_resolution))
         .route("/v1/projects/{id}/integrations/{sequence}/retry", post(project_sync_routes::retry_personal_merger))
         .route("/v1/runners/{runner}/sync/{project}/integrate", axum::routing::put(project_sync_routes::intent_submission))
@@ -857,16 +864,18 @@ async fn register(
             local_project_source(&principal, runner, body.location, local, addresses.peer);
         let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = body.location == RunnerLocation::Server;
+        let merger_worker=body.capabilities.iter().any(|c|c==project_sync::MERGER_WORKER_CAPABILITY);
         let native_boot = (checkpoint && body.location == RunnerLocation::Local
             && principal.role == DeviceRole::Runner && principal.runner_id == Some(runner))
             .then(|| headers.get(NATIVE_RUNNER_BOOT_HEADER)?.to_str().ok().and_then(NativeRunnerBoot::from_header))
             .flatten();
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                store.autostart_runner_at(runner, server_runner)?;
+                if !merger_worker {store.autostart_runner_at(runner, server_runner)?;}
                 store.observe_native_runner_boot(runner, native_boot)?;
                 store.observe_mcp_runner(runner, mcp_ready, remote)?;
-                store.observe_automatic_runner_location(runner, ready, local_source, checkpoint, server_runner)?;
+                store.observe_merger_worker(runner,merger_worker && ready)?;
+                store.observe_automatic_runner_location(runner, ready && !merger_worker, local_source, checkpoint, server_runner)?;
                 if local {
                     store.recover_local_projects(runner)?;
                 }
@@ -974,11 +983,13 @@ async fn heartbeat(
             local_project_source(&principal, id, input.location, local, addresses.peer);
         let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
         let server_runner = input.location == RunnerLocation::Server;
+        let merger_worker=input.capabilities.iter().any(|c|c==project_sync::MERGER_WORKER_CAPABILITY);
         if !matches!(
             tokio::task::spawn_blocking(move || {
-                store.autostart_runner_at(id, server_runner)?;
+                if !merger_worker {store.autostart_runner_at(id, server_runner)?;}
                 store.observe_mcp_runner(id, mcp_ready, remote)?;
-                store.observe_automatic_runner_location(id, ready, local_source, checkpoint, server_runner)?;
+                store.observe_merger_worker(id,merger_worker && ready)?;
+                store.observe_automatic_runner_location(id, ready && !merger_worker, local_source, checkpoint, server_runner)?;
                 if local {
                     store.recover_local_projects(id)?;
                 }
@@ -1104,6 +1115,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::project_sync::INTEGRATION_CAPABILITY.into());
+        snapshot.server_capabilities.push(factory_protocol::project_sync::TARGETS_CAPABILITY.into());
         let response = factory_protocol::desktop_reads::ViewResponse { navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
             inbox_order:read.inbox_order,
             previous:read.previous,

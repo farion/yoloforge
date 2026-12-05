@@ -418,7 +418,16 @@ impl Store {
             || prepare.ownership_epoch != owner.ownership_epoch || workspace.project_id != owner.project_id {
             return Err(StoreError::WorkConflict);
         }
-        Self::enqueue_with_result_origin(tx, owner.id, body, None, MERGER_ROLE, Some(model),
+        let mut profile=super::relational::load_project(tx,owner.project_id)?.profile;
+        super::models::apply(&mut profile,model);
+        let mut previous=super::command_storage::select(tx,"SELECT c.id FROM project_mergers m JOIN commands c ON c.id=m.command_id
+            JOIN archive_status a ON a.command_id=c.id AND a.final_scan_complete
+            WHERE m.stream_id=$1 AND c.state IN ('succeeded','failed')",
+            [owner.id.to_string()])?.pop().filter(|c|c.agent_spec.as_ref().is_some_and(|s|s.profile==profile));
+        if let Some(command)=&previous {
+            if super::sessions::closed(tx,command.session_root())? {previous=None;}
+        }
+        Self::enqueue_with_result_origin(tx, owner.id, body, previous.map(|c|c.id), MERGER_ROLE, Some(model),
             Some((&Default::default(), &McpProfile::default())), None, None, false, false, false, Some(workspace), false, None)
     }
 
@@ -476,6 +485,8 @@ impl Store {
     ) -> Result<RunnerCommand> {
         let direct = factory_protocol::directs::is_manual_role(role);
         let release_agent = role == factory_protocol::releases::AGENT_ROLE;
+        let project_merger=role==MERGER_ROLE && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM project_mergers WHERE stream_id=$1)",[id.to_string()],|r|r.get::<_,bool>(0))?;
         let publication = role == MERGER_ROLE
             && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
@@ -496,6 +507,11 @@ impl Store {
         )? {
             return Err(StoreError::WorkConflict);
         }
+        if role==MERGER_ROLE && tx.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations
+            WHERE project_id=$1 AND processing_token IS NOT NULL)",
+            [owner.project_id.to_string()],|r|r.get::<_,bool>(0))? {
+            return Err(StoreError::WorkConflict);
+        }
         if super::draft_resets::retired(tx, owner.id)? {
             return Err(StoreError::WorkConflict);
         }
@@ -513,7 +529,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         if body.kind == CommandKind::RunAgent {
-            if previous.is_some() && published_worktree(tx, id)? {
+            if previous.is_some() && !project_merger && published_worktree(tx, id)? {
                 return Err(StoreError::Invalid("Start a new session from the target branch after publication"));
             }
             if !supervised && !publication && role != MERGER_ROLE && super::validation::awaiting(tx, id)? {
@@ -658,7 +674,7 @@ impl Store {
                  WHERE c.stream_id=$1 AND a.role=$2 AND NOT a.direct_merge_prompt)",
                 params![id.to_string(), MERGER_ROLE], |row| row.get(0),
             )?;
-            if merged_stream && !(role == MERGER_ROLE && body.prompt.as_ref().is_some_and(|prompt|
+            if merged_stream && !project_merger && !(role == MERGER_ROLE && body.prompt.as_ref().is_some_and(|prompt|
                 prompt.starts_with(DIRECT_MERGE_PREFIX) || prompt.lines().nth(1) == Some(MERGER_RECOVERY_PROMPT_MARKER))) {
                 return Err(StoreError::Invalid("Start a new session from the target branch after a Merger run"));
             }
@@ -766,7 +782,7 @@ impl Store {
                 if super::termination::load(tx, parent.id)?.is_some() {
                     return Err(StoreError::WorkConflict);
                 }
-                if !(can_continue_after(&parent, direct || intent_recovery)
+                if !(can_continue_after(&parent, direct || intent_recovery || project_merger)
                         || deferred && matches!(parent.state, CommandState::Pending | CommandState::Accepted))
                     || parent.runner_id != owner.runner_id
                     || parent.ownership_epoch != owner.ownership_epoch

@@ -7,6 +7,33 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Projekt-Merger-Worker
+
+Die Server-Pakete enthalten zusätzlich `factory-runner` und
+`factory-merger-entrypoint.sh`. Die mitgelieferten Compose-Dateien betreiben
+den internen Merger als eigenen Container mit eigenem `merger-data`- und
+`merger-tmp`-Volume. Er teilt nur den Netzwerk-Namespace und einen privaten,
+für den Worker schreibgeschützten Zugang mit der Factory. Datenbank,
+Factory-Git-Speicher und Bootstrap-Secret werden nicht in den Worker gemountet.
+Der Server stellt den an diese Worker-Identität gebundenen Runner-Zugang bereit.
+
+Bei eigener Container-Orchestrierung müssen beide Services übernommen werden:
+Factory erhält `FACTORY_MERGER_EXTERNAL=1` und
+`FACTORY_MERGER_WORKER_DIRECTORY=/merger-access`; der Worker nutzt das
+Entrypoint-Skript und dieselben Mount-/Netzwerkgrenzen wie in Compose.
+Für native Installationen startet und überwacht Factory standardmäßig das
+benachbarte `factory-runner`-Binary als eigenen Prozess. Ein abweichendes Binary
+kann über `FACTORY_MERGER_WORKER_BIN` konfiguriert werden. Native Prozesse
+ersetzen keine Container-Isolation; die Compose-Variante ist für Serverbetrieb
+vorzuziehen.
+
+Server, interne Worker, normale Runner und GUIs gemeinsam aktualisieren.
+Die neue GUI verlangt `project-sync-targets-v1`; sie fällt nicht auf die alte
+Runner-gebundene Spiegelverwaltung zurück. Schema 81 ergänzt ausschließlich
+typisierte Tabellen und Spalten; vorhandene Einreichungen, Worktrees und
+alte Spiegelzuordnungen bleiben erhalten. Die GUI übernimmt nur Zuordnungen
+ihres bekannten lokalen Runners, niemals Pfade entfernter Runner.
+
 Unter **Releases → Neues Release** einen Linux-Runner mit lokalem, sauberem
 `main` auswählen. Das Skript erhöht die Patch-Version, committet `Cargo.toml`
 und `Cargo.lock` und legt einen annotierten lokalen Tag an. Anschließend führt

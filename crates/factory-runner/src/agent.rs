@@ -301,6 +301,11 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
             crate::project_sync::fetch_personal_candidate(client, command.runner_id, registration, &command,
                 std::path::Path::new(&workspace.path)).await?;
         }
+        if let Some(base)=project_merger_base(&command) {
+            let (client,registration)=factory.context("Factory connection required for project Merger")?;
+            let repo=tokio::task::block_in_place(||crate::workspace::common_dir(std::path::Path::new(&workspace.path)))?;
+            crate::project_sync::fetch_integration_commit(client,command.runner_id,registration,&command,&repo,base,None).await?;
+        }
         if let Some(spec) = command.workspace_spec.as_ref()
             .filter(|spec| spec.branch != factory_protocol::releases::AGENT_WORKSPACE) {
             tokio::task::block_in_place(|| crate::managed_opencode::register_build_cache(args,

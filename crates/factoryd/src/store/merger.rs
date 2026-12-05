@@ -158,11 +158,22 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
             if row.status == IntegrationStatus::Proposed {
-                super::desktop::require_intent_attention(tx, &ticket,
-                    "Der Merger hat einen Lösungsvorschlag erstellt. In Sync prüfen und die Konfliktlösung bestätigen.")?;
                 continue;
             }
-            if !central_conflict { continue; }
+            if row.blocker.as_deref()==Some("git_failed") {
+                super::desktop::require_intent_attention(tx,&ticket,
+                    "Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; der gespeicherte Stand wird automatisch erneut versucht.")?;
+            } else if central_conflict && !row.working {
+                let reason=if row.merger_retry_available {
+                    "Merger hat keine Lösung gespeichert. In Synchronisation den Projekt-Merger öffnen und per Prompt fortsetzen oder den Merge erneut starten."
+                } else {
+                    "Git-Konflikt wartet auf den Projekt-Merger. In Synchronisation den konkreten Blocker prüfen: Merger-Modell unter Default-Modelle konfigurieren oder den Factory-Merger-Worker starten."
+                };
+                super::desktop::require_intent_attention(tx,&ticket,reason)?;
+            }
+            // All central conflicts are owned by the project Merger, never by
+            // the originating Intent's runner/worktree.
+            continue;
         }
         if publication_was_confirmed(summary) && latest.state == CommandState::Succeeded {
             super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis auf dem Zielbranch bestätigt.")?;

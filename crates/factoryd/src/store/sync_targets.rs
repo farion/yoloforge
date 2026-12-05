@@ -1,0 +1,100 @@
+//! GUI-owned checkouts. Paths are metadata; the server never accesses them.
+use super::*;
+use factory_protocol::project_sync as wire;
+
+pub(super) fn changed(db: &Transaction<'_>, project: ProjectId) -> Result<()> {
+    let revision:u64=db.query_row("UPDATE project_sync SET revision=revision+1 WHERE project_id=$1 RETURNING revision",
+        [project.to_string()],|r|r.get(0))?;
+    append_event(db,"project.sync",&project.to_string(),&revision)?;
+    Ok(())
+}
+
+impl Store {
+    pub(crate) fn observe_merger_worker(&self, runner: RunnerId, ready: bool) -> Result<()> {
+        let db=self.0.get().map_err(|_|StoreError::Internal)?;
+        if ready {
+            db.execute("INSERT INTO factory_merger_workers(runner_id,seen_ms) VALUES($1,$2)
+                ON CONFLICT(runner_id) DO UPDATE SET seen_ms=excluded.seen_ms",
+                params![runner.to_string(),super::super::unix_ms()])?;
+        } else {
+            db.execute("DELETE FROM factory_merger_workers WHERE runner_id=$1",[runner.to_string()])?;
+        }
+        Ok(())
+    }
+    pub(crate) fn local_sync_state(&self, project: ProjectId) -> Result<wire::CheckoutState> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        db.query_row("SELECT s.head,p.base_branch,EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=p.id)
+            FROM active_projects p JOIN project_sync s ON s.project_id=p.id WHERE p.id=$1",
+            [project.to_string()],|r|Ok(wire::CheckoutState {head:r.get(0)?,branch:r.get(1)?,conflicted:r.get(2)?}))
+            .optional()?.ok_or(StoreError::NotFound)
+    }
+    pub(crate) fn report_local_target(&self, project: ProjectId, desktop: RequestId, input: wire::TargetReport) -> Result<()> {
+        if input.name.len()>240 || input.name.trim().is_empty() || input.path.len()>4096
+            || input.path.is_empty() || input.name.chars().chain(input.path.chars()).any(char::is_control)
+            || input.commit.as_deref().is_some_and(|oid| !valid_git_oid(oid)) {
+            return Err(StoreError::Invalid("Ungültige lokale Kopie"));
+        }
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        super::relational::load_project(&db,project)?;
+        let phase=match input.phase {
+            wire::TargetPhase::Waiting=>"waiting", wire::TargetPhase::Syncing=>"syncing",
+            wire::TargetPhase::Current=>"current", wire::TargetPhase::LocalChanges=>"local_changes",
+            wire::TargetPhase::Unavailable=>"unavailable",
+        };
+        let changed:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM project_local_targets
+            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6)",
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase],|r|r.get(0))?;
+        db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms)
+            VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
+            name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,
+            phase=excluded.phase,seen_ms=excluded.seen_ms",
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,super::super::unix_ms()])?;
+        if changed {super::sync_targets::changed(&db,project)?;}
+        db.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn remove_local_target(&self, project: ProjectId, desktop: RequestId) -> Result<()> {
+        let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
+        let db=connection.transaction()?;
+        let removed=db.execute(
+            "DELETE FROM project_local_targets WHERE project_id=$1 AND desktop_id=$2",
+            params![project.to_string(),desktop.to_string()])?;
+        if removed>0 {super::sync_targets::changed(&db,project)?;}
+        db.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn local_targets(&self, project: ProjectId, query: wire::TargetQuery) -> Result<wire::TargetPage> {
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let mut entries=db.prepare("SELECT desktop_id,name,path,commit_oid,phase,seen_ms
+            FROM project_local_targets WHERE project_id=$1 AND desktop_id>$2 ORDER BY desktop_id LIMIT 17")?
+            .query_map(params![project.to_string(),query.after.unwrap_or_default()],|row|Ok(wire::LocalTarget {
+                desktop: row.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
+                name:row.get(1)?,path:row.get(2)?,commit:row.get(3)?,
+                phase:match row.get::<_,String>(4)?.as_str() {
+                    "waiting"=>wire::TargetPhase::Waiting,"syncing"=>wire::TargetPhase::Syncing,
+                    "current"=>wire::TargetPhase::Current,"local_changes"=>wire::TargetPhase::LocalChanges,
+                    "unavailable"=>wire::TargetPhase::Unavailable,_=>return Err(pg::Error::Conversion),
+                },seen_ms:row.get(5)?,
+            }))?.collect::<pg::Result<Vec<_>>>()?;
+        let next=if entries.len()>wire::TARGET_PAGE_SIZE {entries.pop();entries.last().map(|t|t.desktop.to_string())} else {None};
+        Ok(wire::TargetPage {entries,next})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stateless_sync_schema_keeps_targets_queues_and_claims_relational() {
+        let schema=include_str!("../../postgres/081_sync_targets.sql");
+        for forbidden in ["json","payload","CREATE VIEW","CREATE TRIGGER"] {
+            assert!(!schema.contains(forbidden));
+        }
+        for required in ["PRIMARY KEY(project_id,desktop_id)","processing_token","project_mergers",
+            "project_merger_prompts_pending","WHERE command_id IS NULL"] {
+            assert!(schema.contains(required));
+        }
+    }
+}

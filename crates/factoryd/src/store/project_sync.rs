@@ -38,6 +38,7 @@ mod tests {
             project_sync_ready AS (SELECT 'p'::text AS project_id,n::text AS runner_id,
                 CASE WHEN n&1=0 THEN 'tip' ELSE 'other' END AS oid,
                 CASE WHEN n&2=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
+            factory_merger_workers AS (SELECT ''::text AS runner_id,0 AS seen_ms WHERE false),
             live_automatic_runners AS (SELECT n::text AS runner_id,
                 CASE WHEN n&4=0 THEN 1000 ELSE 1 END AS seen_ms FROM cases),
             project_sync_conflicts AS (SELECT 'p'::text AS project_id WHERE $5::boolean
@@ -187,7 +188,7 @@ mod tests {
             keep(history.path(), oid).unwrap();
             let bundle = directory.path().join(format!("{oid}.bundle"));
             checked(history.path(), &["bundle", "create", bundle.to_str().unwrap(), &format!("refs/factory/commits/{oid}")]).unwrap();
-            store.submit_personal(project, wire::PersonalSubmission { oid: oid.into(), runner }, &bundle).unwrap()
+            store.submit_personal(project, wire::PersonalSubmission { oid: oid.into(), runner:Some(runner),desktop:None }, &bundle).unwrap()
         };
         let original = submit(&submitted);
         checked(&repo, &["-c", "protocol.file.allow=always", "fetch", history.path().to_str().unwrap(), &proposed]).unwrap();
@@ -197,7 +198,18 @@ mod tests {
             params![root,proposed,original.sequence]).unwrap();
         let newer = submit(&later);
         assert!(newer.sequence > original.sequence);
-        store.integration_tick().unwrap();
+        // Simulate another already completed integration. The background tick
+        // now finalizes retained proposals automatically, so advancing the
+        // fixture explicitly is necessary to exercise a stale legacy approval.
+        {
+            let mut connection=store.0.get().unwrap();
+            let tx=connection.transaction().unwrap();
+            tx.execute("UPDATE project_sync SET head=$1,revision=revision+1 WHERE project_id=$2",
+                params![later,project.to_string()]).unwrap();
+            tx.execute("UPDATE project_integrations SET status='integrated',base_oid=$1,result_oid=$2 WHERE sequence=$3",
+                params![root,later,newer.sequence]).unwrap();
+            tx.commit().unwrap();
+        }
         assert_eq!(state(&store.0.get().unwrap(), project).unwrap().unwrap().head.as_deref(), Some(later.as_str()));
         let stale = store.approve_resolution(project, original.sequence,
             wire::ApproveResolution { base: root, resolution: proposed.clone() }).unwrap();
@@ -260,7 +272,7 @@ mod tests {
         assert!(wake.notified().now_or_never().is_some());
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap(), vec![b]);
         assert!(offer(&left).is_err(), "Runner offers must not advance a confirmed Factory base");
-        let submission = store.submit_personal(project.id, wire::PersonalSubmission { oid: left.clone(), runner: a },
+        let submission = store.submit_personal(project.id, wire::PersonalSubmission { oid: left.clone(), runner: Some(a),desktop:None },
             &dir.path().join(format!("{left}.bundle"))).unwrap();
         assert_eq!(submission.status, wire::IntegrationStatus::Queued);
         assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().head.as_deref(), Some(root.as_str()));
@@ -555,7 +567,8 @@ impl Overview {
 }
 
 const READY_SQL: &str = "SELECT r.runner_id FROM project_sync_ready r
-        JOIN live_automatic_runners a ON a.runner_id=r.runner_id
+        JOIN (SELECT runner_id,seen_ms FROM live_automatic_runners
+            UNION ALL SELECT runner_id,seen_ms FROM factory_merger_workers WHERE runner_id=$4) a ON a.runner_id=r.runner_id
         WHERE r.project_id=$1 AND r.oid=$2 AND r.seen_ms>=$3 AND a.seen_ms>=$3
          AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=r.project_id)
          AND NOT EXISTS(SELECT 1 FROM project_sync_runner_state s
@@ -778,6 +791,10 @@ impl Store {
         let result = self.mutate(input.request_id, &format!("project.sync.repair/{id}"), &input, |db| {
             let config = project(db, id)?;
             let mut s = state(db, id)?.ok_or(StoreError::NotFound)?;
+            // Live queue/target activity is read metadata, not part of a repair
+            // receipt. Never duplicate it into historical request storage.
+            s.integration=Default::default();
+            s.local_targets=Default::default();
             if s.revision != input.revision { return Err(StoreError::WorkConflict); }
             let head = if s.head.is_none() && s.conflict.is_empty() && input.selected.is_some() {
                 input.selected.clone().filter(|oid| s.observed.values().any(|tip| tip == oid))

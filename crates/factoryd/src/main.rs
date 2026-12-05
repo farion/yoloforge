@@ -2,6 +2,7 @@ use anyhow::{ensure, Context, Result};
 use clap::Parser;
 use std::{env, net::SocketAddr, path::PathBuf};
 mod managed_opencode;
+mod merger_worker;
 
 #[derive(Parser)]
 #[command(
@@ -122,6 +123,7 @@ async fn main() -> Result<()> {
     store
         .enable_model_settings()
         .map_err(|_| anyhow::anyhow!("Could not initialize Factory model settings"))?;
+    let mut merger_worker=merger_worker::Runtime::start(&args.database,&store,listener.local_addr()?)?;
     println!(
         "factoryd {} listening on {}",
         env!("CARGO_PKG_VERSION"),
@@ -213,8 +215,13 @@ async fn main() -> Result<()> {
             Ok(())
         },
         _ = opencode.supervise() => unreachable!("OpenCode supervisor never returns"),
+        _ = async {
+            if let Some(worker)=&mut merger_worker {worker.supervise().await;}
+            else {std::future::pending::<()>().await;}
+        } => unreachable!("Merger worker supervisor never returns"),
     };
     opencode.shutdown().await;
+    if let Some(worker)=&mut merger_worker {worker.stop().await;}
     stopping.store(true, std::sync::atomic::Ordering::Relaxed);
     // Let an in-flight blocking store operation finish before dropping its pool.
     // Aborting only the async wrapper would leave a database-owning worker alive.

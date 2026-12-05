@@ -2217,10 +2217,10 @@ pub(crate) fn waiting_session_prompt(ui: &mut egui::Ui, root: CommandId, footer:
     });
 }
 
-fn session_prompt_bar(
+pub(crate) fn session_prompt_bar<T>(
     ui: &mut egui::Ui, root: CommandId, footer: &mut SessionPromptFooter, blocked: Option<&'static str>,
-    editor: impl FnOnce(&mut egui::Ui) -> bool,
-) -> (bool, egui::Response) {
+    editor: impl FnOnce(&mut egui::Ui) -> T,
+) -> (T, egui::Response) {
     let editor_height = (ui.ctx().content_rect().height() * 0.35).clamp(100.0, 280.0);
     let (enter, submit) = egui::Frame::new()
         .inner_margin(crate::conversation::SURFACE_INSET)

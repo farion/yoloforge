@@ -5,6 +5,86 @@ use std::collections::BTreeMap;
 pub const REPAIR_CAPABILITY: &str = "project-sync-repair-v1";
 pub const INTEGRATION_CAPABILITY: &str = "project-integration-v1";
 pub const CHECKOUT_VERIFICATION_CAPABILITY: &str = "personal-checkout-verification-v1";
+pub const TARGETS_CAPABILITY: &str = "project-sync-targets-v1";
+pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
+pub const TARGET_PAGE_SIZE: usize = 16;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationActivity {
+    pub waiting: u64,
+    pub working: bool,
+    pub blocked: bool,
+}
+impl IntegrationActivity {
+    pub fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked}
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetPhase { Waiting, Syncing, Current, LocalChanges, Unavailable }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LocalTarget {
+    pub desktop: RequestId,
+    pub name: String,
+    pub path: String,
+    pub commit: Option<String>,
+    pub phase: TargetPhase,
+    pub seen_ms: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct TargetQuery { pub after: Option<String> }
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct TargetPage {
+    pub entries: Vec<LocalTarget>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TargetReport {
+    pub name: String,
+    pub path: String,
+    pub commit: Option<String>,
+    pub phase: TargetPhase,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CheckoutState {
+    pub head: Option<String>,
+    pub branch: String,
+    pub conflicted: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MergerView {
+    pub root: Option<CommandId>,
+    pub preparing: bool,
+    pub blocker: Option<String>,
+    #[serde(default)]
+    pub prompts: Vec<MergerPromptAssignment>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct MergerQuery {
+    #[serde(default)]
+    pub requests: Vec<RequestId>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerPromptAssignment {
+    pub request: RequestId,
+    pub command: Option<CommandId>,
+    pub root: Option<CommandId>,
+    pub finished: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MergerPrompt {
+    pub request_id: RequestId,
+    pub prompt: String,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CheckoutVerification {
@@ -59,6 +139,10 @@ pub struct Integration {
     pub result: Option<String>,
     #[serde(default)]
     pub merger_retry_available: bool,
+    #[serde(default)]
+    pub working: bool,
+    #[serde(default)]
+    pub blocker: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -77,7 +161,14 @@ pub struct IntegrationPage {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct PersonalSubmission { pub oid: String, pub runner: RunnerId }
+pub struct PersonalSubmission {
+    pub oid: String,
+    /// Legacy runner-owned checkouts remain readable during the cutover.
+    #[serde(default)]
+    pub runner: Option<RunnerId>,
+    #[serde(default)]
+    pub desktop: Option<RequestId>,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct IntentSubmission { pub oid: String, pub command: CommandId, pub epoch: u64, pub base: Option<String> }
@@ -139,6 +230,12 @@ pub struct State {
     /// Explicit operator authorization, durable until the exact job is acknowledged.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub repairs: BTreeMap<String, RequestId>,
+    /// Bounded live metadata, computed from typed integration rows, never stored
+    /// as a duplicate state or reconstructed from execution bodies.
+    #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
+    pub integration: IntegrationActivity,
+    #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
+    pub local_targets: IntegrationActivity,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,6 +280,28 @@ pub struct Resolve {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn maximum_target_page_stays_below_uncompressed_desktop_limit() {
+        let page=TargetPage {entries:(0..TARGET_PAGE_SIZE).map(|_|LocalTarget {
+            desktop:RequestId::new(),name:"\\".repeat(240),path:"\\".repeat(4096),
+            commit:Some("a".repeat(64)),phase:TargetPhase::LocalChanges,seen_ms:u64::MAX,
+        }).collect(),next:Some(RequestId::new().to_string())};
+        assert!(serde_json::to_vec(&page).unwrap().len()<crate::desktop_reads::RESPONSE_LIMIT);
+    }
+
+    #[test]
+    fn sync_activity_is_optional_bounded_metadata_not_a_history() {
+        let empty=serde_json::to_value(State::default()).unwrap();
+        assert!(empty.get("integration").is_none());
+        assert!(empty.get("local_targets").is_none());
+        let state=State {integration:IntegrationActivity {waiting:100_000,working:true,blocked:true},..Default::default()};
+        let bytes=serde_json::to_vec(&state).unwrap();
+        assert!(bytes.len()<1000);
+        assert_eq!(serde_json::from_slice::<State>(&bytes).unwrap(),state);
+        let legacy:PersonalSubmission=serde_json::from_value(serde_json::json!({"oid":"a".repeat(40),"runner":RunnerId::new()})).unwrap();
+        assert!(legacy.runner.is_some() && legacy.desktop.is_none());
+    }
 
     #[test]
     fn existing_sync_payloads_remain_readable_without_error_fields() {

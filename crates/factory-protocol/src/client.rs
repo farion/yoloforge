@@ -134,6 +134,20 @@ impl FactoryClient {
         file.flush().await?;
         Ok(())
     }
+    pub async fn local_sync_bundle(&self, project: ProjectId, input: &project_sync::Download, path: &std::path::Path) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let mut response=self.bundles.get(format!("{}/v1/projects/{project}/local-sync/bundle",self.base))
+            .query(input).send().await?.error_for_status()?;
+        let mut file=tokio::fs::File::create_new(path).await?;
+        let mut size=0u64;
+        while let Some(chunk)=tokio::time::timeout(Duration::from_secs(60),response.chunk()).await?? {
+            size+=chunk.len() as u64;
+            ensure!(size<=512*1024*1024,"Factory bundle exceeds 512 MiB");
+            file.write_all(&chunk).await?;
+        }
+        file.flush().await?;
+        Ok(())
+    }
     pub async fn sync_ack(&self, runner: RunnerId, id: ProjectId, input: &project_sync::Input) -> Result<(), ClientError> {
         Self::decode(self.http.post(format!("{}/v1/runners/{runner}/project-sync/{id}", self.base))
             .header(RUNNER_HEADER, input.registration.to_string()).json(input).send().await).await

@@ -448,14 +448,32 @@ Runner-Zuordnung** ändern. Änderungen betreffen neue Zuweisungen; bestehende
 Arbeitsbereiche behalten ihren Runner. Die Projektquelle lässt sich ändern,
 solange das Projekt noch keine Arbeitsbereiche hat.
 
-Factory-verwaltete Projekte bieten zusätzlich **Projekteinstellungen → Lokale
-Spiegelkopie**. Dort wird für einen lokalen Desktop-Runner ein absoluter
-Testordner registriert oder durch Leerspeichern entfernt. Die Ansicht zeigt,
-ob die Spiegelung wartet, läuft, zuletzt bestätigt wurde oder wegen lokaler
-Änderungen blockiert ist. Jeder Desktop kann einen eigenen Pfad registrieren;
-die Factory aktualisiert erreichbare Spiegel nach bestätigten Ergebnissen und
-holt ausgeschaltete Geräte nach ihrer Wiederverbindung nach. Lokale Änderungen
-werden nicht überschrieben und technische Fehler bleiben in der Diagnose.
+Unter **Projektmenü → Lokale Kopie** erhält jedes GUI-Gerät pro Projekt einen
+eigenen Ordner, unabhängig von einem Runner. Ein leerer Ordner wird aus dem
+Factory-Stand initialisiert; ein vorhandenes Repository wird nicht ersetzt.
+Entfernen löst nur die Zuordnung und löscht keine Dateien.
+
+**Synchronisation** zeigt Runner und die registrierten Kopien aller GUIs mit
+Name, Pfad und Commit. Der Abgleich vom Factory-Stand erfolgt automatisch, auch
+nach einem GUI-Neustart. Bei eigenen Commits oder uncommitteten Änderungen hält
+die Automatik an. **Lokale Änderungen einreichen** committet den gesamten
+Arbeitsstand einschließlich neuer, nicht ignorierter Dateien und Löschungen
+und reicht den aktuellen Commit mit seiner Vorgeschichte ein. Es gibt keine
+Einzelauswahl pro Commit und kein automatisches Stash, Reset oder Verwerfen.
+
+Nach dem Review zeigen Intents bis zur Integration **Reintegrieren** in Liste
+und Overview. Sie sind erledigt, sobald ihr Ergebnis im Factory-Stand liegt;
+offline Targets verzögern den Abschluss nicht. Laufende Integrationen und
+Target-Abgleiche sind auch am Menüpunkt Synchronisation sichtbar.
+
+**Projekt-Merger öffnen** öffnet einen wiederverwendbaren OpenCode-Tab, etwa
+**RUFL Merger**. Dieser arbeitet unabhängig vom ursprünglichen Intent-Runner
+und behandelt höchstens einen Merge gleichzeitig pro Projekt. Prompts können
+den Merger unterstützen oder zusätzliche Änderungen beauftragen. Sie werden
+dauerhaft eingereiht, ohne einen laufenden Turn abzubrechen. Der Merger prüft
+und committet seine Änderungen; Factory integriert die validierte Lösung ohne
+zusätzliche manuelle Bestätigung. Technische Fehler stehen in der Diagnose,
+konkrete Blocker und nächste Aktionen in der Oberfläche.
 
 ### Aufgaben
 

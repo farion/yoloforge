@@ -460,6 +460,11 @@ pub const REVIEWED_MERGER_CAPABILITY: &str = "reviewed-merger-v4";
 pub const REVIEWED_MERGER_POLICY: &str = "factory_merge_policy=reviewed-delivery-v3";
 pub const DIRECT_MERGE_PREFIX: &str = "factory_direct_merge=";
 pub const PERSONAL_MERGER_PREFIX: &str = "factory_personal_merge=";
+pub const PROJECT_MERGER_PREFIX: &str = "factory_project_merge=";
+pub fn project_merger_base(command: &RunnerCommand) -> Option<&str> {
+    command.agent_spec.as_ref().filter(|s|s.role==MERGER_ROLE)?.prompt.lines().next()?
+        .strip_prefix(PROJECT_MERGER_PREFIX).filter(|oid|valid_git_oid(oid))
+}
 pub const INTEGRATION_BASE_PREFIX: &str = "factory_integration_base=";
 pub fn reviewed_integration_base(command: &RunnerCommand) -> Option<&str> {
     if !reviewed_merger(command) { return None; }

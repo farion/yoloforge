@@ -70,7 +70,8 @@ fn load(j: &Journal, id: CommandId) -> Result<Option<Plan>> {
 }
 
 fn merger_parent(record: &Record) -> Result<Option<CommandId>> {
-    if direct_merge_source(&record.command).is_some() || personal_merger(&record.command).is_some() { return Ok(None); }
+    if direct_merge_source(&record.command).is_some() || personal_merger(&record.command).is_some()
+        || project_merger_base(&record.command).is_some() { return Ok(None); }
     let Some(spec) = record.command.agent_spec.as_ref().filter(|s| s.role == MERGER_ROLE) else { return Ok(None); };
     Ok(Some(spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
         .context("Merger source command missing")?.parse().map_err(|_| anyhow::anyhow!("Invalid Merger source command"))?))
@@ -707,6 +708,13 @@ pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: 
 }
 
 pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Result<(PathBuf, String, Option<String>)> {
+    if let Some(base)=project_merger_base(&r.command) {
+        let expected=execution_workspace(j,r,args,false)?;
+        let path=Path::new(&expected.path);
+        ensure!(git(path,&["status","--porcelain","--untracked-files=normal"])?.is_empty(),"{MERGER_UNCOMMITTED_RESULT}");
+        git(path,&["merge-base","--is-ancestor",base,"HEAD"])?;
+        return Ok((workspace::common_dir(path)?,git(path,&["rev-parse","HEAD"])?,None));
+    }
     if let Some((_, base, source)) = personal_merger(&r.command) {
         let expected = execution_workspace(j, r, args, false)?;
         let path = Path::new(&expected.path);

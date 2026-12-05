@@ -13,6 +13,7 @@ mod scroll_window;
 mod list_scroll;
 mod project_sync_view;
 mod personal_checkout;
+mod project_merger_view;
 mod i18n;
 pub(crate) use i18n::tr;
 mod local_runners;

@@ -1,14 +1,7 @@
 use anyhow::{ensure, Context, Result};
-use factory_core::{valid_git_oid, RunnerId};
+use factory_core::valid_git_oid;
+use factory_protocol::project_sync::TargetPhase;
 use std::{path::{Path, PathBuf}, process::Command};
-
-#[derive(Clone, Debug)]
-pub(crate) struct Copy {
-    pub runner: RunnerId,
-    pub path: String,
-    pub commits: Vec<(String, String)>,
-    pub dirty: bool,
-}
 
 fn git(path: &Path, args: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
@@ -18,7 +11,8 @@ fn git(path: &Path, args: &[&str]) -> Result<String> {
     let out = command.current_dir(path).env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(args).output()?;
-    ensure!(out.status.success(), "Git-Arbeitskopie konnte nicht geprüft werden");
+    ensure!(out.status.success(), "Git-Arbeitskopie konnte nicht geprüft werden: {}",
+        String::from_utf8_lossy(&out.stderr).trim());
     Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_owned())
 }
 
@@ -33,13 +27,108 @@ pub(crate) fn checked_copy(path: &str, head: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(crate) fn inspect(runner: RunnerId, path: String, head: &str) -> Result<Copy> {
-    let checkout = checked_copy(&path, head)?;
-    let log = git(&checkout, &["log", "--max-count=16", "--format=%H%x09%s", &format!("{head}..HEAD"), "--"])?;
-    let commits = log.lines().filter_map(|line| line.split_once('\t'))
-        .filter(|(oid,_)| valid_git_oid(oid)).map(|(oid,subject)| (oid.into(), subject.chars().take(240).collect())).collect();
-    let dirty = !git(&checkout, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty();
-    Ok(Copy { runner, path, commits, dirty })
+/// Initialize only an empty directory. Existing files or another repository are
+/// never replaced, reset, stashed, cleaned or force-checked-out.
+pub(crate) fn prepare(path: &str, branch: &str) -> Result<()> {
+    let path=Path::new(path);
+    ensure!(path.is_absolute(),"Ein absoluter Pfad ist erforderlich");
+    if !path.exists() {std::fs::create_dir_all(path)?;}
+    if std::fs::read_dir(path)?.next().is_none() {
+        git(path,&["init","-b",branch])?;
+    }
+    ensure!(Path::new(&git(path,&["rev-parse","--show-toplevel"])?).canonicalize()?==path.canonicalize()?,
+        "Pfad ist nicht die Wurzel der Arbeitskopie");
+    Ok(())
+}
+
+pub(crate) fn current(path: &str) -> Result<Option<String>> {
+    let root=Path::new(path);
+    ensure!(Path::new(&git(root,&["rev-parse","--show-toplevel"])?).canonicalize()?==root.canonicalize()?,
+        "Pfad ist nicht die Wurzel der Arbeitskopie");
+    Ok(git(root,&["rev-parse","--verify","HEAD"]).ok().filter(|oid|valid_git_oid(oid)))
+}
+
+pub(crate) fn lock(path: &str) -> Result<std::fs::File> {
+    let root=Path::new(path);
+    let raw=git(root,&["rev-parse","--git-path","factory-local-sync.lock"])?;
+    let raw=Path::new(&raw);
+    let path=if raw.is_absolute() {raw.to_path_buf()} else {root.join(raw)};
+    let file=std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
+    file.try_lock().context("Eine andere GUI bearbeitet diese lokale Kopie")?;
+    Ok(file)
+}
+
+pub(crate) fn local_phase(path: &str, head: &str) -> Result<(Option<String>,TargetPhase)> {
+    let current=current(path)?;
+    let dirty=!git(Path::new(path),&["status","--porcelain","--untracked-files=normal"])?.is_empty();
+    let phase=if dirty {TargetPhase::LocalChanges}
+        else if current.as_deref()==Some(head) {TargetPhase::Current}
+        else {TargetPhase::Waiting};
+    Ok((current,phase))
+}
+
+pub(crate) fn contains(path: &str, head: &str) -> bool {
+    valid_git_oid(head) && git(Path::new(path),&["cat-file","-t",head]).is_ok_and(|kind|kind=="commit")
+}
+
+pub(crate) fn import(path: &str, head: &str, bundle: &Path) -> Result<()> {
+    ensure!(valid_git_oid(head),"Ungültiger Factory-Stand");
+    let root=Path::new(path);
+    current(path)?;
+    git(root,&["-c","protocol.file.allow=always","fetch","--no-tags","--",
+        bundle.to_str().context("Ungültiger Bundle-Pfad")?,
+        &format!("refs/factory/commits/{head}:refs/factory/confirmed")])?;
+    Ok(())
+}
+
+pub(crate) fn apply(path: &str, head: &str, bundle: &Path) -> Result<(Option<String>,TargetPhase)> {
+    import(path,head,bundle)?;
+    let root=Path::new(path);
+    let old=current(path)?;
+    if !git(root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+        return Ok((old,TargetPhase::LocalChanges));
+    }
+    // Ongoing Git operations and detached heads are not ours to finish.
+    let branch=git(root,&["symbolic-ref","--quiet","HEAD"])
+        .context("Arbeitskopie hat keinen ausgecheckten Branch")?;
+    for operation in ["MERGE_HEAD","CHERRY_PICK_HEAD","REVERT_HEAD","rebase-merge","rebase-apply"] {
+        let marker=git(root,&["rev-parse","--git-path",operation])?;
+        let marker=Path::new(&marker);
+        ensure!(!if marker.is_absolute() {marker.exists()} else {root.join(marker).exists()},
+            "Lokalen Git-Vorgang zuerst abschließen");
+    }
+    if let Some(old)=&old {
+        if old==head {return Ok((Some(old.clone()),TargetPhase::Current));}
+        if git(root,&["merge-base","--is-ancestor",old,head]).is_err() {
+            return Ok((Some(old.clone()),TargetPhase::LocalChanges));
+        }
+        git(root,&["merge","--ff-only","--no-edit","--no-overwrite-ignore",head])?;
+    } else {
+        ensure!(branch.starts_with("refs/heads/"),"Ungültiger lokaler Branch");
+        // An unborn repository can still contain ignored files. Do not let an
+        // initial checkout overwrite those either.
+        if std::fs::read_dir(root)?.any(|entry|entry.map_or(true,|e|e.file_name()!=".git")) {
+            return Ok((None,TargetPhase::LocalChanges));
+        }
+        git(root,&["read-tree","-m","-u",head])?;
+        git(root,&["update-ref",&branch,head,&"0".repeat(head.len())])?;
+    }
+    let applied=current(path)?;
+    ensure!(applied.as_deref()==Some(head),"Lokaler Stand wurde nicht bestätigt");
+    Ok((applied,TargetPhase::Current))
+}
+
+/// Called only following the user's explicit "submit local changes" action.
+pub(crate) fn commit_all(path: &str, head: &str) -> Result<String> {
+    let root=checked_copy(path,head)?;
+    if !git(&root,&["status","--porcelain","--untracked-files=normal"])?.is_empty() {
+        git(&root,&["add","--all","--","."])?;
+        git(&root,&["-c","user.name=YoloForge","-c","user.email=desktop@yoloforge.invalid",
+            "commit","-m","Submit local changes to Factory"])?;
+    }
+    let oid=git(&root,&["rev-parse","HEAD"])?;
+    ensure!(valid_git_oid(&oid),"Kein lokaler Commit vorhanden");
+    Ok(oid)
 }
 
 pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::TempDir, PathBuf)> {
@@ -66,6 +155,131 @@ pub(crate) fn bundle(path: &str, head: &str, oid: &str) -> Result<(tempfile::Tem
 mod tests {
     use super::*;
 
+    fn commit(path: &Path, message: &str) -> String {
+        git(path,&["add","--all"]).unwrap();
+        git(path,&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m",message]).unwrap();
+        git(path,&["rev-parse","HEAD"]).unwrap()
+    }
+
+    fn factory_bundle(path: &Path, oid: &str, name: &str) -> PathBuf {
+        let reference=format!("refs/factory/commits/{oid}");
+        git(path,&["update-ref",&reference,oid]).unwrap();
+        let bundle=path.join(".git").join(name);
+        git(path,&["bundle","create",bundle.to_str().unwrap(),&reference]).unwrap();
+        bundle
+    }
+
+    #[test]
+    fn local_sync_initializes_empty_checkout_and_fast_forwards_without_commits() {
+        let source=tempfile::tempdir().unwrap();
+        git(source.path(),&["init","-b","main"]).unwrap();
+        std::fs::write(source.path().join("file"),"base").unwrap();
+        let base=commit(source.path(),"base");
+        let bundle=factory_bundle(source.path(),&base,"base.bundle");
+        let target=tempfile::tempdir().unwrap();
+        let path=target.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        assert_eq!(apply(path,&base,&bundle).unwrap(),(Some(base.clone()),TargetPhase::Current));
+        assert_eq!(std::fs::read_to_string(target.path().join("file")).unwrap(),"base");
+        std::fs::write(source.path().join("file"),"new").unwrap();
+        let next=commit(source.path(),"next");
+        let bundle=factory_bundle(source.path(),&next,"next.bundle");
+        assert_eq!(apply(path,&next,&bundle).unwrap(),(Some(next.clone()),TargetPhase::Current));
+        assert_eq!(current(path).unwrap(),Some(next));
+        assert_eq!(git(target.path(),&["rev-list","--count","HEAD"]).unwrap(),"2");
+    }
+
+    #[test]
+    fn automatic_sync_preserves_dirty_files_index_and_unsubmitted_commits() {
+        let source=tempfile::tempdir().unwrap();
+        git(source.path(),&["init","-b","main"]).unwrap();
+        std::fs::write(source.path().join("file"),"base").unwrap();
+        let base=commit(source.path(),"base");
+        let target=tempfile::tempdir().unwrap();
+        let path=target.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        apply(path,&base,&factory_bundle(source.path(),&base,"base.bundle")).unwrap();
+        std::fs::write(source.path().join("file"),"Factory").unwrap();
+        let next=commit(source.path(),"Factory");
+        let bundle=factory_bundle(source.path(),&next,"next.bundle");
+        std::fs::write(target.path().join("file"),"local staged").unwrap();
+        git(target.path(),&["add","file"]).unwrap();
+        std::fs::write(target.path().join("draft"),"local untracked").unwrap();
+        let index=git(target.path(),&["write-tree"]).unwrap();
+        assert_eq!(apply(path,&next,&bundle).unwrap(),(Some(base.clone()),TargetPhase::LocalChanges));
+        assert_eq!(git(target.path(),&["write-tree"]).unwrap(),index);
+        assert_eq!(std::fs::read_to_string(target.path().join("file")).unwrap(),"local staged");
+        assert_eq!(std::fs::read_to_string(target.path().join("draft")).unwrap(),"local untracked");
+        let local=commit(target.path(),"own work");
+        assert_eq!(apply(path,&next,&bundle).unwrap(),(Some(local.clone()),TargetPhase::LocalChanges));
+        assert_eq!(current(path).unwrap(),Some(local.clone()));
+        assert!(contains(path,&next),"Read-only object fetch remains available on dirty/diverged copies");
+        assert_eq!(commit_all(path,&next).unwrap(),local,"Submitting divergence does not require a manual pull");
+    }
+
+    #[test]
+    fn explicit_submit_commits_complete_working_state_but_not_ignored_files() {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path();let root=path.to_str().unwrap();
+        git(path,&["init","-b","main"]).unwrap();
+        std::fs::write(path.join("deleted"),"old").unwrap();
+        std::fs::write(path.join(".gitignore"),"secret\n").unwrap();
+        let base=commit(path,"base");
+        std::fs::remove_file(path.join("deleted")).unwrap();
+        std::fs::write(path.join("new"),"new work").unwrap();
+        std::fs::write(path.join("secret"),"never submit").unwrap();
+        let oid=commit_all(root,&base).unwrap();
+        assert_ne!(oid,base);
+        assert!(git(path,&["cat-file","-e",&format!("{oid}:new")]).is_ok());
+        assert!(git(path,&["cat-file","-e",&format!("{oid}:deleted")]).is_err());
+        assert!(git(path,&["cat-file","-e",&format!("{oid}:secret")]).is_err());
+        assert_eq!(std::fs::read_to_string(path.join("secret")).unwrap(),"never submit");
+        assert_eq!(commit_all(root,&base).unwrap(),oid,"Retries do not manufacture another commit");
+    }
+
+    #[test]
+    fn setup_and_lock_never_replace_existing_content_or_concurrent_work() {
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().to_str().unwrap();
+        std::fs::write(dir.path().join("keep"),"existing content").unwrap();
+        assert!(prepare(path,"main").is_err());
+        assert_eq!(std::fs::read_to_string(dir.path().join("keep")).unwrap(),"existing content");
+        assert!(!dir.path().join(".git").exists());
+        let empty=tempfile::tempdir().unwrap();let path=empty.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        let first=lock(path).unwrap();
+        assert!(lock(path).is_err());
+        drop(first);
+        assert!(lock(path).is_ok());
+    }
+
+    #[test]
+    fn empty_factory_tree_is_a_valid_initial_checkout() {
+        let source=tempfile::tempdir().unwrap();
+        git(source.path(),&["init","-b","main"]).unwrap();
+        let base=commit(source.path(),"empty base");
+        let target=tempfile::tempdir().unwrap();let path=target.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        assert_eq!(apply(path,&base,&factory_bundle(source.path(),&base,"empty.bundle")).unwrap(),
+            (Some(base),TargetPhase::Current));
+    }
+
+    #[test]
+    fn incoming_tracked_file_never_overwrites_an_ignored_local_file() {
+        let source=tempfile::tempdir().unwrap();
+        git(source.path(),&["init","-b","main"]).unwrap();
+        std::fs::write(source.path().join(".gitignore"),"secret\n").unwrap();
+        let base=commit(source.path(),"base");
+        let target=tempfile::tempdir().unwrap();let path=target.path().to_str().unwrap();
+        prepare(path,"main").unwrap();
+        apply(path,&base,&factory_bundle(source.path(),&base,"base.bundle")).unwrap();
+        std::fs::write(target.path().join("secret"),"local secret").unwrap();
+        std::fs::remove_file(source.path().join(".gitignore")).unwrap();
+        std::fs::write(source.path().join("secret"),"Factory content").unwrap();
+        let next=commit(source.path(),"incoming file");
+        assert!(apply(path,&next,&factory_bundle(source.path(),&next,"next.bundle")).is_err());
+        assert_eq!(current(path).unwrap(),Some(base));
+        assert_eq!(std::fs::read_to_string(target.path().join("secret")).unwrap(),"local secret");
+    }
+
     #[test]
     fn bundle_contains_exact_selected_commit_without_touching_branch_or_draft() {
         let dir = tempfile::tempdir().unwrap();
@@ -80,9 +294,8 @@ mod tests {
         commit("later");
         let later = git(path, &["rev-parse", "HEAD"]).unwrap();
         std::fs::write(path.join("draft"), b"not committed").unwrap();
-        let copy = inspect(RunnerId::new(), root.into(), &base).unwrap();
-        assert!(copy.dirty);
-        assert_eq!(copy.commits.len(), 2);
+        assert_eq!(current(root).unwrap(),Some(later.clone()));
+        assert_eq!(local_phase(root,&base).unwrap().1,TargetPhase::LocalChanges);
         let (_bundle_dir, bundle) = bundle(root, &base, &selected).unwrap();
         assert_eq!(git(path, &["bundle", "list-heads", bundle.to_str().unwrap()]).unwrap(), format!("{selected} refs/factory/submission"));
         assert_eq!(git(path, &["rev-parse", "refs/heads/main"]).unwrap(), later);

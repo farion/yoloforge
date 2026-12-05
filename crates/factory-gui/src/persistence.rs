@@ -13,6 +13,10 @@ use std::{
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub local_copies: Vec<LocalCopy>,
+    pub local_copy_migrations: std::collections::BTreeSet<(String,ProjectId)>,
+    pub merger_drafts: Vec<MergerDraft>,
+    pub merger_submissions: Vec<MergerSubmission>,
     pub language: crate::i18n::Language,
     pub task_keep_open: bool,
     pub task_as_draft: bool,
@@ -33,6 +37,27 @@ pub struct Settings {
     pub question_drafts: Vec<QuestionDraft>,
     pub form_drafts: Vec<FormDraft>,
     pub project_saves: Vec<crate::project_settings::StoredSave>,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalCopy {
+    pub server: String,
+    pub project: ProjectId,
+    pub path: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerDraft {
+    pub server: String,
+    pub project: ProjectId,
+    pub prompt: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerSubmission {
+    pub server: String,
+    pub project: ProjectId,
+    pub local_request: u64,
+    pub request: RequestId,
+    pub prompt: String,
+    pub command: Option<CommandId>,
 }
 fn desktop_page<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::model::Page, D::Error> {
     use crate::model::Page;

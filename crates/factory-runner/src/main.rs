@@ -526,7 +526,8 @@ async fn commands(
                     let planned_git = record.command.requires_target_git();
                     let review_first = implementer_needs_review_snapshot(&record.command)
                         || !planned_git && record.command.agent_spec.as_ref().is_some_and(|s| s.defer_publication);
-                    let central = if reviewed_merger(&record.command) || personal_merger(&record.command).is_some() {
+                    let central = if reviewed_merger(&record.command) || personal_merger(&record.command).is_some()
+                        || project_merger_base(&record.command).is_some() {
                         project_sync::submit_reviewed(client, args, registration, journal, &record).await
                     } else { Ok(None) };
                     let waiting_for_approval = matches!(&central, Ok(Some(_)));
@@ -993,6 +994,9 @@ async fn run(mut args: Args) -> Result<()> {
             }
             let checkout_verification = factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY;
             input.capabilities.push(checkout_verification.into());
+            if std::env::var_os("FACTORY_MERGER_WORKER").is_some_and(|v|v=="1") {
+                input.capabilities.push(factory_protocol::project_sync::MERGER_WORKER_CAPABILITY.into());
+            }
             let workspace = args.workspace_root.as_deref();
             let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {

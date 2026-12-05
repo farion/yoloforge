@@ -356,7 +356,7 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
         return crate::tr!("Merge blockiert: lokale Änderungen");
     }
     if t.routing_note == INTEGRATION_WAITING_NOTE && t.status == TicketState::InProgress {
-        return crate::tr!("Wartet auf Integration");
+        return crate::tr!("Reintegrieren");
     }
     if t.draft {
         return crate::tr!("Entwurf");
@@ -441,6 +441,9 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     }
     if t.draft || t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
         return task_status(s, t);
+    }
+    if t.routing_note==INTEGRATION_WAITING_NOTE && t.status==TicketState::InProgress {
+        return crate::tr!("Reintegrieren");
     }
     let command = task_command(s, t);
     let routing = intent_routing_command(s, t);

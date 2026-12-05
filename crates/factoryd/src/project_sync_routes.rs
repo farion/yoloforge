@@ -7,6 +7,57 @@ use tokio_util::io::ReaderStream;
 
 const INTEGRATION_BUNDLE_LIMIT: u64 = 512 * 1024 * 1024;
 
+fn desktop(headers: &HeaderMap) -> Result<RequestId, StoreError> {
+    headers.get("x-factory-client-id").and_then(|v|v.to_str().ok()).and_then(|v|v.parse().ok())
+        .ok_or(StoreError::Invalid("GUI-Identität fehlt; Desktop aktualisieren"))
+}
+pub(super) async fn open_merger(State(app): State<App>, Path(project): Path<ProjectId>,
+    Json(query): Json<wire::MergerQuery>) -> Response {
+    db_call(RequestId::new(),move ||app.store.open_project_merger(project,query)).await
+}
+pub(super) async fn merger_prompt(State(app): State<App>, Path(project): Path<ProjectId>,
+    Json(input): Json<wire::MergerPrompt>) -> Response {
+    let request=input.request_id;
+    db_call(request,move ||app.store.prompt_project_merger(project,input)).await
+}
+pub(super) async fn retry_merger_workspace(State(app): State<App>, Path(project): Path<ProjectId>,
+    Json(request): Json<RequestId>) -> Response {
+    db_call(request,move ||app.store.retry_project_merger_workspace(project,request)).await
+}
+
+pub(super) async fn local_targets(State(app): State<App>, Path(project): Path<ProjectId>,
+    Query(input): Query<wire::TargetQuery>) -> Response {
+    db_call(RequestId::new(),move ||app.store.local_targets(project,input)).await
+}
+
+pub(super) async fn report_local_target(State(app): State<App>, Path(project): Path<ProjectId>,
+    headers: HeaderMap, Json(input): Json<wire::TargetReport>) -> Response {
+    let id=match desktop(&headers) {Ok(id)=>id,Err(e)=>return db_error(e,RequestId::new())};
+    db_call(RequestId::new(),move ||app.store.report_local_target(project,id,input)).await
+}
+
+pub(super) async fn remove_local_target(State(app): State<App>, Path(project): Path<ProjectId>,
+    headers: HeaderMap) -> Response {
+    let id=match desktop(&headers) {Ok(id)=>id,Err(e)=>return db_error(e,RequestId::new())};
+    db_call(RequestId::new(),move ||app.store.remove_local_target(project,id)).await
+}
+
+pub(super) async fn local_sync_state(State(app): State<App>, Path(project): Path<ProjectId>) -> Response {
+    db_call(RequestId::new(),move ||app.store.local_sync_state(project)).await
+}
+
+pub(super) async fn local_bundle(State(app): State<App>, Path(project): Path<ProjectId>,
+    Query(input): Query<wire::Download>) -> Response {
+    match tokio::task::spawn_blocking(move ||app.store.sync_download(project,&input.oid,input.from.as_deref())).await {
+        Ok(Ok((dir,file,len)))=>{
+            let stream=ReaderStream::with_capacity(tokio::fs::File::from_std(file),64*1024)
+                .map(move |chunk| {let _keep_alive=&dir;chunk});
+            ([(axum::http::header::CONTENT_LENGTH,len.to_string())],Body::from_stream(stream)).into_response()
+        }
+        Ok(Err(e))=>db_error(e,RequestId::new()),Err(_)=>db_error(StoreError::Internal,RequestId::new()),
+    }
+}
+
 pub(super) struct PendingCheckoutVerification {
     work: wire::CheckoutVerification,
     reply: tokio::sync::oneshot::Sender<bool>,
@@ -122,8 +173,11 @@ pub(super) async fn report_sync_storage(State(app): State<App>, Path(runner): Pa
 }
 
 pub(super) async fn personal_submission(State(app): State<App>, Path(project): Path<ProjectId>,
-    Query(input): Query<wire::PersonalSubmission>, body: Body) -> Response {
+    headers: HeaderMap, Query(input): Query<wire::PersonalSubmission>, body: Body) -> Response {
     let request = RequestId::new();
+    if input.desktop.is_some() && desktop(&headers).ok()!=input.desktop {
+        return db_error(StoreError::Invalid("Einreichung gehört zu einer anderen GUI"),request);
+    }
     let bundle = match integration_bundle(body).await { Ok(b) => b, Err(e) => return db_error(e, request) };
     db_call(request, move || app.store.submit_personal(project, input, &bundle)).await
 }

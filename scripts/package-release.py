@@ -62,13 +62,15 @@ def main():
         executables = {binary_dir / binary}
         shutil.copy2(ROOT / "LICENSE", package / "LICENSE")
         if args.kind == "server":
-            for source in ("deploy/package/Dockerfile", "deploy/package/compose.yaml", "scripts/factory-backup.py", "scripts/migrate-factory-store.py", "deploy/install-opencode.sh"):
+            shutil.copy2(args.binaries / "factory-runner", package / "factory-runner")
+            executables.add(package / "factory-runner")
+            for source in ("deploy/package/Dockerfile", "deploy/package/compose.yaml", "scripts/factory-backup.py", "scripts/migrate-factory-store.py", "deploy/install-opencode.sh", "deploy/factory-merger-entrypoint.sh"):
                 shutil.copy2(ROOT / source, package / Path(source).name)
-            executables.update(package / name for name in ("factory-backup.py", "migrate-factory-store.py", "install-opencode.sh"))
+            executables.update(package / name for name in ("factory-backup.py", "migrate-factory-store.py", "install-opencode.sh", "factory-merger-entrypoint.sh"))
             shutil.copytree(ROOT / "docs", package / "docs")
             (package / "README.md").write_text(
                 f"# YoloForge server {args.version}\n\n"
-                "Contains the Linux server binary and a Compose build using that binary.\n"
+                "Contains the Linux server and internal Merger worker binaries and their Compose deployment.\n"
                 "No Rust compiler or Git checkout is needed on the server.\n\n"
                 f"Set YOLOFORGE_VERSION={args.version} and FACTORY_BOOTSTRAP_FILE to the private token file.\n"
                 "Use a stable Compose project name across upgrades:\n\n"

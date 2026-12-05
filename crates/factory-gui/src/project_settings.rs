@@ -25,10 +25,9 @@ pub enum ProjectSection {
     Language,
 }
 impl ProjectSection {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Runner,
-        Self::Mirrors,
         Self::Models,
         Self::Skills,
         Self::Mcps,
