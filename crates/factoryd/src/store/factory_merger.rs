@@ -109,7 +109,7 @@ pub(super) fn schedule_prepare(db: &Transaction<'_>, project: ProjectId) -> Resu
             }),
         }),
     };
-    super::command_storage::save(db,&command)?;
+    super::command_storage::insert(db,&command)?;
     event(db,"command.created",command.id.to_string(),&command)?;
     super::work::save_stream(db,&mut owner,StreamState::Queued)?;
     db.execute("INSERT INTO project_mergers(project_id,stream_id,prepare_id) VALUES($1,$2,$3)
