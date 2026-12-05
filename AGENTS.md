@@ -5,6 +5,8 @@
   und mindestens eine konkrete Lösung. Ein bloßer Wartestatus ist keine Lösung.
 - Implementer liefern den Arbeitsstand für den Review. Sie mergen nicht und
   schreiben nicht in den Zielbranch. Ein Merge ist Aufgabe des Mergers.
+- Bei einem beauftragten Rollout den geprüften Stand immer zuerst als Merger
+  nach `main` zurückintegrieren, danach regulär taggen und erst dann ausrollen.
 
 ## Datenzugriff und Performance
 
