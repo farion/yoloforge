@@ -7,31 +7,12 @@ services:
       - "127.0.0.1:${FACTORY_PORT:-7432}:7432"
     environment:
       FACTORY_TOKEN_FILE: /run/secrets/bootstrap
-      FACTORY_MERGER_EXTERNAL: "1"
-      FACTORY_MERGER_WORKER_DIRECTORY: /merger-access
       YOLOFORGE_TRUSTED_CLIENT_PROXY: "${YOLOFORGE_TRUSTED_CLIENT_PROXY:-}"
     secrets:
       - bootstrap
     volumes:
       - factory-data:/data
       - factory-tmp:/tmp
-      - merger-access:/merger-access
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    stop_grace_period: 60s
-    init: true
-  merger:
-    image: ${FACTORY_IMAGE:?Set FACTORY_IMAGE to a release image with digest}
-    restart: unless-stopped
-    depends_on: [factory]
-    network_mode: "service:factory"
-    entrypoint: ["/usr/local/bin/factory-merger-entrypoint"]
-    command: []
-    volumes:
-      - merger-access:/merger-access:ro
-      - merger-data:/data
-      - merger-tmp:/tmp
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -43,6 +24,3 @@ secrets:
 volumes:
   factory-data:
   factory-tmp:
-  merger-access:
-  merger-data:
-  merger-tmp:

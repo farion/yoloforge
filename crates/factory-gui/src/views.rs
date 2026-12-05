@@ -2713,10 +2713,13 @@ impl App {
         }
         if self.tabs[index].merger && self.tabs[index].awaiting_session {
             ui.heading(&self.tabs[index].title);
+            crate::project_merger_view::toolbox(ui,self,index);
             if self.tabs[index].merger_blocker.is_some() {
                 crate::project_merger_view::blocker(ui,self,index);
-            } else {
+            } else if self.tabs[index].merger_preparing {
                 ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger wird vorbereitet."));});
+            } else {
+                ui.label(crate::tr!("Der Merger ist bereit. Er startet bei einer Integration oder deinem Prompt."));
             }
             for (_, (prompt,color)) in crate::project_merger_view::pending_entries(self,index) {prompt.show(ui,color);}
             let mut footer=crate::dialogs::SessionPromptFooter::default();
@@ -2724,7 +2727,10 @@ impl App {
             footer.paint(self.tabs[index].merger_prompt_request.is_some());
             return;
         }
-        if self.tabs[index].merger {crate::project_merger_view::blocker(ui,self,index);}
+        if self.tabs[index].merger {
+            crate::project_merger_view::toolbox(ui,self,index);
+            crate::project_merger_view::blocker(ui,self,index);
+        }
         let intent=self.tabs[index].intent;
         let root=self.tabs[index].root;
         if let Some((id,before))=intent.and_then(|id|self.intent_context_next.get(&id).map(|before|(id,*before))) {
@@ -3133,7 +3139,9 @@ impl App {
             }));
         let runner = execution.map(|c| c.runner_id).or_else(|| selection.map(|selection| selection.runner_id))
             .and_then(|id| self.snapshot.as_ref()?.runners.iter().find(|r| r.id == id));
-        model.into_iter().chain(runner.map(|r| r.name.clone())).collect::<Vec<_>>().join(" · ")
+        let actor=if execution.is_some_and(|c|c.runner_id.to_string()==FACTORY_EXECUTOR_ID) {Some("Factory".into())}
+            else {runner.map(|r|r.name.clone())};
+        model.into_iter().chain(actor).collect::<Vec<_>>().join(" · ")
     }
 
     fn session_working<'a>(&self, index: usize, active_questions: impl IntoIterator<Item = &'a Question>) -> bool {
@@ -3675,6 +3683,7 @@ impl App {
             self.backend.export_archive(commands);
             ui.close();
         }
+        if c.runner_id.to_string()==FACTORY_EXECUTOR_ID {return;}
         for (label, operation) in [
             (crate::tr!("Modell-/Provider-Bereitschaft prüfen …"), "readiness"),
             (crate::tr!("Repository-Refs abrufen …"), "fetch"),

@@ -212,6 +212,7 @@ pub fn router_with_shutdown(
         .route("/v1/runners/{id}/project-sync/{project}/activity", post(project_sync_routes::activity))
         .route("/v1/projects/{id}/sync-resolution", post(project_sync_routes::resolve))
         .route("/v1/projects/{id}/integrations", get(project_sync_routes::integrations).put(project_sync_routes::personal_submission))
+        .route("/v1/projects/{id}/merger/adopt-empty", post(project_sync_routes::adopt_empty_merger))
         .route("/v1/projects/{id}/local-targets", get(project_sync_routes::local_targets)
             .put(project_sync_routes::report_local_target).delete(project_sync_routes::remove_local_target))
         .route("/v1/projects/{id}/local-sync", get(project_sync_routes::local_sync_state))
@@ -1154,7 +1155,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         (registry.revision, registry.entries.iter()
             .map(|(id, e)| e.view(*id, Some(&durable.project_sync_overview))).collect())
     };
-    Snapshot {
+    let mut snapshot=Snapshot {
         server_resources: factory_platform::resources::latest(),
         intent_archive: durable.intent_archive,
         intent_archive_context: durable.intent_archive_context,
@@ -1191,7 +1192,9 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         commands: durable.commands,
         questions: durable.questions,
         controls: durable.controls,
-    }
+    };
+    snapshot.server_capabilities.push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
+    snapshot
 }
 
 fn db_error(error: StoreError, request_id: RequestId) -> Response {

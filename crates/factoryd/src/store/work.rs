@@ -216,6 +216,9 @@ impl Store {
     }
 
     pub fn create_stream(&self, body: CreateStream) -> Result<Workstream> {
+        if body.runner_id==super::factory_merger::actor() {
+            return Err(StoreError::Invalid("Factory-Merger über den Projekt-Merger-Tab verwenden"));
+        }
         self.mutate(body.request_id, "stream.create", &body, |tx| {
             Self::create_stream_in(tx, &body)
         })
@@ -491,6 +494,9 @@ impl Store {
             && body.prompt.as_deref().is_some_and(|prompt| prompt.starts_with(DIRECT_MERGE_PREFIX));
         let supervised = !role.is_empty() && !direct && role != MERGER_ROLE && !publication;
         let mut owner = stream(tx, id)?;
+        if owner.runner_id==super::factory_merger::actor() && !project_merger {
+            return Err(StoreError::Invalid("Factory-Merger über den Projekt-Merger-Tab verwenden"));
+        }
         if super::releases::locked(tx, owner.project_id)? {
             return Err(StoreError::WorkConflict);
         }

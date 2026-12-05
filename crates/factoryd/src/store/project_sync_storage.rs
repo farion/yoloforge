@@ -64,26 +64,31 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
         let now=super::super::unix_ms();
         let mut statement=db.prepare("SELECT i.project_id,COUNT(*),
             bool_or(i.processing_until_ms>$2 OR
-                (c.state='accepted' AND EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$2-30000))
-                OR (p.state='accepted' AND EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=p.runner_id AND w.seen_ms>=$2-30000))),
-            bool_or(i.processing_failed OR (i.status='conflict' AND c.state IS DISTINCT FROM 'pending'
-                AND c.state IS DISTINCT FROM 'accepted' AND p.state IS DISTINCT FROM 'pending' AND p.state IS DISTINCT FROM 'accepted')
-                OR (i.status='conflict' AND NOT EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.seen_ms>=$2-30000)))
+                (c.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
+                OR (p.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)),
+            bool_or(i.processing_failed OR ce.blocker IS NOT NULL OR pe.blocker IS NOT NULL
+                OR (i.status='conflict' AND (c.state IS NOT DISTINCT FROM 'failed' OR p.state IS NOT DISTINCT FROM 'failed'))
+                OR (c.id IS NOT NULL AND ce.command_id IS NULL))
             FROM project_integrations i LEFT JOIN commands c ON c.id=i.merger_command
             LEFT JOIN commands p ON p.id=i.merger_prepare
+            LEFT JOIN factory_merger_executions ce ON ce.command_id=c.id
+            LEFT JOIN factory_merger_executions pe ON pe.command_id=p.id
             WHERE i.project_id=ANY($1::text[]) AND i.status<>'integrated' GROUP BY i.project_id")?;
         for row in statement.query_map(params![keys.clone(),now],|r|Ok((r.get::<_,String>(0)?,
             wire::IntegrationActivity {waiting:r.get(1)?,working:r.get::<_,Option<bool>>(2)?.unwrap_or(false),blocked:r.get(3)?})))? {
             let (id,activity)=row?;selected(states,&id)?.integration=activity;
         }
         let mut statement=db.prepare("SELECT m.project_id,
-            ((c.state='accepted' OR p.state='accepted') AND EXISTS(SELECT 1 FROM factory_merger_workers w
-                WHERE w.runner_id=p.runner_id AND w.seen_ms>=$2)),
-            NOT EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=p.runner_id AND w.seen_ms>=$2)
+            ((c.state='accepted' AND ce.command_id IS NOT NULL AND ce.blocker IS NULL)
+                OR (p.state='accepted' AND pe.command_id IS NOT NULL AND pe.blocker IS NULL)),
+            (ce.blocker IS NOT NULL OR pe.blocker IS NOT NULL OR c.state IS NOT DISTINCT FROM 'failed'
+                OR (ce.command_id IS NULL AND pe.command_id IS NULL))
             FROM project_mergers m
             LEFT JOIN commands c ON c.id=m.command_id JOIN commands p ON p.id=m.prepare_id
-            WHERE m.project_id=ANY($1::text[]) AND (c.state IN ('pending','accepted') OR p.state IN ('pending','accepted'))")?;
-        for row in statement.query_map(params![keys.clone(),now.saturating_sub(30_000)],|r|
+            LEFT JOIN factory_merger_executions ce ON ce.command_id=c.id
+            LEFT JOIN factory_merger_executions pe ON pe.command_id=p.id
+            WHERE m.project_id=ANY($1::text[]) AND (c.state IN ('pending','accepted','failed') OR p.state IN ('pending','accepted'))")?;
+        for row in statement.query_map([keys.clone()],|r|
             Ok((r.get::<_,String>(0)?,r.get::<_,Option<bool>>(1)?.unwrap_or(false),r.get::<_,bool>(2)?)))? {
             let (id,working,blocked)=row?;
             let activity=&mut selected(states,&id)?.integration;

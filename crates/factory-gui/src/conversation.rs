@@ -2096,6 +2096,16 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
     });
 }
 
+pub(crate) fn factory_git_step(ui: &mut egui::Ui, command: &str, metadata: &str) {
+    ui.scope(|ui| {
+        ui.style_mut().override_font_id=Some(FontId::monospace(CLI_FONT_SIZE));
+        let block=activity_block(ui,command,|ui| {
+            ui.add(egui::Label::new(RichText::new(metadata).monospace()).wrap());
+        });
+        copy_block(ui,&block,||format!("{command}\n{metadata}"));
+    });
+}
+
 fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     transcript_block(ui, TOOL_BACKGROUND, |ui| {
         ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);

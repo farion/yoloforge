@@ -21,6 +21,9 @@ fn alternate_name(name: &str, number: u64) -> String {
 // Store writers serialize the availability check and insert. The unique index
 // is the final invariant, independent of desktop, runner process or Factory boot.
 fn claim(tx: &Transaction<'_>, id: RunnerId, preferred: &str) -> Result<String> {
+    if id==super::factory_merger::actor() {
+        return Err(StoreError::Invalid("Factory-Ausführung ist kein registrierbarer Runner"));
+    }
     let id_text = id.to_string();
     if let Some((name, removed)) = tx.query_row(
         "SELECT name,removed FROM runner_identities WHERE id=$1", [&id_text],

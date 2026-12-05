@@ -592,17 +592,20 @@ pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
 }
 
 fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, String)> {
+    let started=crate::unix_ms();
     let mut command = Command::new("git");
     for (key, _) in std::env::vars_os().filter(|(k,_)| k.to_string_lossy().starts_with("GIT_")) {
         command.env_remove(key);
     }
+    let flags=["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true"];
     let output = command.current_dir(repo)
         .env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_CONFIG_GLOBAL", if cfg!(windows) { "NUL" } else { "/dev/null" })
         .env("GIT_AUTHOR_NAME", "YoloForge").env("GIT_AUTHOR_EMAIL", "factory@yoloforge.invalid")
         .env("GIT_COMMITTER_NAME", "YoloForge").env("GIT_COMMITTER_EMAIL", "factory@yoloforge.invalid")
         .envs(env.iter().copied())
-        .args(["-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "transfer.fsckObjects=true"])
-        .args(args).output().map_err(|_| StoreError::Internal)?;
+        .args(flags).args(args).output();
+    super::git_journal::record(repo,&flags.into_iter().chain(args.iter().copied()).collect::<Vec<_>>(),started,&output);
+    let output=output.map_err(|_| StoreError::Internal)?;
     Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).trim().into()))
 }
 

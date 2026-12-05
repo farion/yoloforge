@@ -167,7 +167,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 let reason=if row.merger_retry_available {
                     "Merger hat keine Lösung gespeichert. In Synchronisation den Projekt-Merger öffnen und per Prompt fortsetzen oder den Merge erneut starten."
                 } else {
-                    "Git-Konflikt wartet auf den Projekt-Merger. In Synchronisation den konkreten Blocker prüfen: Merger-Modell unter Default-Modelle konfigurieren oder den Factory-Merger-Worker starten."
+                    "Git-Konflikt wartet auf den Projekt-Merger. In Synchronisation den konkreten Blocker prüfen: Merger-Modell unter Default-Modelle konfigurieren, Factory-Log prüfen oder den bestehenden Merger-Arbeitsstand vor der Übernahme prüfen."
                 };
                 super::desktop::require_intent_attention(tx,&ticket,reason)?;
             }

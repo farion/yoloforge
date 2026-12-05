@@ -61,7 +61,7 @@ class Packages(unittest.TestCase):
                             binary_path = name + ("/YoloForge.app/Contents/MacOS/" if os == "macos" and kind == "gui" else "/")
                             filenames = {
                                 "gui": ("yoloforge-gui",),
-                                "runner": ("factory-runner",), "server": ("factoryd", "factory-runner", "factory-merger-entrypoint.sh"),
+                                "runner": ("factory-runner",), "server": ("factoryd",),
                             }[kind]
                             for filename in filenames:
                                 self.assertTrue(contents.getmember(binary_path + filename).mode & 0o111)
@@ -78,11 +78,13 @@ class Packages(unittest.TestCase):
                     if kind == "runner":
                         self.assertEqual("factory-runner@.service" in names, os == "linux")
                     if kind == "server":
-                        for required in ("Dockerfile", "compose.yaml", "factory-backup.py", "install-opencode.sh", "factory-runner", "factory-merger-entrypoint.sh", "docs/deployment.md"):
+                        for required in ("Dockerfile", "compose.yaml", "factory-backup.py", "install-opencode.sh", "docs/deployment.md"):
                             self.assertIn(required, names)
+                        self.assertNotIn("factory-runner", names)
+                        self.assertNotIn("factory-merger-entrypoint.sh", names)
                     with mock.patch.object(NATIVE.subprocess, "run") as startup:
                         NATIVE.check_archive(archive)
-                    expected_binaries = 2 if kind in ("gui", "server") else 1
+                    expected_binaries = 2 if kind == "gui" else 1
                     self.assertEqual(startup.call_count, expected_binaries)
                     for index, call in enumerate(startup.call_args_list):
                         runtime_check = kind == "gui" and index == 1

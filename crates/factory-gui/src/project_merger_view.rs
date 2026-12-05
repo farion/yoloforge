@@ -4,6 +4,11 @@ use factory_core::{ProjectId,CommandId,RequestId};
 use factory_protocol::project_sync::{MergerView,MergerPrompt};
 use std::time::{Instant,Duration};
 
+fn supported(app: &App) -> bool {
+    app.snapshot.as_ref().is_some_and(|s|crate::model::server_supports(s,
+        factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY))
+}
+
 pub(crate) fn open(app: &mut App, project: ProjectId) {
     if let Some(index)=app.tabs.iter().position(|t|t.merger && t.project==project) {
         app.active_tab=index+1;
@@ -16,7 +21,9 @@ pub(crate) fn open(app: &mut App, project: ProjectId) {
         tab.merger_draft=app.settings.merger_drafts.iter().find(|d|d.server==app.server && d.project==project)
             .map(|d|d.prompt.clone()).unwrap_or_default();
     }
-    app.backend.project_merger(project,requests(app,project));
+    if supported(app) {
+        app.backend.project_merger(project,requests(app,project),app.tabs[app.active_tab-1].merger_git_before);
+    }
 }
 
 pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerView,Failure>) {
@@ -42,6 +49,7 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                 }
             }
             app.tabs[index].merger_blocker=view.blocker;
+            app.tabs[index].merger_preparing=view.preparing;
             if let Some(root)=view.root {
                 if app.tabs[index].root!=root {
                     let old=&mut app.tabs[index];
@@ -50,10 +58,16 @@ pub(crate) fn receive(app: &mut App, project: ProjectId, result: Result<MergerVi
                     tab.merger_draft=std::mem::take(&mut old.merger_draft);
                     tab.merger_prompt_request=old.merger_prompt_request;
                     tab.merger_sent_prompt=old.merger_sent_prompt.take();
+                    tab.merger_git_before=old.merger_git_before;
+                    tab.merger_preparing=old.merger_preparing;
                     app.tabs[index]=tab;
                 }
                 app.tabs[index].awaiting_session=false;
                 app.backend.session_context(root,None);
+            }
+            if app.tabs[index].merger_git_before==view.git_before {
+                app.tabs[index].merger_git=view.git_operations;
+                app.tabs[index].merger_git_next=view.git_next_before;
             }
         },
         Err(error)=>{
@@ -68,6 +82,10 @@ pub(crate) fn tick(app: &mut App) {
     if !app.online {return;}
     let Some(index)=app.active_tab.checked_sub(1).filter(|i|*i<app.tabs.len()) else {return;};
     if !app.tabs[index].merger {return;}
+    if !supported(app) {
+        app.tabs[index].merger_blocker=Some("server_upgrade".into());
+        return;
+    }
     if let Some(id)=app.tabs[index].merger_prompt_request {
         if let Some(result)=app.responses.get(&id) {
             if result.is_ok() {
@@ -89,16 +107,18 @@ pub(crate) fn tick(app: &mut App) {
     if app.tabs[index].merger_poll.elapsed()>=Duration::from_secs(3) {
         app.tabs[index].merger_poll=Instant::now();
         let project=app.tabs[index].project;
-        app.backend.project_merger(project,requests(app,project));
+        app.backend.project_merger(project,requests(app,project),app.tabs[index].merger_git_before);
     }
 }
 
 pub(crate) fn composer(ui: &mut egui::Ui, app: &mut App, index: usize, footer: &mut crate::dialogs::SessionPromptFooter) -> Option<u64> {
+    let compatible=supported(app);
     let tab=&mut app.tabs[index];
     let project=tab.project;
     let pending=tab.merger_prompt_request.is_some();
     let full=app.settings.merger_submissions.iter().filter(|s|s.server==app.server && s.project==project).count()>=16;
-    let blocked=design::offline(app.online).or(design::pending(pending))
+    let blocked=design::offline(app.online).or((!compatible).then_some(
+        crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."))).or(design::pending(pending))
         .or(full.then_some(crate::tr!("Zuerst die bereits eingereichten Merger-Prompts verarbeiten lassen.")));
     let empty=tab.merger_draft.trim().is_empty();
     let ((changed,enter),send)=crate::dialogs::session_prompt_bar(ui,tab.root,footer,blocked
@@ -154,13 +174,20 @@ pub(crate) fn pending_entries(app: &mut App, index: usize) -> std::collections::
 pub(crate) fn blocker(ui: &mut egui::Ui, app: &mut App, index: usize) {
     let Some(code)=app.tabs[index].merger_blocker.clone() else {return;};
     let label=match code.as_str() {
-        "worker_missing"=>crate::tr!("Factory-Merger-Worker fehlt. Factory mit installiertem factory-runner starten."),
+        "server_upgrade"=>crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."),
+        "legacy_takeover_required"=>crate::tr!("Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten."),
+        "prompt_unconfirmed"=>crate::tr!("Der Prompt fehlt bisher in Verlauf und Inbox. Erneut prüfen und nur bei inaktiver Session nochmals senden; laufende Turns bleiben unangetastet."),
+        "execution_idle"=>crate::tr!("OpenCode ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab mit einem Prompt fortsetzen."),
+        "opencode_unavailable"=>crate::tr!("Die Factory kann OpenCode nicht erreichen. Factory-Log und Modellzugang prüfen; automatischer Wiederholungsversuch folgt."),
+        "archive_failed"=>crate::tr!("Der Merger-Verlauf konnte nicht gespeichert werden. Factory-Speicher und Log prüfen."),
+        "git_failed"=>crate::tr!("Git-Integration fehlgeschlagen. Factory-Log und Git-Speicher prüfen; automatischer Wiederholungsversuch folgt."),
+        "worker_missing"=>crate::tr!("Der bestehende Merger muss vor der Factory-Übernahme geprüft werden. Arbeitsstand und Verlauf bleiben erhalten."),
         "model_missing"=>crate::tr!("Merger-Modell oder Zugang nicht bereit. In Settings → Default-Modelle und Provider prüfen."),
         "factory_state"=>crate::tr!("Zuerst den Factory-Stand in Synchronisation klären."),
         "paused"=>crate::tr!("Projekt pausiert. Im Projektmenü die Verarbeitung fortsetzen."),
         "agent_failed"=>crate::tr!("Vorherigen Merge im Projekt-Merger-Tab fortsetzen. Sein Arbeitsstand bleibt erhalten."),
         "busy"=>crate::tr!("Der Projekt-Merger wartet auf seinen Arbeitsbereich oder einen freien Merge-Slot."),
-        _=>crate::tr!("Merger-Arbeitsbereich nicht bereit. Worker-Log prüfen und Vorbereitung erneut starten."),
+        _=>crate::tr!("Merger-Arbeitsbereich nicht bereit. Factory-Log prüfen und Vorbereitung erneut starten."),
     };
     ui.label(label);
     if code=="workspace_failed" && design::button(ui,egui::Button::new(crate::tr!("Merger-Vorbereitung erneut starten")),
@@ -169,11 +196,77 @@ pub(crate) fn blocker(ui: &mut egui::Ui, app: &mut App, index: usize) {
         app.write(crate::tr!("Merger-Vorbereitung erneut starten"),"POST",
             format!("/v1/projects/{project}/merger/retry"),serde_json::json!(RequestId::new()));
     }
+    if code=="prompt_unconfirmed" && design::button(ui,egui::Button::new(crate::tr!("Prüfen und bei fehlender Zustellung erneut senden")),
+        design::offline(app.online)).clicked() {
+        let project=app.tabs[index].project;
+        app.write(crate::tr!("Prüfen und bei fehlender Zustellung erneut senden"),"POST",
+            format!("/v1/projects/{project}/merger/retry"),serde_json::json!(RequestId::new()));
+    }
+}
+
+fn shell_argument(argument: &str) -> String {
+    if !argument.is_empty() && argument.bytes().all(|c|c.is_ascii_alphanumeric() || b"/._-=:".contains(&c)) {
+        argument.into()
+    } else {format!("'{}'",argument.replace('\'',"'\\''"))}
+}
+
+pub(crate) fn toolbox(ui: &mut egui::Ui, app: &mut App, index: usize) {
+    let project=app.tabs[index].project;
+    let entries=app.tabs[index].merger_git.clone();
+    egui::CollapsingHeader::new(crate::tr!("Toolbox · Factory-Git ({count})",count=entries.len()))
+        .id_salt(("factory-git-toolbox",project)).default_open(false).show(ui,|ui| {
+            ui.label(crate::tr!("Deterministische Git-Schritte der Factory – keine Agent-Tools. Exit 1 bei merge-base kann „kein Vorfahr“ bedeuten."));
+            egui::ScrollArea::vertical().id_salt(("factory-git-operations",project))
+                .max_height((ui.available_height()*0.3).clamp(60.0,240.0)).show(ui,|ui| {
+                    if entries.is_empty() {ui.label(crate::tr!("Noch keine Git-Befehle aufgezeichnet. Ältere Befehle werden nicht nachträglich erfunden."));}
+                    for entry in &entries {
+                        ui.push_id(entry.sequence,|ui| {
+                            let line=format!("$ git {}",entry.arguments.iter().map(|a|shell_argument(a)).collect::<Vec<_>>().join(" "));
+                            let status=if entry.spawn_failed {crate::tr!("Git konnte nicht gestartet werden.").into()}
+                                else {format!("{} · {} ms",
+                                    entry.exit_code.map_or_else(||crate::tr!("Durch Signal beendet").into(),|code|format!("Exit {code}")),
+                                    entry.finished_ms.saturating_sub(entry.started_ms))};
+                            crate::conversation::factory_git_step(ui,&line,&format!("{}\n{status}",entry.directory));
+                        });
+                    }
+                });
+            ui.horizontal(|ui| {
+                if let Some(before)=app.tabs[index].merger_git_next {
+                    if ui.button(crate::tr!("Ältere Git-Schritte")).clicked() {
+                        app.tabs[index].merger_git_before=Some(before);
+                        app.backend.project_merger(project,requests(app,project),Some(before));
+                    }
+                }
+                if app.tabs[index].merger_git_before.is_some() && ui.button(crate::tr!("Aktuelle Git-Schritte")).clicked() {
+                    app.tabs[index].merger_git_before=None;
+                    app.backend.project_merger(project,requests(app,project),None);
+                }
+            });
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn git_toolbox_keeps_exact_arguments_and_ignores_late_pages() {
+        assert_eq!(shell_argument("a b'c"),"'a b'\\''c'");
+        assert_eq!(shell_argument("--is-ancestor"),"--is-ancestor");
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        open(&mut app,project);
+        app.tabs[0].merger_git_before=Some(40);
+        let entry=factory_protocol::project_sync::MergerGitOperation {
+            sequence:39,integration:Some(5),started_ms:100,finished_ms:101,directory:"/factory/repo".into(),
+            arguments:vec!["merge-base".into(),"--is-ancestor".into(),"a".repeat(40),"b".repeat(40)],
+            exit_code:Some(1),spawn_failed:false,
+        };
+        receive(&mut app,project,Ok(MergerView {git_before:Some(40),git_operations:vec![entry.clone()],..Default::default()}));
+        receive(&mut app,project,Ok(MergerView {git_before:None,git_operations:vec![],..Default::default()}));
+        assert_eq!(app.tabs[0].merger_git[0].sequence,39);
+        assert_eq!(app.tabs[0].merger_git[0].arguments,entry.arguments);
+    }
+
     #[test]
     fn project_merger_reuses_one_named_tab_and_keeps_draft_when_native_session_changes() {
         let mut app=crate::tests::fixture();

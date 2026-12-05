@@ -7,6 +7,15 @@ use tokio_util::io::ReaderStream;
 
 const INTEGRATION_BUNDLE_LIMIT: u64 = 512 * 1024 * 1024;
 
+pub(super) async fn adopt_empty_merger(State(app): State<App>, Path(project): Path<ProjectId>,
+    axum::Extension(principal): axum::Extension<crate::access::Principal>,
+    Json(receipt): Json<wire::AdoptEmptyMerger>) -> Response {
+    if principal.role!=DeviceRole::Admin {
+        return error(StatusCode::FORBIDDEN,ErrorCode::InvalidRequest,"Only an admin may attest a Merger takeover");
+    }
+    db_call(receipt.request_id,move ||app.store.adopt_empty_merger(project,receipt)).await
+}
+
 fn desktop(headers: &HeaderMap) -> Result<RequestId, StoreError> {
     headers.get("x-factory-client-id").and_then(|v|v.to_str().ok()).and_then(|v|v.parse().ok())
         .ok_or(StoreError::Invalid("GUI-Identität fehlt; Desktop aktualisieren"))

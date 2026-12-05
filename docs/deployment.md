@@ -7,29 +7,50 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
-### Projekt-Merger-Worker
+### Projekt-Merger in der Factory
 
-Die Server-Pakete enthalten zusätzlich `factory-runner` und
-`factory-merger-entrypoint.sh`. Die mitgelieferten Compose-Dateien betreiben
-den internen Merger als eigenen Container mit eigenem `merger-data`- und
-`merger-tmp`-Volume. Er teilt nur den Netzwerk-Namespace und einen privaten,
-für den Worker schreibgeschützten Zugang mit der Factory. Datenbank,
-Factory-Git-Speicher und Bootstrap-Secret werden nicht in den Worker gemountet.
-Der Server stellt den an diese Worker-Identität gebundenen Runner-Zugang bereit.
+Der Merger läuft als Aufgabe in `factoryd` und nutzt dieselbe bereits vorhandene
+Factory-eigene OpenCode-Laufzeit. Er registriert keinen Runner, erstellt keinen
+Gerätezugang und startet weder einen Worker-Prozess noch einen weiteren
+Container. Das Server-Paket benötigt deshalb kein `factory-runner`-Binary.
+Normale Runner werden weiterhin als unabhängige Pakete ausgeliefert.
 
-Bei eigener Container-Orchestrierung müssen beide Services übernommen werden:
-Factory erhält `FACTORY_MERGER_EXTERNAL=1` und
-`FACTORY_MERGER_WORKER_DIRECTORY=/merger-access`; der Worker nutzt das
-Entrypoint-Skript und dieselben Mount-/Netzwerkgrenzen wie in Compose.
-Für native Installationen startet und überwacht Factory standardmäßig das
-benachbarte `factory-runner`-Binary als eigenen Prozess. Ein abweichendes Binary
-kann über `FACTORY_MERGER_WORKER_BIN` konfiguriert werden. Native Prozesse
-ersetzen keine Container-Isolation; die Compose-Variante ist für Serverbetrieb
-vorzuziehen.
+Jedes Projekt behält seinen eigenen Arbeitsordner, seine Warteschlange und
+einen wiederverwendbaren Merger-Tab. Das ist eine Trennung der Git-Arbeitsstände,
+keine zusätzliche Container-Sicherheitsgrenze. Das Öffnen des Tabs bereitet nur
+den Arbeitsordner vor; ohne Integration oder Nutzerprompt startet kein Modellturn.
+Deterministische Git-Aufrufe werden relational mit Argumenten, Zeiten und
+Exitstatus protokolliert und im Tab als „Toolbox · Factory-Git“ paginiert gezeigt.
+Die Toolbox ist vom nativen Agent-Verlauf getrennt und erfindet keine alten Aufrufe.
 
-Server, interne Worker, normale Runner und GUIs gemeinsam aktualisieren.
-Die neue GUI verlangt `project-sync-targets-v1`; sie fällt nicht auf die alte
-Runner-gebundene Spiegelverwaltung zurück. Schema 81 ergänzt ausschließlich
+Beim Rückbau früherer Sidecars bleiben deren Verzeichnisse und Volumes erhalten.
+Den alten Container erst nach Prüfung des nativen Zustellstatus und des
+Arbeitsordners stilllegen. Die einmalige Admin-Operation
+`POST /v1/projects/{id}/merger/adopt-empty` akzeptiert ausschließlich eine frische
+Operator-Bestätigung für eine leere native Session und einen sauberen Checkout
+am ursprünglichen vorbereiteten Commit. Sie prüft zusätzlich den stillgelegten
+Worker-Kontakt, die unveränderte Zuordnung und das leere Factory-Archiv.
+Bei vorhandenem Verlauf, lokalen Änderungen oder unklarer Ausführung nicht
+diesen Pfad verwenden. Stattdessen den Arbeitsstand gesondert übernehmen.
+Alte Streams, Befehle und Dateien werden nicht gelöscht; die Übernahme erhält
+einen typisierten Beleg. Anschließend den alten Runner über die normale,
+gegen laufende Arbeit abgesicherte Runner-Verwaltung entfernen und seinen
+Zugang widerrufen.
+
+Die Ressourcenfreigabe des alten Sidecars wird nicht zusätzlich reserviert:
+Factory 1024 MiB, PostgreSQL 512 MiB und normaler Runner 1024 MiB ergeben
+weiterhin insgesamt 2560 MiB. Alte Merger-Datenverzeichnisse und Volumes
+nicht entfernen. Vor dem Rollout den Review-Stand in `main` integrieren und
+einen normalen Release-Tag verwenden; keine vorhandenen Tags verschieben.
+Vor der Übernahme native Nachrichten, Inbox und aktive Turns erneut prüfen,
+sowie sauberen Git-Status und den exakten vorbereiteten HEAD belegen.
+Erst nach erfolgreichem Rollout und tatsächlichem Integrationsfortschritt
+die Stilllegung abschließen. Keine Datenbanksicherung beim Rollout anlegen.
+
+Server, normale Runner und GUIs gemeinsam aktualisieren.
+Die neue GUI verlangt `project-sync-targets-v1` und `factory-owned-merger-v1`;
+sie fällt nicht auf die alte
+Runner-gebundene Spiegelverwaltung zurück. Schema 83 ergänzt ausschließlich
 typisierte Tabellen und Spalten; vorhandene Einreichungen, Worktrees und
 alte Spiegelzuordnungen bleiben erhalten. Die GUI übernimmt nur Zuordnungen
 ihres bekannten lokalen Runners, niemals Pfade entfernter Runner.

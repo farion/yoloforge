@@ -781,6 +781,16 @@ impl OpenCodeClient {
     }
     pub fn from_registration(path: &Path) -> Result<Self> {
         let registration: ServiceRegistration = serde_json::from_slice(&fs::read(path)?)?;
+        Self::with_credentials(registration.url,registration.password,Duration::from_secs(3))
+    }
+
+    /// Reuse a host-owned native service without writing another registration.
+    pub fn from_credentials(url: String, password: String) -> Result<Self> {
+        Self::with_credentials(url,password,Duration::from_secs(30))
+    }
+
+    fn with_credentials(url: String, password: String, timeout: Duration) -> Result<Self> {
+        let registration=ServiceRegistration {url,password};
         let url = Url::parse(&registration.url)?;
         ensure!(
             url.scheme() == "http"
@@ -800,7 +810,7 @@ impl OpenCodeClient {
             client: Client::builder()
                 .no_proxy()
                 .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(3))
+                .timeout(timeout)
                 .build()?,
             registration,
         })

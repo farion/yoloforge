@@ -94,6 +94,7 @@ pub struct Runtime {
     workspace: PathBuf,
     environment: Vec<(&'static str, PathBuf)>,
     password: String,
+    model_key: String,
     port: u16,
     child: Option<Child>,
 }
@@ -151,6 +152,7 @@ impl Runtime {
             workspace,
             environment,
             password: secret(),
+            model_key: String::new(),
             port,
             child: None,
         };
@@ -165,10 +167,11 @@ impl Runtime {
             "factoryd requires OpenCode {VERSION}; check its cache or FACTORY_OPENCODE_BIN"
         );
         let key_file = root.join("model.key");
+        runtime.model_key=model_key(&key_file)?;
         let gateway = factoryd::model_gateway::Gateway::managed(
             runtime.url(),
             runtime.password.clone(),
-            model_key(&key_file)?,
+            runtime.model_key.clone(),
         )?;
         runtime.spawn().await?;
         println!(
@@ -182,12 +185,17 @@ impl Runtime {
         format!("http://127.0.0.1:{}", self.port)
     }
 
+    pub fn execution_client(&self) -> Result<factory_opencode::OpenCodeClient> {
+        factory_opencode::OpenCodeClient::from_credentials(self.url(),self.password.clone())
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(&self.binary);
         command
             .env_clear()
             .envs(self.environment.iter().map(|(key, path)| (*key, path)))
             .env("OPENCODE_PASSWORD", &self.password)
+            .env("FACTORY_MODEL_KEY", &self.model_key)
             .current_dir(&self.workspace)
             .stdin(Stdio::null())
             .stdout(Stdio::null())

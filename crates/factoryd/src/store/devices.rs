@@ -15,6 +15,9 @@ impl Store {
         super::catalog_storage::device_by_token(&db, &digest(token))
     }
     pub fn create_device(&self, body: CreateDevice) -> Result<DeviceCredential> {
+        if body.runner_id==Some(super::factory_merger::actor()) {
+            return Err(StoreError::Invalid("Factory-Ausführung ist kein registrierbarer Runner"));
+        }
         line(&body.name, 80)?;
         if (body.role == DeviceRole::Runner) != body.runner_id.is_some() {
             return Err(StoreError::Invalid("Invalid device role or runner binding"));

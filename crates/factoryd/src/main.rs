@@ -2,7 +2,7 @@ use anyhow::{ensure, Context, Result};
 use clap::Parser;
 use std::{env, net::SocketAddr, path::PathBuf};
 mod managed_opencode;
-mod merger_worker;
+mod factory_merger;
 
 #[derive(Parser)]
 #[command(
@@ -123,13 +123,14 @@ async fn main() -> Result<()> {
     store
         .enable_model_settings()
         .map_err(|_| anyhow::anyhow!("Could not initialize Factory model settings"))?;
-    let mut merger_worker=merger_worker::Runtime::start(&args.database,&store,listener.local_addr()?)?;
     println!(
         "factoryd {} listening on {}",
         env!("CARGO_PKG_VERSION"),
         listener.local_addr()?
     );
     let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut merger = tokio::spawn(factory_merger::run(store.clone(),opencode.execution_client()?,
+        format!("http://127.0.0.1:{}",listener.local_addr()?.port()),stopping.clone()));
     let android_push = {
         let (store, stopping, token) = (store.clone(), stopping.clone(), token.clone());
         tokio::spawn(async move { factoryd::android_push::run(store, stopping, &token).await })
@@ -215,17 +216,17 @@ async fn main() -> Result<()> {
             Ok(())
         },
         _ = opencode.supervise() => unreachable!("OpenCode supervisor never returns"),
-        _ = async {
-            if let Some(worker)=&mut merger_worker {worker.supervise().await;}
-            else {std::future::pending::<()>().await;}
-        } => unreachable!("Merger worker supervisor never returns"),
+        result = &mut merger => {
+            eprintln!("Factory Merger execution stopped: {result:?}");
+            Err(std::io::Error::other("Factory Merger execution stopped"))
+        },
     };
-    opencode.shutdown().await;
-    if let Some(worker)=&mut merger_worker {worker.stop().await;}
     stopping.store(true, std::sync::atomic::Ordering::Relaxed);
+    opencode.shutdown().await;
     // Let an in-flight blocking store operation finish before dropping its pool.
     // Aborting only the async wrapper would leave a database-owning worker alive.
     let _ = supervisor.await;
+    if !merger.is_finished() {let _ = merger.await;}
     let _ = purge_worker.await;
     android_push.abort();
     let _ = android_push.await;

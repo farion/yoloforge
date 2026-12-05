@@ -61,14 +61,16 @@ fn validate_resolution(repo: &Path, base: &str, source: &str, resolution: &str) 
 impl Store {
     pub(crate) fn integrations(&self, project: ProjectId, query: wire::IntegrationQuery) -> Result<wire::IntegrationPage> {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
+        let boundary=if query.pending_only {"AND status<>'integrated' ORDER BY sequence ASC LIMIT 1"}
+            else {"ORDER BY sequence DESC LIMIT 33"};
         let mut stmt = db.prepare(&format!("SELECT {FIELDS}, ({PERSONAL_RETRYABLE}),
             (i.processing_until_ms>$3 OR EXISTS(SELECT 1 FROM commands c
                 WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state='accepted'
-                AND (EXISTS(SELECT 1 FROM factory_merger_workers w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$3-30000)
+                AND (EXISTS(SELECT 1 FROM factory_merger_executions e WHERE e.command_id=c.id AND e.blocker IS NULL)
                     OR EXISTS(SELECT 1 FROM live_automatic_runners w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$3-30000)))),
             i.processing_failed
             FROM project_integrations i
-            WHERE project_id=$1 AND sequence<$2 ORDER BY sequence DESC LIMIT 33"))?;
+            WHERE project_id=$1 AND sequence<$2 {boundary}"))?;
         let mut entries = stmt.query_map(params![project.to_string(),query.before.unwrap_or(i64::MAX as u64),super::super::unix_ms()], |row| {
             let mut item = decode(row)?;
             item.merger_retry_available = row.get(8)?;
@@ -79,10 +81,12 @@ impl Store {
             .collect::<pg::Result<Vec<_>>>()?;
         let next_before = if entries.len() == 33 { entries.pop(); entries.last().map(|r| r.sequence) } else { None };
         let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",[project.to_string()],|r|r.get(0))?;
-        let worker:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM factory_merger_workers WHERE seen_ms>=$1)",
-            [super::super::unix_ms().saturating_sub(30_000)],|r|r.get(0))?;
+        let worker=true; // Execution is owned by this Factory, not a registered Runner.
         let previous_failed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers m JOIN commands c ON c.id=m.command_id
             WHERE m.project_id=$1 AND c.state='failed')",[project.to_string()],|r|r.get(0))?;
+        let execution_blocker=db.query_row("SELECT e.blocker FROM project_mergers m JOIN factory_merger_executions e
+            ON e.command_id=COALESCE(m.command_id,m.prepare_id) WHERE m.project_id=$1",
+            [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
         let model=match models::role_selection(&db,project,MERGER_ROLE).and_then(|selection| {
             if let Some(model)=&selection {models::require_available(&db,model)?;}
             Ok(selection)
@@ -93,9 +97,9 @@ impl Store {
             if item.status==Status::Integrated {continue;}
             if paused {item.blocker=Some("paused".into());}
             else if !item.working && item.status==Status::Conflict {
-                item.blocker=Some(if item.merger_retry_available {"agent_failed"}
+                item.blocker=execution_blocker.clone().or_else(||Some(if item.merger_retry_available {"agent_failed"}
                     else if !worker {"worker_missing"} else if !model {"model_missing"}
-                    else if previous_failed {"project_merger_failed"} else {"preparing"}.into());
+                    else if previous_failed {"project_merger_failed"} else {"preparing"}.into()));
             }
         }
         let repo = self.3.join(project.to_string());
@@ -248,11 +252,21 @@ impl Store {
             db.commit()?;
             (row,head)
         };
-        let repo = self.sync_repo(project, &head)?;
-        let merged = git::merge_tips(&repo, &head, std::slice::from_ref(&row.oid))?;
-        if let Some(commit) = &merged { git::keep(&repo, commit)?; }
+        let capture=super::git_journal::Capture::start();
+        let candidate=(|| {
+            let repo = self.sync_repo(project, &head)?;
+            let merged = git::merge_tips(&repo, &head, std::slice::from_ref(&row.oid))?;
+            if let Some(commit) = &merged { git::keep(&repo, commit)?; }
+            Ok::<_,StoreError>(merged)
+        })();
         let mut conn = self.0.get().map_err(|_| StoreError::Internal)?;
         let db = conn.transaction()?;
+        capture.save(&db,project,Some(sequence))?;
+        if candidate.is_err() {
+            db.commit()?;
+            return Err(candidate.err().expect("failed candidate"));
+        }
+        let merged=candidate?;
         let paused: bool = db.query_row("SELECT paused FROM active_projects WHERE id=$1", [project.to_string()], |r| r.get(0))?;
         let claimed: bool=db.query_row("SELECT processing_token=$1 FROM project_integrations WHERE sequence=$2",
             params![token,sequence],|r|r.get::<_,Option<bool>>(0).map(|v|v.unwrap_or(false)))?;

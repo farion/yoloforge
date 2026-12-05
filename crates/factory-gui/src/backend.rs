@@ -599,12 +599,11 @@ impl Backend {
             ));
         });
     }
-    pub(crate) fn integrations(&self, project: ProjectId, revision: u64, before: Option<u64>) {
+    pub(crate) fn integrations(&self, project: ProjectId, revision: u64) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
         self.runtime.spawn(async move {
-            let mut path = format!("/v1/projects/{project}/integrations");
-            if let Some(before) = before { path.push_str(&format!("?before={before}")); }
+            let path = format!("/v1/projects/{project}/integrations?pending_only=true");
             let result = perform_request(&client, "GET", &path, &Value::Null).await.and_then(decode_integration);
             sender.send(Event::IntegrationPage(project, revision, result));
         });
@@ -628,12 +627,12 @@ impl Backend {
             sender.send(Event::LocalCopyFolder(project,folder));
         });
     }
-    pub(crate) fn project_merger(&self, project: ProjectId, requests: Vec<RequestId>) {
+    pub(crate) fn project_merger(&self, project: ProjectId, requests: Vec<RequestId>, git_before: Option<u64>) {
         let Some(client)=self.client.clone() else {return;};
         let sender=self.sender();
         self.runtime.spawn(async move {
             let result=perform_request(&client,"POST",&format!("/v1/projects/{project}/merger/open"),
-                &serde_json::json!(project_sync::MergerQuery {requests}))
+                &serde_json::json!(project_sync::MergerQuery {requests,git_before}))
                 .await.and_then(|value|serde_json::from_value(value)
                     .map_err(|e|Failure {message:e.to_string(),uncertain:false}));
             sender.send(Event::Merger(project,result));

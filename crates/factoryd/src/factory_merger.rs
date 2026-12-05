@@ -1,0 +1,362 @@
+//! Merger execution on the Factory's existing native OpenCode service.
+//! No device credential, runner registration, journal DB or child worker exists.
+use anyhow::{Context,Result,ensure};
+use factory_core::*;
+use factory_protocol::{ReportArchive,QuestionSnapshot,AnswerDelivery,queued_prompt_message_id};
+use factory_opencode::OpenCodeClient;
+use factoryd::store::{Store,factory_merger::Execution};
+use std::{path::Path,sync::{Arc,atomic::{AtomicBool,Ordering}},time::Duration};
+
+fn store_error(error: impl std::fmt::Debug) -> anyhow::Error {anyhow::anyhow!("{error:?}")}
+
+fn may_send_initial(attempted: bool, admitted: bool, active: bool) -> bool {
+    !attempted && !admitted && !active
+}
+
+fn may_send_queued(attempted: bool, retry: bool, active: bool) -> bool {
+    !attempted || (retry && !active)
+}
+
+fn turn_ended(prompt: Option<f64>, idle: Option<f64>) -> bool {
+    prompt.zip(idle).is_some_and(|(prompt,idle)|idle>=prompt)
+}
+
+fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<String> {
+    let (ok,text)=store.factory_merger_git(project,path,args).map_err(store_error)?;
+    ensure!(ok,"Factory Git command failed: {}",args.first().unwrap_or(&"git"));
+    Ok(text)
+}
+
+fn prepare(store: &Store, execution: &Execution) -> Result<Workspace> {
+    let spec=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?;
+    let source=spec.setup.as_ref().context("Merger setup missing")?.repository_source
+        .strip_prefix(SYNC_REPOSITORY_PREFIX).context("Merger base missing")?.to_owned();
+    let directory=&execution.directory;
+    let parent=directory.parent().context("Merger workspace parent missing")?;
+    factory_platform::private_dir(parent)?;
+    if !directory.join(".git").exists() {
+        ensure!(!directory.exists(),"Merger workspace occupied; preserve it before retrying");
+        let stage=tempfile::Builder::new().prefix(".prepare-").tempdir_in(parent)?;
+        git(store,spec.project_id,parent,&["clone","--no-hardlinks","--no-checkout","--",
+            execution.repository.to_str().context("Git path encoding")?,stage.path().to_str().context("Git path encoding")?])?;
+        git(store,spec.project_id,stage.path(),&["config","user.name","YoloForge"])?;
+        git(store,spec.project_id,stage.path(),&["config","user.email","factory@yoloforge.invalid"])?;
+        git(store,spec.project_id,stage.path(),&["config","core.hooksPath","/dev/null"])?;
+        git(store,spec.project_id,stage.path(),&["checkout","-b",&spec.branch,&source])?;
+        factory_platform::rename_noreplace(stage.path(),directory)?;
+        factory_platform::sync_dir(parent)?;
+    }
+    let branch=git(store,spec.project_id,directory,&["symbolic-ref","--short","HEAD"])?;
+    ensure!(branch==spec.branch,"Merger workspace branch differs; no reset applied");
+    let base=git(store,spec.project_id,directory,&["rev-parse","HEAD"])?;
+    ensure!(base==source,"Prepared Merger base differs; preserve the workspace before retrying");
+    ensure!(git(store,spec.project_id,directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
+        "Prepared Merger workspace has local changes; no reset applied");
+    Ok(Workspace {path:directory.to_str().context("Workspace path encoding")?.into(),branch,base_commit:base})
+}
+
+fn model_configuration(profile: &ExecutionProfile, api: &str) -> Result<serde_json::Value> {
+    let provider=&profile.provider_id;
+    if provider==factory_protocol::models::OPENCODE_FREE_ACCESS {
+        return Ok(serde_json::json!({"$schema":"https://opencode.ai/config.json","policies":[
+            {"action":"provider.use","resource":"*","effect":"deny"},
+            {"action":"provider.use","resource":"opencode","effect":"allow"},
+            {"action":"integration.connect","resource":"opencode","effect":"deny"},
+            {"action":"integration.use","resource":"opencode#*","effect":"deny"}
+        ]}));
+    }
+    ensure!(provider.starts_with("factory-")
+        && provider.bytes().all(|c|c.is_ascii_lowercase() || c.is_ascii_digit() || c==b'-'),
+        "Merger requires a Factory provider");
+    let package=factory_protocol::models::KeyModelProvider::from_access_id(provider)
+        .map_or("@opencode/ai/providers/openai-compatible/responses",|provider|provider.runtime_package());
+    // Technical native-service configuration, outside the Git checkout. The
+    // credential stays in the existing Factory runtime, never in the checkout.
+    Ok(serde_json::json!({
+        "$schema":"https://opencode.ai/config.json",
+        "providers":{provider:{
+            "package":package,
+            "settings":{"baseURL":format!("{api}/v1/model-gateway/{provider}"),
+                "apiKey":"{env:FACTORY_MODEL_KEY}"},
+            "models":{&profile.model_id:{"capabilities":{"tools":true}}}
+        }}
+    }))
+}
+
+fn configure(execution: &Execution, api: &str) -> Result<()> {
+    let spec=execution.command.agent_spec.as_ref().context("Merger agent missing")?;
+    let config=model_configuration(&spec.profile,api)?;
+    let parent=execution.directory.parent().context("Merger config directory missing")?;
+    factory_platform::private_dir(parent)?;
+    let path=parent.join("opencode.json");
+    let bytes=serde_json::to_vec(&config)?;
+    if !std::fs::read(&path).is_ok_and(|previous|previous==bytes) {
+        let mut file=tempfile::NamedTempFile::new_in(parent)?;
+        factory_platform::private_file(file.path())?;
+        use std::io::Write;
+        file.write_all(&bytes)?;file.as_file().sync_all()?;file.persist(path)?;
+        factory_platform::sync_dir(parent)?;
+    }
+    Ok(())
+}
+
+async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Execution, api: &str) -> Result<()> {
+    let command=&execution.command;
+    let spec=command.workspace_spec.as_ref().context("Merger workspace missing")?;
+    let project=spec.project_id;
+    let path=execution.directory.to_str().context("Workspace path encoding")?;
+    if command.state==CommandState::Pending {
+        store.factory_merger_started(command.id,path).map_err(store_error)?;
+    }
+    if command.kind==CommandKind::PrepareWorkspace {
+        let workspace=tokio::task::block_in_place(||prepare(store,execution))?;
+        store.factory_merger_finished(command.id,CommandOutput::Workspace {workspace},None).map_err(store_error)?;
+        return Ok(());
+    }
+    configure(execution,api)?;
+    let agent=command.agent_spec.as_ref().context("Merger agent missing")?;
+    let session=command.session_id();
+    let message=agent_message_id(command.id);
+    if client.session(&session).await?.is_none() {
+        client.create_session(&session,path,&command.id.to_string(),&agent.profile.provider_id,&agent.profile.model_id,
+            Some(serde_json::json!([{"action":"*","resource":"*","effect":"allow"},
+                {"action":"shell","resource":"git push *","effect":"deny"}])),false).await?;
+    }
+    let projected=client.message(&session,&message).await?;
+    let inbox=client.session_items(&session,"inbox").await?;
+    let queued=inbox.as_array().context("Invalid Merger inbox")?.iter().find(|m|m["id"]==message);
+    if let Some(text)=projected.as_ref().map(|m|&m["text"]).or_else(||queued.map(|m|&m["payload"]["text"])) {
+        ensure!(text.as_str()==Some(agent.prompt.as_str()),"Merger prompt identity differs; no replay");
+    } else {
+        // Never start a second turn merely because a previous HTTP receipt was
+        // lost. Expose that uncertainty as a blocker, not as ongoing work.
+        let active=client.active(&session).await?;
+        if execution.prompt_admitted && !active {
+            store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+                session_id:session,message_id:message,phase:AgentPhase::Failed,
+                summary:"Bestätigte Merger-Nachricht fehlt im nativen Verlauf. Keine Wiederholung ausgeführt. Arbeitsstand prüfen und im Merger-Tab mit einem neuen Prompt fortsetzen.".into(),
+            }},None).map_err(store_error)?;
+            return Ok(());
+        }
+        if !may_send_initial(execution.prompt_attempted,execution.prompt_admitted,active) {
+            store.factory_merger_receipt(command.id,execution.prompt_admitted,
+                execution.archive_cursor.as_deref(),Some("prompt_unconfirmed")).map_err(store_error)?;
+            store.factory_merger_progress(command.id,AgentPhase::Unknown,
+                "Merger-Prompt nicht bestätigt. Zustellstatus im Merger prüfen; laufende Turns werden nicht erneut gesendet.").map_err(store_error)?;
+            return Ok(());
+        }
+        tokio::task::block_in_place(|| -> Result<()> {
+            let mut commits=Vec::new();
+            if let Some((_,base,source))=personal_merger(command) {commits.extend([base,source]);}
+            else if let Some(base)=project_merger_base(command) {commits.push(base);}
+            for oid in commits {
+                git(store,project,&execution.directory,&["fetch","--no-tags","--no-write-fetch-head","--",
+                    execution.repository.to_str().context("Factory Git path encoding")?,
+                    &format!("{oid}:refs/factory/inputs/{oid}")])?;
+            }
+            Ok(())
+        })?;
+        store.factory_merger_prompt_attempt(command.id).map_err(store_error)?;
+        client.prompt(&session,&message,&agent.prompt).await?;
+        store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),None).map_err(store_error)?;
+        return Ok(());
+    }
+    if !execution.archive_complete {
+        if let Some((request,prompt,attempted,retry))=store.factory_merger_pending_prompt(project).map_err(store_error)? {
+            let id=queued_prompt_message_id(request);
+            let delivered=client.message(&session,&id).await?;
+            let pending=inbox.as_array().context("Invalid inbox")?.iter().find(|m|m["id"]==id);
+            if delivered.is_none() && pending.is_none() {
+                if !may_send_queued(attempted,retry,client.active(&session).await?) {
+                    store.factory_merger_receipt(command.id,true,execution.archive_cursor.as_deref(),
+                        Some("prompt_unconfirmed")).map_err(store_error)?;
+                    store.factory_merger_progress(command.id,AgentPhase::Unknown,
+                        "Nachgereichter Prompt nicht bestätigt. Zustellung im Merger-Tab prüfen; keine automatische Wiederholung.").map_err(store_error)?;
+                    return Ok(());
+                }
+                store.factory_merger_queued_attempt(request).map_err(store_error)?;
+                client.queue_prompt_with_files(&session,&id,&prompt,&[],&[]).await?;
+            } else {
+                let text=delivered.as_ref().map(|m|&m["text"]).or_else(||pending.map(|m|&m["payload"]["text"]));
+                ensure!(text.and_then(|v|v.as_str())==Some(prompt.as_str()),"Queued Merger prompt differs");
+            }
+            store.factory_merger_assign_prompt(project,request,command.id).map_err(store_error)?;
+            return Ok(());
+        }
+    }
+    let mut external=Vec::new();
+    for (kind,name) in [(QuestionKind::Form,"form"),(QuestionKind::Permission,"permission")] {
+        let values=client.session_items(&session,name).await?;
+        for value in values.as_array().context("Invalid Merger questions")? {
+            external.push(ExternalQuestion {kind,external_id:value["id"].as_str().context("Question ID missing")?.into(),payload:value.clone()});
+        }
+    }
+    let questions=store.sync_questions(command.runner_id,command.id,
+        QuestionSnapshot {ownership_epoch:command.ownership_epoch,questions:external}).map_err(store_error)?;
+    for question in questions.iter().filter(|q|q.state==QuestionState::AnswerQueued) {
+        if let (Some(answer),Some(request))=(&question.answer,question.answer_request) {
+            let state=client.reply_question(&session,question.external.kind,&question.external.external_id,answer).await?;
+            store.answer_delivery(command.runner_id,question.id,AnswerDelivery {request_id:RequestId::new(),
+                ownership_epoch:command.ownership_epoch,answer_request:request,state}).map_err(store_error)?;
+        }
+    }
+    let active=client.active(&session).await?;
+    let latest=client.session(&session).await?.context("Merger native session disappeared")?;
+    let waiting=questions.iter().any(|q|q.state!=QuestionState::Answered);
+    let idle=!active && inbox.as_array().context("Invalid inbox")?.is_empty() && !waiting;
+    let latest_prompt=if let Some(request)=store.factory_merger_latest_prompt(command.id).map_err(store_error)? {
+        client.message(&session,&queued_prompt_message_id(request)).await?
+    } else {projected.clone()};
+    let prompt_time=latest_prompt.as_ref().and_then(|m|m.pointer("/time/created")).and_then(|v|v.as_f64());
+    let ended=turn_ended(prompt_time,latest.pointer("/time/idle").and_then(|v|v.as_f64()));
+    let finished=idle && ended && matches!(latest["outcome"].as_str(),Some("succeeded"|"failed"|"interrupted"));
+    let stalled=idle && !ended && prompt_time.is_some_and(|time| {
+        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0,|duration|duration.as_millis() as f64);
+        now-time>30_000.0
+    });
+    let final_page=if execution.archive_complete {true} else {
+        let (messages,next)=client.archive_page(&session,execution.archive_cursor.as_deref()).await?;
+        let final_page=finished && next.is_none();
+        let revision=execution.archive_revision+1;
+        store.report_archive(command.runner_id,command.id,ReportArchive {
+            ownership_epoch:command.ownership_epoch,
+            batch:ArchiveBatch {session_id:session.clone(),revision,
+                captured_unix_ms:std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+                messages,final_scan_complete:final_page},
+        }).map_err(store_error)?;
+        store.factory_merger_receipt(command.id,true,
+            next.as_deref().or(execution.archive_cursor.as_deref()),
+            stalled.then_some("execution_idle")).map_err(store_error)?;
+        final_page
+    };
+    if !final_page {
+        store.factory_merger_progress(command.id,if stalled {AgentPhase::Unknown} else if waiting {AgentPhase::WaitingInput}
+            else if active {AgentPhase::Running} else {AgentPhase::Starting},
+            if stalled {"OpenCode ist ohne bestätigten Abschluss inaktiv. Im Merger-Tab mit einem Prompt fortsetzen."}
+            else if active {"Factory-Merger führt den Auftrag aus."} else if waiting {"Factory-Merger wartet auf eine Antwort."}
+            else {"Factory-Merger archiviert den Verlauf."}).map_err(store_error)?;
+        return Ok(());
+    }
+    let success=latest["outcome"]=="succeeded";
+    let result=if success {
+        let result=tokio::task::block_in_place(|| -> Result<String> {
+            ensure!(git(store,project,&execution.directory,&["symbolic-ref","--short","HEAD"])?==spec.branch,
+                "Merger changed its workspace branch; no publication performed");
+            ensure!(git(store,project,&execution.directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
+                "Merger left uncommitted changes; preserve work and continue in the Merger tab");
+            let oid=git(store,project,&execution.directory,&["rev-parse","HEAD"])?;
+            ensure!(valid_git_oid(&oid),"Invalid Merger commit");
+            if let Some((_,base,source))=personal_merger(command) {
+                git(store,project,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
+                git(store,project,&execution.directory,&["merge-base","--is-ancestor",source,&oid])?;
+            } else if let Some(base)=project_merger_base(command) {
+                git(store,project,&execution.directory,&["merge-base","--is-ancestor",base,&oid])?;
+            }
+            git(store,project,&execution.repository,&["fetch","--no-tags","--no-write-fetch-head","--",path,
+                &format!("{oid}:refs/factory/commits/{oid}")])?;
+            Ok(oid)
+        });
+        match result {
+            Ok(oid)=>Some(oid),
+            Err(error)=>{
+                store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+                    session_id:session,message_id:message,phase:AgentPhase::Failed,
+                    summary:format!("Git-Prüfung fehlgeschlagen: {error:#}. Arbeitsstand bleibt erhalten; im Merger-Tab fortsetzen."),
+                }},None).map_err(store_error)?;
+                return Ok(());
+            }
+        }
+    } else {None};
+    store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
+        session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
+        summary:if success {INTEGRATION_WAITING_NOTE.into()} else {"Factory-Merger fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
+    }},result.as_deref()).map_err(store_error)?;
+    Ok(())
+}
+
+
+pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Arc<AtomicBool>) {
+    let mut interval=tokio::time::interval(Duration::from_secs(2));
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut after=None;
+    while !stopping.load(Ordering::Relaxed) {
+        interval.tick().await;
+        let jobs=tokio::task::block_in_place(||store.factory_merger_executions(after.clone()));
+        let Ok(jobs)=jobs else {eprintln!("Factory Merger queue unavailable");continue;};
+        after=jobs.last().map(|e|(e.rowid,e.command.id.to_string()));
+        for execution in jobs {
+            if stopping.load(Ordering::Relaxed) {break;}
+            if let Err(error)=run_command(&store,&client,&execution,&api).await {
+                eprintln!("Factory Merger {}: {error:#}",execution.command.id);
+                let blocker=if execution.command.kind==CommandKind::PrepareWorkspace {"workspace_failed"} else {"opencode_unavailable"};
+                let _=store.factory_merger_receipt(execution.command.id,execution.prompt_admitted,
+                    execution.archive_cursor.as_deref(),Some(blocker));
+                let _=store.factory_merger_progress(execution.command.id,AgentPhase::Unknown,
+                    "Factory-Merger blockiert. Verbindung, Modellzugang und Merger-Arbeitsstand prüfen; automatischer Wiederholungsversuch folgt.");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uncertain_admission_and_active_turns_never_replay_initial_prompts() {
+        for attempted in [false,true] {
+            for admitted in [false,true] {
+                for active in [false,true] {
+                    assert_eq!(may_send_initial(attempted,admitted,active),!(attempted||admitted||active));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uncertain_queued_prompts_require_explicit_retry_and_an_idle_native_session() {
+        assert!(may_send_queued(false,false,true),"A new assistance prompt may be queued during work");
+        assert!(!may_send_queued(true,false,false),"Missing receipts never cause an automatic replay");
+        assert!(!may_send_queued(true,false,true));
+        assert!(!may_send_queued(true,true,true),"An operator retry must not replay during an active turn");
+        assert!(may_send_queued(true,true,false));
+    }
+
+    #[test]
+    fn a_previous_turns_idle_receipt_cannot_finish_a_new_merger_prompt() {
+        assert!(!turn_ended(Some(200.0),Some(100.0)));
+        assert!(!turn_ended(Some(200.0),None));
+        assert!(!turn_ended(None,Some(300.0)));
+        assert!(turn_ended(Some(200.0),Some(200.0)));
+        assert!(turn_ended(Some(200.0),Some(300.0)));
+    }
+
+    #[test]
+    fn factory_reuses_one_native_service_without_runner_processes_or_sidecars() {
+        let main=include_str!("main.rs");
+        assert!(main.contains("opencode.execution_client()"));
+        assert!(!main.contains("merger_worker::"));
+        for compose in [include_str!("../../../deploy/compose.yaml"),include_str!("../../../deploy/package/compose.yaml")] {
+            assert!(!compose.contains("  merger:"));
+            assert!(!compose.contains("FACTORY_MERGER_EXTERNAL"));
+            assert!(!compose.contains("merger-access"));
+        }
+        let schema=include_str!("../postgres/083_factory_merger.sql");
+        for forbidden in ["json","payload","CREATE VIEW","CREATE TRIGGER"] {assert!(!schema.contains(forbidden));}
+    }
+
+    #[test]
+    fn merger_configuration_uses_the_existing_factory_key_without_persisting_credentials() {
+        let mut profile=ExecutionProfile {context_planning:None,toolchain:String::new(),
+            start_command:String::new(),test_command:String::new(),
+            provider_id:"factory-openai-example".into(),model_id:"model".into()};
+        let config=model_configuration(&profile,"http://127.0.0.1:7432").unwrap();
+        assert_eq!(config["providers"][&profile.provider_id]["settings"]["apiKey"],"{env:FACTORY_MODEL_KEY}");
+        assert_eq!(config["providers"][&profile.provider_id]["settings"]["baseURL"],
+            "http://127.0.0.1:7432/v1/model-gateway/factory-openai-example");
+        profile.provider_id="opencode".into();
+        let free=model_configuration(&profile,"http://127.0.0.1:7432").unwrap();
+        assert!(free.get("providers").is_none(),"Signed-out free models must not acquire a proxy credential");
+    }
+}

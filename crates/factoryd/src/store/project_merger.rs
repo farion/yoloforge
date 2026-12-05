@@ -1,5 +1,5 @@
 //! One logical Merger and one isolated workspace per project, on the internal
-//! Factory worker. User instructions are durable typed queue rows.
+//! Factory runtime. User instructions are durable typed queue rows.
 use super::*;
 use factory_protocol::project_sync as wire;
 
@@ -19,27 +19,16 @@ pub(super) fn prepared(db: &Transaction<'_>, project: ProjectId) -> Result<Optio
         [project.to_string()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()? {
         let owner=work::stream(db,stream.parse().map_err(|_|StoreError::Internal)?)?;
         let prepare=command_storage::load(db,prepare.parse().map_err(|_|StoreError::Internal)?)?;
+        if owner.runner_id!=super::factory_merger::actor() {
+            return Err(StoreError::Invalid("Bestehenden Merger-Arbeitsstand vor der Factory-Übernahme prüfen"));
+        }
         if matches!(prepare.state,CommandState::Pending|CommandState::Accepted) {return Ok(None);}
         if prepare.state==CommandState::Succeeded {
             return Ok(Some((owner,prepare)));
         }
-        return Err(StoreError::Invalid("Merger-Arbeitsbereich fehlgeschlagen; Worker-Log prüfen und Vorbereitung erneut starten"));
+        return Err(StoreError::Invalid("Merger-Arbeitsbereich fehlgeschlagen; Factory-Log prüfen und Vorbereitung erneut starten"));
     }
-    let head=project_sync::confirmed_checkout_base(db,project)?;
-    let worker=db.query_row("SELECT w.runner_id FROM factory_merger_workers w JOIN project_sync_ready r
-        ON r.runner_id=w.runner_id WHERE r.project_id=$1 AND r.oid=$2
-        AND w.seen_ms>=$3 AND r.seen_ms>=$3 ORDER BY w.runner_id LIMIT 1",
-        params![project.to_string(),head,super::super::unix_ms().saturating_sub(30_000)],
-        |r|r.get::<_,String>(0)).optional()?
-        .ok_or(StoreError::Invalid("Factory-Merger-Worker ist nicht bereit; Worker starten und Projekt-Sync prüfen"))?;
-    let runner=worker.parse().map_err(|_|StoreError::Internal)?;
-    let owner=Store::create_stream_in(db,&CreateStream {request_id:RequestId::new(),project_id:project,
-        goal:"Project Merger".into(),runner_id:runner,ticket_ids:vec![]})?;
-    let prepare=Store::enqueue_with_pins(db,owner.id,&EnqueueCommand {request_id:RequestId::new(),
-        expected_revision:owner.revision,kind:CommandKind::PrepareWorkspace,prompt:None},
-        None,"",None,None,None,false,None)?;
-    db.execute("INSERT INTO project_mergers(project_id,stream_id,prepare_id) VALUES($1,$2,$3)",
-        params![project.to_string(),owner.id.to_string(),prepare.id.to_string()])?;
+    super::factory_merger::schedule_prepare(db,project)?;
     Ok(None)
 }
 
@@ -68,18 +57,28 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
         expected_revision:owner.revision,kind:CommandKind::RunAgent,prompt:Some(prompt)},&model,&prepare)?;
     db.execute("UPDATE project_mergers SET command_id=$1 WHERE project_id=$2",
         params![command.id.to_string(),project.to_string()])?;
+    super::factory_merger::track(db,project,command.id)?;
     Ok(Some(command))
 }
 
-fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, requests: &[RequestId]) -> Result<wire::MergerView> {
-    let row=db.query_row("SELECT command_id FROM project_mergers WHERE project_id=$1",[project.to_string()],
-        |r|r.get::<_,Option<String>>(0)).optional()?.flatten();
+fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query: &wire::MergerQuery) -> Result<wire::MergerView> {
+    let requests=&query.requests;
+    let row=db.query_row("SELECT m.command_id,p.state IN ('pending','accepted') FROM project_mergers m
+        JOIN commands p ON p.id=m.prepare_id WHERE m.project_id=$1",[project.to_string()],
+        |r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,bool>(1)?))).optional()?;
+    let preparing=row.as_ref().is_some_and(|(_,preparing)|*preparing);
+    let row=row.and_then(|(command,_)|command);
     let command=row.map(|id|command_storage::load(db,id.parse().map_err(|_|StoreError::Internal)?)).transpose()?;
     let root=command.as_ref().map(|c|c.session_root());
     let queued=db.query_row("SELECT blocker FROM project_merger_prompts WHERE project_id=$1
         AND command_id IS NULL ORDER BY sequence LIMIT 1",[project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
     let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",[project.to_string()],|r|r.get(0))?;
+    let execution_blocker=db.query_row("SELECT e.blocker FROM factory_merger_executions e
+        JOIN project_mergers m ON e.command_id=COALESCE(m.command_id,m.prepare_id) WHERE m.project_id=$1",
+        [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
     let blocker=blocker.or_else(||paused.then(||"paused".into()))
+        .or_else(||command.as_ref().filter(|c|c.runner_id!=super::factory_merger::actor()).map(|_|"legacy_takeover_required".into()))
+        .or(execution_blocker)
         .or_else(||queued.filter(|code|code!="busy"))
         .or_else(||command.as_ref().filter(|c|c.state==CommandState::Failed).map(|_|"agent_failed".into()));
     let prompts=if requests.is_empty() {vec![]} else {
@@ -94,12 +93,17 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, reque
                 finished:r.get::<_,Option<bool>>(3)?.unwrap_or(false),
             }))?.collect::<pg::Result<Vec<_>>>()?
     };
-    Ok(wire::MergerView {root,preparing:root.is_none() && blocker.is_none(),blocker,prompts})
+    let (git_operations,git_next_before)=super::git_journal::page(db,project,query.git_before)?;
+    Ok(wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
+        git_operations,git_next_before,git_before:query.git_before})
 }
 
 impl Store {
     pub(crate) fn open_project_merger(&self, project: ProjectId, query: wire::MergerQuery) -> Result<wire::MergerView> {
         if query.requests.len()>16 {return Err(StoreError::Invalid("Höchstens 16 offene Merger-Prompts gleichzeitig abfragen"));}
+        if query.git_before.is_some_and(|before|before>i64::MAX as u64) {
+            return Err(StoreError::Invalid("Ungültige Git-Seitengrenze"));
+        }
         let mut connection=self.0.get().map_err(|_|StoreError::Internal)?;
         let db=connection.transaction()?;
         let existing:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers WHERE project_id=$1 AND command_id IS NOT NULL)",
@@ -109,12 +113,7 @@ impl Store {
         if !existing && !paused {
             db.execute_batch("SAVEPOINT open_project_merger")?;
             let result=(|| {
-                let head=project_sync::confirmed_checkout_base(&db,project)?;
-                enqueue(&db,project,format!("{PROJECT_MERGER_PREFIX}{head}\n\nYou are this project's Factory Merger. \
-                    Work only in this isolated worktree. Never push or change main. \
-                    Run appropriate checks and commit changes before finishing. \
-                    The Factory integrates your clean result automatically. \
-                    No integration is currently assigned: report readiness without changing files."))?;
+                prepared(&db,project)?;
                 Ok::<_,StoreError>(())
             })();
             match result {
@@ -130,7 +129,7 @@ impl Store {
             }
             db.execute_batch("RELEASE open_project_merger")?;
         }
-        let result=view(&db,project,blocker,&query.requests)?;
+        let result=view(&db,project,blocker,&query)?;
         db.commit()?;
         self.wake_scheduler();
         Ok(result)
@@ -152,11 +151,25 @@ impl Store {
         self.wake_scheduler();
         let mut connection=self.0.read().map_err(|_|StoreError::Internal)?;
         let db=connection.read_transaction()?;
-        view(&db,project,None,&[input.request_id])
+        view(&db,project,None,&wire::MergerQuery {requests:vec![input.request_id],..Default::default()})
     }
 
     pub(crate) fn retry_project_merger_workspace(&self, project: ProjectId, request: RequestId) -> Result<()> {
         let result=self.mutate(request,&format!("project.merger.retry/{project}"),&request,|db| {
+            if db.execute("UPDATE project_merger_prompts q SET delivery_retry=true
+                FROM project_mergers m JOIN factory_merger_executions e ON e.command_id=m.command_id
+                WHERE m.project_id=$1 AND q.project_id=m.project_id AND q.command_id IS NULL
+                  AND q.delivery_attempted AND e.blocker='prompt_unconfirmed'",
+                [project.to_string()])?>0 {return Ok(());}
+            if db.execute("UPDATE factory_merger_executions e SET prompt_attempted=false,blocker=NULL,retry_after_ms=0
+                FROM project_mergers m JOIN commands c ON c.id=m.command_id
+                WHERE m.project_id=$1 AND e.command_id=c.id AND c.state='accepted'
+                  AND e.blocker='prompt_unconfirmed' AND NOT e.prompt_admitted",
+                [project.to_string()])?>0 {return Ok(());}
+            if db.execute("UPDATE factory_merger_executions e SET blocker=NULL,retry_after_ms=0
+                FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
+                WHERE m.project_id=$1 AND e.command_id=p.id AND p.state='accepted'
+                  AND e.blocker='workspace_failed'",[project.to_string()])?>0 {return Ok(());}
             let failed:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
                 WHERE m.project_id=$1 AND p.state='failed' AND NOT EXISTS(SELECT 1 FROM commands c
                     WHERE c.stream_id=m.stream_id AND c.state IN ('pending','accepted')))",
@@ -178,6 +191,10 @@ impl Store {
         let rows=db.prepare("SELECT q.project_id,q.sequence FROM project_merger_prompts q
             JOIN active_projects p ON p.id=q.project_id WHERE q.command_id IS NULL AND NOT p.paused
             AND q.retry_after_ms<=$1
+            AND (NOT EXISTS(SELECT 1 FROM project_integrations i WHERE i.project_id=q.project_id AND i.status<>'integrated')
+                OR EXISTS(SELECT 1 FROM project_integrations i JOIN project_mergers m ON m.command_id=i.merger_command
+                    JOIN commands c ON c.id=m.command_id
+                    WHERE i.project_id=q.project_id AND i.status='conflict' AND c.state='failed'))
             AND NOT EXISTS(SELECT 1 FROM project_merger_prompts earlier WHERE earlier.project_id=q.project_id
                 AND earlier.command_id IS NULL AND earlier.sequence<q.sequence)
             ORDER BY q.sequence LIMIT 16")?.query_map([super::super::unix_ms()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,u64>(1)?)))?

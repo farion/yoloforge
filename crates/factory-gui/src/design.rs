@@ -2517,3 +2517,26 @@ mod tests {
         assert!(hint.color.r() + 80 < input.color.r());
     }
 }
+/// Full-width status surface sharing Overview's visual language.
+pub(crate) fn sync_status_tile<R>(
+    ui: &mut egui::Ui, title: &str, status: &str, color: egui::Color32,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let width=ui.available_width();
+    let response=egui::Frame::new().fill(FLOW_TASK_FILL.lerp_to_gamma(color,0.07))
+        .stroke(egui::Stroke::new(1.0_f32,color.gamma_multiply(0.65)))
+        .corner_radius(10).inner_margin(egui::Margin::same(16)).show(ui,|ui| {
+            ui.set_width((width-34.0).max(0.0));
+            ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate()).on_hover_text(title);
+            ui.add(egui::Label::new(egui::RichText::new(status).color(color)).wrap());
+            ui.add_space(8.0);
+            body(ui)
+        });
+    #[cfg(test)]
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(egui::Id::new(("test-sync-tile",title)),(response.response.rect,color));
+        data.insert_temp(egui::Id::new(("test-sync-tile-width",title)),width);
+    });
+    ui.add_space(12.0);
+    response
+}

@@ -6,6 +6,7 @@ pub const REPAIR_CAPABILITY: &str = "project-sync-repair-v1";
 pub const INTEGRATION_CAPABILITY: &str = "project-integration-v1";
 pub const CHECKOUT_VERIFICATION_CAPABILITY: &str = "personal-checkout-verification-v1";
 pub const TARGETS_CAPABILITY: &str = "project-sync-targets-v1";
+pub const FACTORY_MERGER_CAPABILITY: &str = "factory-owned-merger-v1";
 pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
 pub const TARGET_PAGE_SIZE: usize = 16;
 
@@ -64,12 +65,32 @@ pub struct MergerView {
     pub blocker: Option<String>,
     #[serde(default)]
     pub prompts: Vec<MergerPromptAssignment>,
+    #[serde(default)]
+    pub git_operations: Vec<MergerGitOperation>,
+    #[serde(default)]
+    pub git_next_before: Option<u64>,
+    #[serde(default)]
+    pub git_before: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MergerQuery {
     #[serde(default)]
     pub requests: Vec<RequestId>,
+    #[serde(default)]
+    pub git_before: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerGitOperation {
+    pub sequence: u64,
+    pub integration: Option<u64>,
+    pub started_ms: u64,
+    pub finished_ms: u64,
+    pub directory: String,
+    pub arguments: Vec<String>,
+    pub exit_code: Option<i32>,
+    pub spawn_failed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -84,6 +105,19 @@ pub struct MergerPromptAssignment {
 pub struct MergerPrompt {
     pub request_id: RequestId,
     pub prompt: String,
+}
+
+/// Operator attestation after stopping the retired worker: native session,
+/// inbox and history are empty and the checkout is clean at its prepared base.
+/// Any work or uncertain admission blocks this narrow migration path.
+#[derive(Debug,Serialize,Deserialize)]
+pub struct AdoptEmptyMerger {
+    pub request_id: RequestId,
+    pub command: CommandId,
+    pub directory: String,
+    pub head: String,
+    pub session: String,
+    pub observed_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -146,7 +180,11 @@ pub struct Integration {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
-pub struct IntegrationQuery { pub before: Option<u64> }
+pub struct IntegrationQuery {
+    pub before: Option<u64>,
+    #[serde(default)]
+    pub pending_only: bool,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct IntegrationPage {
