@@ -801,6 +801,8 @@ impl Store {
     }
 }
 
+const RECOVERY_BLOCKED_NOTE: &str = "Automatisches Fortsetzen fehlgeschlagen. Prüfe die Provider-Verbindung und sende anschließend einen Prompt in der bestehenden OpenCode-Session, um manuell fortzusetzen.";
+
 pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     // Legacy runners do not archive commands whose prompt was never submitted.
     let candidates = {
@@ -811,13 +813,14 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
              LEFT JOIN archive_status a ON a.command_id=c.id
               WHERE t.project_id=$1 AND t.status IN ('in_progress','blocked')
                AND c.state='failed' AND c.kind='run_agent'
-               AND cr.session_stopped
+                AND cr.session_stopped
+                AND t.routing_note IS DISTINCT FROM $2
                AND (COALESCE(a.final_scan_complete,false)
                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
-             ORDER BY c.rowid NULLS FIRST",
-            [project.to_string()])?
+              ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25",
+            [project.to_string(), RECOVERY_BLOCKED_NOTE.into()])?
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
@@ -826,8 +829,12 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
             request_id: RequestId::new(), expected_revision: ticket.revision, previous_command: previous,
         }, true) {
             Ok(_) => {}
-            Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) =>
-                tx.execute_batch("ROLLBACK TO resume_stopped_intent")?,
+            Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
+                tx.execute_batch("ROLLBACK TO resume_stopped_intent")?;
+                let mut blocked = super::relational::load_ticket(tx, ticket.id)?;
+                blocked.status = TicketState::Blocked;
+                super::routing::note(tx, &mut blocked, RECOVERY_BLOCKED_NOTE)?;
+            }
             Err(error) => return Err(error),
         }
         tx.execute_batch("RELEASE resume_stopped_intent")?;
@@ -981,10 +988,31 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
         return Ok(ticket);
     }
     if automatic && (!continue_session || !is_implementer(&failed)
-        || failed.agent_spec.as_ref().is_none_or(|spec| spec.read_only)
-        || super::manual_sessions::held(tx, owner.id)?)
+        || failed.agent_spec.as_ref().is_none_or(|spec| spec.read_only))
     {
         return Err(StoreError::WorkConflict);
+    }
+    if automatic && continue_session {
+        if is_intent_recovery(&failed) {
+            ticket.status = TicketState::Blocked;
+            super::routing::note(tx, &mut ticket, RECOVERY_BLOCKED_NOTE)?;
+            return Ok(ticket);
+        }
+        if super::manual_sessions::held(tx, owner.id)? {
+            // Only a positively identified provider outage resumes a manually
+            // controlled session automatically, never an explicit user stop.
+            if !matches!(&failed.result, Some(CommandOutput::Agent { agent })
+                if agent.summary == PROVIDER_INTERRUPTED_SUMMARY) {
+                return Err(StoreError::WorkConflict);
+            }
+            let (_, updated) = Store::prompt_manual_session_in(tx, failed.session_root(), &PromptSession {
+                request_id: body.request_id, prompt: INTENT_RECOVERY_PROMPT.into(),
+                images: Vec::new(), files: Vec::new(),
+            }, false)?;
+            return Ok(updated);
+        }
+        continue_failed_agent(tx, &mut ticket, &failed)?;
+        return Ok(ticket);
     }
     if let Some(plan) = &mut git { plan.resume = true; }
     let mut next = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {

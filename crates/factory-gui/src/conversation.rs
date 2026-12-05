@@ -42,7 +42,7 @@ impl SubmittedPrompt {
 
     pub(crate) fn from_agent(spec: &AgentSpec) -> Self {
         Self {
-            text: spec.user_prompt.as_ref().unwrap_or(&spec.prompt).clone(),
+            text: spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt).clone(),
             native_message_id: None,
             steering: None,
             attachments: spec.images.iter().map(|file| file.name.clone())
@@ -77,6 +77,9 @@ impl SubmittedPrompt {
             let height = line_height(ui);
             ui.add_space(height);
             if !self.text.is_empty() { read_text(ui, &self.text, true); }
+            if marker == RED {
+                ui.label(RichText::new(crate::tr!("Fehlgeschlagener Versuch · Prompt prüfen und erneut senden.")).monospace().color(MUTED));
+            }
             for name in &self.attachments {
                 ui.colored_label(MUTED, crate::tr!("Anhang: {}", name));
             }
@@ -200,7 +203,7 @@ pub(crate) fn restore_manual_prompt_history(
             sequence: 0, sample_revision: 0, captured_unix_ms: command.created_unix_ms,
             message: serde_json::json!({
                 "id":id, "type":"user",
-                "text":spec.user_prompt.as_ref().unwrap_or(&spec.prompt),
+                "text":spec.user_prompt.as_ref().filter(|text| !text.trim().is_empty()).unwrap_or(&spec.prompt),
                 "parts":attachments,
                 "factory_prompt_fallback":true,
                 "factory_prompt_state":command.state,
@@ -794,6 +797,9 @@ pub(crate) fn execution_outcome(
             WORKSPACE_IDENTITY_FAILURE => crate::tr!(
                 "Der Runner konnte den Worktree dieser Session nicht verifizieren. Der Prompt wurde nicht an OpenCode gesendet."
             ).into(),
+            _ if summary.starts_with(SESSION_STOPPED_PREFIX) => crate::tr!(
+                "Die OpenCode-Session wurde unterbrochen. Der Worktree ist erhalten. Zum manuellen Fortsetzen unten „continue“ senden."
+            ).into(),
             _ => summary.into_owned(),
         });
     // The assistant footer already reports whether the worktree was integrated.
@@ -1381,6 +1387,26 @@ fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(safe)
 }
 
+fn user_prompt_text(ui: &mut egui::Ui, text: &str, spec: Option<&AgentSpec>, native: bool) {
+    let (factory, user) = spec.map_or_else(|| (vec![], Some(text)),
+        |spec| archived_prompt_layers(text, spec, native));
+    if !factory.is_empty() {
+        egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).color(MUTED))
+            .default_open(false)
+            .icon(|ui, openness, response| {
+                let glyph = if openness > 0.5 { egui_phosphor::regular::MINUS } else { egui_phosphor::regular::PLUS };
+                ui.painter().text(response.rect.center(), egui::Align2::CENTER_CENTER,
+                    glyph, egui::FontId::proportional(14.0), MUTED);
+            })
+            .show(ui, |ui| {
+                for text in factory { read_text(ui, text, true); }
+            });
+    }
+    if let Some(text) = user.filter(|text| !text.trim().is_empty()) {
+        read_text(ui, text, true);
+    }
+}
+
 fn archived_prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec, native_prompt: bool) -> (Vec<&'a str>, Option<&'a str>) {
     let Some(mut suffix) = text.strip_prefix(&spec.prompt) else { return (vec![], Some(text)); };
     if suffix.is_empty() {
@@ -1396,6 +1422,12 @@ fn archived_prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec, native_prompt:
         {
             runner_layers.push(suffix[..suffix.len() - rest.len()].trim());
             suffix = rest;
+        }
+        // Archived runner instructions may predate the current template.
+        // The native command identity and stored prompt establish provenance.
+        if suffix.trim_start().starts_with("Factory workflow handoff:\n") {
+            runner_layers.push(suffix.trim());
+            suffix = "";
         }
     }
     let file_heading = embedded_prompt!("shared/runner-input-files.md")
@@ -1740,22 +1772,7 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    let (factory, user_text) = agent_spec.map_or_else(|| (vec![], Some(text)),
-                        |spec| archived_prompt_layers(text, spec, native_prompt));
-                    if !factory.is_empty() {
-                        egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).color(MUTED))
-                            .default_open(false)
-                            .icon(|ui, openness, response| {
-                                let glyph = if openness > 0.5 { egui_phosphor::regular::MINUS }
-                                    else { egui_phosphor::regular::PLUS };
-                                ui.painter().text(response.rect.center(), egui::Align2::CENTER_CENTER,
-                                    glyph, egui::FontId::proportional(14.0), MUTED);
-                            })
-                            .show(ui, |ui| {
-                                for text in factory { read_text(ui, text, true); }
-                            });
-                    }
-                    if let Some(text) = user_text { read_text(ui, text, true); }
+                    user_prompt_text(ui, text, agent_spec, native_prompt);
                 }
             }
             let content = parts(value);
@@ -1765,7 +1782,7 @@ fn message_content(
                 ui.push_id(("content", index), |ui| match part {
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
-                            markdown(ui, app, text);
+                            user_prompt_text(ui, text, agent_spec, native_prompt);
                         } else {
                             egui::Frame::new()
                                 .inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
@@ -1802,15 +1819,17 @@ fn message_content(
             if tail {
                 if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
                     let message = design_error_line(error);
-                    ui.add(egui::Label::new(RichText::new(message).monospace().color(RED)).wrap());
+                    transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
+                        ui.label(RichText::new(crate::tr!("Modellanfrage fehlgeschlagen")).monospace().color(RED));
+                        ui.add(egui::Label::new(RichText::new(message).monospace()).wrap());
+                    });
                 }
                 attachments(ui, app, command, entry, preview);
                 if !versions {
                     if let Some(mut footer) = response_footer(value, &content) {
-                        if let Some(integrated) = value["_factory_footer_integrated"].as_bool() {
+                        if value["_factory_footer_integrated"].as_bool() == Some(true) {
                             footer.push_str(" · ");
-                            footer.push_str(if integrated { crate::tr!("Worktree integriert") }
-                                else { crate::tr!("Worktree nicht integriert") });
+                            footer.push_str(crate::tr!("Worktree integriert"));
                         }
                         let height = line_height(ui);
                         ui.add_space(height);
@@ -1840,10 +1859,7 @@ fn message_content(
         })
         .response;
     if let Some(background) = background {
-        let marker = if value["factory_prompt_fallback"] == true && value["factory_prompt_state"] == "failed" {
-            RED
-        } else { BLUE };
-        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
+        paint_marked_background(ui, background, response.rect, USER_BACKGROUND, BLUE, USER_MARKER_WIDTH);
         if let Some(text) = value["text"].as_str().and_then(|text| {
             agent_spec.map_or(Some(text), |spec| archived_prompt_layers(text, spec, native_prompt).1)
         }).filter(|text| !text.is_empty()) {
@@ -1854,6 +1870,9 @@ fn message_content(
 }
 
 fn design_error_line(error: &Value) -> String {
+    if error_message(error).contains("HTTP 404: 404 page not found") {
+        return crate::tr!("Die Modellverbindung wurde unterbrochen, zum Beispiel durch einen Factory-Rollout. Sobald die Verbindung wieder verfügbar ist, kann dieselbe Session fortgesetzt werden. Falls sie nicht automatisch weiterläuft, unten „continue“ senden.").into();
+    }
     crate::tr!("Fehler: {}", crate::design::elide_first_line(error_message(error), 240))
 }
 
@@ -2751,6 +2770,58 @@ mod tests {
         spec.user_prompt = Some(String::new());
         assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], None));
         assert_eq!(archived_prompt_layers("Unveränderte weitere Nachricht", &spec, false), (vec![], Some("Unveränderte weitere Nachricht")));
+    }
+
+    #[test]
+    fn archived_handoff_parts_render_as_folded_factory_context_at_both_window_sizes() {
+        for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+            let mut app = crate::tests::fixture();
+            let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+            let command = &mut snapshot.commands[0];
+            let id = command.id;
+            let spec = command.agent_spec.as_mut().unwrap();
+            spec.factory_handoff = true;
+            spec.prompt = "Bitte prüfen".into();
+            spec.user_prompt = Some("Bitte prüfen".into());
+            let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: json!({"id":agent_message_id(id), "type":"user",
+                    "parts":[{"type":"text","text":"Bitte prüfen\nFactory workflow handoff:\nHistorical internal instructions"}]}) };
+            let ctx = app.backend.context().clone();
+            let output = ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
+                message(ui, &mut app, id, &entry, false);
+            }); });
+            let text = output.shapes.iter().filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
+            }).collect::<Vec<_>>().join("\n");
+            assert!(text.contains("Bitte prüfen"), "{text}");
+            assert!(text.contains(crate::tr!("Factory Prompt")), "{text}");
+            assert!(!text.contains("Historical internal instructions"), "{text}");
+        }
+    }
+
+    #[test]
+    fn historical_runner_handoff_is_folded_but_user_quotation_is_preserved() {
+        let app = crate::tests::fixture();
+        let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
+        spec.factory_handoff = true;
+        spec.prompt = "Bitte prüfen".into();
+        let historic = "Factory workflow handoff:\nInstructions from an older runner.";
+        let text = format!("{}\n{historic}", spec.prompt);
+        assert_eq!(archived_prompt_layers(&text, &spec, true), (vec![historic], Some("Bitte prüfen")));
+        assert_eq!(archived_prompt_layers(&text, &spec, false), (vec![], Some(text.as_str())));
+        spec.user_prompt = Some(String::new());
+        assert_eq!(SubmittedPrompt::from_agent(&spec).text, "Bitte prüfen");
+    }
+
+    #[test]
+    fn provider_endpoint_failure_has_a_recovery_instruction_without_raw_response() {
+        let error = serde_json::json!({"message":"Provider request failed with HTTP 404: 404 page not found"});
+        let text = design_error_line(&error);
+        assert!(text.contains("continue"));
+        assert!(!text.contains("404 page not found"));
     }
 
     #[test]

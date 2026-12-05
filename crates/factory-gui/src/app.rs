@@ -134,6 +134,7 @@ pub struct SessionTab {
     pub root: CommandId,
     pub project: ProjectId,
     pub title: String,
+    intent_caption: Option<String>,
     pub archives: BTreeMap<CommandId, Vec<std::sync::Arc<ArchivedMessage>>>,
     pub cursors: BTreeMap<CommandId, u64>,
     pub(crate) older_cursors: BTreeMap<CommandId, u64>,
@@ -152,7 +153,10 @@ impl SessionTab {
         let tickets = || snapshot.tickets.iter().filter(|ticket| ticket.project_id == self.project);
         // A tab opened from an Intent keeps that context even when several
         // Intents have run in the same OpenCode session.
-        self.intent.and_then(|id| tickets().find(|ticket| ticket.id == id)).or_else(|| {
+        if let Some(id) = self.intent {
+            return tickets().find(|ticket| ticket.id == id);
+        }
+        {
             let commands = || snapshot.commands.iter().filter(|command|
                 command.kind == CommandKind::RunAgent && command.session_root() == self.root);
             let command = self.selected_execution.and_then(|id| commands().find(|command| command.id == id))
@@ -163,7 +167,7 @@ impl SessionTab {
                     .max_by_key(|ticket| (ticket.created_unix_ms, ticket.id)))
                 .or_else(|| session_last_task(snapshot, command))
                 .filter(|ticket| ticket.project_id == self.project)
-        })
+        }
     }
 
     fn intent_title(&self, snapshot: &Snapshot) -> Option<String> {
@@ -174,7 +178,7 @@ impl SessionTab {
 
     pub(crate) fn display_title(&self, snapshot: Option<&Snapshot>) -> Cow<'_, str> {
         snapshot.and_then(|snapshot| self.intent_title(snapshot))
-            .map_or_else(|| Cow::Borrowed(self.title.as_str()), Cow::Owned)
+            .map_or_else(|| Cow::Borrowed(self.intent_caption.as_deref().unwrap_or(&self.title)), Cow::Owned)
     }
 
     fn archive_sources(&self, snapshot: &Snapshot) -> Vec<CommandId> {
@@ -202,6 +206,9 @@ impl SessionTab {
     }
 
     pub(crate) fn select_intent(&mut self, intent: TicketId, execution: Option<CommandId>) {
+        if self.intent.is_some_and(|id| id != intent) {
+            self.intent_caption = None;
+        }
         if self.intent != Some(intent) || self.selected_execution != execution {
             self.intent = Some(intent);
             self.selected_execution = execution;
@@ -232,6 +239,7 @@ pub struct App {
         Option<u64>, Vec<factory_protocol::desktop_reads::IntentCounts>, Option<factory_protocol::desktop_reads::PageCursor>)>,
     pub(crate) desktop_attachments: BTreeMap<TicketId,usize>,
     pub(crate) desktop_question_counts: BTreeMap<CommandId,desktop_reads::QuestionCounts>,
+    pub(crate) navigation_counts: Option<desktop_reads::NavigationCounts>,
     pub(crate) desktop_inbox_order: BTreeMap<String,usize>,
     pub(crate) desktop_cached_pages: usize,
     pub(crate) desktop_pages: Vec<crate::scroll_window::PageView>,
@@ -384,6 +392,7 @@ impl App {
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
             desktop_question_counts: BTreeMap::new(),
+            navigation_counts: None,
             indexed_contexts: BTreeSet::new(),
             intent_context_next: BTreeMap::new(),
             intent_context_pending: BTreeSet::new(),
@@ -565,6 +574,7 @@ impl App {
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
         self.desktop_question_counts.clear();
+        self.navigation_counts=None;
         self.indexed_contexts.clear();
         self.intent_context_next.clear();
         self.intent_context_pending.clear();
@@ -982,6 +992,7 @@ impl App {
 
     fn new_session_tab(project: ProjectId, root: CommandId, title: String, direct_id: Option<CommandId>) -> SessionTab {
         SessionTab {
+            intent_caption: None,
             intent: None,
             sidebar_visible: false,
             awaiting_session: false,
@@ -1554,6 +1565,7 @@ impl App {
         tab.awaiting_session = awaiting_session;
         tab.title = title;
         tab.select_intent(intent, execution);
+        tab.intent_caption = self.snapshot.as_deref().and_then(|s| tab.intent_title(s));
         self.active_tab = index + 1;
         index
     }
@@ -1957,6 +1969,7 @@ impl App {
                     self.desktop_window=Some((query,view.next,view.next_sequence,view.counts,view.previous));
                     self.desktop_attachments=view.rows.iter().map(|r|(r.id,r.attachment_count)).collect();
                     self.desktop_question_counts=view.question_counts;
+                    self.navigation_counts=view.navigation;
                     self.desktop_inbox_order=view.inbox_order.into_iter().enumerate().map(|(index,row)|(row.id,index)).collect();
                     Event::Snapshot(Ok(view.snapshot))
                 }
@@ -3561,7 +3574,8 @@ impl App {
 
     pub(crate) fn window_title(&self) -> Cow<'static, str> {
         let tab = self.active_tab.checked_sub(1).and_then(|index| self.tabs.get(index));
-        tab.and_then(|tab| tab.intent_title(self.snapshot.as_deref()?))
+        tab.and_then(|tab| self.snapshot.as_deref().and_then(|s| tab.intent_title(s))
+            .or_else(|| tab.intent_caption.clone()))
             .map_or(Cow::Borrowed(WINDOW_TITLE), Cow::Owned)
     }
 
@@ -3584,6 +3598,9 @@ impl App {
         crate::model_settings::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
+                if let Some(caption) = tab.intent_title(snapshot) {
+                    tab.intent_caption = Some(caption);
+                }
                 if let Some(direct) = tab.direct_id.and_then(|id|
                     snapshot.directs.iter().find(|direct| direct.id == id))
                 {

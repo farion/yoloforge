@@ -2092,7 +2092,7 @@ fn manual_retry_routes_stopped_intent_again_without_waiting_for_archive() {
 }
 
 #[test]
-fn stopped_intent_recovers_in_a_fresh_session_on_the_same_worktree() {
+fn stopped_intent_continues_the_same_session_once_then_allows_manual_recovery() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let s = Store::open_test(&path).unwrap();
@@ -2128,18 +2128,17 @@ fn stopped_intent_recovers_in_a_fresh_session_on_the_same_worktree() {
     let pending = s.pending(runner).unwrap();
     assert_eq!(pending.len(), 1);
     let next = &pending[0];
-    assert_ne!(next.session_id(), first.session_id());
+    assert_eq!(next.session_id(), first.session_id());
     assert_eq!(next.workspace_spec, first.workspace_spec);
-    assert!(next.agent_spec.as_ref().unwrap().continuation.is_none());
+    assert_eq!(next.agent_spec.as_ref().unwrap().continuation.as_ref().unwrap().previous_command_id, first.id);
     assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
     stopped(&s, next);
     final_archive(&s, next);
     s.scheduler_tick().unwrap();
     let pending = s.pending(runner).unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_ne!(pending[0].session_id(), next.session_id());
-    assert_eq!(pending[0].workspace_spec, first.workspace_spec);
-    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(pending[0].id));
+    assert!(pending.iter().all(|command| command.stream_id != first.stream_id));
+    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Blocked);
 }
 
 #[test]

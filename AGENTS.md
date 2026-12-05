@@ -97,6 +97,9 @@ Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
   wieder freigibt. Zustandslose Tests und reine Compile-Prüfungen sind möglich;
   nicht ausgeführte Datenbanktests klar benennen.
 - Bei Rollouts keine Datenbanksicherungen anlegen.
+- Ungenutzten Docker-Build-Cache bei Rollouts bei Bedarf ohne erneute Rückfrage
+  bereinigen, insbesondere bei Platzmangel. Diese Freigabe gilt nicht für
+  Datenbanken, Docker-Volumes, laufende Container oder sonstige Nutzerdaten.
 
 ## Oberflächen
 

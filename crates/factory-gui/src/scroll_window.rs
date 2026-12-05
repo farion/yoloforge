@@ -136,6 +136,7 @@ pub(crate) mod tests {
             routing_note:String::new(),priority:1,created_unix_ms:n,updated_unix_ms:n,attachment_count:0,
         }).collect::<Vec<_>>();
         ViewResponse {
+            navigation: None,
             inbox_order: Vec::new(),
             snapshot:snapshot.clone(),previous:Some(PageCursor {sort_key:high,id:id(high).to_string()}),
             next:Some(PageCursor {sort_key:high-24,id:id(high-24).to_string()}),next_sequence:None,

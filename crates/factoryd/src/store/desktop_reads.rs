@@ -63,6 +63,7 @@ const QUESTION_META_COLS: &str = "q.id,q.command_id,q.session_id,q.revision::tex
         (SELECT factory_native_text(title) FROM question_form_fields WHERE question_id=q.id AND field_position=0)) AS first_question";
 
 pub struct DesktopRead {
+    pub navigation: Option<NavigationCounts>,
     pub inbox_order: Vec<PageCursor>,
     pub previous: Option<PageCursor>,
     pub snapshot: DurableSnapshot,
@@ -97,6 +98,7 @@ impl Store {
         let mut list_rows=Vec::new();
         let mut question_counts=std::collections::BTreeMap::new();
         let mut snapshot = DurableSnapshot::default();
+        let navigation;
         {
             let db = self.0.read().map_err(|_| StoreError::Internal)?;
             timing.acquired();
@@ -107,14 +109,16 @@ impl Store {
                 FROM projects WHERE NOT deleted AND (id=$1 OR id IN
                     (SELECT id FROM projects WHERE NOT deleted ORDER BY rowid,id LIMIT 49))
                 ORDER BY rowid,id")?;
-            snapshot.projects=statement.query_map([query.project.map(|id|id.to_string())],|r|Ok(Project {
+            snapshot.projects=statement.query_map([query.navigation_project.or(query.project).map(|id|id.to_string())],|r|Ok(Project {
                 id:r.get::<_,String>(0)?.parse().map_err(|_|pg::Error::Conversion)?,
                 revision:Revision(r.get(1)?),name:r.get(2)?,key:r.get(3)?,
                 created_unix_ms:r.get(4)?,paused:r.get(5)?,max_sessions:r.get(6)?,
                 repository:String::new(),base_branch:String::new(),profile:Default::default(),
                 deleted:false,logo:None,runner_mapping:None,setup:None,
                 runner_bindings:Default::default(),mirrors:Default::default(),
-            }))?.collect::<pg::Result<Vec<_>>>()?;
+             }))?.collect::<pg::Result<Vec<_>>>()?;
+            navigation=query.navigation_project.or(query.project)
+                .map(|project| navigation_counts(&db,project)).transpose()?;
         }
         let project = query.project.or_else(|| (!matches!(query.view.as_str(),"overview"|"questions"|"infrastructure"))
             .then(||snapshot.projects.first().map(|p|p.id)).flatten());
@@ -155,7 +159,7 @@ impl Store {
             snapshot.token_totals.by_execution=usage::execution_totals(&db,
                 &list_rows.iter().filter_map(|row|row.execution_command).collect::<Vec<_>>())?;
             snapshot.tickets.clear();
-            return Ok(DesktopRead {snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
+            return Ok(DesktopRead {navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order});
         }
         {
             let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
@@ -273,7 +277,7 @@ impl Store {
             snapshot.token_totals=usage::observed_token_totals(&tx,&snapshot.commands)?;
             let ticket_ids=snapshot.tickets.iter().map(|t|t.id).collect::<Vec<_>>();
             snapshot.intent_session_activity=excerpts::intent_activity(&tx,Some(&ticket_ids))?;
-            if let Some(project)=project {
+            if let Some(project)=query.navigation_project.or(project) {
                 if let Some(state)=project_sync::state(&tx,project)? {
                     snapshot.project_sync.insert(project,state);
                 }
@@ -288,7 +292,7 @@ impl Store {
             if let Some(project)=project { counts.push(self.intent_list_counts(project)?); }
         }
         snapshot.tickets.clear();
-        Ok(DesktopRead {snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
+        Ok(DesktopRead {navigation,snapshot,rows:list_rows,next,previous,next_sequence,counts,question_counts,inbox_order})
     }
 
     pub fn desktop_project_detail(&self,id: ProjectId) -> Result<Project> {
@@ -425,6 +429,56 @@ impl Store {
     }
 }
 
+fn navigation_counts(db: &Connection, project: ProjectId) -> Result<NavigationCounts> {
+    let (intents,drafts,sync_attention)=db.query_row(&format!(
+        "SELECT count(*) FILTER(WHERE bucket='active'),count(*) FILTER(WHERE bucket='draft'),
+            EXISTS(SELECT 1 FROM project_sync_conflicts WHERE project_id=$1)
+            OR EXISTS(SELECT 1 FROM project_sync_runner_state WHERE project_id=$1 AND blocked_reason IS NOT NULL)
+         FROM (SELECT {BUCKET_SQL} AS bucket FROM tickets t
+         JOIN active_projects p ON p.id=t.project_id WHERE t.project_id=$1
+         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)) list"),
+        [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    let mut result=NavigationCounts {project_id:project,intents,drafts,sync_attention,..Default::default()};
+    // Same membership as the unfiltered open inbox, without paging or loading
+    // its forms, prompts, event bodies, or command records.
+    let mut statement=db.prepare(&format!("{} SELECT kind,count(*) FROM candidates GROUP BY kind",inbox_candidates_sql()))?;
+    for row in statement.query_map(params![project.to_string(),false,"all","",
+        SNAPSHOT_RETRY_NOTE,INTEGRATION_RETRY_NOTE,DISCUSSION_OPEN_NOTE],
+        |r|Ok((r.get::<_,String>(0)?,r.get::<_,usize>(1)?)))? {
+        let (kind,count)=row?;
+        match kind.as_str() {
+            "question"=>result.questions=count,
+            "problem"=>result.problems=count,
+            "discussion"=>result.discussions=count,
+            _=>return Err(StoreError::Internal),
+        }
+    }
+    let (working,activity_working,activity_open)=db.query_row(
+        "WITH live AS (
+            SELECT COALESCE(a.continuation_root,c.id) AS root,
+                COALESCE(a.role,'') IN ('supervisor','memorizer','orchestrator-memory') AS activity,
+                COALESCE(progress.phase='finalizing',false) AS finalizing,
+                c.state='accepted' AND COALESCE(progress.phase IN ('starting','running','finalizing'),false)
+                    AND NOT EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id AND q.state<>'answered')
+                    AND NOT EXISTS(SELECT 1 FROM controls control WHERE control.stream_id=c.stream_id
+                        AND control.state<>'released')
+                    AND NOT EXISTS(SELECT 1 FROM runtime_terminations rt WHERE rt.command_id=c.id) AS working
+            FROM commands c JOIN streams s ON s.id=c.stream_id JOIN active_projects p ON p.id=s.project_id
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_progress progress ON progress.command_id=c.id
+            WHERE s.project_id=$1 AND c.kind='run_agent' AND c.state IN ('pending','accepted')
+                AND NOT EXISTS(SELECT 1 FROM session_closures sc WHERE sc.root_command_id=COALESCE(a.continuation_root,c.id))
+                AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id AND (d.release_agent OR d.state='archived'))
+        ) SELECT count(DISTINCT root) FILTER(WHERE working),
+            count(DISTINCT root) FILTER(WHERE activity AND working AND NOT finalizing),
+            count(DISTINCT root) FILTER(WHERE activity AND (NOT working OR finalizing)) FROM live",
+        [project.to_string()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+    result.working_sessions=working;
+    result.activity_working=activity_working;
+    result.activity_open=activity_open;
+    Ok(result)
+}
+
 fn intent_page(mut rows: Vec<IntentRow>,limit: usize,reverse: bool) -> IntentPage {
     // The outer metadata SELECT is always newest-first. With an ascending
     // inner seek, its first row is the lookahead, not the last row.
@@ -453,11 +507,11 @@ struct InboxPage {
     next: Option<PageCursor>,
 }
 
-fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<InboxPage> {
+fn inbox_candidates_sql() -> &'static str {
     // Page logical inbox entries, not individual form fields. Counts are SQL
     // aggregates; one real question is sufficient as the list's state anchor.
     // Forms/options are loaded only in the selected session context.
-    let mut sql=String::from("WITH candidates AS (
+    "WITH candidates AS (
         SELECT 'question' AS kind,c.id,MAX(q.rowid) AS sort_key,
             (array_agg(q.id ORDER BY CASE WHEN q.state IN ('pending','rejected') THEN 0
                 WHEN q.state='answer_queued' THEN 1 WHEN q.state='unknown' THEN 2 ELSE 3 END,
@@ -514,8 +568,13 @@ fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>)
             AND ($4='' OR strpos(factory_archive_lower(t.key||' '||
                 t.title||' '||COALESCE(t.prompt,'')),
                 factory_archive_lower($4))>0)
-        ) SELECT kind,kind||'/'||id AS list_id,sort_key,source_id,command_id,total,answered,queued,needs_answer
-        FROM candidates WHERE true");
+         ) "
+}
+
+fn inbox_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId>) -> Result<InboxPage> {
+    let mut sql=String::from(inbox_candidates_sql());
+    sql.push_str("SELECT kind,kind||'/'||id AS list_id,sort_key,source_id,command_id,total,answered,queued,needs_answer
+         FROM candidates WHERE true");
     let mut values=params![project.map(|id|id.to_string()),query.closed,query.inbox,query.q,
         SNAPSHOT_RETRY_NOTE,INTEGRATION_RETRY_NOTE,DISCUSSION_OPEN_NOTE];
     if let (Some(key),Some(id))=(query.before_key,query.before_id.as_ref()) {
@@ -652,6 +711,48 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Compile-only unless database tests are explicitly authorized.
+    #[test]
+    fn navigation_totals_are_project_scoped_and_independent_of_pages_filters_and_search() {
+        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let project=|name: &str|store.create_project(CreateProject {
+            request_id:RequestId::new(),name:name.into(),repository:"factory:managed".into(),
+            base_branch:"main".into(),key:None,logo:None,runner_mapping:None,
+        }).unwrap();
+        let selected=project("Selected navigation project");
+        let other=project("Other navigation project");
+        for id in [selected.id,other.id] {
+            for index in 0..31 {
+                store.create_ticket(CreateTicket {
+                    request_id:RequestId::new(),project_id:id,title:format!("Intent {index}"),
+                    description:String::new(),acceptance_criteria:String::new(),priority:1,
+                }).unwrap();
+            }
+        }
+        store.submit_task(SubmitTask {
+            edit_token:None,draft:true,files:vec![],task:SaveTask {
+                request_id:RequestId::new(),id:None,expected_revision:Revision(0),project_id:selected.id,
+                requested_session:None,prompt:"Unsent draft".into(),images:vec![],
+            },
+        }).unwrap();
+        let expected=NavigationCounts {project_id:selected.id,intents:31,drafts:1,..Default::default()};
+        for (view,filter,search,bucket) in [
+            ("overview",None,"",Bucket::Active),
+            ("tasks",Some(selected.id),"",Bucket::Draft),
+            ("tasks",Some(selected.id),"unmatched search",Bucket::Active),
+            ("metadata",Some(other.id),"",Bucket::Active),
+            ("sessions",Some(selected.id),"",Bucket::Active),
+            ("questions",Some(selected.id),"",Bucket::Active),
+        ] {
+            let result=store.desktop_view(&ViewQuery {
+                navigation_project:Some(selected.id),view:view.into(),project:filter,
+                q:search.into(),bucket,page_size:Some(2),..Default::default()
+            }).unwrap();
+            assert_eq!(result.navigation,Some(expected.clone()),"{view}/{search}");
+            assert!(result.rows.len()<=2);
+            if view=="overview" {assert!(result.next.is_some());}
+        }
+    }
     #[test]
     fn lazy_scroll_archive_returns_before_loading_execution_or_project_detail_context() {
         let source=include_str!("desktop_reads.rs");

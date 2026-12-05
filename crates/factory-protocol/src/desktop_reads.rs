@@ -171,6 +171,9 @@ pub struct IntentCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ViewQuery {
+    /// Sidebar selection, independent of the content's project filter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub navigation_project: Option<ProjectId>,
     /// Fetch the nearest newer page instead of the nearest older page.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reverse: bool,
@@ -198,6 +201,8 @@ pub struct PageCursor {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ViewResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub navigation: Option<NavigationCounts>,
     /// Stable order for heterogeneous inbox rows (question/problem/discussion).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub inbox_order: Vec<PageCursor>,
@@ -209,6 +214,20 @@ pub struct ViewResponse {
     pub next_sequence: Option<u64>,
     pub counts: Vec<IntentCounts>,
     pub question_counts: std::collections::BTreeMap<CommandId, QuestionCounts>,
+}
+/// Project-wide navigation totals, never counts of the current list page.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NavigationCounts {
+    pub project_id: ProjectId,
+    pub intents: usize,
+    pub drafts: usize,
+    pub questions: usize,
+    pub problems: usize,
+    pub discussions: usize,
+    pub sync_attention: bool,
+    pub working_sessions: usize,
+    pub activity_working: usize,
+    pub activity_open: usize,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuestionCounts {
@@ -334,6 +353,12 @@ mod tests {
         }))
         .unwrap();
         let mut response = ViewResponse {
+            navigation: Some(NavigationCounts {
+                project_id:ProjectId::new(),intents:1_000_000,drafts:100_000,
+                questions:100_000,problems:100_000,discussions:100_000,
+                working_sessions:10_000,activity_working:10_000,activity_open:10_000,
+                sync_attention:true,
+            }),
             inbox_order: Vec::new(),
             previous: None,
             snapshot,

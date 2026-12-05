@@ -3097,6 +3097,47 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
 }
 
 #[test]
+fn indexed_navigation_totals_do_not_depend_on_the_visible_page_or_search() {
+    use crate::app::{BLUE,MUTED,AMBER,GREEN};
+    for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
+        let mut app=fixture();
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+        let project=app.settings.project.unwrap();
+        app.navigation_counts=Some(factory_protocol::desktop_reads::NavigationCounts {
+            project_id:project,intents:123,drafts:4,questions:7,problems:2,discussions:3,
+            sync_attention:true,working_sessions:9,activity_working:2,activity_open:1,
+        });
+        let ctx=app.backend.context().clone();
+        for (page,search) in [(Page::Overview,""),(Page::Tasks,"unmatched"),
+            (Page::Questions,"different"),(Page::Sessions,""),(Page::ProjectActivity,"")] {
+            app.set_page(page);
+            app.query=search.into();
+            let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+            // Deliberately unrelated list pages, including an empty search.
+            if page!=Page::Overview {s.tickets.clear();s.commands.clear();s.questions.clear();}
+            for _ in 0..3 {
+                let _=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                    ..Default::default()
+                },|ctx|app.draw_shell(ctx));
+            }
+            let badges=|page|ctx.data(|d|d.get_temp::<Vec<(usize,egui::Color32)>>(
+                egui::Id::new(("test-project-navigation-badges",page)))).unwrap();
+            assert_eq!(badges(Page::Tasks),vec![(123,BLUE),(4,MUTED)]);
+            assert_eq!(badges(Page::Questions),vec![(13,AMBER)]);
+            assert_eq!(badges(Page::Sessions),vec![(9,GREEN)]);
+            assert_eq!(badges(Page::ProjectActivity),vec![(2,GREEN),(1,BLUE)]);
+            if page==Page::Overview {
+                assert!(app.backend.desktop_query_is_current(&factory_protocol::desktop_reads::ViewQuery {
+                    view:"overview".into(),navigation_project:Some(project),..Default::default()
+                }));
+            }
+        }
+    }
+}
+
+#[test]
 fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
     use crate::app::{AMBER, BLUE, GREEN, MUTED};
 
@@ -4778,6 +4819,29 @@ fn assignment_hides_closed_sessions_and_uses_opencode_titles() {
     assert_eq!(sessions(snapshot, project, false).len(), 1);
     app.open_session(project, command.session_root());
     assert_eq!(app.tabs[0].title, "Dateiimport und Vorschau verbessern");
+}
+
+#[test]
+fn inactive_intent_tab_keeps_its_caption_when_paged_context_disappears() {
+    let mut app = fixture();
+    let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets[0].key = "YOLO-206".into();
+    s.tickets[0].intent_title = Some("Factory-Projektverwaltung vereinheitlichen".into());
+    let intent = s.tickets[0].id;
+    app.view_intent(intent);
+    let expected = app.tabs[0].display_title(app.snapshot.as_deref()).into_owned();
+    app.active_tab = 0;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets.clear();
+    assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected);
+    assert_eq!(app.tabs[0].display_title(None), expected);
+    app.active_tab = 1;
+    assert_eq!(app.window_title(), expected);
+    // An unrelated intent on the same session must not relabel an explicitly bound tab.
+    let mut other = fixture().snapshot.as_ref().unwrap().tickets[0].clone();
+    other.id = TicketId::new();
+    other.intent_title = Some("Unrelated".into());
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets.push(other);
+    assert_eq!(app.tabs[0].display_title(app.snapshot.as_deref()), expected);
 }
 
 #[test]

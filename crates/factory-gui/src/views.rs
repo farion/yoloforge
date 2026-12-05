@@ -269,8 +269,20 @@ impl App {
                                   } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
-                                         |(s, project)| project_navigation_badges_with_archive(
-                                             s, project, page, &self.settings.archived_orchestrator_failures, &self.intent_archive_refs),
+                                          |(s, project)| {
+                                              if server_supports(s, factory_protocol::desktop_reads::CAPABILITY) {
+                                                  // A paged snapshot cannot supply navigation totals.
+                                                  self.navigation_counts.as_ref().filter(|n| n.project_id==project)
+                                                      .map_or_else(|| (Vec::new(),if self.desktop_window.as_ref()
+                                                          .is_none_or(|(query,_,_,_,_)|query.navigation_project!=Some(project)) {
+                                                          crate::tr!("Wird bereits geladen.").into()
+                                                      } else {crate::tr!("Für die Menüzähler ist ein Factory-Server-Update erforderlich.").into()}),
+                                                          |n| indexed_navigation_badges(n,page))
+                                              } else {
+                                                  project_navigation_badges_with_archive(
+                                                      s, project, page, &self.settings.archived_orchestrator_failures, &self.intent_archive_refs)
+                                              }
+                                          },
                                      )
                                  };
                                       let blocked = design::offline(self.online || page.available_offline());
@@ -287,8 +299,11 @@ impl App {
                                    }).inner;
                                   let row = design::disabled_tooltip(row, blocked);
                                  let row = if hint.is_empty() { row } else { row.on_hover_text(hint) };
-                                 #[cfg(test)]
-                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect));
+                                  #[cfg(test)]
+                                  ui.ctx().data_mut(|d| {
+                                      d.insert_temp(egui::Id::new(("test-project-navigation", page)), row.rect);
+                                      d.insert_temp(egui::Id::new(("test-project-navigation-badges", page)), badges.clone());
+                                  });
                                 if reveal_selected && self.page() == page {
                                     row.scroll_to_me(Some(egui::Align::Center));
                                 }
@@ -429,7 +444,7 @@ impl App {
         {
             use factory_protocol::desktop_reads::{Bucket,ViewQuery};
             self.retain_indexed_contexts();
-            let mut query=ViewQuery { project:self.settings.project,..Default::default() };
+            let mut query=ViewQuery { project:self.settings.project,navigation_project:self.settings.project,..Default::default() };
             if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                 query.view="intent".into();
                 query.intent=tab.intent;
@@ -3107,14 +3122,8 @@ impl App {
                 .find(|c| c.id != command.id && command_publication_blocked(c)
                     && publication_session_source(s, c).is_some_and(|source| source.id == command.id)));
             let shown = delivery.unwrap_or(command);
-            if shown.state == CommandState::Failed && !command_publication_blocked(shown)
-                && shown.agent_spec.as_ref().is_some_and(|spec| spec.manual_turn)
-                && !self.tabs[index].message_positions.contains_key(&agent_message_id(shown.id)) {
-                // A failed manual prompt that never appeared in OpenCode is marked on the prompt itself.
-                return None;
-            }
-            conversation::execution_outcome(shown,
-                self.tabs[index].archives.get(&shown.id).map_or(&[], Vec::as_slice), published)
+            let archived = self.tabs[index].archives.values().flatten().cloned().collect::<Vec<_>>();
+            conversation::execution_outcome(shown, &archived, published)
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
         let starting_execution = waiting_intent.and_then(|(s, ticket)| {
@@ -3292,6 +3301,10 @@ impl App {
             });
             let has_tail = outcome.is_some() || !submitted.is_empty() || !restored.is_empty();
             let outcome = outcome.filter(|_| !working && !prompt_blocked);
+            // A completed turn belongs before any subsequently submitted input.
+            if let Some(outcome) = outcome {
+                outcome.show(ui, self);
+            }
             for (id, (prompt, color)) in submitted {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
@@ -3309,9 +3322,6 @@ impl App {
                 let height = conversation::line_height(ui);
                 ui.add_space(height);
                 prompt.show(ui, color);
-            }
-            if let Some(outcome) = outcome {
-                outcome.show(ui, self);
             }
             for question in &active_questions {
                 let height = conversation::line_height(ui);
@@ -3673,6 +3683,28 @@ pub(crate) fn project_navigation_badges(
     s: &Snapshot, project: ProjectId, page: Page,
 ) -> (Vec<(usize, egui::Color32)>, String) {
     project_navigation_badges_with_archive(s, project, page, &Default::default(), &Default::default())
+}
+
+fn indexed_navigation_badges(n: &factory_protocol::desktop_reads::NavigationCounts, page: Page)
+    -> (Vec<(usize, egui::Color32)>, String)
+{
+    let rows=match page {
+        Page::Tasks=>vec![(n.intents,BLUE,TaskBucket::Current.title()),(n.drafts,MUTED,TaskBucket::Draft.title())],
+        Page::Questions=>vec![(n.questions,AMBER,crate::tr!("Fragen")),
+            (n.problems,AMBER,crate::tr!("Probleme")),(n.discussions,AMBER,crate::tr!("Diskussion")),
+            (usize::from(n.sync_attention),AMBER,crate::tr!("Projektstand nicht synchronisiert"))],
+        Page::Sessions=>vec![(n.working_sessions,GREEN,crate::tr!("Arbeitende Sessions"))],
+        Page::ProjectActivity=>vec![(n.activity_working,GREEN,"Working"),(n.activity_open,BLUE,crate::tr!("Offen"))],
+        _=>vec![],
+    };
+    let hint=rows.iter().filter(|(count,_,_)|*count>0)
+        .map(|(count,_,title)|format!("{count} × {title}")).collect::<Vec<_>>().join("\n");
+    let mut badges=Vec::new();
+    for (count,color,_) in rows.into_iter().filter(|(count,_,_)|*count>0) {
+        if let Some((n,_))=badges.iter_mut().find(|(_,c)|*c==color) { *n+=count; }
+        else { badges.push((count,color)); }
+    }
+    (badges,hint)
 }
 
 fn project_navigation_badges_with_archive(

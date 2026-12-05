@@ -768,10 +768,7 @@ async fn advance(
                 .agent
                 .as_ref()
                 .context("Predecessor execution missing")?;
-            let recovering_failure = spec.prompt == INTENT_RECOVERY_PROMPT
-                && matches!(&previous.result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)
-                && !previous.command.requires_target_git()
-                && previous.command.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role.is_empty());
+            let recovering_failure = allows_failed_predecessor(spec, &previous.command, &previous.result);
             ensure!(
                 previous.command.stream_id == command.stream_id
                     && previous.command.runner_id == command.runner_id
@@ -797,7 +794,11 @@ async fn advance(
                 return Ok(progress(&command, AgentPhase::Starting,
                     "Antwort eingereiht; die vorherige Antwort wird noch archiviert."));
             }
-            ensure!(previous.archive.finished, "Continuation predecessor archive is incomplete");
+            let unsent = !prior.prompt_attempted
+                && previous.command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
+                && matches!(&previous.result, Some(CommandOutput::Agent { agent })
+                    if agent.summary == factory_protocol::releases::CONTINUATION_NOT_SENT);
+            ensure!(previous.archive.finished || unsent, "Continuation predecessor archive is incomplete");
             ensure!(
                 !client.active(&session_id).await?,
                 "Session already active before continuation"
@@ -1057,6 +1058,10 @@ async fn advance(
                         .is_some_and(|(reply, prompt)| reply >= prompt)
             );
     if current_reply && session["outcome"] == "failed" {
+        if last.is_some_and(transient_provider_failure) {
+            return Ok(progress(&command, AgentPhase::Failed,
+                PROVIDER_INTERRUPTED_SUMMARY));
+        }
         return Ok(progress(
             &command,
             AgentPhase::Failed,
@@ -1094,6 +1099,60 @@ async fn advance(
         }
     }
     settle_inactive(journal, record, client, &command).await
+}
+
+fn allows_failed_predecessor(spec: &AgentSpec, previous: &RunnerCommand, result: &Option<CommandOutput>) -> bool {
+    (spec.manual_turn || spec.prompt == INTENT_RECOVERY_PROMPT)
+        && matches!(result, Some(CommandOutput::Agent { agent }) if agent.phase == AgentPhase::Failed)
+        && !previous.requires_target_git()
+        && previous.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role.is_empty())
+}
+
+#[test]
+fn manual_continue_after_provider_failure_preserves_role_and_completion_guards() {
+    let mut previous: RunnerCommand = serde_json::from_value(serde_json::json!({
+        "id":CommandId::new(), "stream_id":StreamId::new(), "runner_id":RunnerId::new(),
+        "ownership_epoch":1, "kind":"run_agent", "state":"failed", "created_unix_ms":1,
+        "agent_spec":{"prompt":"Original request", "profile":ExecutionProfile::default()}
+    })).unwrap();
+    let result = Some(CommandOutput::Agent { agent: AgentProgress {
+        session_id: previous.session_id(), message_id: agent_message_id(previous.id),
+        phase: AgentPhase::Failed, summary: "OpenCode execution failed; inspect session history".into(),
+    }});
+    let mut spec = previous.agent_spec.clone().unwrap();
+    spec.prompt = "continue".into();
+    spec.manual_turn = true;
+    assert!(allows_failed_predecessor(&spec, &previous, &result));
+    assert!(!allows_failed_predecessor(&spec, &previous, &None));
+    spec.manual_turn = false;
+    assert!(!allows_failed_predecessor(&spec, &previous, &result));
+    spec.prompt = INTENT_RECOVERY_PROMPT.into();
+    assert!(allows_failed_predecessor(&spec, &previous, &result));
+    previous.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
+    assert!(!allows_failed_predecessor(&spec, &previous, &result));
+    previous.agent_spec.as_mut().unwrap().role.clear();
+    previous.agent_spec.as_mut().unwrap().read_only = true;
+    assert!(!allows_failed_predecessor(&spec, &previous, &result));
+}
+
+fn transient_provider_failure(message: &serde_json::Value) -> bool {
+    let error = &message["error"];
+    let text = error["message"].as_str().or_else(|| error.as_str()).unwrap_or_default();
+    text.contains("Provider request failed with HTTP")
+        && (text.contains("HTTP 404: 404 page not found")
+            || [502, 503, 504].iter().any(|status| text.contains(&format!("HTTP {status}:"))))
+}
+
+#[test]
+fn rollout_provider_errors_are_recoverable_but_model_and_auth_errors_are_not() {
+    for text in ["Provider request failed with HTTP 404: 404 page not found",
+        "Provider request failed with HTTP 503: unavailable"] {
+        assert!(transient_provider_failure(&serde_json::json!({"error":{"message":text}})));
+    }
+    for text in ["Provider request failed with HTTP 404: model not found",
+        "Provider request failed with HTTP 401: unauthorized", "Tool returned HTTP 503: unavailable"] {
+        assert!(!transient_provider_failure(&serde_json::json!({"error":{"message":text}})));
+    }
 }
 
 async fn settle_inactive(

@@ -106,8 +106,9 @@ pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
     Ok(
         !matches!(cmd.state, CommandState::Pending | CommandState::Accepted)
             && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
+                "SELECT (EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
             AND final_scan_complete)
+            OR EXISTS(SELECT 1 FROM command_results WHERE command_id=$1 AND unsent_continuation))
             AND NOT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
             AND state IN ('pending','answer_queued','rejected'))",
                 [cmd.id.to_string()],
@@ -372,7 +373,7 @@ impl Store {
         result
     }
 
-    fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
+    pub(super) fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
         let (previous, owner, mut ticket) = context_for_prompt(tx, root, true)?;
         let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
         let discussion_reply = discussion

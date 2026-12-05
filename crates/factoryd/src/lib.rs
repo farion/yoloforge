@@ -1087,7 +1087,7 @@ async fn indexed_desktop_response(app: App,query: factory_protocol::desktop_read
         let mut snapshot = snapshot_value(&app,read.snapshot,true);
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
         snapshot.server_capabilities.push(factory_protocol::desktop_reads::SCROLL_CAPABILITY.into());
-        let response = factory_protocol::desktop_reads::ViewResponse { snapshot,rows:read.rows,next:read.next,
+        let response = factory_protocol::desktop_reads::ViewResponse { navigation:read.navigation,snapshot,rows:read.rows,next:read.next,
             inbox_order:read.inbox_order,
             previous:read.previous,
             next_sequence:read.next_sequence,counts:read.counts,question_counts:read.question_counts };

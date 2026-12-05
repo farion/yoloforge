@@ -7,6 +7,18 @@ use factory_protocol::{
 use serde_json::Value;
 use std::{path::PathBuf, sync::mpsc, time::Duration};
 
+fn selected_project_for_view(query: &desktop_reads::ViewQuery, projects: &[Project]) -> Option<ProjectId> {
+    query.navigation_project.or(query.project).or_else(||projects.first().map(|p|p.id))
+}
+
+fn attach_project_details(projects: &mut [Project], details: &std::collections::BTreeMap<ProjectId,Project>) {
+    for metadata in projects {
+        if let Some(project)=details.get(&metadata.id).filter(|p|p.revision==metadata.revision) {
+            *metadata=project.clone();
+        }
+    }
+}
+
 pub enum Event {
     ConnectionAttemptStarted,
     Snapshot(Result<Snapshot, String>),
@@ -323,7 +335,7 @@ impl Backend {
                         // Cache only list responses, not the full project settings
                         // that the selected-project cache attaches below.
                         let mut view=window.receive(&query,view);
-                        if let Some(id)=query.project.or_else(||view.snapshot.projects.first().map(|p|p.id)) {
+                        if let Some(id)=selected_project_for_view(&query,&view.snapshot.projects) {
                             if let Some(metadata)=view.snapshot.projects.iter_mut().find(|p|p.id==id) {
                                 if project_details.get(&id).is_none_or(|p|p.revision!=metadata.revision) {
                                     let result=tokio::select! {
@@ -340,6 +352,10 @@ impl Backend {
                                 }
                             }
                         }
+                        // List metadata intentionally omits logos/settings. Reuse
+                        // matching cached details without treating omission as
+                        // deletion, including on an unfiltered Overview.
+                        attach_project_details(&mut view.snapshot.projects,&project_details);
                         if *scope.borrow()!=query { first=true; continue; }
                          let snapshot = &mut view.snapshot;
                          snapshot.tickets=view.rows.iter().map(factory_protocol::desktop_reads::IntentRow::list_ticket).collect();
@@ -967,6 +983,28 @@ mod indexed_reads_tests {
     use factory_protocol::desktop_reads::{PageCursor,ViewQuery};
 
     #[test]
+    fn overview_keeps_selected_project_details_without_a_content_project_filter() {
+        let app=crate::tests::fixture();
+        let first=app.snapshot.as_ref().unwrap().projects[0].clone();
+        let mut selected=first.clone();
+        selected.id=ProjectId::new();
+        selected.logo=Some(ProjectLogo {png_base64:"selected-logo".into()});
+        let details=std::collections::BTreeMap::from([(selected.id,selected.clone())]);
+        let mut metadata=selected.clone();
+        metadata.logo=None;
+        metadata.repository.clear();
+        let mut projects=vec![first,metadata];
+        let query=ViewQuery {view:"overview".into(),project:None,navigation_project:Some(selected.id),..Default::default()};
+        assert_eq!(selected_project_for_view(&query,&projects),Some(selected.id));
+        attach_project_details(&mut projects,&details);
+        assert_eq!(projects[1],selected);
+        projects[1].revision.0+=1;
+        projects[1].logo=None;
+        attach_project_details(&mut projects,&details);
+        assert!(projects[1].logo.is_none(),"A newer revision may explicitly remove artwork");
+    }
+
+    #[test]
     fn lazy_scroll_queued_responses_cannot_replace_a_newer_filter() {
         let mut app=crate::tests::fixture();
         let snapshot=(**app.snapshot.as_ref().unwrap()).clone();
@@ -975,9 +1013,13 @@ mod indexed_reads_tests {
         app.backend.set_desktop_scope(current.clone());
         let mut stale=crate::scroll_window::tests::page(&snapshot,100);
         stale.snapshot.server_version="stale response".into();
+        stale.navigation=Some(factory_protocol::desktop_reads::NavigationCounts {
+            project_id:snapshot.projects[0].id,intents:999,..Default::default()
+        });
         app.backend.emit_for_test(Event::DesktopView(old,stale,vec![]));
         app.receive();
         assert!(app.desktop_window.is_none());
+        assert!(app.navigation_counts.is_none(),"Stale views must not overwrite navigation totals");
         assert_ne!(app.snapshot.as_ref().unwrap().server_version,"stale response");
         assert!(app.backend.desktop_pending);
         assert!(app.backend.desktop_query_is_current(&current));

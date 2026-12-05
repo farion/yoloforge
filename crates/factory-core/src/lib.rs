@@ -442,6 +442,7 @@ pub fn requires_reviewed_publication(command: &RunnerCommand) -> bool {
 }
 pub const NO_GIT_CHANGES_MARKER: &str = "[yoloforge:no-git-changes]";
 pub const SESSION_STOPPED_PREFIX: &str = "[yoloforge:session-stopped]";
+pub const PROVIDER_INTERRUPTED_SUMMARY: &str = "[yoloforge:session-stopped]\nProvider temporarily unavailable; continue the existing session and retain its worktree.";
 
 pub fn is_intent_recovery(command: &RunnerCommand) -> bool {
     command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some() && spec.prompt == INTENT_RECOVERY_PROMPT)
