@@ -3217,6 +3217,10 @@ impl App {
                 .chain(ticket.files.iter().map(|f| f.name.as_str()))));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
+        // Visibility is not authorization: keep drafts accessible even when
+        // takeover is currently disallowed. Only the send action is blocked.
+        let send_blocked = send_blocked.or_else(|| (!show_composer).then_some(
+            crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")));
         if finishing_factory_turn && radio_answer.is_none() {
             ui.colored_label(MUTED, crate::tr!("Der laufende Factory-Prompt wird noch abgeschlossen."));
         }
@@ -3252,8 +3256,7 @@ impl App {
         let passive_frame = ui.input(|input| !input.pointer.any_down()
             && input.events.iter().all(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::MouseMoved(_))));
         let merger_tab=self.tabs[index].merger;
-        let has_prompt_bar = awaiting_session || show_composer || radio_answer.is_some() || merger_tab;
-        let panel_id = ui.make_persistent_id(("session-prompt", root, has_prompt_bar));
+        let panel_id = ui.make_persistent_id(("session-prompt", root));
         let footer_height = crate::dialogs::SessionPromptFooter::ROW_HEIGHT + conversation::SURFACE_INSET.sum().y + 8.0;
         let previous_height = egui::containers::panel::PanelState::load(ui.ctx(), panel_id)
             .map_or(footer_height, |state| state.rect.height());
@@ -3272,7 +3275,7 @@ impl App {
                          let blocked = design::offline(self.online)
                              .unwrap_or(crate::tr!("Senden ist erst nach dem Start der OpenCode-Session möglich."));
                          ui.push_id(root, |ui| crate::dialogs::waiting_session_prompt(ui, root, &mut footer, blocked));
-                     } else if show_composer && direct.is_none() {
+                     } else if direct.is_none() {
                         let mut composer = self.session_prompts.remove(&root)
                             .unwrap_or_else(|| crate::dialogs::TaskDialog::session(self, project, root));
                         let submitted = ui.push_id(root, |ui| composer.show_session_prompt(ui, self, send_blocked, &mut footer)).inner;
@@ -3288,9 +3291,7 @@ impl App {
             if !ui.ctx().will_discard() { ui.ctx().request_repaint(); }
         }
         #[cfg(test)]
-        if has_prompt_bar {
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
-        }
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-session-prompt-panel", root)), _panel.response.rect));
         let working = starting || self.session_working(index, &active_questions)
             || self.tabs[index].merger && self.tabs[index].merger_prompt_request.is_some();
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);

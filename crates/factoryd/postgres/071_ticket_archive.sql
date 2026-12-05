@@ -16,6 +16,7 @@ WHERE NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
 AND CASE
     WHEN t.status='cancelled' THEN true
     WHEN t.draft THEN false
+    WHEN t.status='done' AND t.routing_note='Ergebnis im Factory-Stand bestätigt.' THEN true
     WHEN t.status='done' AND execution.state='failed'
          AND ea.role='merger' THEN true
     WHEN t.status IN ('blocked','validating','rework_queued') THEN false

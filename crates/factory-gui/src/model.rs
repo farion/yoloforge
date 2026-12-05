@@ -442,6 +442,9 @@ pub fn task_display_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if t.draft || t.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
         return task_status(s, t);
     }
+    if t.status == TicketState::ReworkQueued {
+        return crate::tr!("Nacharbeit hat Vorrang");
+    }
     if t.routing_note==INTEGRATION_WAITING_NOTE && t.status==TicketState::InProgress {
         return crate::tr!("Reintegrieren");
     }
@@ -676,6 +679,11 @@ pub fn task_bucket(snapshot: &Snapshot, ticket: &Ticket) -> TaskBucket {
     }
     if ticket.draft {
         return TaskBucket::Draft;
+    }
+    // The central integration receipt supersedes the older execution's
+    // publication summary, including list rows without full execution details.
+    if ticket.status == TicketState::Done && ticket.routing_note == INTEGRATION_CONFIRMED_NOTE {
+        return TaskBucket::Archive;
     }
     if manually_completed_merger(snapshot, ticket) {
         return TaskBucket::Archive;

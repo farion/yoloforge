@@ -486,6 +486,7 @@ pub fn direct_merge_source(command: &RunnerCommand) -> Option<CommandId> {
 pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut gesichert.";
 pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
 pub const INTEGRATION_WAITING_NOTE: &str = "Wartet auf Integration";
+pub const INTEGRATION_CONFIRMED_NOTE: &str = "Ergebnis im Factory-Stand bestätigt.";
 pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =
     "Merge fehlgeschlagen: Zwei Merger-Versuche ohne bestätigte Übernahme. Der Arbeitsstand bleibt erhalten.";
 pub fn delivery_retry_pending(ticket: &Ticket) -> bool {

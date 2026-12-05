@@ -1281,6 +1281,54 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
 }
 
 #[test]
+fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        for (status, read_only) in [
+            (TicketState::Validating, false), (TicketState::ReworkQueued, false),
+            (TicketState::Done, false), (TicketState::Validating, true),
+        ] {
+            let mut app = fixture();
+            app.online = true;
+            let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+            s.server_capabilities.push(SESSION_CHAT_CAPABILITY.into());
+            s.questions.clear();
+            s.commands[0].state = CommandState::Succeeded;
+            s.commands[0].agent_spec.as_mut().unwrap().read_only = read_only;
+            s.commands[0].agent_spec.as_mut().unwrap().defer_publication = false;
+            s.commands[0].workspace_spec = None;
+            let root = s.commands[0].id;
+            let project = s.tickets[0].project_id;
+            s.tickets[0].execution_command = Some(root);
+            s.tickets[0].status = status;
+            assert!(!can_take_over_session(s, project, root));
+            app.open_session(project, root);
+            let ctx = app.backend.context().clone();
+            let draw = |app: &mut App, events| {
+                ctx.run(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events, ..Default::default()
+                }, |ctx| app.draw_shell(ctx))
+            };
+            for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+            app.session_prompts.get_mut(&root).expect("A blocked session must retain its prompt editor")
+                .draft.prompt = "Mein Entwurf bleibt erreichbar.".into();
+            let _ = draw(&mut app, vec![]);
+            let panel = ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
+            let submit = ctx.data(|d| d.get_temp::<egui::Rect>(
+                egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+            assert!(panel.height() > 80.0 && panel.bottom() <= size.y);
+            assert!(panel.contains_rect(submit));
+            assert!(!ctx.data(|d| d.get_temp::<bool>(
+                egui::Id::new(("test-session-prompt-enabled", root)))).unwrap());
+            let _ = draw(&mut app, click_events(submit.center()));
+            assert!(app.settings.pending.is_empty(), "Visibility must not bypass send authorization");
+            assert_eq!(app.session_prompts[&root].draft.prompt, "Mein Entwurf bleibt erreichbar.");
+        }
+    }
+}
+
+#[test]
 fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         let mut app = fixture();

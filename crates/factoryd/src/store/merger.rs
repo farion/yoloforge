@@ -148,7 +148,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let central_conflict = integration.as_ref().is_some_and(|row| row.status == IntegrationStatus::Conflict);
         if let Some(row) = &integration {
             if row.status == IntegrationStatus::Integrated {
-                super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, "Ergebnis im Factory-Stand bestätigt.")?;
+                super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, INTEGRATION_CONFIRMED_NOTE)?;
                 super::delivery::clear(tx, ticket.id, "integration")?;
                 continue;
             }

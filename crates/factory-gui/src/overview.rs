@@ -337,7 +337,8 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         s.intent_routing_commands.get(&ticket.id) == Some(&c.id)
             || (ticket.status == TicketState::Validating && intent_run_role(c) == "Reviewer"
                 && matches!(c.state, CommandState::Pending | CommandState::Accepted))
-    }).or(execution);
+    }).or(execution).filter(|c| ticket.status != TicketState::ReworkQueued
+        || is_implementer(c) && matches!(c.state, CommandState::Pending | CommandState::Accepted));
     let waiting = current.is_some_and(|c| crate::model::command_waits_for_answer(s, c))
         || (ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE
             && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Umsetzung einreihen")]
@@ -361,6 +362,9 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         Stage::Routing
     } else if ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE {
         Stage::Execution
+    } else if ticket.status == TicketState::ReworkQueued {
+        // A previous Merger execution is history, not the new Implementer phase.
+        Stage::Execution
     } else if command.is_some_and(|c| crate::model::is_merger(c) || is_approved_publication(c))
         || delivery_retry
     {
@@ -368,8 +372,6 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
     } else if ticket.status == TicketState::Validating || crate::model::validation_blocked(ticket)
     {
         Stage::Validation
-    } else if ticket.status == TicketState::ReworkQueued {
-        Stage::Routing
     } else if failure.is_some() || waiting {
         if current.is_some_and(|c| c.kind != CommandKind::PrepareWorkspace) {
             Stage::Execution
@@ -1614,6 +1616,50 @@ mod tests {
     }
 
     #[test]
+    fn confirmed_factory_integration_outranks_stale_publication_executions() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.tickets[0].status = TicketState::Done;
+        s.tickets[0].routing_note = INTEGRATION_CONFIRMED_NOTE.into();
+        s.tickets[0].execution_command = Some(s.commands[0].id);
+        for role in [MERGER_ROLE, APPROVED_PUBLICATION_ROLE, "implementer"] {
+            s.commands[0].agent_spec.as_mut().unwrap().role = role.into();
+            s.commands[0].state = CommandState::Succeeded;
+            s.commands[0].result = Some(CommandOutput::Agent { agent: AgentProgress {
+                session_id: s.commands[0].session_id(),
+                message_id: agent_message_id(s.commands[0].id),
+                phase: AgentPhase::Succeeded,
+                summary: INTEGRATION_WAITING_NOTE.into(),
+            }});
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Archive);
+            assert_eq!(tile.stage, Stage::Result);
+            assert_eq!(tile.status(&s), crate::tr!("Abgeschlossen"));
+            assert!(tile.success && !tile.working && !tile.waiting);
+        }
+        s.tickets[0].status = TicketState::InProgress;
+        s.tickets[0].routing_note = INTEGRATION_WAITING_NOTE.into();
+        assert_eq!(task_bucket(&s, &s.tickets[0]), TaskBucket::Current);
+        assert_eq!(card(&s, &s.tickets[0]).stage, Stage::Validation);
+    }
+
+    #[test]
+    fn queued_reimplementation_outranks_the_previous_merger_phase() {
+        let mut s = (*crate::tests::fixture().snapshot.unwrap()).clone();
+        s.questions.clear();
+        s.tickets[0].status = TicketState::ReworkQueued;
+        s.tickets[0].execution_command = Some(s.commands[0].id);
+        for role in [MERGER_ROLE, APPROVED_PUBLICATION_ROLE] {
+            s.commands[0].agent_spec.as_mut().unwrap().role = role.into();
+            s.commands[0].state = CommandState::Failed;
+            let tile = card(&s, &s.tickets[0]);
+            assert_eq!(tile.stage, Stage::Execution);
+            assert!(!tile.success);
+            assert!(tile.failure.is_none() && !tile.waiting);
+            assert_eq!(tile.status(&s), crate::tr!("Nacharbeit hat Vorrang"));
+        }
+    }
+
+    #[test]
     fn publication_and_snapshot_recovery_stay_in_validation() {
         let mut snapshot = (*crate::tests::fixture().snapshot.unwrap()).clone();
         snapshot.tickets[0].status = TicketState::InProgress;
@@ -1859,7 +1905,7 @@ mod tests {
         let mut s = (*app.snapshot.unwrap()).clone();
         complete(&mut s);
         for (status, expected) in [(TicketState::Validating, Stage::Validation),
-            (TicketState::ReworkQueued, Stage::Routing), (TicketState::Done, Stage::Result)] {
+            (TicketState::ReworkQueued, Stage::Execution), (TicketState::Done, Stage::Result)] {
             s.tickets[0].status = status;
             let tile = card(&s, &s.tickets[0]);
             assert_eq!(tile.stage, expected);
