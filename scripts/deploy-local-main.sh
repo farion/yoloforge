@@ -122,3 +122,5 @@ prefix="/opt/localbox/yoloforgeincoming/local-build-$tag-"
 [[ $package_dir == "$prefix"* && ${package_dir#"$prefix"} =~ ^[a-zA-Z0-9]{8}$ ]] ||
     die "Unexpected verified package directory: $package_dir"
 "${ssh[@]}" 'cd /opt/install/ansible && ansible-playbook -i inventory.ini playbook.yml -t yoloforge'
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+git rev-parse "refs/tags/$tag^{commit}" > "$common/yoloforge-deployed-source"
