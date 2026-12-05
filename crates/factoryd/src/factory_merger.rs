@@ -29,28 +29,34 @@ fn git(store: &Store, project: ProjectId, path: &Path, args: &[&str]) -> Result<
 
 fn prepare(store: &Store, execution: &Execution) -> Result<Workspace> {
     let spec=execution.command.workspace_spec.as_ref().context("Merger workspace missing")?;
+    prepare_with(spec,&execution.repository,&execution.directory,|path,args|git(store,spec.project_id,path,args))
+}
+
+fn prepare_with(spec: &WorkspaceSpec, repository: &Path, directory: &Path,
+    mut git: impl FnMut(&Path,&[&str])->Result<String>) -> Result<Workspace> {
     let source=spec.setup.as_ref().context("Merger setup missing")?.repository_source
         .strip_prefix(SYNC_REPOSITORY_PREFIX).context("Merger base missing")?.to_owned();
-    let directory=&execution.directory;
     let parent=directory.parent().context("Merger workspace parent missing")?;
+    let root=parent.parent().context("Merger workspace root missing")?;
+    factory_platform::private_dir(root)?;
     factory_platform::private_dir(parent)?;
     if !directory.join(".git").exists() {
         ensure!(!directory.exists(),"Merger workspace occupied; preserve it before retrying");
         let stage=tempfile::Builder::new().prefix(".prepare-").tempdir_in(parent)?;
-        git(store,spec.project_id,parent,&["clone","--no-hardlinks","--no-checkout","--",
-            execution.repository.to_str().context("Git path encoding")?,stage.path().to_str().context("Git path encoding")?])?;
-        git(store,spec.project_id,stage.path(),&["config","user.name","YoloForge"])?;
-        git(store,spec.project_id,stage.path(),&["config","user.email","factory@yoloforge.invalid"])?;
-        git(store,spec.project_id,stage.path(),&["config","core.hooksPath","/dev/null"])?;
-        git(store,spec.project_id,stage.path(),&["checkout","-b",&spec.branch,&source])?;
+        git(parent,&["clone","--no-hardlinks","--no-checkout","--",
+            repository.to_str().context("Git path encoding")?,stage.path().to_str().context("Git path encoding")?])?;
+        git(stage.path(),&["config","user.name","YoloForge"])?;
+        git(stage.path(),&["config","user.email","factory@yoloforge.invalid"])?;
+        git(stage.path(),&["config","core.hooksPath","/dev/null"])?;
+        git(stage.path(),&["checkout","-b",&spec.branch,&source])?;
         factory_platform::rename_noreplace(stage.path(),directory)?;
         factory_platform::sync_dir(parent)?;
     }
-    let branch=git(store,spec.project_id,directory,&["symbolic-ref","--short","HEAD"])?;
+    let branch=git(directory,&["symbolic-ref","--short","HEAD"])?;
     ensure!(branch==spec.branch,"Merger workspace branch differs; no reset applied");
-    let base=git(store,spec.project_id,directory,&["rev-parse","HEAD"])?;
+    let base=git(directory,&["rev-parse","HEAD"])?;
     ensure!(base==source,"Prepared Merger base differs; preserve the workspace before retrying");
-    ensure!(git(store,spec.project_id,directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
+    ensure!(git(directory,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
         "Prepared Merger workspace has local changes; no reset applied");
     Ok(Workspace {path:directory.to_str().context("Workspace path encoding")?.into(),branch,base_commit:base})
 }
@@ -302,6 +308,48 @@ pub async fn run(store: Store, client: OpenCodeClient, api: String, stopping: Ar
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_git(path: &Path,args: &[&str]) -> Result<String> {
+        let output=std::process::Command::new("git").current_dir(path)
+            .args(["-c","user.name=YoloForge","-c","user.email=factory@yoloforge.invalid",
+                "-c","core.hooksPath=/dev/null"]).args(args).output()?;
+        ensure!(output.status.success(),"{}",String::from_utf8_lossy(&output.stderr));
+        Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+    }
+
+    #[test]
+    fn workspace_preparation_creates_private_parents_and_preserves_existing_work() {
+        let temp=tempfile::tempdir().unwrap();
+        let repository=temp.path().join("repository");
+        std::fs::create_dir(&repository).unwrap();
+        test_git(&repository,&["init","--initial-branch=main"]).unwrap();
+        test_git(&repository,&["commit","--allow-empty","-m","base"]).unwrap();
+        let base=test_git(&repository,&["rev-parse","HEAD"]).unwrap();
+        let directory=temp.path().join("factory-merger-workspaces").join("project").join("stream");
+        let spec=WorkspaceSpec {
+            project_id:ProjectId::new(),branch:"factory/test".into(),base_branch:"main".into(),
+            checkpoint:None,target_git:None,setup:Some(ProjectSetup {
+                repository_source:format!("{SYNC_REPOSITORY_PREFIX}{base}"),
+                runner_id:FACTORY_EXECUTOR_ID.parse().unwrap(),repository_path:String::new(),
+                service_registration:String::new(),harness:None,
+            }),
+        };
+        let prepared=prepare_with(&spec,&repository,&directory,test_git).unwrap();
+        assert_eq!(prepared.base_commit,base);
+        assert_eq!(prepared.branch,spec.branch);
+        factory_platform::ensure_private(directory.parent().unwrap()).unwrap();
+        factory_platform::ensure_private(directory.parent().unwrap().parent().unwrap()).unwrap();
+        assert_eq!(prepare_with(&spec,&repository,&directory,test_git).unwrap(),prepared);
+        let draft=directory.join("uncommitted.txt");
+        std::fs::write(&draft,"Preserve this work").unwrap();
+        assert!(prepare_with(&spec,&repository,&directory,test_git).is_err());
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(),"Preserve this work");
+        std::fs::remove_file(draft).unwrap();
+        test_git(&directory,&["commit","--allow-empty","-m","keep this new commit"]).unwrap();
+        let changed=test_git(&directory,&["rev-parse","HEAD"]).unwrap();
+        assert!(prepare_with(&spec,&repository,&directory,test_git).is_err());
+        assert_eq!(test_git(&directory,&["rev-parse","HEAD"]).unwrap(),changed);
+    }
 
     #[test]
     fn uncertain_admission_and_active_turns_never_replay_initial_prompts() {
