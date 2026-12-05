@@ -3233,13 +3233,17 @@ impl App {
         scrollbar.floating_allocated_width = 0.0;
         scrollbar.floating_width = scrollbar.bar_width;
         scrollbar.dormant_handle_opacity = scrollbar.active_handle_opacity;
+        let selection_id = ui.make_persistent_id(("session-transcript-selection", root, selected, show_versions));
+        let mut selection = conversation::TranscriptSelection::load(ui, selection_id);
+        let selecting = selection.is_some() && ui.input(|i| i.pointer.primary_down());
         let scroll = egui::ScrollArea::vertical()
             .id_salt(("session-archive", root))
+            .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
             // egui applies the stored offset even on a disabled scroll axis.
             .horizontal_scroll_offset(0.0)
             .auto_shrink([false, false])
-            .animated(!history_prepended && !jump_to_end)
-            .stick_to_bottom(follow);
+            .animated(!history_prepended && !jump_to_end && !selecting)
+            .stick_to_bottom(follow && !selecting);
         let display_rows = conversation::display_rows(&rows, show_versions);
         let anchor_id = ui.make_persistent_id(("session-history-anchor", root));
         let prior_anchor = if history_prepended && !jump_to_end {
@@ -3250,9 +3254,13 @@ impl App {
         let mut row_positions = Vec::new();
         let mut load_older = false;
         let mut toggled_activity = false;
+        let mut selection_delta = 0.0;
         let scroll = scroll.show_viewport(ui, |ui, viewport| {
-            let visible = viewport.translate(ui.max_rect().min.to_vec2());
-            conversation::transcript_surface(ui, visible, |ui| {
+            let visible = viewport.translate(ui.max_rect().min.to_vec2()).intersect(ui.clip_rect());
+            let offset = viewport.top();
+            let (retained, delta) = conversation::TranscriptSelection::update(&mut selection, ui, visible, offset);
+            selection_delta = delta;
+            conversation::transcript_surface(ui, visible, retained, |ui| {
             if loading_older || older.is_some() {
                 load_older = conversation::older_history_control(ui, loading_older, older_blocked);
             }
@@ -3329,6 +3337,12 @@ impl App {
                 ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
             }
             });
+            if selection.is_none() {
+                selection = conversation::TranscriptSelection::start(ui, visible, offset);
+            }
+            if selection_delta != 0.0 {
+                ui.scroll_with_delta(egui::vec2(0.0, -selection_delta));
+            }
             viewport.top()
         });
         footer.paint(starting || self.session_working(index, &active_questions));
@@ -3358,6 +3372,12 @@ impl App {
             self.tabs[index].follow = false;
             list.list.reset();
         }
+        if selection_delta != 0.0 && (scroll.state.offset.y - scroll.inner).abs() > 0.0 {
+            self.tabs[index].follow = false;
+            ui.ctx().request_repaint();
+        }
+        if history_prepended || toggled_activity || jump_to_end { selection = None; }
+        ui.data_mut(|d| d.insert_temp(selection_id, selection));
         let wheel = ui.input(|input| input.raw_scroll_delta.y);
         let over_transcript = ui.ctx().pointer_hover_pos().is_some_and(|pos| scroll.inner_rect.contains(pos));
         if !awaiting_session && !toggled_activity && over_transcript && wheel != 0.0 {

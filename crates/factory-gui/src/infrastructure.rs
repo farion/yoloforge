@@ -772,11 +772,19 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
         let is_restarting = restarting == Some(node.id.as_str());
         let cloud = column == 2 || node.id == "server" && graph.internet;
         let runner_id = node.id.strip_prefix("runner:").and_then(|id| id.parse::<RunnerId>().ok());
+        let managed_runner = removable.iter().find(|(key, _)| key == &node.id);
+        let restart_rect = Rect::from_center_size(rect.right_top() - Vec2::new(34.0, 0.0), Vec2::splat(26.0));
         let response = ui.interact(rect, ui.id().with((id, &node.id)), if runner_id.is_some() && !is_restarting { Sense::click() } else { Sense::hover() });
         let response = if let Some(runner) = runner_id.filter(|_| !is_restarting) {
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            // egui skips disabled buttons in click hit testing. The inactive
+            // restart target must not fall through to the clickable card.
+            let blocked_restart = restart_incompatible && managed_runner.is_some();
+            let response = if blocked_restart && ui.rect_contains_pointer(restart_rect) { response }
+                else { response.on_hover_cursor(egui::CursorIcon::PointingHand) };
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &node.title));
-            if response.clicked() { remove = Some(RunnerNodeAction::Details(runner)); }
+            if response.clicked() && !(blocked_restart && response.interact_pointer_pos().is_some_and(|pos| restart_rect.contains(pos))) {
+                remove = Some(RunnerNodeAction::Details(runner));
+            }
             response
         } else { response };
         let hovered = response.hovered() && !is_restarting;
@@ -958,7 +966,7 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
                 ),
             )
         });
-        if let Some((_, runner)) = removable.iter().find(|(key, _)| key == &node.id) {
+        if let Some((_, runner)) = managed_runner {
             let button_rect = Rect::from_center_size(rect.right_top(), Vec2::splat(26.0));
             let button = ui.interact(button_rect, ui.id().with(("remove-local-runner", runner)), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -973,7 +981,6 @@ fn graph(ui: &mut egui::Ui, id: &str, graph: &Graph, removable: &[(String, Runne
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-local-runner-remove", *runner)), button.rect));
             if button.clicked() { remove = Some(RunnerNodeAction::Remove(*runner)); }
-            let restart_rect = Rect::from_center_size(rect.right_top() - Vec2::new(34.0, 0.0), Vec2::splat(26.0));
              let restart_id = ui.id().with(("restart-local-runner", runner));
              let restart = if restart_incompatible {
                  ui.new_child(egui::UiBuilder::new().id_salt(restart_id).max_rect(restart_rect).disabled())
@@ -1533,13 +1540,18 @@ mod tests {
         assert!(!restart.intersects(remove), "Restart and removal must have separate hit targets");
         crate::tests::assert_server_compatibility_tooltip(&ctx, restart.center(), |events| render(&mut app, events));
         let _ = render(&mut app, crate::tests::click_events(restart.center()));
-        assert!(app.dialog.is_none());
+        assert!(app.dialog.is_none(), "Clicking the disabled restart icon must not open another dialog (Runner details open: {})",
+            matches!(app.dialog, Some(crate::dialogs::Dialog::RunnerDetails(_))));
         Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(RUNNER_RESTART_CAPABILITY.into());
         let _ = render(&mut app, vec![]);
         let _ = render(&mut app, crate::tests::click_events(restart.center()));
         assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RestartLocalRunner { id: selected, .. }) if selected == id));
         assert!(!app.local_runners_busy);
         assert!(app.settings.pending.is_empty());
+        app.dialog = None;
+        let card: Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-overview-node", "all", runner_key(id))))).unwrap();
+        let _ = render(&mut app, crate::tests::click_events(card.center()));
+        assert!(matches!(app.dialog, Some(crate::dialogs::Dialog::RunnerDetails(_))), "The card itself still opens Runner details");
     }
 
     #[test]

@@ -1906,6 +1906,25 @@
     "Nächster Textabschnitt ›",
     "Next text section ›"
   ],
+  "Block kopieren": [
+    "Block kopieren",
+    "Copy block"
+  ],
+  "Runner aus der Factory entfernt.": ["Runner aus der Factory entfernt.", "Runner removed from the Factory."],
+  "Runner-Details": ["Runner-Details", "Runner details"],
+  "Der Name wurde nicht geändert.": ["Der Name wurde nicht geändert.", "The name has not changed."],
+  "Bitte einen gültigen Runner-Namen eingeben (max. 80 Byte).": ["Bitte einen gültigen Runner-Namen eingeben (max. 80 Byte).", "Enter a valid Runner name (max. 80 bytes)."],
+  "Der Runner ist noch nicht verbunden.": ["Der Runner ist noch nicht verbunden.", "The Runner is not connected yet."],
+  "Nicht gemeldet": ["Nicht gemeldet", "Not reported"],
+  "Arbeitsverzeichnis": ["Arbeitsverzeichnis", "Working directory"],
+  "Lokales Runner-Verzeichnis": ["Lokales Runner-Verzeichnis", "Local Runner directory"],
+  "Name": ["Name", "Name"],
+  "Der Zugang wird widerrufen. Der Prozess auf dem anderen Rechner und seine Arbeitsdaten werden nicht verändert.": ["Der Zugang wird widerrufen. Der Prozess auf dem anderen Rechner und seine Arbeitsdaten werden nicht verändert.", "Access will be revoked. The process on the other computer and its working data will not change."],
+  "„{name}“ aus der Factory entfernen?": ["„{name}“ aus der Factory entfernen?", "Remove “{name}” from the Factory?"],
+  "Runner-Name konnte nicht gespeichert werden. Details stehen im Log.": ["Runner-Name konnte nicht gespeichert werden. Details stehen im Log.", "Could not save the Runner name. See the log for details."],
+  "Dieser Runner-Name ist bereits vergeben.": ["Dieser Runner-Name ist bereits vergeben.", "This Runner name is already in use."],
+  "Runner umbenannt.": ["Runner umbenannt.", "Runner renamed."],
+  "Runner-Pfad konnte nicht geladen werden. Details stehen im Log.": ["Runner-Pfad konnte nicht geladen werden. Details stehen im Log.", "Could not load the Runner path. See the log for details."],
   "Gesamten Text kopieren": [
     "Gesamten Text kopieren",
     "Copy all text"

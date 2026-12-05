@@ -10676,6 +10676,76 @@ fn published_intent_opens_the_implementer_history_and_can_page_back() {
 }
 
 #[test]
+fn opencode_selects_past_both_viewport_edges_without_drag_scrolling_inside() {
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    for sign in [-1.0, 1.0] {
+        let mut app = fixture();
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.questions.clear();
+        snapshot.commands[0].state = CommandState::Succeeded;
+        let root = snapshot.commands[0].id;
+        app.open_session(app.settings.project.unwrap(), root);
+        app.tabs[0].follow = false;
+        app.tabs[0].scroll_to_end = false;
+        let marker = |n| format!("Selection-line-{n:03}");
+        app.tabs[0].archives.insert(root, (1..=140).map(|n| Arc::new(ArchivedMessage {
+            sequence: n, sample_revision: 1, captured_unix_ms: n,
+            message: json!({"id":format!("message-{n}"),"type":"assistant","text":marker(n)}),
+        })).collect());
+        let ctx = app.backend.context().clone();
+        let mut time = 0.0;
+        let mut render = |app: &mut App, events| {
+            time += 1.0 / 60.0;
+            ctx.run(egui::RawInput {
+                time: Some(time), events,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 550.0))),
+                ..Default::default()
+            }, |ctx| app.draw_shell(ctx))
+        };
+        render(&mut app, vec![]);
+        let (id, pane) = ctx.data(|d| d.get_temp::<(egui::Id, egui::Rect)>(egui::Id::new("test-opencode-scroll"))).unwrap();
+        let scroll = || egui::scroll_area::State::load(&ctx, id).unwrap();
+        let mut state = scroll();
+        state.offset.y = 1850.0;
+        state.store(&ctx, id);
+        let output = render(&mut app, vec![]);
+        let (_, start, line) = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => {
+                let line: u64 = text.galley.text().strip_prefix("Selection-line-")?.parse().ok()?;
+                let pos = text.galley.rect.translate(text.pos.to_vec2()).center();
+                pane.contains(pos).then_some(((pos.y - pane.center().y).abs(), pos, line))
+            }
+            _ => None,
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).expect("visible selectable label");
+        let inside = start + egui::vec2(0.0, sign * 30.0);
+        render(&mut app, vec![egui::Event::PointerMoved(start)]);
+        let original = scroll().offset.y;
+        render(&mut app, vec![press(start, true)]);
+        render(&mut app, vec![egui::Event::PointerMoved(inside)]);
+        assert_eq!(scroll().offset.y, original, "selecting inside must not pan the viewport");
+        let edge = if sign < 0.0 { pane.top() } else { pane.bottom() };
+        let outside = egui::pos2(start.x, edge + sign * 60.0);
+        render(&mut app, vec![egui::Event::PointerMoved(outside)]);
+        for _ in 0..95 { render(&mut app, vec![]); }
+        assert!((scroll().offset.y - original) * sign > pane.height(), "continuous edge scroll ({sign})");
+        render(&mut app, vec![press(outside, false)]);
+        let stopped = scroll().offset.y;
+        let output = render(&mut app, vec![egui::Event::Copy]);
+        assert_eq!(scroll().offset.y, stopped, "auto-scroll must stop on release");
+        let copied = output.platform_output.commands.iter().find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        }).expect("selection is still copyable after the anchor has scrolled out of view");
+        for distance in [1, 16] {
+            let expected = marker((line as i64 + sign as i64 * distance) as u64);
+            assert!(copied.contains(&expected), "missing {expected} for {sign}: {copied:?}");
+        }
+    }
+}
+
+#[test]
 fn opencode_transcript_wraps_long_lines_inside_the_intent_tab() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());

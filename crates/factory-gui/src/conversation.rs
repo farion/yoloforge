@@ -95,6 +95,9 @@ impl SubmittedPrompt {
             }
         });
         paint_marked_background(ui, background, frame.response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
+        if !self.text.is_empty() {
+            copy_block(ui, &frame.response, || self.text.clone());
+        }
         (frame.response, frame.inner)
     }
 }
@@ -976,13 +979,122 @@ pub(crate) fn fold_publication_into_footer(
 
 pub(crate) const REPLY_INSET: i8 = 22;
 
-pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, contents: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn transcript_surface(ui: &mut egui::Ui, viewport: egui::Rect, retained: Option<egui::Rangef>, contents: impl FnOnce(&mut egui::Ui)) {
     // Keep egui's extra scroll clip margin from leaking text into the header.
     ui.shrink_clip_rect(viewport);
     egui::Frame::new().inner_margin(SURFACE_INSET).show(ui, |ui| {
         transcript_style(ui);
-        contents(ui);
+        selection_scope(ui, retained, contents);
     });
+}
+
+/// Keep both selection endpoints laid out for egui's multi-label selection,
+/// even if the virtual list would normally skip the off-screen endpoint.
+/// Only the real viewport is painted.
+fn selection_scope(ui: &mut egui::Ui, range: Option<egui::Rangef>, contents: impl FnOnce(&mut egui::Ui)) {
+    let Some(range) = range else { return contents(ui) };
+    let clip = ui.clip_rect();
+    if clip.top() <= range.min && range.max <= clip.bottom() {
+        return contents(ui);
+    }
+    let layer = ui.layer_id();
+    let clip_id = layer.id.with("transcript-selection-clip");
+    ui.data_mut(|d| d.insert_temp(clip_id, clip));
+    let start = ui.ctx().graphics_mut(|g| g.entry(layer).next_idx());
+    ui.set_clip_rect(egui::Rect::from_min_max(
+        egui::pos2(clip.left(), clip.top().min(range.min)),
+        egui::pos2(clip.right(), clip.bottom().max(range.max)),
+    ));
+    contents(ui);
+    ui.set_clip_rect(clip);
+    ui.data_mut(|d| d.remove::<egui::Rect>(clip_id));
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        for index in start.0..list.next_idx().0 {
+            list.mutate_shape(egui::layers::ShapeIdx(index), |shape| {
+                shape.clip_rect = shape.clip_rect.intersect(clip);
+            });
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TranscriptSelection {
+    anchor: f32,
+    end: f32,
+}
+
+impl TranscriptSelection {
+    pub(crate) fn load(ui: &egui::Ui, id: egui::Id) -> Option<Self> {
+        if ui.input(|i| i.pointer.any_pressed() || i.key_pressed(egui::Key::Escape)) {
+            return None;
+        }
+        ui.data(|d| d.get_temp::<Option<Self>>(id)).flatten().filter(|_| {
+            ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection()
+        })
+    }
+
+    pub(crate) fn update(selection: &mut Option<Self>, ui: &egui::Ui, viewport: egui::Rect, offset: f32)
+        -> (Option<egui::Rangef>, f32)
+    {
+        let Some(selection) = selection else { return (None, 0.0) };
+        let to_content = |y: f32| offset + y - viewport.top();
+        let (position, down, released, dt) = ui.input(|i| {
+            (i.pointer.interact_pos(), i.pointer.primary_down(), i.pointer.primary_released(), i.stable_dt)
+        });
+        let mut delta = 0.0;
+        if let Some(pos) = position.filter(|_| down || released) {
+            selection.end = to_content(pos.y).max(0.0);
+            if down {
+                let outside = pos.y - pos.y.clamp(viewport.top(), viewport.bottom());
+                if outside != 0.0 {
+                    delta = outside.signum() * (80.0 + 8.0 * outside.abs()).min(1000.0) * dt.min(0.05);
+                }
+            }
+        }
+        let to_screen = |y: f32| viewport.top() + y - offset;
+        // Include the glyph row on either side of the cursor.
+        let margin = 2.0 * CLI_FONT_SIZE;
+        (Some(egui::Rangef::new(to_screen(selection.anchor.min(selection.end)) - margin,
+            to_screen(selection.anchor.max(selection.end)) + margin)), delta)
+    }
+
+    pub(crate) fn start(ui: &egui::Ui, viewport: egui::Rect, offset: f32) -> Option<Self> {
+        let pos = ui.input(|i| i.pointer.interact_pos().filter(|_| i.pointer.primary_pressed()))?;
+        if !viewport.contains(pos) || ui.ctx().output(|o| o.cursor_icon) != egui::CursorIcon::Text
+            || !ui.ctx().plugin::<egui::text_selection::LabelSelectionState>().lock().has_selection() {
+            return None;
+        }
+        let anchor = offset + pos.y - viewport.top();
+        Some(Self { anchor, end: anchor })
+    }
+}
+
+// The button overlays the block, so hovering neither reflows text nor changes
+// the measured height of a virtual row.
+fn copy_block(ui: &mut egui::Ui, block: &egui::Response, text: impl FnOnce() -> String) {
+    let label = crate::tr!("Block kopieren");
+    let size = egui::vec2(24.0, 20.0);
+    let id = block.id.with("copy-block");
+    let clip = ui.data(|d| d.get_temp::<egui::Rect>(ui.layer_id().id.with("transcript-selection-clip")))
+        .map_or_else(|| ui.clip_rect(), |clip| clip.intersect(ui.clip_rect()));
+    let visible = block.rect.intersect(clip);
+    if !visible.is_positive() || (!ui.rect_contains_pointer(visible)
+        && !ui.ctx().memory(|m| m.has_focus(id))) {
+        return;
+    }
+    let rect = egui::Rect::from_min_size(visible.right_top() + egui::vec2(-size.x - 3.0, 2.0), size);
+    let response = ui.interact(rect.intersect(clip), id, egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+    let fill = if response.hovered() || response.has_focus() { design::HOVER_FILL } else { TOOL_BACKGROUND };
+    let painter = ui.painter().with_clip_rect(clip);
+    painter.rect_filled(rect, 3.0, fill);
+    painter.text(rect.center(), egui::Align2::CENTER_CENTER, egui_phosphor::regular::COPY_SIMPLE,
+        FontId::proportional(15.0), TOOL_CALL);
+    if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label).clicked() {
+        let text = text();
+        if !text.is_empty() { ui.ctx().copy_text(text); }
+    }
 }
 
 pub fn transcript_style(ui: &mut egui::Ui) {
@@ -1017,7 +1129,8 @@ pub fn transcript_style(ui: &mut egui::Ui) {
 pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
     if text.len() > 64 * 1024 {
         // Explicit, lossless sections keep pathological tool/assistant payloads bounded.
-        read_text(ui, text, true);
+        let block = ui.scope(|ui| read_text(ui, text, true));
+        copy_block(ui, &block.response, || text.to_owned());
     } else {
         // Model-provided Markdown must never read local files or load tracking
         // images. Actual captured attachments use the bounded preview worker.
@@ -1027,17 +1140,21 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                 // CommonMark lays out some inline spans as separate widgets.
                 // A long path, URL or padded log line can widen the entire
                 // transcript. Render that chunk as selectable wrapped text.
-                if markdown_needs_plain_wrap(ui, text) {
-                    let text = text.trim_end();
-                    // A fenced block inside a quote leaves its opening quote
-                    // marker in the preceding source slice.
-                    let text = text.strip_suffix("\n>").unwrap_or(text).trim_end();
-                    read_text(ui, text, true);
-                } else {
-                    egui_commonmark::CommonMarkViewer::new()
-                        .explicit_image_uri_scheme(true)
-                        .show(ui, &mut app.markdown_cache, text);
-                }
+                let block = ui.scope(|ui| {
+                    ui.set_min_width(ui.available_width());
+                    if markdown_needs_plain_wrap(ui, text) {
+                        let text = text.trim_end();
+                        // A fenced block inside a quote leaves its opening quote
+                        // marker in the preceding source slice.
+                        let text = text.strip_suffix("\n>").unwrap_or(text).trim_end();
+                        read_text(ui, text, true);
+                    } else {
+                        egui_commonmark::CommonMarkViewer::new()
+                            .explicit_image_uri_scheme(true)
+                            .show(ui, &mut app.markdown_cache, text);
+                    }
+                });
+                copy_block(ui, &block.response, || text.trim_end().to_owned());
             }
         };
         let mut start = 0;
@@ -1058,12 +1175,12 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                     if range.start > start && !safe[start..range.start].trim().is_empty() {
                         ui.add_space(gap);
                     }
-                    egui::Frame::new()
+                    let code = code.strip_suffix('\n').unwrap_or(&code);
+                    let block = egui::Frame::new()
                         .fill(background)
                         .inner_margin(egui::Margin::symmetric(10, 8))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            let code = code.strip_suffix('\n').unwrap_or(&code);
                             let language = language.as_deref().or_else(|| inferred_code_language(code));
                             if let Some(language) = language.filter(|_| code.len() <= 16 * 1024) {
                                 use egui_extras::syntax_highlighting::{highlight, CodeTheme};
@@ -1075,11 +1192,14 @@ pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
                                 read_text(ui, code, true);
                             }
                         });
+                    copy_block(ui, &block.response, || code.to_owned());
                     if !safe[range.end..].trim().is_empty() {
                         ui.add_space(gap);
                     }
                 } else {
-                    wrapped_markdown_table(ui, index, &safe[range.clone()]);
+                    let text = &safe[range.clone()];
+                    let table = ui.scope(|ui| wrapped_markdown_table(ui, index, text));
+                    copy_block(ui, &table.response, || text.to_owned());
                 }
             });
             start = range.end;
@@ -1724,6 +1844,11 @@ fn message_content(
             RED
         } else { BLUE };
         paint_marked_background(ui, background, response.rect, USER_BACKGROUND, marker, USER_MARKER_WIDTH);
+        if let Some(text) = value["text"].as_str().and_then(|text| {
+            agent_spec.map_or(Some(text), |spec| archived_prompt_layers(text, spec, native_prompt).1)
+        }).filter(|text| !text.is_empty()) {
+            copy_block(ui, &response, || text.to_owned());
+        }
     }
     response
 }
@@ -1854,7 +1979,7 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
             .unwrap_or(crate::tr!("Anweisung"));
         (title.to_owned(), value["text"].as_str())
     };
-    activity_block(ui, &title, |ui| {
+    let block = activity_block(ui, &title, |ui| {
         if value["output"]["truncated"] == true {
             ui.colored_label(AMBER, crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
         }
@@ -1864,17 +1989,21 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
             read_text(ui, output, true);
         }
     });
+    copy_block(ui, &block, || match output.filter(|text| !text.is_empty()) {
+        Some(output) => format!("{title}\n\n{output}"),
+        None => title,
+    });
 }
 
-fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
+fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     transcript_block(ui, TOOL_BACKGROUND, |ui| {
         ui.visuals_mut().override_text_color = Some(TOOL_OUTPUT);
         ui.add(egui::Label::new(RichText::new(title).monospace().color(TOOL_CALL)).wrap());
         contents(ui);
-    });
+    })
 }
 
-fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut egui::Ui)) {
+fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     let width = ui.available_width();
     egui::Frame::new()
         .fill(fill)
@@ -1886,7 +2015,7 @@ fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut
             ui.add_space(height);
             contents(ui);
             ui.add_space(height);
-        });
+        }).response
 }
 
 fn tool_row(ui: &mut egui::Ui, part: &Value) {
@@ -1919,42 +2048,74 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
     } else {
         name
     };
-    let title = if prefix.is_empty() {
-        format!("$ {short}{state}")
+    let title = |summary: &str| if prefix.is_empty() {
+        format!("$ {summary}{state}")
     } else {
-        format!("$ {prefix} {short}{state}")
+        format!("$ {prefix} {summary}{state}")
     };
-    activity_block(ui, &title, |ui| {
+    let fields = || input.as_object().into_iter().flatten().filter_map(|(key, value)| {
+        if !patches.is_empty() || value.as_str() == Some(summary) { return None; }
+        let text = value.as_str().map(str::to_string).unwrap_or_else(|| {
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        });
+        Some(format!("{key}: {text}"))
+    });
+    let output = tool_output(part);
+    let error = part["state"].get("error").or_else(|| part.get("error"));
+    let truncated = (part["state"]["metadata"]["truncated"] == true)
+        .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
+    let block = activity_block(ui, &title(&short), |ui| {
         if short != summary {
             read_text(ui, summary, true);
         }
-        if let Some(fields) = input.as_object().filter(|_| patches.is_empty()) {
-            for (key, value) in fields {
-                if value.as_str() == Some(summary) {
-                    continue;
-                }
-                let text = value.as_str().map(str::to_string).unwrap_or_else(|| {
-                    serde_json::to_string_pretty(value).unwrap_or_default()
-                });
-                read_text(ui, &format!("{key}: {text}"), true);
-            }
+        for field in fields() {
+            read_text(ui, &field, true);
         }
         for (index, patch) in patches.iter().enumerate() {
             ui.push_id(("patch", index, patch.path), |ui| patch_view::show(ui, patch, patches.len() > 1));
         }
-        if part["state"]["metadata"]["truncated"] == true {
-            ui.colored_label(AMBER, crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
+        if let Some(warning) = truncated {
+            ui.colored_label(AMBER, warning);
         }
-        let output = tool_output(part);
         if !output.is_empty() {
             let height = line_height(ui);
             ui.add_space(height);
             read_text(ui, &output, true);
         }
-        if let Some(error) = part["state"].get("error").or_else(|| part.get("error")) {
+        if let Some(error) = error {
             ui.colored_label(RED, crate::tr!("Toolfehler"));
             json_read(ui, error);
         }
+    });
+    copy_block(ui, &block, || {
+        let mut text = title(summary);
+        for field in fields() {
+            text.push('\n');
+            text.push_str(&field);
+        }
+        for patch in &patches {
+            text.push('\n');
+            if patches.len() > 1 {
+                text.push_str(patch.path);
+                text.push('\n');
+            }
+            text.push_str(patch.text);
+        }
+        if let Some(warning) = truncated {
+            text.push('\n');
+            text.push_str(warning);
+        }
+        if !output.is_empty() {
+            text.push_str("\n\n");
+            text.push_str(&output);
+        }
+        if let Some(error) = error {
+            text.push('\n');
+            text.push_str(crate::tr!("Toolfehler"));
+            text.push('\n');
+            text.push_str(&serde_json::to_string_pretty(error).unwrap_or_default());
+        }
+        text
     });
 }
 
@@ -2005,6 +2166,44 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opencode_tool_copy_on_hover_copies_full_call_and_output() {
+        use super::*;
+
+        let ctx = egui::Context::default();
+        let mut style = (*ctx.style()).clone();
+        let mut fonts = egui::FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+        ctx.set_fonts(fonts);
+        style.spacing.item_spacing.y = 0.0;
+        ctx.set_style(style);
+        let command = format!("echo {}\necho second line", "x".repeat(130));
+        let output = format!("{}\nlast output page", "first output page\n".repeat(900));
+        let tool = serde_json::json!({"tool":"bash", "state":{
+            "input":{"command":command}, "content":output, "status":"completed"
+        }});
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        let button = std::cell::Cell::new(egui::Pos2::ZERO);
+        let draw = |events| ctx.run(egui::RawInput { events, screen_rect: Some(screen), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                transcript_style(ui);
+                button.set(egui::pos2(ui.available_rect_before_wrap().right() - 15.0, ui.cursor().top() + 12.0));
+                tool_row(ui, &tool);
+            });
+        });
+        let shows_copy = |frame: &egui::FullOutput| frame.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == egui_phosphor::regular::COPY_SIMPLE)
+        });
+        assert!(!shows_copy(&draw(vec![])));
+        let button = button.get();
+        assert!(shows_copy(&draw(vec![egui::Event::PointerMoved(button)])));
+        let press = |pressed| egui::Event::PointerButton {
+            pos: button, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+        };
+        draw(vec![press(true)]);
+        let frame = draw(vec![press(false)]);
+        assert!(frame.platform_output.commands.contains(&egui::OutputCommand::CopyText(format!("$ {command}\n\n{output}"))));
+    }
     use super::*;
     use serde_json::json;
     #[test]

@@ -181,6 +181,11 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
   Aufruf steht `$` statt eines Pfeils. Oben/unten jeweils eine hinterlegte
   Leerzeile in Monospace-Zeilenhöhe.
   Tool- und Eingabeblöcke haben exakt dieselbe linke Kante und volle Breite.
+  Im Verlauf verschiebt Ziehen mit der Maus nicht die Ansicht. Ziehen einer
+  Textauswahl über den oberen oder unteren Rand scrollt weiter und erhält die
+  Auswahl. Mausrad und Scrollleiste bleiben nutzbar.
+  Tool-, Prompt-, Antwort- und Codeblöcke zeigen bei Hover oben rechts eine
+  Kopieraktion; sie kopiert den Blocktext unabhängig vom sichtbaren Abschnitt.
   Patches mit sprachabhängigen Syntaxfarben und Zeilennummern rendern;
   Hinzufügungen/Entfernungen mit eigener Zeilenhinterlegung markieren. Textdateien
   schlicht darstellen, aber ihre Änderungen ebenfalls hervorheben.
