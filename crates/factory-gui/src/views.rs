@@ -2975,7 +2975,9 @@ impl App {
         let finishing_factory_turn = !chat && manual && !native_queue && self.snapshot.as_ref().is_some_and(|s| s.commands.iter().any(|c|
             c.session_root() == root && matches!(c.state, CommandState::Pending | CommandState::Accepted)
                 && c.agent_spec.as_ref().is_some_and(|spec| !spec.manual_turn && !spec.discussion)));
-        let show_composer = reopen.is_some() || reopening || chat || manual && !prompt_blocked && !finishing_factory_turn;
+        // Keep drafts accessible while the Factory turn finishes. Questions
+        // retain their dedicated answer editor instead of a competing composer.
+        let show_composer = reopen.is_some() || reopening || chat || manual && !prompt_blocked;
         let send_blocked = if reopening {
             Some(crate::tr!("Warte, bis die Diskussion gestartet ist."))
         } else if prompt_blocked {

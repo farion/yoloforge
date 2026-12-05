@@ -1313,8 +1313,12 @@ pub fn can_prompt_session(s: &Snapshot, project: ProjectId, root: CommandId) -> 
 pub fn can_take_over_session(s: &Snapshot, project: ProjectId, root: CommandId) -> bool {
     can_prompt_session(s, project, root)
         && !s.session_closures.iter().any(|closure| closure.root_command_id == root)
-        && s.commands.iter().find(|c| c.id == root).is_some_and(|first|
-            s.commands.iter().rev().find(|c| c.stream_id == first.stream_id).is_some_and(|latest|
+        // Context pages may contain only recent continuation turns, not the
+        // original root command. Takeover belongs to the current execution.
+        && s.commands.iter().filter(|c| c.session_root() == root)
+            .max_by_key(|c| (c.created_unix_ms, c.id)).is_some_and(|current|
+            s.commands.iter().filter(|c| c.stream_id == current.stream_id)
+                .max_by_key(|c| (c.created_unix_ms, c.id)).is_some_and(|latest|
                 latest.session_root() == root && is_implementer(latest) && implementer_needs_review_snapshot(latest)
                 && s.tickets.iter().any(|t| t.execution_command == Some(latest.id)
                     && matches!(t.status, TicketState::InProgress | TicketState::Validating | TicketState::ReworkQueued | TicketState::Blocked)

@@ -1257,7 +1257,9 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     draw(&mut app, vec![]);
     open_menu(&mut app);
     assert!(!action().1);
-    assert!(!app.session_prompts.contains_key(&root));
+    assert!(app.session_prompts.contains_key(&root), "Keep the editor available while the Factory turn finishes");
+    assert!(!ctx.data(|d| d.get_temp::<bool>(
+        egui::Id::new(("test-session-prompt-enabled", root)))).unwrap());
 
     let cmd = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0];
     cmd.state = CommandState::Succeeded;
@@ -1276,6 +1278,51 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     app.receive();
     draw(&mut app, vec![]);
     assert!(!app.snapshot.as_ref().unwrap().manual_sessions.contains(&root));
+}
+
+#[test]
+fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
+    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+        let mut app = fixture();
+        app.online = true;
+        let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
+        s.questions.clear();
+        let current = &mut s.commands[0];
+        let root = CommandId::new();
+        current.state = CommandState::Succeeded;
+        let spec = current.agent_spec.as_mut().unwrap();
+        spec.defer_publication = true;
+        spec.continuation = Some(SessionContinuation {
+            root_command_id: root, previous_command_id: root,
+        });
+        let current = current.clone();
+        s.tickets[0].execution_command = Some(current.id);
+        s.tickets[0].status = TicketState::Blocked;
+        s.tickets[0].routing_note = "Reviewer meldet nach drei Nacharbeiten weiterhin ein konkretes Problem.".into();
+        let project = app.settings.project.unwrap();
+        assert!(can_take_over_session(s, project, root));
+        app.open_session(project, root);
+        let ctx = app.backend.context().clone();
+        let draw = |app: &mut App, events| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events, ..Default::default()
+            }, |ctx| app.draw_shell(ctx))
+        };
+        for _ in 0..3 { let _ = draw(&mut app, vec![]); }
+        app.session_prompts.get_mut(&root).expect("Blocked review must not hide chat")
+            .draft.prompt = "Weiter mit dem Interview.".into();
+        let _ = draw(&mut app, vec![]);
+        let submit = ctx.data(|d| d.get_temp::<egui::Rect>(
+            egui::Id::new(("test-session-prompt-submit", root)))).unwrap();
+        assert!(ctx.data(|d| d.get_temp::<bool>(
+            egui::Id::new(("test-session-prompt-enabled", root)))).unwrap());
+        let _ = draw(&mut app, click_events(submit.center()));
+        let [request] = app.settings.pending.as_slice() else { panic!("Expected one chat prompt"); };
+        assert_eq!(request.path, format!("/v1/commands/{root}/manual-prompt"));
+        assert_eq!(request.body["prompt"], "Weiter mit dem Interview.");
+    }
 }
 
 #[test]
