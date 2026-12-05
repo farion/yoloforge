@@ -310,6 +310,7 @@ pub fn router_with_shutdown(
             axum::routing::put(desktop::report_instances),
         )
         .route("/v1/notifications", get(desktop::notifications))
+        .route("/v1/notifications/unread", get(desktop::unread_notifications))
         .route("/v1/notifications/read", post(desktop::mark_notifications))
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
         .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))

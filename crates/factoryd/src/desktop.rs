@@ -557,6 +557,14 @@ pub(super) async fn notifications(
     })
     .await
 }
+pub(super) async fn unread_notifications(
+    app: State<App>,
+    principal: axum::Extension<Principal>,
+    Query(mut query): Query<NotificationQuery>,
+) -> Response {
+    query.unread_only = true;
+    notifications(app, principal, Query(query)).await
+}
 pub(super) async fn mark_notifications(
     State(app): State<App>,
     axum::Extension(p): axum::Extension<Principal>,

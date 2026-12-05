@@ -802,6 +802,17 @@ impl Store {
 }
 
 const RECOVERY_BLOCKED_NOTE: &str = "Automatisches Fortsetzen fehlgeschlagen. Prüfe die Provider-Verbindung und sende anschließend einen Prompt in der bestehenden OpenCode-Session, um manuell fortzusetzen.";
+const LEGACY_EXECUTION_FAILED: &str = "OpenCode execution failed; inspect session history";
+const ROLLOUT_GATEWAY_ERROR: &str = "Provider request failed with HTTP 404: 404 page not found";
+
+fn legacy_rollout_interruption(db: &Connection, command: CommandId) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM
+            (SELECT n.error_message_utf8 FROM archive_messages m JOIN archive_native n USING(sequence)
+             WHERE m.command_id=$1 ORDER BY m.sequence DESC LIMIT 1) last
+            WHERE last.error_message_utf8=convert_to($2,'UTF8'))",
+        params![command.to_string(), ROLLOUT_GATEWAY_ERROR], |r| r.get(0))?)
+}
 
 pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
     // Legacy runners do not archive commands whose prompt was never submitted.
@@ -813,14 +824,20 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
              LEFT JOIN archive_status a ON a.command_id=c.id
               WHERE t.project_id=$1 AND t.status IN ('in_progress','blocked')
                AND c.state='failed' AND c.kind='run_agent'
-                AND cr.session_stopped
+                AND (cr.session_stopped OR (
+                    cr.agent_summary_utf8=convert_to($3,'UTF8')
+                    AND EXISTS(SELECT 1 FROM
+                        (SELECT n.error_message_utf8 FROM archive_messages m
+                         JOIN archive_native n USING(sequence)
+                         WHERE m.command_id=c.id ORDER BY m.sequence DESC LIMIT 1) last
+                        WHERE last.error_message_utf8=convert_to($4,'UTF8'))))
                 AND t.routing_note IS DISTINCT FROM $2
                AND (COALESCE(a.final_scan_complete,false)
                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
               ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25",
-            [project.to_string(), RECOVERY_BLOCKED_NOTE.into()])?
+            [project.to_string(), RECOVERY_BLOCKED_NOTE.into(), LEGACY_EXECUTION_FAILED.into(), ROLLOUT_GATEWAY_ERROR.into()])?
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
@@ -970,7 +987,10 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     let skills = super::skills::for_ticket(tx, id, ticket.project_id)?;
     let mcps = super::mcp::for_ticket(tx, id, ticket.project_id)?;
     let mut git = failed.workspace_spec.as_ref().and_then(|s| s.target_git.clone());
-    let continue_session = session_stopped_without_result(&failed.result) && git.is_none();
+    let legacy_outage = automatic
+        && matches!(&failed.result, Some(CommandOutput::Agent { agent }) if agent.summary == LEGACY_EXECUTION_FAILED)
+        && legacy_rollout_interruption(tx, failed.id)?;
+    let continue_session = (session_stopped_without_result(&failed.result) || legacy_outage) && git.is_none();
     if !automatic && continue_session && is_implementer(&failed)
         && failed.agent_spec.as_ref().is_some_and(|spec| !spec.read_only)
         && !super::manual_sessions::held(tx, owner.id)?
@@ -1002,7 +1022,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
             // Only a positively identified provider outage resumes a manually
             // controlled session automatically, never an explicit user stop.
             if !matches!(&failed.result, Some(CommandOutput::Agent { agent })
-                if agent.summary == PROVIDER_INTERRUPTED_SUMMARY) {
+                if agent.summary == PROVIDER_INTERRUPTED_SUMMARY) && !legacy_outage {
                 return Err(StoreError::WorkConflict);
             }
             let (_, updated) = Store::prompt_manual_session_in(tx, failed.session_root(), &PromptSession {

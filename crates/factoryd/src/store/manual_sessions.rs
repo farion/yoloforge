@@ -427,6 +427,15 @@ impl Store {
         let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
         spec.images = body.images.clone();
         spec.files = body.files.clone();
+        if !discussion && previous.state == CommandState::Failed
+            && body.prompt.trim().eq_ignore_ascii_case("continue")
+            && !previous.requires_target_git()
+            && previous.agent_spec.as_ref().is_some_and(|spec| !spec.read_only && spec.role.is_empty()) {
+            // Older runners recognize only this established recovery prompt.
+            // Preserve the actual user text for the transcript.
+            spec.user_prompt = Some(body.prompt.clone());
+            spec.prompt = INTENT_RECOVERY_PROMPT.into();
+        }
         if discussion {
             discussion_spec(&mut command)?;
             let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;

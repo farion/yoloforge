@@ -4834,6 +4834,28 @@ fn assignment_hides_closed_sessions_and_uses_opencode_titles() {
 }
 
 #[test]
+fn selected_execution_details_survive_compact_session_refreshes() {
+    let mut app=fixture();
+    let full=app.snapshot.as_ref().unwrap().commands[0].clone();
+    app.open_session(app.settings.project.unwrap(),full.session_root());
+    let compact=Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].agent_spec.as_mut().unwrap();
+    compact.prompt.clear();
+    compact.user_prompt=None;
+    app.backend.emit_for_test(crate::backend::Event::SessionExecution(full.session_root(),full.id,Ok(full.clone())));
+    app.receive();
+    assert_eq!(app.tabs[0].execution_details[&full.id],full);
+    let snapshot=app.snapshot.as_ref().unwrap();
+    app.backend.emit_for_test(crate::backend::Event::SessionContext(full.session_root(),None,
+        Ok(factory_protocol::desktop_reads::SessionContext {
+            streams:snapshot.streams.clone(),commands:snapshot.commands.clone(),
+            questions:Vec::new(),next_before:None,
+        })));
+    app.receive();
+    assert_eq!(app.tabs[0].execution_details[&full.id].agent_spec.as_ref().unwrap().prompt,"Test");
+    assert!(app.snapshot.as_ref().unwrap().commands[0].agent_spec.as_ref().unwrap().prompt.is_empty());
+}
+
+#[test]
 fn inactive_intent_tab_keeps_its_caption_when_paged_context_disappears() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());

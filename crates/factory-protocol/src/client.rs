@@ -420,8 +420,7 @@ impl FactoryClient {
         Self::decode(request.send().await).await
     }
     pub async fn unread_notifications(&self, before: Option<u64>) -> Result<NotificationPage, ClientError> {
-        let mut request = self.http.get(format!("{}/v1/notifications", self.base))
-            .query(&[("unread_only", true)]);
+        let mut request = self.http.get(format!("{}/v1/notifications/unread", self.base));
         if let Some(before) = before { request = request.query(&[("before", before)]); }
         Self::decode(request.send().await).await
     }
