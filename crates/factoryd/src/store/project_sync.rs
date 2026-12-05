@@ -1,4 +1,12 @@
 use super::*;
+
+pub(super) fn confirmed_checkout_base(db: &Connection, project: ProjectId) -> Result<String> {
+    db.query_row("SELECT s.head FROM project_sync s JOIN active_projects p ON p.id=s.project_id
+        WHERE s.project_id=$1 AND p.repository='factory:managed' AND s.head IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=s.project_id)",
+        [project.to_string()], |row| row.get(0)).optional()?
+        .ok_or(StoreError::Invalid("Zuerst den bestätigten Factory-Stand in Sync klären."))
+}
 use factory_protocol::project_sync as wire;
 use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
 
@@ -72,22 +80,41 @@ mod tests {
     }
 
     #[test]
-    fn bootstrap_merges_compatible_histories_and_keeps_both_tips() {
-        let (dir, root, left, right) = history();
+    fn bootstrap_does_not_confirm_a_cache_while_a_configured_source_is_missing() {
+        let (dir, _, left, right) = history();
+        let project: Project = serde_json::from_value(serde_json::json!({
+            "id":ProjectId::new(), "revision":1, "name":"Legacy", "repository":"https://example.invalid/repo.git",
+            "base_branch":"main", "created_unix_ms":0
+        })).unwrap();
+        let mut state = wire::State { bootstrap_ms: 1, ..Default::default() };
+        state.observed.insert("runner/cache".into(), left.clone());
+        evaluate_bootstrap(dir.path(), &project, &mut state, 10_000).unwrap();
+        assert!(state.head.is_none());
+        assert!(state.conflict.is_empty());
+        state.observed.insert("external".into(), right.clone());
+        evaluate_bootstrap(dir.path(), &project, &mut state, 10_001).unwrap();
+        assert!(state.head.is_none());
+        assert_eq!(state.conflict.len(), 2);
+        state.observed.insert("external".into(), left.clone());
+        evaluate_bootstrap(dir.path(), &project, &mut state, 10_002).unwrap();
+        assert_eq!(state.head, Some(left));
+    }
+
+    #[test]
+    fn bootstrap_waits_for_a_choice_even_for_cleanly_mergeable_tips() {
+        let (dir, _, left, right) = history();
         let mut s = wire::State { bootstrap_ms: 1, ..Default::default() };
         s.observed.insert("one/cache".into(), left.clone());
         evaluate(dir.path(), &mut s, 2).unwrap();
         assert!(s.head.is_none());
         s.observed.insert("two/cache".into(), right.clone());
         evaluate(dir.path(), &mut s, 3).unwrap();
-        let merged = s.head.as_deref().unwrap();
-        assert_ne!(merged, root);
-        assert!(ancestor(dir.path(), &left, merged).unwrap());
-        assert!(ancestor(dir.path(), &right, merged).unwrap());
-        assert!(s.conflict.is_empty());
+        assert!(s.head.is_none());
+        assert!(s.conflict.contains(&left));
+        assert!(s.conflict.contains(&right));
         let before = s.clone();
         evaluate(dir.path(), &mut s, 4).unwrap();
-        assert_eq!(s, before, "Repeated observations must not create merge churn");
+        assert_eq!(s, before, "Repeated observations must not choose a source");
     }
 
     #[test]
@@ -97,7 +124,7 @@ mod tests {
         s.observed.insert("one/cache".into(), left.clone());
         s.observed.insert("external".into(), right.clone());
         evaluate(dir.path(), &mut s, 10_000).unwrap();
-        assert!(ancestor(dir.path(), &left, s.head.as_deref().unwrap()).unwrap());
+        assert_eq!(s.head, Some(root));
         s.head = Some(left.clone());
         s.replace.insert("external".into(), right);
         evaluate(dir.path(), &mut s, 11_000).unwrap();
@@ -123,11 +150,67 @@ mod tests {
         s.observed.insert("b/cache".into(), tips[1].clone());
         evaluate(dir.path(), &mut s, 10_000).unwrap();
         assert_eq!(s.head, Some(root));
-        assert_eq!(s.conflict.len(), 2);
+        assert_eq!(s.conflict.len(), 3);
         assert!(tips.iter().all(|tip| s.conflict.contains(tip)));
         let before = s.clone();
         evaluate(dir.path(), &mut s, 20_000).unwrap();
         assert_eq!(s, before, "A failed merge must not silently pick a winner");
+    }
+
+    #[test]
+    fn clean_queue_merge_is_deterministic_and_contains_both_tips() {
+        let (dir, root, left, right) = history();
+        assert_eq!(merge_tips(dir.path(), &root, &[left.clone()]).unwrap(), Some(left.clone()));
+        let merge = merge_tips(dir.path(), &left, &[right.clone()]).unwrap().unwrap();
+        assert!(ancestor(dir.path(), &left, &merge).unwrap());
+        assert!(ancestor(dir.path(), &right, &merge).unwrap());
+        assert_eq!(merge_tips(dir.path(), &left, &[right]).unwrap(), Some(merge));
+    }
+
+    #[test]
+    fn stale_proposal_approval_requeues_original_commit_after_an_unrelated_entry_advances_head() {
+        use wire::IntegrationStatus::*;
+        let (history, root, submitted, later) = history();
+        let proposed = merge_tips(history.path(), &submitted, std::slice::from_ref(&later)).unwrap().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open_test(&directory.path().join("queue.db")).unwrap();
+        let project = store.create_project(CreateProject {
+            request_id: RequestId::new(), name: "Queue".into(), key: None, logo: None,
+            repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        }).unwrap().id;
+        let repo = store.sync_repo(project, &root).unwrap();
+        let runner = RunnerId::new();
+        checked(&repo, &["-c", "protocol.file.allow=always", "fetch", history.path().to_str().unwrap(), &root]).unwrap();
+        keep(&repo, &root).unwrap();
+        save_fixture(&store, project, &wire::State { head: Some(root.clone()), revision: 1, ..Default::default() });
+        let submit = |oid: &str| {
+            keep(history.path(), oid).unwrap();
+            let bundle = directory.path().join(format!("{oid}.bundle"));
+            checked(history.path(), &["bundle", "create", bundle.to_str().unwrap(), &format!("refs/factory/commits/{oid}")]).unwrap();
+            store.submit_personal(project, wire::PersonalSubmission { oid: oid.into(), runner }, &bundle).unwrap()
+        };
+        let original = submit(&submitted);
+        checked(&repo, &["-c", "protocol.file.allow=always", "fetch", history.path().to_str().unwrap(), &proposed]).unwrap();
+        keep(&repo, &proposed).unwrap();
+        // Fixture for a retained Merger proposal, not an operator approval.
+        store.0.get().unwrap().execute("UPDATE project_integrations SET status='proposed',base_oid=$1,resolution_oid=$2 WHERE sequence=$3",
+            params![root,proposed,original.sequence]).unwrap();
+        let newer = submit(&later);
+        assert!(newer.sequence > original.sequence);
+        store.integration_tick().unwrap();
+        assert_eq!(state(&store.0.get().unwrap(), project).unwrap().unwrap().head.as_deref(), Some(later.as_str()));
+        let stale = store.approve_resolution(project, original.sequence,
+            wire::ApproveResolution { base: root, resolution: proposed.clone() }).unwrap();
+        assert_eq!(stale.status, Queued);
+        assert_eq!(stale.oid, submitted);
+        assert!(stale.resolution.is_none());
+        assert_eq!(state(&store.0.get().unwrap(), project).unwrap().unwrap().head.as_deref(), Some(later.as_str()));
+        store.integration_tick().unwrap();
+        let page = store.integrations(project, wire::IntegrationQuery::default()).unwrap();
+        let entry = page.entries.iter().find(|row| row.sequence == original.sequence).unwrap();
+        assert_eq!(entry.status, Integrated);
+        assert_eq!(entry.base.as_deref(), Some(later.as_str()));
+        assert_ne!(entry.result.as_deref(), Some(proposed.as_str()));
     }
 
     #[test]
@@ -148,12 +231,12 @@ mod tests {
             keep(gitdir.path(), oid).unwrap();
             let path = dir.path().join(format!("{oid}.bundle"));
             checked(gitdir.path(), &["bundle", "create", path.to_str().unwrap(), &format!("refs/factory/commits/{oid}")]).unwrap();
-            store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into(), error: None }, Some(&path)).unwrap()
+            store.sync_offer(a, project.id, wire::Input { registration: RegistrationId::new(), source: "cache".into(), oid: oid.into(), error: None }, Some(&path))
         };
-        assert!(offer(&root).head.is_none());
+        assert!(offer(&root).unwrap().head.is_none());
         let wake = store.scheduler_wakeup();
         assert!(wake.notified().now_or_never().is_some());
-        assert!(offer(&root).head.is_none());
+        assert!(offer(&root).unwrap().head.is_none());
         assert!(wake.notified().now_or_never().is_none());
         {
             let mut db = store.0.get().unwrap();
@@ -176,7 +259,13 @@ mod tests {
         store.sync_ack(b, project.id, &root).unwrap();
         assert!(wake.notified().now_or_never().is_some());
         assert_eq!(ready(&store.0.get().unwrap(), project.id, None, &root).unwrap(), vec![b]);
-        assert_eq!(offer(&left).head.as_deref(), Some(left.as_str()));
+        assert!(offer(&left).is_err(), "Runner offers must not advance a confirmed Factory base");
+        let submission = store.submit_personal(project.id, wire::PersonalSubmission { oid: left.clone(), runner: a },
+            &dir.path().join(format!("{left}.bundle"))).unwrap();
+        assert_eq!(submission.status, wire::IntegrationStatus::Queued);
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().head.as_deref(), Some(root.as_str()));
+        store.integration_tick().unwrap();
+        assert_eq!(state(&store.0.get().unwrap(), project.id).unwrap().unwrap().head.as_deref(), Some(left.as_str()));
         assert!(store.sync_ack(b, project.id, &root).is_err());
         assert!(ready(&store.0.get().unwrap(), project.id, None, &left).unwrap().is_empty());
         store.sync_ack(a, project.id, &left).unwrap();
@@ -221,16 +310,19 @@ mod tests {
             keep(&repo, oid).unwrap();
         }
         let initial = wire::State {
-            head: Some(root.clone()), conflict: vec![left.clone(), right.clone()], revision: 3,
+            head: Some(root.clone()), conflict: vec![root.clone(), left.clone(), right.clone()], revision: 3,
             observed: [(format!("{}/cache", runners[0]), left.clone()), (format!("{}/cache", runners[1]), right.clone())].into(),
             blocked: [(runners[0].to_string(), "Local conflict".into())].into(),
             ..Default::default()
         };
         save_fixture(&store,project.id,&initial);
         let request = RequestId::new();
-        let repair = || wire::Repair { request_id: request, revision: 3, runners: runners.to_vec() };
+        assert!(store.repair_sync(project.id, wire::Repair {
+            request_id: RequestId::new(), revision: 3, runners: runners.to_vec(), selected: None,
+        }).is_err());
+        let repair = || wire::Repair { request_id: request, revision: 3, runners: runners.to_vec(), selected: Some(root.clone()) };
         let queued = store.repair_sync(project.id, repair()).unwrap();
-        assert_eq!(queued.head, Some(root.clone()), "The confirmed base wins, not an arbitrary conflict tip");
+        assert_eq!(queued.head, Some(root.clone()), "The explicitly selected base is retained");
         assert!(queued.conflict.is_empty());
         assert_eq!(queued.repairs.len(), 2);
         assert!(queued.blocked.is_empty(), "Old checkout failures are superseded by the pending repair");
@@ -482,7 +574,7 @@ fn save(db: &Transaction<'_>, id: ProjectId, s: &wire::State) -> Result<()> {
     super::project_sync_storage::save(db,id,s)
 }
 
-fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
+pub(super) fn git(repo: &Path, args: &[&str]) -> Result<(bool, String)> {
     git_env(repo, args, &[])
 }
 
@@ -501,12 +593,12 @@ fn git_env(repo: &Path, args: &[&str], env: &[(&str, &str)]) -> Result<(bool, St
     Ok((output.status.success(), String::from_utf8_lossy(&output.stdout).trim().into()))
 }
 
-fn checked(repo: &Path, args: &[&str]) -> Result<String> {
+pub(super) fn checked(repo: &Path, args: &[&str]) -> Result<String> {
     let (ok, out) = git(repo, args)?;
     if ok { Ok(out) } else { Err(StoreError::Invalid("Git-Projektstand konnte nicht synchronisiert werden")) }
 }
 
-fn keep(repo: &Path, oid: &str) -> Result<()> {
+pub(super) fn keep(repo: &Path, oid: &str) -> Result<()> {
     if !valid_git_oid(oid) || checked(repo, &["cat-file", "-t", oid])? != "commit" {
         return Err(StoreError::Invalid("Ungültiger Basiscommit"));
     }
@@ -514,51 +606,24 @@ fn keep(repo: &Path, oid: &str) -> Result<()> {
     Ok(())
 }
 
-fn ancestor(repo: &Path, left: &str, right: &str) -> Result<bool> {
+pub(super) fn ancestor(repo: &Path, left: &str, right: &str) -> Result<bool> {
     Ok(left == right || git(repo, &["merge-base", "--is-ancestor", left, right])?.0)
 }
 
-fn evaluate(repo: &Path, s: &mut wire::State, now: u64) -> Result<()> {
+fn evaluate(_repo: &Path, s: &mut wire::State, now: u64) -> Result<()> {
     let mut tips = s.observed.iter().filter(|(key, tip)| s.replace.get(*key) != Some(*tip))
         .map(|(_, oid)| oid.clone()).collect::<Vec<_>>();
     if let Some(head) = &s.head { tips.push(head.clone()); }
     tips.sort();
     tips.dedup();
-    let mut independent = Vec::new();
-    for tip in &tips {
-        let mut superseded = false;
-        for other in tips.iter().filter(|other| *other != tip) {
-            superseded |= ancestor(repo, tip, other)?;
-        }
-        if !superseded { independent.push(tip.clone()); }
+    if tips.len() == 1 && now >= s.bootstrap_ms.saturating_add(5_000) {
+        s.head = tips.first().cloned();
     }
-    if independent.len() == 1 && (s.head.is_some() || now >= s.bootstrap_ms.saturating_add(5_000)) {
-        s.head = independent.pop();
-    } else if independent.len() > 1 && s.head.is_none() {
-        let mut args = vec!["merge-base", "--all", "--octopus"];
-        args.extend(independent.iter().map(String::as_str));
-        let (_, bases) = git(repo, &args)?;
-        if valid_git_oid(&bases) && independent.iter().all(|tip| ancestor(repo, &bases, tip).unwrap_or(false)) {
-            keep(repo, &bases)?;
-            s.head = Some(bases);
-        }
-    }
-    s.conflict = if independent.len() > 1 { independent } else { Vec::new() };
-    // Reconcile committed main histories centrally. Original source commits
-    // remain retained; a real content conflict never selects a losing branch.
-    if let Some(head) = &s.head {
-        if !s.conflict.is_empty() {
-            if let Some(merged) = merge_tips(repo, head, &s.conflict)? {
-                keep(repo, &merged)?;
-                s.head = Some(merged);
-                s.conflict.clear();
-            }
-        }
-    }
+    s.conflict = if tips.len() > 1 { tips } else { Vec::new() };
     Ok(())
 }
 
-fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Option<String>> {
+pub(super) fn merge_tips(repo: &Path, base: &str, tips: &[String]) -> Result<Option<String>> {
     let mut merged = base.to_owned();
     for tip in tips {
         if ancestor(repo, tip, &merged)? { continue; }
@@ -588,7 +653,24 @@ fn project(db: &Connection, id: ProjectId) -> Result<Project> {
     super::relational::load_project(db,id)
 }
 
+fn mark_managed(db: &Transaction<'_>, mut project: Project, state: &wire::State) -> Result<()> {
+    if project.repository == "factory:managed" || state.head.is_none() || !state.conflict.is_empty() {
+        return Ok(());
+    }
+    // Keep old locations and setup data intact for already issued commands.
+    if super::work::absolute_runner_path(&project.repository) {
+        if let Some(setup) = &project.setup {
+            project.mirrors.entry(setup.runner_id).or_insert_with(|| ProjectMirror { path: project.repository.clone() });
+        }
+    }
+    project.repository = "factory:managed".into();
+    project.revision.0 = project.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
+    super::relational::save_project(db, &project)?;
+    event(db, "project.updated", project.id.to_string(), &project)
+}
+
 fn sources(p: &Project, runner: RunnerId, state: wire::State) -> wire::Project {
+    let authoritative = state.head.is_some() && state.conflict.is_empty();
     let mut local = Vec::new();
     if let Some(binding) = p.runner_bindings.get(&runner).filter(|b| super::work::absolute_runner_path(&b.repository_path)) {
         local.push(binding.repository_path.clone());
@@ -599,13 +681,41 @@ fn sources(p: &Project, runner: RunnerId, state: wire::State) -> wire::Project {
     }
     local.sort();
     local.dedup();
+    let personal = if authoritative { std::mem::take(&mut local) } else { Vec::new() };
     wire::Project {
         id: p.id, branch: p.base_branch.clone(), local,
-        legacy: p.setup.as_ref().filter(|s| s.runner_id == runner).map(|s| s.repository_source.clone()),
-        external: valid_external(&p.repository).then(|| p.repository.clone()),
-        initialize: p.repository == "factory:managed" && p.setup.as_ref().is_none_or(|s| s.runner_id == runner),
+        legacy: p.setup.as_ref().filter(|s| !authoritative && s.runner_id == runner).map(|s| s.repository_source.clone()),
+        external: (!authoritative && valid_external(&p.repository)).then(|| p.repository.clone()),
+        initialize: !authoritative && p.repository == "factory:managed" && p.setup.is_none()
+            && p.runner_bindings.is_empty() && p.mirrors.is_empty(),
+        authoritative, personal,
         state,
     }
+}
+
+fn missing_bootstrap_evidence(project: &Project, observed: &BTreeMap<String, String>) -> bool {
+    if valid_external(&project.repository) && !observed.contains_key("external") {
+        return true;
+    }
+    let setup_runner = project.setup.as_ref().map(|setup| setup.runner_id);
+    if super::work::absolute_runner_path(&project.repository) && setup_runner.is_none() {
+        return true;
+    }
+    project.runner_bindings.keys().copied().chain(project.mirrors.keys().copied())
+        .chain(setup_runner).any(|runner| {
+            let spec = sources(project, runner, wire::State::default());
+            spec.local.iter().any(|path| !observed.contains_key(&format!(
+                "{runner}/local/{:x}", Sha256::digest(path.as_bytes()))))
+                || (spec.legacy.is_some() && spec.local.is_empty()
+                    && !observed.contains_key(&format!("{runner}/legacy")))
+        })
+}
+
+fn evaluate_bootstrap(repo: &Path, project: &Project, state: &mut wire::State, now: u64) -> Result<()> {
+    let defer = state.head.is_none() && missing_bootstrap_evidence(project, &state.observed);
+    evaluate(repo, state, now)?;
+    if defer { state.head = None; }
+    Ok(())
 }
 
 fn valid_external(url: &str) -> bool {
@@ -613,17 +723,71 @@ fn valid_external(url: &str) -> bool {
 }
 
 impl Store {
+    pub(super) fn verify_git_root(&self, root: &Path) -> anyhow::Result<()> {
+        let db = self.0.read().map_err(|_| anyhow::anyhow!("Cannot verify Factory Git storage"))?;
+        // A cutover is explicit startup maintenance, not a scheduler query.
+        // Read a bounded page and also check the complete object graph in each copied store.
+        let mut cursor = String::new();
+        loop {
+            let projects = db.prepare("SELECT project_id,head FROM project_sync WHERE project_id>$1 ORDER BY project_id LIMIT 32")?
+                .query_map([&cursor], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)))?
+                .collect::<pg::Result<Vec<_>>>()?;
+            if projects.is_empty() { break; }
+            for (project, head) in projects {
+                let repo = root.join(&project);
+                let mut oid_cursor = String::new();
+                let mut first = true;
+                loop {
+                    let oids = db.prepare("SELECT oid FROM (
+                        SELECT head AS oid FROM project_sync WHERE project_id=$1 AND head>$2
+                        UNION SELECT observed_oid FROM project_sync_sources WHERE project_id=$1 AND observed_oid>$2
+                        UNION SELECT replaced_oid FROM project_sync_sources WHERE project_id=$1 AND replaced_oid>$2
+                        UNION SELECT oid FROM project_sync_conflicts WHERE project_id=$1 AND oid>$2
+                        UNION SELECT oid FROM project_integrations WHERE project_id=$1 AND oid>$2
+                        UNION SELECT resolution_oid FROM project_integrations WHERE project_id=$1 AND resolution_oid>$2
+                        UNION SELECT result_oid FROM project_integrations WHERE project_id=$1 AND result_oid>$2
+                    ) commits ORDER BY oid LIMIT 128")?.query_map(params![project,oid_cursor], |r| r.get::<_, String>(0))?
+                        .collect::<pg::Result<Vec<_>>>()?;
+                    if oids.is_empty() { break; }
+                    if first {
+                        first = false;
+                        anyhow::ensure!(git(&repo, &["rev-parse", "--is-bare-repository"]).ok() == Some((true,"true".into())),
+                            "Cannot switch Factory Git storage: copy the bare repository to {}", repo.display());
+                    }
+                    for oid in oids {
+                        let pin = format!("refs/factory/commits/{oid}");
+                        anyhow::ensure!(valid_git_oid(&oid) && git(&repo, &["rev-parse", "--verify", &pin]).ok() == Some((true, oid.clone())),
+                            "Cannot switch Factory Git storage: {} lacks retained commit {oid}", repo.display());
+                        oid_cursor = oid;
+                    }
+                }
+                if head.is_some() || !first {
+                    anyhow::ensure!(git(&repo, &["fsck", "--full", "--no-dangling"]).is_ok_and(|(ok, _)| ok),
+                        "Cannot switch Factory Git storage: copy and verify {}", repo.display());
+                }
+                cursor = project;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn repair_sync(&self, id: ProjectId, input: wire::Repair) -> Result<wire::State> {
         if input.runners.len() > 128 {
             return Err(StoreError::Invalid("Zu viele Runner für einen Sync-Auftrag"));
         }
         let result = self.mutate(input.request_id, &format!("project.sync.repair/{id}"), &input, |db| {
-            project(db, id)?;
+            let config = project(db, id)?;
             let mut s = state(db, id)?.ok_or(StoreError::NotFound)?;
             if s.revision != input.revision { return Err(StoreError::WorkConflict); }
-            // The previously confirmed Factory base wins. During first bootstrap,
-            // choose one retained source deterministically rather than ask for hashes.
-            let head = s.head.clone().or_else(|| s.conflict.first().cloned())
+            let head = if s.head.is_none() && s.conflict.is_empty() && input.selected.is_some() {
+                input.selected.clone().filter(|oid| s.observed.values().any(|tip| tip == oid))
+            } else if s.conflict.is_empty() {
+                if input.selected.is_some() { return Err(StoreError::WorkConflict); }
+                s.head.clone()
+            } else {
+                Some(input.selected.clone().filter(|oid| s.conflict.contains(oid))
+                    .ok_or(StoreError::Invalid("In Sync ausdrücklich eine gespeicherte Projektquelle auswählen"))?)
+            }
                 .ok_or(StoreError::Invalid("Noch kein gespeicherter Projektstand vorhanden"))?;
             let repo = self.sync_repo(id, &head)?;
             keep(&repo, &head)?;
@@ -643,6 +807,7 @@ impl Store {
             }
             s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
             save(db, id, &s)?;
+            mark_managed(db, config, &s)?;
             append_event(db, "project.sync", &id.to_string(), &s.revision)?;
             Ok(s)
         });
@@ -679,7 +844,7 @@ impl Store {
         let db = self.0.read().map_err(|_| StoreError::Internal)?;
         Overview::load(&db, states(&db)?, super::super::unix_ms())
     }
-    fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
+    pub(super) fn sync_repo(&self, id: ProjectId, oid: &str) -> Result<PathBuf> {
         let repo = self.3.join(id.to_string());
         fs::create_dir_all(&repo).map_err(|_| StoreError::Internal)?;
         if !repo.join("HEAD").is_file() {
@@ -705,7 +870,7 @@ impl Store {
             if !s.conflict.is_empty()
                 || s.head.is_none() && s.bootstrap_ms != 0 && now >= s.bootstrap_ms.saturating_add(5_000) {
                 if let Some(oid) = s.observed.values().next() {
-                    evaluate(&self.sync_repo(p.id, oid)?, &mut s, now)?;
+                    evaluate_bootstrap(&self.sync_repo(p.id, oid)?, &p, &mut s, now)?;
                     if existing.as_ref() != Some(&s) {
                         s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
                     }
@@ -714,6 +879,12 @@ impl Store {
             if existing.is_none_or(|before| before.revision != s.revision) {
                 save(&db, p.id, &s)?;
                 append_event(&db, "project.sync", &p.id.to_string(), &s.revision)?;
+            }
+            if let Some(head) = s.head.as_deref().filter(|_| s.conflict.is_empty() && p.repository != "factory:managed") {
+                let repo = self.3.join(p.id.to_string());
+                if repo.is_dir() && git(&repo, &["cat-file", "-e", &format!("{head}^{{commit}}")])?.0 {
+                    mark_managed(&db, p.clone(), &s)?;
+                }
             }
             let mut spec = sources(&p, runner, s);
             if spec.initialize {
@@ -732,6 +903,9 @@ impl Store {
 
     pub(crate) fn sync_offer(&self, runner: RunnerId, id: ProjectId, input: wire::Input, bundle: Option<&Path>) -> Result<wire::State> {
         let source_key = |spec: &wire::Project| -> Result<String> {
+            if spec.authoritative {
+                return Err(StoreError::Invalid("Bestätigter Factory-Stand: Änderungen müssen zur Projektintegration eingereicht werden"));
+            }
             if input.source == "external" && spec.external.is_some() {
                 Ok("external".into())
             } else if input.source == "cache" || (input.source == "legacy" && spec.legacy.is_some()) {
@@ -778,7 +952,7 @@ impl Store {
             s.observed.insert(key, input.oid);
             let now = super::super::unix_ms();
             if s.bootstrap_ms == 0 { s.bootstrap_ms = now; }
-            evaluate(&repo, &mut s, now)?;
+            evaluate_bootstrap(&repo, &current, &mut s, now)?;
             s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
             save(&db, id, &s)?;
             append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
@@ -795,7 +969,9 @@ impl Store {
         let s = state(&db, id)?.ok_or(StoreError::NotFound)?;
         // Conflict tips must be retrievable too: otherwise the prescribed
         // manual merge cannot be performed on a runner that lacks those commits.
-        if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) && !s.conflict.iter().any(|tip| tip == oid) {
+        if !valid_git_oid(oid) || s.head.as_deref() != Some(oid) && !s.conflict.iter().any(|tip| tip == oid)
+            && !db.query_row("SELECT EXISTS(SELECT 1 FROM project_integrations WHERE project_id=$1 AND (oid=$2 OR base_oid=$2))",
+                params![id.to_string(),oid], |r| r.get::<_, bool>(0))? {
             return Err(StoreError::WorkConflict);
         }
         let repo = self.sync_repo(id, oid)?;
@@ -865,39 +1041,7 @@ impl Store {
     }
 
     pub(crate) fn resolve_sync(&self, id: ProjectId, input: wire::Resolve) -> Result<wire::State> {
-        let mut connection = self.0.get().map_err(|_| StoreError::Internal)?;
-        let db = connection.transaction()?;
-        project(&db, id)?;
-        let mut s = state(&db, id)?.ok_or(StoreError::NotFound)?;
-        if s.revision != input.revision || s.conflict.len() < 2 { return Err(StoreError::WorkConflict); }
-        let repo = self.sync_repo(id, &s.conflict[0])?;
-        let selected = if let Some(oid) = input.commit {
-            if !s.conflict.contains(&oid) { return Err(StoreError::Invalid("Commit gehört nicht zu diesem Konflikt")); }
-            for (source, tip) in &s.observed {
-                if !ancestor(&repo, tip, &oid)? { s.replace.insert(source.clone(), tip.clone()); }
-            }
-            oid
-        } else {
-            let mut merged = s.conflict[0].clone();
-            for tip in &s.conflict[1..] {
-                let (clean, out) = git(&repo, &["merge-tree", "--write-tree", &merged, tip])?;
-                let tree = out.lines().next().unwrap_or_default();
-                if !clean || !valid_git_oid(tree) {
-                    return Err(StoreError::Invalid("Git-Dateikonflikte: Stände im Projektordner manuell zusammenführen und den Merge committen oder einen Stand in der Inbox auswählen"));
-                }
-                merged = checked(&repo, &["commit-tree", tree, "-p", &merged, "-p", tip, "-m", "Merge Factory project bases"])?;
-            }
-            merged
-        };
-        keep(&repo, &selected)?;
-        s.head = Some(selected);
-        s.conflict.clear();
-        s.revision=s.revision.checked_add(1).ok_or(StoreError::Internal)?;
-        save(&db, id, &s)?;
-        append_event(&db, "project.sync", &id.to_string(), &s.revision)?;
-        db.commit()?;
-        drop(connection);
-        self.wake_scheduler();
-        Ok(s)
+        let selected = input.commit.ok_or(StoreError::Invalid("In Sync ausdrücklich eine gespeicherte Projektquelle auswählen"))?;
+        self.repair_sync(id, wire::Repair { request_id: RequestId::new(), revision: input.revision, runners: vec![], selected: Some(selected) })
     }
 }

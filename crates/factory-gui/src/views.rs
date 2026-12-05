@@ -1545,6 +1545,10 @@ impl App {
                     design::routing_note_spacing(ui);
                     ui.colored_label(design::history_color(task_routing_level(note), ui.visuals().text_color()), note);
                 }
+                if t.routing_note == INTEGRATION_WAITING_NOTE && ui.link(crate::tr!("Zu Sync")).clicked() {
+                    self.set_project(Some(t.project_id));
+                    self.set_page(Page::Synchronization);
+                }
                 if let Some(c) = task_command(&s, t) {
                     ui.horizontal_wrapped(|ui| {
                         if ui.button("Log").clicked() {
@@ -1586,7 +1590,7 @@ impl App {
         // A confirmed cache base does not prove that the local checkouts have
         // caught up. Never hide failed sync behind an older usable base.
         let sync_conflict = s.project_sync.get(&project)
-            .filter(|state| !state.conflict.is_empty() || !state.blocked.is_empty());
+            .filter(|state| state.head.is_none() || !state.conflict.is_empty() || !state.blocked.is_empty());
         let tabs = [
             (crate::tr!("Offen"), if filter == InboxFilter::Problems { 0 } else { current.len() + discussions.iter().filter(|d| d.open).count() }
                 + if filter == InboxFilter::Questions { 0 } else { inbox_problems(&s, project).count() + usize::from(sync_conflict.is_some()) }),
@@ -1717,7 +1721,14 @@ impl App {
                                 .map(|r| r.name.as_str()).unwrap_or("Runner");
                             ui.label(format!("{name}: {reason}"));
                         }
-                        if !state.conflict.is_empty() {
+                        if server_supports(&s, factory_protocol::project_sync::INTEGRATION_CAPABILITY) {
+                            if !state.conflict.is_empty() {
+                                ui.label(crate::tr!("Zuerst einen Projektstand auswählen. Andere Commits bleiben gespeichert."));
+                            } else if state.head.is_none() {
+                                ui.label(crate::tr!("Runner mit Zugriff auf die bisherige Git-Quelle verbinden, damit die Factory den Stand prüfen kann."));
+                            }
+                            if ui.link(crate::tr!("Zu Sync")).clicked() { self.set_page(Page::Synchronization); }
+                        } else if !state.conflict.is_empty() {
                             ui.label(crate::tr!("Die Projektstände sind gesichert. Führe sie zusammen; bei Git-Dateikonflikten löse die Konflikte im Projektordner und committe den Merge."));
                             let merge = design::button(ui, egui::Button::new(crate::tr!("Stände zusammenführen")), design::offline(self.online));
                             #[cfg(test)]

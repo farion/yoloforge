@@ -3773,7 +3773,7 @@ fn project_create_and_edit_render_basic_fields_and_automatic_runner_default() {
         for shape in &output.shapes {
             shape_text(&shape.shape, &mut text);
         }
-        for label in ["Name", "Projektkürzel", "Projektquelle", "Factory-verwaltet",
+        for label in ["Name", "Projektkürzel", "Das Repository wird von der Factory verwaltet.",
             if project.is_none() { "Projekt anlegen" } else { "Speichern" }] {
             assert!(text.iter().any(|text| text == label), "{text:?}");
         }

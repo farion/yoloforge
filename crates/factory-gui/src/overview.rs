@@ -869,6 +869,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
     let columns = lanes.len() as f32;
     ui.add_space(12.0);
     let mut task = None;
+    let mut sync_project = None;
     egui::ScrollArea::both()
         .id_salt("factory-flow")
         .auto_shrink([false, false])
@@ -1011,6 +1012,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     if response.hovered() {
                         activity_roots.extend(root);
                     }
+                    if c.ticket.routing_note == INTEGRATION_WAITING_NOTE {
+                        response.context_menu(|ui| {
+                            if design::button(ui, egui::Button::new(crate::tr!("Zu Sync")), design::offline(app.online)).clicked() {
+                                sync_project = Some(c.ticket.project_id);
+                                ui.close();
+                            }
+                        });
+                    }
                     if response.clicked() {
                         task = Some(c.ticket.id);
                     }
@@ -1081,6 +1090,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             }
         });
     poll_activity(ui, app, &s, activity_roots);
+    if let Some(project) = sync_project {
+        app.set_project(Some(project));
+        app.set_page(crate::model::Page::Synchronization);
+    }
     if let Some(ticket) = task.and_then(|id| s.tickets.iter().find(|ticket| ticket.id == id)) {
         if let Some(command) = overview_question_command(&s, ticket) {
             app.view_intent_question(&s, ticket, command);

@@ -1155,6 +1155,25 @@ pub(crate) fn restore_form(app: &App, result: &mut Option<Dialog>) {
 mod tests {
     use super::*;
 
+    fn checked_checkout(app: &mut App, project: ProjectId) -> tempfile::TempDir {
+        let dir=tempfile::tempdir().unwrap();
+        let git=|args: &[&str]| {
+            let output=std::process::Command::new("git").current_dir(dir.path())
+                .args(["-c","core.hooksPath=/dev/null"]).args(args).output().unwrap();
+            assert!(output.status.success(),"{:?}",output);
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init","-b","main"]);
+        git(&["-c","user.name=Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","base"]);
+        let head=git(&["rev-parse","HEAD"]);
+        let snapshot=std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.projects.iter_mut().find(|p|p.id==project).unwrap().repository="factory:managed".into();
+        snapshot.project_sync.insert(project,factory_protocol::project_sync::State {
+            head:Some(head),..Default::default()
+        });
+        dir
+    }
+
     fn edit(settings: &mut ProjectSettings, app: &mut App, section: ProjectSection, field: &str, value: Value) {
         let mut pane = content(app, settings.project, section).unwrap();
         let Dialog::Form(form) = &mut pane else { panic!("expected form") };
@@ -1175,9 +1194,10 @@ mod tests {
     fn project_save_resumes_same_request_after_close_and_restart() {
         let mut app = crate::tests::fixture();
         let mut project = app.project().unwrap().clone();
+        let checkout=checked_checkout(&mut app,project.id);
         let mut dialog = ProjectSettings::new(project.id);
         edit(&mut dialog, &mut app, ProjectSection::General, "name", json!("New name"));
-        edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!("/tmp/mirror"));
+        edit(&mut dialog, &mut app, ProjectSection::Mirrors, "path", json!(checkout.path()));
         dialog.start_save(&mut app, project.id);
         assert!(dialog.request_close(&app));
         let first = app.settings.pending[0].clone();
@@ -1186,6 +1206,8 @@ mod tests {
         // the batch processed it. Only the persisted batch is left.
         app.settings.pending.clear();
         let mut restarted = crate::tests::fixture();
+        std::sync::Arc::make_mut(restarted.snapshot.as_mut().unwrap()).project_sync=
+            app.snapshot.as_ref().unwrap().project_sync.clone();
         restarted.settings = serde_json::from_value(json!(app.settings)).unwrap();
         restarted.next_request = first.id + 1;
         let server = restarted.server.clone();
@@ -1262,12 +1284,13 @@ mod tests {
         let mut app = crate::tests::fixture();
         app.online = true;
         let mut project = app.project().unwrap().clone();
+        let checkout=checked_checkout(&mut app,project.id);
         let runner = app.snapshot.as_ref().unwrap().runners[0].id;
         let mut dialog = Dialog::project_settings(project.id);
         let Dialog::ProjectSettings(settings) = &mut dialog else { unreachable!() };
         edit(settings, &mut app, ProjectSection::General, "name", json!("Neuer Name"));
         edit(settings, &mut app, ProjectSection::Runner, "runner_mapping", json!(ProjectRunnerMapping::Runner(runner)));
-        edit(settings, &mut app, ProjectSection::Mirrors, "path", json!("/tmp/project-mirror"));
+        edit(settings, &mut app, ProjectSection::Mirrors, "path", json!(checkout.path()));
         settings.selected = ProjectSection::Runner;
 
         let ctx = app.backend.context().clone();
@@ -1286,7 +1309,7 @@ mod tests {
         let labels = output.shapes.iter().filter(|shape| matches!(&shape.shape,
             egui::epaint::Shape::Text(text) if text.galley.job.text == ProjectSection::Runner.title()
         )).count();
-        assert_eq!(labels, 2, "Runner mapping should appear once in the sidebar and once above the dropdown");
+        assert_eq!(labels, 0, "Synced projects no longer expose a Runner mapping");
         let save: egui::Rect = ctx.data_mut(|d| d.get_temp(egui::Id::new("test-settings-save"))).unwrap();
         assert!(!draw(&mut app, &mut dialog, crate::tests::click_events(save.center())).0);
         assert_eq!(app.settings.pending.len(), 1);
@@ -1312,7 +1335,7 @@ mod tests {
             app.settings.pending[0].body["runner_id"].clone(),
         ).unwrap();
         project.revision.0 += 1;
-        project.mirrors.insert(mirror_runner, ProjectMirror { path: "/tmp/project-mirror".into() });
+        project.mirrors.insert(mirror_runner, ProjectMirror { path: checkout.path().to_str().unwrap().into() });
         reply(&mut app, Ok(json!(project)));
         assert!(draw(&mut app, &mut dialog, vec![]).0);
         assert!(!app.settings.form_drafts.iter().any(|draft| draft.path == format!("/v1/projects/{}", project.id)));

@@ -355,6 +355,9 @@ pub fn task_status(s: &Snapshot, t: &Ticket) -> &'static str {
     if t.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
         return crate::tr!("Merge blockiert: lokale Änderungen");
     }
+    if t.routing_note == INTEGRATION_WAITING_NOTE && t.status == TicketState::InProgress {
+        return crate::tr!("Wartet auf Integration");
+    }
     if t.draft {
         return crate::tr!("Entwurf");
     }

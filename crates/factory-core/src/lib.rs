@@ -459,17 +459,33 @@ pub const MERGER_RECOVERY_CAPABILITY: &str = "merger-recovery-v1";
 pub const REVIEWED_MERGER_CAPABILITY: &str = "reviewed-merger-v4";
 pub const REVIEWED_MERGER_POLICY: &str = "factory_merge_policy=reviewed-delivery-v3";
 pub const DIRECT_MERGE_PREFIX: &str = "factory_direct_merge=";
+pub const PERSONAL_MERGER_PREFIX: &str = "factory_personal_merge=";
+pub const INTEGRATION_BASE_PREFIX: &str = "factory_integration_base=";
+pub fn reviewed_integration_base(command: &RunnerCommand) -> Option<&str> {
+    if !reviewed_merger(command) { return None; }
+    command.agent_spec.as_ref()?.prompt.lines().nth(1)?.strip_prefix(INTEGRATION_BASE_PREFIX)
+        .filter(|oid| valid_git_oid(oid))
+}
+pub fn personal_merger(command: &RunnerCommand) -> Option<(u64, &str, &str)> {
+    let agent = command.agent_spec.as_ref().filter(|a| a.role == MERGER_ROLE)?;
+    let mut fields = agent.prompt.lines().next()?.strip_prefix(PERSONAL_MERGER_PREFIX)?.split(' ');
+    let sequence = fields.next()?.parse().ok()?;
+    let base = fields.next().filter(|oid| valid_git_oid(oid))?;
+    let source = fields.next().filter(|oid| valid_git_oid(oid))?;
+    (fields.next().is_none()).then_some((sequence, base, source))
+}
 pub fn direct_merge_source(command: &RunnerCommand) -> Option<CommandId> {
     command.agent_spec.as_ref().filter(|spec| spec.role == MERGER_ROLE)?
         .prompt.strip_prefix(DIRECT_MERGE_PREFIX)?.parse().ok()
 }
 pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut gesichert.";
 pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
+pub const INTEGRATION_WAITING_NOTE: &str = "Wartet auf Integration";
 pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =
     "Merge fehlgeschlagen: Zwei Merger-Versuche ohne bestätigte Übernahme. Der Arbeitsstand bleibt erhalten.";
 pub fn delivery_retry_pending(ticket: &Ticket) -> bool {
     ticket.status == TicketState::InProgress
-        && matches!(ticket.routing_note.as_str(), SNAPSHOT_RETRY_NOTE | INTEGRATION_RETRY_NOTE)
+        && matches!(ticket.routing_note.as_str(), SNAPSHOT_RETRY_NOTE | INTEGRATION_RETRY_NOTE | INTEGRATION_WAITING_NOTE)
 }
 
 pub fn reviewed_merger(command: &RunnerCommand) -> bool {

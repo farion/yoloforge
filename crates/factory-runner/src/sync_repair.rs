@@ -1,6 +1,7 @@
 //! Explicit operator repair: never offer local drafts as shared results.
 use super::*;
 
+#[cfg(test)]
 fn align_selected(path: &Path, cache: &Path, branch: &str, head: &str) -> Result<()> {
     let reference = format!("refs/heads/{branch}");
     let before = tip(path, &reference).context("Lokaler Basisbranch fehlt")?;
@@ -22,6 +23,7 @@ fn align_selected(path: &Path, cache: &Path, branch: &str, head: &str) -> Result
     Ok(())
 }
 
+#[cfg(test)]
 fn restore_local(raw: &str, cache: &Path, protected_root: &Path, branch: &str, head: &str) -> Result<PathBuf> {
     let requested = Path::new(raw);
     ensure!(requested.is_absolute(), "Projektpfad ist nicht absolut; Projektzuordnung korrigieren");
@@ -60,7 +62,7 @@ fn restore_local(raw: &str, cache: &Path, protected_root: &Path, branch: &str, h
 }
 
 pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path, reg: RegistrationId,
-    project: &wire::Project, request: RequestId, head: &str, journal: &Path,
+    project: &wire::Project, request: RequestId, head: &str, _journal: &Path,
 ) -> Result<()> {
     let cache = repo(root, project.id);
     let present = tokio::task::block_in_place(|| -> Result<bool> {
@@ -80,18 +82,6 @@ pub(super) async fn apply(client: &FactoryClient, runner: RunnerId, root: &Path,
         let current = tip(&cache, &reference);
         let applied = tip(&cache, APPLIED);
         align_cache(&cache, &project.branch, head, current.as_deref(), applied.as_deref(), current.as_deref())?;
-        let mut locals = Vec::new();
-        for raw in &project.local {
-            locals.push(restore_local(raw, &cache, root, &project.branch, head)
-                .with_context(|| format!("Projektordner {raw:?} konnte nicht wiederhergestellt werden. Freien Speicher, Schreibrechte und Projektzuordnung prüfen; die gespeicherte Reparatur wird automatisch erneut versucht"))?);
-        }
-        if let Some(old) = legacy(root, project, runner, journal, client.base_url())? {
-            if old != cache && !locals.contains(&old) {
-                align_selected(&old, &cache, &project.branch, head).with_context(|| format!(
-                    "Bisheriges Runner-Repository {} konnte nicht angeglichen werden. Basisbranch, Schreibrechte und Git-Sperren prüfen",
-                    old.display()))?;
-            }
-        }
         Ok(())
     })?;
     client.complete_sync_repair(runner, reg, project.id,

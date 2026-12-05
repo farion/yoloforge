@@ -271,6 +271,11 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
         ));
     }
     if record.agent.is_none() {
+        if let Some(base) = reviewed_integration_base(&command) {
+            let (client, registration) = factory.context("Factory connection required for integration")?;
+            let repo = tokio::task::block_in_place(|| crate::publication::reviewed_repository(journal, record))?;
+            crate::project_sync::fetch_integration_commit(client, command.runner_id, registration, &command, &repo, base, None).await?;
+        }
         let existing = tokio::task::block_in_place(|| crate::publication::execution_workspace(journal, record, args, true));
         let workspace = match existing {
             Ok(workspace) => workspace,
@@ -291,6 +296,16 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
                 ))
             }
         };
+        if personal_merger(&command).is_some() {
+            let (client, registration) = factory.context("Factory connection required for integration")?;
+            crate::project_sync::fetch_personal_candidate(client, command.runner_id, registration, &command,
+                std::path::Path::new(&workspace.path)).await?;
+        }
+        if let Some(spec) = command.workspace_spec.as_ref()
+            .filter(|spec| spec.branch != factory_protocol::releases::AGENT_WORKSPACE) {
+            tokio::task::block_in_place(|| crate::managed_opencode::register_build_cache(args,
+                spec.project_id, std::path::Path::new(&workspace.path)))?;
+        }
         let runtime = match crate::containment::bind(
             args,
             &command,

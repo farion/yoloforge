@@ -497,11 +497,15 @@ fn prepare_inner(
             },
         "Unexpected stream branch"
     );
-    let repository = repository(journal, spec, mapping, root)?;
-    let common = common_dir(&repository).context("Mapped path is not a Git repository")?;
-    fs::create_dir_all(root).context("Cannot create workspace root")?;
-    let root = fs::canonicalize(root)?;
     let previous: Option<Plan> = journal.workspace_plan(&key(command))?;
+    let active_root = previous.as_ref().and_then(|plan| plan.path.parent()).unwrap_or(root);
+    fs::create_dir_all(active_root).context("Cannot create workspace root")?;
+    let root = fs::canonicalize(active_root)?;
+    let repository = if let Some(plan) = &previous {
+        ensure!(fs::canonicalize(&plan.repository)? == plan.repository, "Planned repository path changed");
+        plan.repository.clone()
+    } else { repository(journal, spec, mapping, &root)? };
+    let common = common_dir(&repository).context("Mapped path is not a Git repository")?;
     if snapshot_only {
         ensure!(previous.as_ref().is_some_and(|plan| plan.ready), "Workspace preparation is not confirmed");
     }

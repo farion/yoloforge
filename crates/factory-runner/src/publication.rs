@@ -70,7 +70,7 @@ fn load(j: &Journal, id: CommandId) -> Result<Option<Plan>> {
 }
 
 fn merger_parent(record: &Record) -> Result<Option<CommandId>> {
-    if direct_merge_source(&record.command).is_some() { return Ok(None); }
+    if direct_merge_source(&record.command).is_some() || personal_merger(&record.command).is_some() { return Ok(None); }
     let Some(spec) = record.command.agent_spec.as_ref().filter(|s| s.role == MERGER_ROLE) else { return Ok(None); };
     Ok(Some(spec.prompt.lines().next().and_then(|line| line.strip_prefix(MERGE_PARENT_PREFIX))
         .context("Merger source command missing")?.parse().map_err(|_| anyhow::anyhow!("Invalid Merger source command"))?))
@@ -111,7 +111,10 @@ fn prepare_merger(j: &Journal, record: &Record, source: CommandId) -> Result<()>
     }
     let managed = record.command.workspace_spec.as_ref().and_then(|s| s.setup.as_ref())
         .is_some_and(|s| managed_repository(&s.repository_source));
-    let current = if managed {
+    let current = if let Some(base) = reviewed_integration_base(&record.command) {
+        ensure!(git(&plan.repository, &["cat-file", "-t", base])? == "commit", "Pinned Factory base unavailable");
+        base.to_owned()
+    } else if managed {
         git(&plan.repository, &["rev-parse", &format!("refs/heads/{}", plan.branch)])?
     } else {
         let current = if per_attempt_merger(record) {
@@ -139,6 +142,11 @@ fn prepare_merger(j: &Journal, record: &Record, source: CommandId) -> Result<()>
         ensure!(pinned == current, "Target branch changed after Merger was prepared");
     }
     Ok(())
+}
+
+pub(crate) fn reviewed_repository(j: &Journal, record: &Record) -> Result<PathBuf> {
+    let source = merger_parent(record)?.context("Missing reviewed source")?;
+    Ok(source_plan(j, record, source)?.repository)
 }
 
 pub(crate) fn execution_workspace(j: &Journal, r: &Record, args: &Args, prepare: bool) -> Result<Workspace> {
@@ -557,8 +565,11 @@ fn managed_commit(repository: &Path, args: &[&str]) -> Result<String> {
 fn publish_managed(j: &Journal, r: &Record, args: &Args, summary: &str, prepare_only: bool) -> Result<Option<PathBuf>> {
     let spec = r.command.workspace_spec.as_ref().context("Workspace specification missing")?;
     let root = args.workspace_root.as_deref().context("Workspace root missing")?;
-    let repository = workspace::repository(j, spec, args.repositories.as_deref(), root)?;
     let previous = load(j, r.command.id)?;
+    let repository = if let Some(plan) = &previous { plan.repository.clone() } else {
+        let workspace = execution_workspace(j, r, args, false)?;
+        workspace::common_dir(Path::new(&workspace.path))?
+    };
     let approved = is_approved_publication(&r.command);
     let (work, base_commit) = if approved {
         let plan = previous.as_ref().context("Missing reviewed publication plan")?;
@@ -693,6 +704,32 @@ pub(crate) fn is_approved_publication(command: &RunnerCommand) -> bool {
 
 pub(crate) fn prepare_for_review(j: &Journal, r: &Record, args: &Args, summary: &str) -> Result<Option<PathBuf>> {
     publish_or_prepare(j, r, args, summary, true)
+}
+
+pub(crate) fn integration_candidate(j: &Journal, r: &Record, args: &Args) -> Result<(PathBuf, String, Option<String>)> {
+    if let Some((_, base, source)) = personal_merger(&r.command) {
+        let expected = execution_workspace(j, r, args, false)?;
+        let path = Path::new(&expected.path);
+        ensure!(git(path, &["status", "--porcelain", "--untracked-files=normal"])?.is_empty(), "{MERGER_UNCOMMITTED_RESULT}");
+        for parent in [base, source] { git(path, &["merge-base", "--is-ancestor", parent, "HEAD"])?; }
+        return Ok((workspace::common_dir(path)?, git(path, &["rev-parse", "HEAD"])?, Some(base.to_owned())));
+    }
+    let (plan, base) = if let Some(source) = direct_merge_source(&r.command) {
+        (source_plan(j, r, source)?, None)
+    } else {
+        verify_merger(j, r, args)?;
+        let parent = merger_parent(r)?.context("Missing Merger source")?;
+        let base = merger_pin(j, r, parent)?;
+        let expected = execution_workspace(j, r, args, false)?;
+        let plan = source_plan(j, r, parent)?;
+        let oid = git(Path::new(&expected.path), &["rev-parse", "HEAD"])?;
+        return Ok((plan.repository, oid, Some(base)));
+    };
+    let snapshot = plan.snapshot.context("Missing reviewed snapshot")?;
+    let source = direct_merge_source(&r.command).context("Missing reviewed source")?;
+    let reference = format!("refs/yoloforge/publication-snapshots/{source}");
+    ensure!(git(&plan.repository, &["rev-parse", &reference])? == snapshot, "Reviewed snapshot changed");
+    Ok((plan.repository, snapshot, base))
 }
 
 pub(crate) fn publish_approved(j: &Journal, r: &Record, args: &Args) -> Result<()> {

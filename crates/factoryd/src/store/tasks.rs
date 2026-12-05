@@ -416,6 +416,11 @@ impl Store {
             let mut command=super::command_storage::load(tx,body.command_id)?;
             let mut owner = super::work::stream(tx, command.stream_id)?;
             let project=super::relational::load_project(tx,ticket.project_id)?;
+            let confirmed: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM project_sync
+                WHERE project_id=$1 AND head IS NOT NULL)", [ticket.project_id.to_string()], |r| r.get(0))?;
+            if project.repository == "factory:managed" || confirmed {
+                return Err(StoreError::Invalid("Factory-Projekte nur über die Projektintegration in Sync bestätigen"));
+            }
             if owner.project_id != ticket.project_id || !owner.ticket_ids.contains(&id)
                 || project.base_branch != body.base_branch
                 || command.workspace_spec.as_ref().is_none_or(|w| w.base_branch != body.base_branch)

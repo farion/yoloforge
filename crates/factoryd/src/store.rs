@@ -22,7 +22,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 79;
+pub const SCHEMA_VERSION: u32 = 80;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -83,7 +83,21 @@ impl Store {
     }
 
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        Self::initialize(path, Connection::open(path)?)
+        Self::open_with_git_root(path, None)
+    }
+
+    pub fn open_with_git_root(path: &Path, root: Option<&Path>) -> anyhow::Result<Self> {
+        let mut store = Self::initialize(path, Connection::open(path)?)?;
+        if let Some(root) = root {
+            anyhow::ensure!(root.is_absolute(), "Factory Git storage path must be absolute");
+            let root = root.canonicalize()?;
+            std::fs::File::open(&root)?.sync_all()?;
+            tempfile::NamedTempFile::new_in(&root)?.as_file().sync_all()?;
+            store.verify_git_root(&root)?;
+            store.3 = Arc::new(root);
+        }
+        eprintln!("Factory Git storage (server filesystem): {}", store.3.display());
+        Ok(store)
     }
 
     #[doc(hidden)]
@@ -213,6 +227,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/079_runner_identities.sql"))?;
             tx.execute_batch("UPDATE factory_schema SET version=79")?;
             version=79;
+        }
+        if version == 79 {
+            tx.execute_batch(include_str!("../postgres/080_project_integrations.sql"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=80")?;
+            version=80;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -443,11 +462,25 @@ impl Store {
         )
     }
     pub fn set_project_mirror(&self, id: ProjectId, body: SetProjectMirror) -> Result<Project> {
+        self.set_project_mirror_inner(id, body, None)
+    }
+    pub(crate) fn set_verified_project_mirror(&self, id: ProjectId, body: SetProjectMirror, base: &str) -> Result<Project> {
+        self.set_project_mirror_inner(id, body, Some(base))
+    }
+    pub(crate) fn mirror_checkout_base(&self, id: ProjectId) -> Result<String> {
+        project_sync::confirmed_checkout_base(&*self.0.read().map_err(|_| StoreError::Internal)?, id)
+    }
+    fn set_project_mirror_inner(&self, id: ProjectId, body: SetProjectMirror, verified_base: Option<&str>) -> Result<Project> {
         self.mutate(body.request_id, &format!("project.mirror/{id}"), &body, |tx| {
             tasks::require_no_publication_recovery(tx, id)?;
             let mut project=relational::load_project(tx,id)?;
             if project.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(project.revision));
+            }
+            if let Some(base) = verified_base {
+                if project_sync::confirmed_checkout_base(tx, id)? != base {
+                    return Err(StoreError::Invalid("Der Factory-Stand hat sich geändert. Arbeitskopie erneut prüfen."));
+                }
             }
             update_mirror(&mut project, &body)?;
             project.revision.0 += 1;
@@ -879,6 +912,7 @@ mod scheduler;
 mod scheduler_policy;
 #[path = "store/project_sync.rs"]
 pub(crate) mod project_sync;
+mod project_integrations;
 mod project_sync_storage;
 mod validation;
 mod sessions;
@@ -899,7 +933,7 @@ mod input_purges;
 mod token_budgets;
 mod usage;
 mod snapshots;
-mod work;
+pub(crate) mod work;
 mod workspace_recovery;
 
 fn append_event(tx: &Connection, kind: &str, id: &str, payload: &impl Serialize) -> Result<u64> {

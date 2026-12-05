@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
 use factory_core::*;
 use factory_opencode::OpenCodeClient;
@@ -44,7 +44,7 @@ use std::os::unix::fs::symlink as test_symlink_file;
 #[cfg(all(test, windows))]
 use std::os::windows::fs::symlink_file as test_symlink_file;
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum Location {
     Local,
     Server,
@@ -368,13 +368,16 @@ async fn commands(
                     summary: AGENT_START_GRANT.into(),
                 },
             }).await?;
-            let result = tokio::task::block_in_place(|| publication::publish_approved(journal, &record, args));
-            let result = match result {
-                Ok(()) => project_sync::confirm_publication(client, args, registration, journal, &record).await,
-                Err(error) => Err(error),
+            let result = match project_sync::submit_reviewed(client, args, registration, journal, &record).await {
+                Ok(None) => match tokio::task::block_in_place(|| publication::publish_approved(journal, &record, args)) {
+                    Ok(()) => project_sync::confirm_publication(client, args, registration, journal, &record).await.map(|()| None),
+                    Err(error) => Err(error),
+                },
+                other => other,
             };
             let summary = match result {
-                Ok(()) => format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt."),
+                Ok(Some(_)) => INTEGRATION_WAITING_NOTE.into(),
+                Ok(None) => format!("{PUBLICATION_CONFIRMED_PREFIX}\nGeprüfter Snapshot auf dem Zielbranch bestätigt."),
                 Err(error) if error.is::<publication::PublicationConflict>() => format!("{PUBLICATION_CONFLICT_PREFIX}\n{error}"),
                 Err(error) => format!("{PUBLICATION_BLOCKED_PREFIX}\nGeprüfter Snapshot erhalten; Übernahme blockiert: {error}"),
             };
@@ -523,14 +526,22 @@ async fn commands(
                     let planned_git = record.command.requires_target_git();
                     let review_first = implementer_needs_review_snapshot(&record.command)
                         || !planned_git && record.command.agent_spec.as_ref().is_some_and(|s| s.defer_publication);
-                    let publication = tokio::task::block_in_place(|| if review_first {
+                    let central = if reviewed_merger(&record.command) || personal_merger(&record.command).is_some() {
+                        project_sync::submit_reviewed(client, args, registration, journal, &record).await
+                    } else { Ok(None) };
+                    let waiting_for_approval = matches!(&central, Ok(Some(_)));
+                    let publication = match central {
+                        Ok(Some(_)) => Ok(None),
+                        Err(error) => Err(error),
+                        Ok(None) => tokio::task::block_in_place(|| if review_first {
                         publication::prepare_for_review(journal, &record, args, &progress.summary)
                             .and_then(|path| path.map(Some).ok_or_else(|| anyhow::anyhow!("Missing review snapshot destination")))
                     } else if is_implementer(&record.command) {
                         Ok(None)
                     } else {
                         publication::publish_with_summary(journal, &record, args, &progress.summary)
-                    });
+                        }),
+                    };
                     let managed = record.command.workspace_spec.as_ref().and_then(|spec| spec.setup.as_ref())
                         .is_some_and(|setup| managed_repository(&setup.repository_source));
                     let publication = match publication {
@@ -566,6 +577,8 @@ async fn commands(
                         let mut end = progress.summary.len().min(32768);
                         while !progress.summary.is_char_boundary(end) { end -= 1; }
                         progress.summary.truncate(end);
+                    } else if waiting_for_approval {
+                        progress.summary = format!("{INTEGRATION_WAITING_NOTE}\n\nAgentenergebnis:\n{}", progress.summary);
                     } else {
                         match publication {
                             Ok(Some(_)) if review_first => {
@@ -739,6 +752,7 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::directs::CAPABILITY
             && capability != MERGER_CAPABILITY
             && capability != factory_protocol::project_sync::REPAIR_CAPABILITY
+            && capability != factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY
     });
 }
 
@@ -851,11 +865,18 @@ async fn run(mut args: Args) -> Result<()> {
                 .join(format!("workspaces-{}", args.id)),
         );
     }
+    let root = args.workspace_root.as_deref().expect("workspace root was resolved");
+    std::fs::create_dir_all(root).context("Cannot create runner worktree root")?;
+    let root = root.canonicalize().context("Cannot resolve runner worktree root")?;
+    tempfile::NamedTempFile::new_in(&root).context("Runner worktree root is not writable")?.as_file().sync_all()?;
+    eprintln!("Runner {} worktree root ({:?} runner filesystem): {}", args.id, args.location, root.display());
+    args.workspace_root = Some(root);
     if let Some(id) = args.publish_result {
         let record = journal
             .record(id)?
             .ok_or_else(|| anyhow::anyhow!("Command missing from local journal"))?;
         let ctx = client.command_execution_context(id).await?;
+        anyhow::ensure!(!ctx.factory_managed, "Factory-Projekte nur über die Projektintegration in Sync bestätigen");
         let current = &ctx.command;
         anyhow::ensure!(
             current.kind == CommandKind::RunAgent
@@ -923,6 +944,8 @@ async fn run(mut args: Args) -> Result<()> {
     let mut next_model_catalog = std::time::Instant::now() + Duration::from_secs(30);
     let mut release_listener = releases::Listener::default();
     let mut project_sync_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut checkout_verification_job: Option<tokio::task::JoinHandle<()>> = None;
+    let mut next_checkout_verification = std::time::Instant::now();
     let mut external_sync_job: Option<tokio::task::JoinHandle<()>> = None;
     let mut next_project_sync = std::time::Instant::now();
     let mut next_external_sync = std::time::Instant::now();
@@ -968,8 +991,15 @@ async fn run(mut args: Args) -> Result<()> {
                 input.capabilities.push(DRAFT_RESET_CAPABILITY.into());
                 input.capabilities.push(MERGER_DRAFT_RESET_CAPABILITY.into());
             }
+            let checkout_verification = factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY;
+            input.capabilities.push(checkout_verification.into());
             let workspace = args.workspace_root.as_deref();
             let mut result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
+            if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
+                // Retry without the new capability before dropping existing features.
+                input.capabilities.retain(|c| c != checkout_verification);
+                result = client.register_with_workspace(&input, native_boot.as_ref(), workspace).await;
+            }
             if matches!(&result, Err(ClientError::Http { status, .. }) if status.as_u16() == 400) {
                 input.capabilities.retain(|c| c != factory_protocol::SESSION_PROMPT_QUEUE_CAPABILITY
                     && c != factory_protocol::SESSION_PROMPT_STEERING_CAPABILITY);
@@ -1023,6 +1053,14 @@ async fn run(mut args: Args) -> Result<()> {
             Ok(current) => {
                 if registration.is_none() {
                     println!("Runner {} connected; boot {}", args.id, current.boot_id);
+                    if let Some(path) = args.workspace_root.as_deref().and_then(|path| workspace::git_path(path).ok()) {
+                        let (client, id, reg) = (client.clone(), args.id, current.registration_id);
+                        let storage = factory_protocol::project_sync::RunnerStorage {
+                            workspace_root: path.into_owned(),
+                            filesystem: factory_protocol::project_sync::FilesystemScope::current(),
+                        };
+                        tokio::spawn(async move { let _ = client.report_sync_storage(id, reg, &storage).await; });
+                    }
                     registration = Some(heartbeat::Lease::start(
                         client.clone(),
                         args.id,
@@ -1037,6 +1075,13 @@ async fn run(mut args: Args) -> Result<()> {
                         let _ = project_sync::step(&client, &args, reg, &journal_path).await;
                     }));
                     next_project_sync = std::time::Instant::now() + Duration::from_secs(2);
+                }
+                if std::time::Instant::now() >= next_checkout_verification && checkout_verification_job.as_ref().is_none_or(|job| job.is_finished()) {
+                    let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
+                    checkout_verification_job = Some(tokio::spawn(async move {
+                        project_sync::check_personal_path(&client, &args, reg).await;
+                    }));
+                    next_checkout_verification = std::time::Instant::now() + Duration::from_secs(2);
                 }
                 if std::time::Instant::now() >= next_external_sync && external_sync_job.as_ref().is_none_or(|job| job.is_finished()) {
                     let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
