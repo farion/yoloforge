@@ -141,6 +141,15 @@ pub struct MarkNotifications {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct MarkAllNotifications {
+    pub request_id: RequestId,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct NotificationReadReceipt {
+    pub unread: u64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NotificationReadQuery {
     pub ids: Vec<u64>,
 }

@@ -3484,6 +3484,19 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
 }
 
 #[test]
+fn list_scroll_anchors_are_scoped_before_a_new_server_page_arrives() {
+    let mut app=fixture();
+    assert!(app.desktop_window.is_none());
+    app.set_page(Page::Sessions);
+    let sessions=app.desktop_scroll_scope();
+    app.set_page(Page::ProjectActivity);
+    assert_ne!(app.desktop_scroll_scope(),sessions);
+    let activity=app.desktop_scroll_scope();
+    app.query="new filter".into();
+    assert_ne!(app.desktop_scroll_scope(),activity);
+}
+
+#[test]
 fn intent_and_session_lists_show_neutral_observed_token_badges() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3523,7 +3536,10 @@ fn intent_and_session_lists_show_neutral_observed_token_badges() {
         assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
             egui::epaint::Shape::Text(text) if text.galley.job.text == label
                 && text.galley.job.sections[0].format.color == crate::app::MUTED)),
-             "Missing neutral {label} on {page:?}");
+             "Missing neutral {label} on {page:?}: {:?}",frame.shapes.iter().filter_map(|shape|
+                 if let egui::epaint::Shape::Text(text)=&shape.shape {
+                     Some((&text.galley.job.text,text.galley.job.sections[0].format.color))
+                 } else {None}).collect::<Vec<_>>());
         if page == Page::Sessions {
             for role in ["Implementer", "Orchestrator", "Supervisor", "Memorizer"] {
                 assert!(frame.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -8460,6 +8476,36 @@ fn factory_activity_distinguishes_running_work_from_queue_health_checks_and_paus
         previous_status: StreamState::Running,
     });
     assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
+}
+
+#[test]
+fn mark_all_notifications_is_server_side_even_without_loaded_rows() {
+    for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
+        let mut app=fixture();
+        app.set_page(Page::Notifications);
+        app.unread=52;
+        app.notifications.clear();
+        let ctx=app.backend.context().clone();
+        let draw=|app: &mut App,events|ctx.run(egui::RawInput {
+            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),events,..Default::default()
+        },|ctx|app.draw_shell(ctx));
+        for _ in 0..3 {let _=draw(&mut app,Vec::new());}
+        let button=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-notifications-mark-all"))).unwrap();
+        let _=draw(&mut app,click_events(button.center()));
+        let request=app.settings.pending.iter().find(|r|r.path=="/v1/notifications/read-all").unwrap();
+        assert!(request.body.get("ids").is_none(),"Mark all must not enumerate the visible page");
+        let id=request.id;
+        let epoch=app.backend.notification_epoch();
+        app.backend.emit_for_test(crate::backend::Event::Request(id,Ok(json!({"unread":0}))));
+        app.receive();
+        assert_eq!(app.unread,0);
+        app.backend.emit_for_test(crate::backend::Event::NotificationRead(epoch,Box::new(
+            crate::backend::Event::Notifications(Ok(NotificationPage {
+                entries:Vec::new(),unread:52,next_before:None,
+            }),false))));
+        app.receive();
+        assert_eq!(app.unread,0,"A delayed pre-click read must not restore the old badge");
+    }
 }
 
 #[test]

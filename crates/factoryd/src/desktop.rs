@@ -565,6 +565,14 @@ pub(super) async fn unread_notifications(
     query.unread_only = true;
     notifications(app, principal, Query(query)).await
 }
+pub(super) async fn mark_all_notifications(
+    State(app): State<App>,
+    axum::Extension(p): axum::Extension<Principal>,
+    Json(body): Json<MarkAllNotifications>,
+) -> Response {
+    let owner = p.device_id.map_or_else(|| "bootstrap".to_string(), |id| id.to_string());
+    db_call(body.request_id, move || app.store.mark_all_notifications(&owner,body)).await
+}
 pub(super) async fn mark_notifications(
     State(app): State<App>,
     axum::Extension(p): axum::Extension<Principal>,

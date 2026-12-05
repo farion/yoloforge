@@ -20,6 +20,7 @@ fn attach_project_details(projects: &mut [Project], details: &std::collections::
 }
 
 pub enum Event {
+    NotificationRead(u64, Box<Event>),
     UnreadNotifications(Result<NotificationPage, String>, bool),
     SessionExecution(CommandId, CommandId, Result<RunnerCommand, String>),
     ConnectionAttemptStarted,
@@ -165,11 +166,18 @@ pub struct Backend {
     desktop_scope: tokio::sync::watch::Sender<factory_protocol::desktop_reads::ViewQuery>,
     desktop_pending: bool,
     pub generation: u64,
+    notification_epoch: std::sync::Arc<std::sync::atomic::AtomicU64>,
     storage_tx: tokio::sync::mpsc::UnboundedSender<StorageWrite>,
     #[cfg(test)]
     manual_snapshots: bool,
 }
 impl Backend {
+    pub(crate) fn notification_epoch(&self) -> u64 {
+        self.notification_epoch.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    pub(crate) fn invalidate_notification_reads(&self) {
+        self.notification_epoch.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+    }
     pub fn new(ctx: egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
         let (desktop_scope,_) = tokio::sync::watch::channel(factory_protocol::desktop_reads::ViewQuery::default());
@@ -209,6 +217,7 @@ impl Backend {
             desktop_scope,
             desktop_pending: false,
             generation: 0,
+            notification_epoch: Default::default(),
             storage_tx,
             #[cfg(test)]
             manual_snapshots: false,
@@ -269,6 +278,7 @@ impl Backend {
         }
         let sender = self.sender();
         let mut scope = self.desktop_scope.subscribe();
+        let notification_epoch=self.notification_epoch.clone();
         self.connection = Some(self.runtime.spawn(async move {
             let mut cursor = None;
             let mut feed: Option<AbortTask> = None;
@@ -427,13 +437,16 @@ impl Backend {
                             let client = client.clone();
                             let sender = sender.clone();
                             let legacy_presence = !live_presence;
+                            let notification_epoch=notification_epoch.clone();
                             metadata = Some(AbortTask(tokio::spawn(async move {
                                 sender.send(Event::Access(client.management_request("GET", "/v1/me", &Value::Null).await.map_err(|e| e.to_string()).and_then(|v| serde_json::from_value(v).map_err(|e| e.to_string()))));
                                 if legacy_presence {
                                     sender.send(Event::Instances(client.instances().await.map_err(|e| e.to_string())));
                                     sender.send(Event::Clients(client.management_request("GET","/v1/desktop/clients",&Value::Null).await.map_err(|e|e.to_string()).and_then(|v|serde_json::from_value(v).map_err(|e|e.to_string()))));
                                 }
-                                sender.send(Event::Notifications(client.notifications(None).await.map_err(|e| e.to_string()), false));
+                                let epoch=notification_epoch.load(std::sync::atomic::Ordering::SeqCst);
+                                sender.send(Event::NotificationRead(epoch,Box::new(Event::Notifications(
+                                    client.notifications(None).await.map_err(|e| e.to_string()), false))));
                             })));
                         }
                     }
@@ -751,21 +764,32 @@ impl Backend {
             return;
         };
         let s = self.sender();
+        let epoch=self.notification_epoch();
         self.runtime.spawn(async move {
-            s.send(Event::Notifications(
+            s.send(Event::NotificationRead(epoch,Box::new(Event::Notifications(
                 c.notifications(Some(before))
                     .await
                     .map_err(|e| e.to_string()),
                 true,
-            ));
+            ))));
+        });
+    }
+    pub fn notification_head(&self) {
+        let Some(client)=self.client.clone() else { return; };
+        let sender=self.sender();
+        let epoch=self.notification_epoch();
+        self.runtime.spawn(async move {
+            sender.send(Event::NotificationRead(epoch,Box::new(Event::Notifications(
+                client.notifications(None).await.map_err(|e|e.to_string()),false))));
         });
     }
     pub fn unread_notifications(&self, before: Option<u64>) {
         let Some(client) = self.client.clone() else { return; };
         let sender = self.sender();
+        let epoch=self.notification_epoch();
         self.runtime.spawn(async move {
-            sender.send(Event::UnreadNotifications(client.unread_notifications(before).await
-                .map_err(|e| e.to_string()), before.is_some()));
+            sender.send(Event::NotificationRead(epoch,Box::new(Event::UnreadNotifications(client.unread_notifications(before).await
+                .map_err(|e| e.to_string()), before.is_some()))));
         });
     }
     pub fn notification_states(&self, ids: Vec<u64>) {
@@ -773,6 +797,7 @@ impl Backend {
             return;
         };
         let sender = self.sender();
+        let epoch=self.notification_epoch();
         self.runtime.spawn(async move {
             let result = async {
                 let mut states = Vec::new();
@@ -793,7 +818,7 @@ impl Backend {
                 Ok(states)
             }
             .await;
-            sender.send(Event::NotificationStates(result));
+            sender.send(Event::NotificationRead(epoch,Box::new(Event::NotificationStates(result))));
         });
     }
     pub fn archive(&self, id: CommandId, mode: ArchiveRead, request: u64, versions: bool) {

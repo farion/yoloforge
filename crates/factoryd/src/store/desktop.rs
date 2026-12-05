@@ -702,11 +702,59 @@ impl Store {
             Ok(())
         })
     }
+    pub fn mark_all_notifications(&self, owner: &str, body: MarkAllNotifications) -> Result<NotificationReadReceipt> {
+        self.mutate(body.request_id, &format!("notifications.read_all/{owner}"), &body, |tx| {
+            let through: u64 = tx.query_row("SELECT COALESCE(max(id),0) FROM notifications",[],|r|r.get(0))?;
+            tx.execute("INSERT INTO notification_reads(owner,notification_id)
+                SELECT $1,n.id FROM notifications n WHERE n.id<=$2
+                ON CONFLICT DO NOTHING", params![owner,through])?;
+            Ok(())
+        })?;
+        // The durable receipt is Unit (an existing typed relational receipt),
+        // so replay cannot mark notifications created after the original click.
+        let db=self.0.read().map_err(|_|StoreError::Internal)?;
+        let unread=db.query_row("SELECT count(*) FROM notifications n WHERE NOT EXISTS(
+            SELECT 1 FROM notification_reads r WHERE r.owner=$1 AND r.notification_id=n.id)",
+            [owner],|r|r.get(0))?;
+        Ok(NotificationReadReceipt {unread})
+    }
 }
 
 #[cfg(test)]
 mod event_history_tests {
     use super::*;
+
+    // Compile-only unless database tests are explicitly authorized.
+    #[test]
+    fn unread_notifications_and_mark_all_cover_unloaded_pages_without_marking_future_entries() {
+        let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let seed=|start: u64,end: u64|store.mutate(RequestId::new(),"test.notifications.seed",&(start,end),|tx| {
+            for id in start..=end {
+                super::super::catalog_storage::insert_notification(tx,&format!("test:{id}"),&Notification {
+                    id,project_id:None,command_id:None,question_id:None,ticket_id:None,
+                    title:format!("Notification {id}"),kind:"test".into(),created_unix_ms:id,read:false,
+                })?;
+            }
+            Ok(())
+        }).unwrap();
+        seed(1,151);
+        store.mark_notifications("device",MarkNotifications {
+            request_id:RequestId::new(),ids:(52..=150).collect(),read:true,
+        }).unwrap();
+        let head=store.notifications("device",None).unwrap();
+        assert_eq!(head.unread,52);
+        assert_eq!(head.entries.iter().filter(|n|!n.read).count(),1);
+        let unread=store.notifications_filtered("device",None,true).unwrap();
+        assert_eq!(unread.entries.len(),52);
+        assert!(unread.entries.iter().all(|n|!n.read));
+        let body=MarkAllNotifications {request_id:RequestId::new()};
+        assert_eq!(store.mark_all_notifications("device",body.clone()).unwrap().unread,0);
+        assert_eq!(store.notifications("other-device",None).unwrap().unread,151);
+        seed(152,152);
+        assert_eq!(store.mark_all_notifications("device",body).unwrap().unread,1,
+            "Replaying an acknowledged request must not mark future notifications");
+        assert_eq!(store.notifications_filtered("device",None,true).unwrap().entries[0].id,152);
+    }
 
     fn summary(sequence: u64) -> FactoryEvent {
         event_history_summary((sequence, "command.updated".into(), CommandId::new().to_string(), u64::MAX),

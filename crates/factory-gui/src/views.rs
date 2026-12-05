@@ -1274,7 +1274,12 @@ impl App {
     }
 
     pub(crate) fn desktop_scroll_scope(&self) -> u64 {
-        hash_of((self.server.clone(),self.desktop_window.as_ref()
+        // The current view owns the anchor even before its network page arrives.
+        // Reusing the previous view's anchor can clip the first rows after a
+        // view/filter switch (and legacy snapshots have no desktop_window).
+        hash_of((self.server.clone(),self.page(),self.settings.project,self.query.clone(),
+            self.task_filter,self.sessions_closed,self.show_answered,self.inbox_filter as u8,
+            self.desktop_window.as_ref()
             .map(|(query,_,_,_,_)|format!("{:?}",crate::scroll_window::scope(query.clone())))))
     }
 
@@ -2453,9 +2458,9 @@ impl App {
             self.backend.unread_notifications(None);
         }
         let pending = self.notification_reads_pending();
-        let notifications = if self.show_unread_notifications { &self.unread_notifications } else { &self.notifications };
-        let has_unread = notifications.iter().any(|n| !n.read);
-        let has_actionable = notifications.iter().any(|n| !n.read && !pending.contains(&n.id));
+        let has_unread = self.unread>0;
+        let has_actionable = !self.settings.pending.iter().any(|r| r.server==self.server
+            && r.path=="/v1/notifications/read-all");
         let blocked = design::offline(self.online)
             .or((!has_unread).then_some(crate::tr!("Keine ungelesenen Benachrichtigungen vorhanden.")))
             .or(design::pending(!has_actionable));
@@ -2470,10 +2475,9 @@ impl App {
                 button.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, button.enabled(), label));
                 #[cfg(test)]
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-notifications-mark-all"), button.rect));
-                if button.on_hover_text(crate::tr!("Alle geladenen Benachrichtigungen als gelesen markieren")).clicked() {
-                    let ids = (if self.show_unread_notifications { &self.unread_notifications } else { &self.notifications })
-                        .iter().filter(|n| !n.read).map(|n| n.id).collect::<Vec<_>>();
-                    self.mark_notifications_read(ids);
+                if button.on_hover_text(crate::tr!("Alle Benachrichtigungen als gelesen markieren, auch noch nicht geladene.")).clicked() {
+                    self.write(crate::tr!("Alles als gelesen markieren"),"POST","/v1/notifications/read-all".into(),
+                        serde_json::json!(MarkAllNotifications {request_id:RequestId::new()}));
                 }
             },
         );

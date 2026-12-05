@@ -1,4 +1,5 @@
 {
+  "Alle Benachrichtigungen als gelesen markieren, auch noch nicht geladene.": ["Alle Benachrichtigungen als gelesen markieren, auch noch nicht geladene.", "Mark all notifications as read, including those not loaded yet."],
   "Ungelesen ({count})": ["Ungelesen ({count})", "Unread ({count})"],
   "Benachrichtigungen konnten nicht geladen werden.": ["Benachrichtigungen konnten nicht geladen werden.", "Could not load notifications."],
   "Modellanfrage fehlgeschlagen": ["Modellanfrage fehlgeschlagen", "Model request failed"],

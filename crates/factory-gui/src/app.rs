@@ -1975,7 +1975,12 @@ impl App {
             if envelope.generation != self.backend.generation && envelope.generation != u64::MAX {
                 continue;
             }
-            let event=match envelope.event {
+            let raw_event=match envelope.event {
+                Event::NotificationRead(epoch,event) if epoch==self.backend.notification_epoch()=>*event,
+                Event::NotificationRead(_,_)=>continue,
+                event=>event,
+            };
+            let event=match raw_event {
                 Event::DesktopView(query,view,pages)=>{
                     if !self.backend.desktop_query_is_current(&query) {continue;}
                     self.backend.desktop_loaded();
@@ -2362,6 +2367,29 @@ impl App {
                 }
                 Event::Request(id, result) => {
                     if crate::releases::response(self, id, &result) { continue; }
+                    if result.is_ok() && self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
+                        && matches!(r.path.as_str(),"/v1/notifications/read"|"/v1/notifications/read-all")) {
+                        self.backend.invalidate_notification_reads();
+                        self.notification_states_loading=false;
+                        self.unread_notifications_loading=false;
+                    }
+                    if self.settings.pending.iter().any(|r| r.id==id && r.server==self.server
+                        && r.path=="/v1/notifications/read-all") {
+                        if let Ok(value)=&result {
+                            if let Ok(receipt)=serde_json::from_value::<NotificationReadReceipt>(value.clone()) {
+                                self.unread=receipt.unread;
+                                self.notifications.clear();
+                                self.unread_notifications.clear();
+                                self.notification_before=None;
+                                self.unread_notifications_before=None;
+                                self.backend.notification_head();
+                                if self.show_unread_notifications {
+                                    self.unread_notifications_loading=true;
+                                    self.backend.unread_notifications(None);
+                                }
+                            }
+                        }
+                    }
                     let toast_project = self.settings.pending.iter().find(|r| r.id == id && r.server == self.server)
                         .and_then(|r| self.request_project(r));
                     let toast_logo = self.toast_logo(toast_project);
@@ -3346,6 +3374,7 @@ impl App {
                         }
                     }
                 }
+                Event::NotificationRead(_,_) => continue,
                 Event::SessionExecution(root, id, result) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|tab| tab.root == root) {
                         tab.execution_details_loading.remove(&id);

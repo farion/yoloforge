@@ -312,6 +312,7 @@ pub fn router_with_shutdown(
         .route("/v1/notifications", get(desktop::notifications))
         .route("/v1/notifications/unread", get(desktop::unread_notifications))
         .route("/v1/notifications/read", post(desktop::mark_notifications))
+        .route("/v1/notifications/read-all", post(desktop::mark_all_notifications))
         .route("/v1/projects/{id}/directs", get(direct_routes::list))
         .route("/v1/projects/{id}/releases", get(releases::overview).post(releases::start))
         .route("/v1/projects/{id}/release-agent", post(releases::agent))
