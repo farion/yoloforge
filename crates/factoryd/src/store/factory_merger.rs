@@ -146,9 +146,12 @@ impl Store {
                 WHERE runner_id=$1 AND seen_ms>=$2)",params![command.runner_id.to_string(),now.saturating_sub(30_000)],|r|r.get(0))?;
             let empty:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM archive_messages WHERE command_id=$1)",
                 [command.id.to_string()],|r|r.get(0))?;
+            let exclusive:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM commands
+                WHERE stream_id=$1 AND id<>$2 AND state IN ('pending','accepted'))",
+                params![command.stream_id.to_string(),command.id.to_string()],|r|r.get(0))?;
             let base_matches=matches!(&prepare.result,Some(CommandOutput::Workspace {workspace})
                 if workspace.path==receipt.directory && workspace.base_commit==receipt.head);
-            if !legacy_identity_matches(&command,&prepare,&receipt.session) || !stopped || !empty || !base_matches {
+            if !legacy_identity_matches(&command,&prepare,&receipt.session) || !stopped || !empty || !exclusive || !base_matches {
                 return Err(StoreError::Invalid("Merger-Übernahme gesperrt: Ausführung, Verlauf oder Arbeitsstand stimmen nicht mit der Prüfung überein"));
             }
             db.execute("INSERT INTO factory_merger_takeovers(old_command_id,project_id,old_directory,head_oid,session_id,observed_ms)
@@ -162,7 +165,10 @@ impl Store {
             if let Some(CommandOutput::Agent {agent})=&command.result {command.agent_progress=Some(agent.clone());}
             super::work::save_command(db,&command,"failed")?;
             let mut owner=super::work::stream(db,command.stream_id)?;
-            super::work::save_stream(db,&mut owner,StreamState::Blocked)?;
+            // This verified empty stream has been retired, not left waiting for
+            // a Runner that must now be removed. The failed command and audited
+            // takeover retain the exact reason; no successful merge is claimed.
+            super::work::save_stream(db,&mut owner,StreamState::Completed)?;
             db.execute("UPDATE project_integrations SET status='queued',merger_prepare=NULL,merger_command=NULL,
                 retry_after_ms=0 WHERE project_id=$1 AND merger_command=$2 AND status='conflict'",
                 params![project.to_string(),command.id.to_string()])?;
