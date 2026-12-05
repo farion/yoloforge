@@ -2613,6 +2613,48 @@ fn committed_intent_wakes_scheduler_and_remapping_moves_future_orchestration() {
 }
 
 #[test]
+fn manual_prompt_reopens_a_normally_closed_worker_only_after_valid_admission() {
+    let s = Store::open_test(std::path::Path::new(":memory:")).unwrap();
+    let project = s.create_project(CreateProject {
+        logo: None, runner_mapping: None, key: None, request_id: RequestId::new(),
+        name: "Closed worker chat".into(), repository: "factory:managed".into(), base_branch: "main".into(),
+    }).unwrap();
+    configure_models(&s);
+    let intent = s.create_ticket(CreateTicket {
+        request_id: RequestId::new(), project_id: project.id, title: "Interview".into(),
+        description: "Continue the interview".into(), acceptance_criteria: String::new(), priority: 1,
+    }).unwrap();
+    let runner = RunnerId::new();
+    s.autostart_runner(runner).unwrap();
+    s.scheduler_tick().unwrap();
+    prepare(&s, &s.pending(runner).unwrap()[0]);
+    s.scheduler_tick().unwrap();
+    let first = s.pending(runner).unwrap().pop().unwrap();
+    s.set_session_manual(first.id, SetSessionManual {
+        request_id: RequestId::new(), manual: true,
+    }).unwrap();
+    agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nInterview response"));
+    final_archive(&s, &first);
+    let owner = s.snapshot().unwrap().streams.into_iter().find(|w| w.id == first.stream_id).unwrap();
+    s.close_session(first.id, CloseSession {
+        request_id: RequestId::new(), expected_stream_revision: owner.revision,
+        reason: "The session succeeded.".into(),
+    }).unwrap();
+    let prompt = |text: &str| PromptSession {
+        request_id: RequestId::new(), prompt: text.into(), images: vec![], files: vec![],
+    };
+    assert!(s.prompt_manual_session(first.id, prompt("")).is_err());
+    assert!(s.session_closure(first.id).unwrap().is_some(), "Invalid input must not reopen");
+    let body = prompt("Weiter mit dem Interview.");
+    let next = s.prompt_manual_session(first.id, body.clone()).unwrap();
+    assert_eq!(next.session_root(), first.id);
+    assert_eq!(next.stream_id, first.stream_id);
+    assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(next.id));
+    assert!(s.session_closure(first.id).unwrap().is_none());
+    assert_eq!(s.prompt_manual_session(first.id, body).unwrap().id, next.id);
+}
+
+#[test]
 fn published_session_cannot_be_reused_even_after_reopening_it() {
     let store = Store::open_test(std::path::Path::new(":memory:")).unwrap();
     let project = store.create_project(CreateProject {

@@ -63,6 +63,10 @@ pub(super) fn held(tx: &Connection, stream: StreamId) -> Result<bool> {
 }
 
 pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCommand, Workstream, Ticket)> {
+    context_for_prompt(tx, root, false)
+}
+
+fn context_for_prompt(tx: &Transaction<'_>, root: CommandId, reopen: bool) -> Result<(RunnerCommand, Workstream, Ticket)> {
     let first=super::command_storage::load(tx,root)?;
     let owner = super::work::stream(tx, first.stream_id)?;
     let latest=super::command_storage::select(tx,"SELECT id FROM commands WHERE stream_id=$1
@@ -74,7 +78,12 @@ pub(super) fn context(tx: &Transaction<'_>, root: CommandId) -> Result<(RunnerCo
         || latest.ownership_epoch != owner.ownership_epoch
         || !(implementer_needs_review_snapshot(&latest)
             || latest.agent_spec.as_ref().is_some_and(|s| s.discussion))
-        || super::sessions::closed(tx, root)?
+        || if reopen {
+            super::input_purges::requested(tx, root)? || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM session_closures WHERE root_command_id=$1 AND reason=$2)",
+                params![root.to_string(), DISCARDED_SESSION_REASON], |r| r.get::<_, bool>(0),
+            )?
+        } else { super::sessions::closed(tx, root)? }
         || super::draft_resets::retired(tx, owner.id)?
         || super::termination::load(tx, latest.id)?.is_some()
         || super::tasks::deletion_stop_requested(tx, latest.id)?
@@ -364,7 +373,7 @@ impl Store {
     }
 
     fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
-        let (previous, owner, mut ticket) = context(tx, root)?;
+        let (previous, owner, mut ticket) = context_for_prompt(tx, root, true)?;
         let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
         let discussion_reply = discussion
             && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
@@ -379,6 +388,7 @@ impl Store {
             return Err(StoreError::WorkConflict);
         }
         validate_prompt(body)?;
+        super::sessions::reopen_for_prompt(tx, root, ticket.id)?;
         super::agent_handoff::supersede(tx, root)?;
         if !held(tx, owner.id)? {
             take_over(tx, &previous, &owner, &mut ticket)?;

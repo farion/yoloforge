@@ -1312,7 +1312,6 @@ pub fn can_prompt_session(s: &Snapshot, project: ProjectId, root: CommandId) -> 
 
 pub fn can_take_over_session(s: &Snapshot, project: ProjectId, root: CommandId) -> bool {
     can_prompt_session(s, project, root)
-        && !s.session_closures.iter().any(|closure| closure.root_command_id == root)
         // Context pages may contain only recent continuation turns, not the
         // original root command. Takeover belongs to the current execution.
         && s.commands.iter().filter(|c| c.session_root() == root)

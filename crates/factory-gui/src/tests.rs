@@ -1300,8 +1300,19 @@ fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
         s.tickets[0].execution_command = Some(current.id);
         s.tickets[0].status = TicketState::Blocked;
         s.tickets[0].routing_note = "Reviewer meldet nach drei Nacharbeiten weiterhin ein konkretes Problem.".into();
+        s.session_closures.push(SessionClosure {
+            request_id: RequestId::new(),
+            root_command_id: root,
+            last_command_id: current.id,
+            session_id: current.session_id(),
+            reason: "The session succeeded and recorded the agreed companion behavior.".into(),
+            closed_unix_ms: current.created_unix_ms + 1,
+        });
         let project = app.settings.project.unwrap();
         assert!(can_take_over_session(s, project, root));
+        s.session_closures.last_mut().unwrap().reason = DISCARDED_SESSION_REASON.into();
+        assert!(!can_take_over_session(s, project, root), "Discarded sessions stay protected");
+        s.session_closures.last_mut().unwrap().reason = "The session succeeded.".into();
         app.open_session(project, root);
         let ctx = app.backend.context().clone();
         let draw = |app: &mut App, events| {

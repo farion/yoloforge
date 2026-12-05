@@ -2755,6 +2755,7 @@ impl App {
                                                 && !s.manual_sessions.contains(&root) && !s.commands.iter().any(|c| c.id == cmd.id)
                                             {
                                                 s.manual_sessions.push(root);
+                                                s.session_closures.retain(|closure| closure.root_command_id != root);
                                             }
                                         }
                                         if !s.commands.iter().chain(&s.deferred_manual_turns).any(|current| current.id == cmd.id) {
