@@ -620,7 +620,12 @@ impl Backend {
         });
     }
     pub(crate) fn choose_local_copy(&self, project: ProjectId) {
-        let sender=self.sender();
+        #[cfg(test)]
+        if self.manual_snapshots { return; }
+        // This is a local action. The app retains the originating server even if
+        // the connection changes while the system picker is open.
+        let mut sender = self.sender();
+        sender.generation = u64::MAX;
         self.runtime.spawn(async move {
             let folder=tokio::task::spawn_blocking(||rfd::FileDialog::new().pick_folder()
                 .and_then(|path|path.into_os_string().into_string().ok())).await.ok().flatten();

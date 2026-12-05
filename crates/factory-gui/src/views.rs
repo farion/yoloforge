@@ -875,30 +875,9 @@ impl App {
             blocked.or(design::offline(self.online)).or(self.snapshot.as_ref().is_none_or(|s|
                 !server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY))
                 .then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
-        ui.menu_button(crate::tr!("Lokale Kopie"),|ui| {
-            let copy=self.settings.local_copies.iter().find(|c|c.server==self.server
-                && project.as_ref().is_some_and(|p|p.id==c.project)).cloned();
-            if let Some(copy)=&copy {
-                ui.add(egui::Label::new(&copy.path).wrap());
-            }
-            let unsupported=self.snapshot.as_ref().is_none_or(|s|!server_supports(s,factory_protocol::project_sync::TARGETS_CAPABILITY));
-            let select=design::button(ui,egui::Button::new(crate::tr!("Ordner auswählen …")),
-                blocked.or(unsupported.then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))));
-            if select.clicked() {
-                if let Some(p)=&project {self.backend.choose_local_copy(p.id);}
-                ui.close();
-            }
-            if let Some(copy)=copy {
-                if design::button(ui,egui::Button::new(crate::tr!("Zuordnung entfernen")),None).clicked() {
-                    self.settings.local_copies.retain(|c|c!=&copy);
-                    self.local_copy_status.remove(&copy.project);
-                    self.backend.persist(self.settings.clone());
-                    self.sync_details.refresh=true;
-                    ui.close();
-                }
-                ui.label(crate::tr!("Entfernt nur die Zuordnung. Dateien bleiben erhalten."));
-            }
-        });
+        let local_copy = design::disabled_tooltip(
+            design::navigation_row(ui, crate::tr!("Lokale Kopie"), false, None), blocked,
+        );
         let pause_blocked = blocked.or(design::offline(self.online))
             .or(design::pending(project.as_ref().is_some_and(|p| self.project_pause_pending(p.id))));
         let pause=ui.add_enabled_ui(pause_blocked.is_none(), |ui|
@@ -908,7 +887,10 @@ impl App {
         let usage=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Verbrauch …"),false,None), blocked);
         let delete=design::disabled_tooltip(design::navigation_row(ui,crate::tr!("Projekt löschen …"),false,None), blocked);
         #[cfg(test)]
-        ui.ctx().data_mut(|data|data.insert_temp(egui::Id::new("test-project-menu-rows"),[create.rect,settings.rect,pause.rect,usage.rect,delete.rect]));
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(egui::Id::new("test-project-menu-rows"), [create.rect, settings.rect, pause.rect, usage.rect, delete.rect]);
+            data.insert_temp(egui::Id::new("test-project-menu-local-copy"), local_copy.rect);
+        });
         let Some(p)=project else {return;};
         if merger.clicked() {
             crate::project_merger_view::open(self,p.id);
@@ -916,6 +898,10 @@ impl App {
         }
         if settings.clicked() {
             self.dialog=Some(Dialog::project_settings(p.id));
+            ui.close();
+        }
+        if local_copy.clicked() {
+            self.dialog = Some(Dialog::local_copy(p.id));
             ui.close();
         }
         if pause.clicked() {

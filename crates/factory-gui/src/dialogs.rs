@@ -1,6 +1,6 @@
 use crate::design;
 use crate::{
-    app::{self, App, AMBER, BLUE, MUTED, RED},
+    app::{self, App, ToastKind, AMBER, BLUE, MUTED, RED},
     model::*,
     persistence::{CustomQuestionAnswer, TaskDraft},
 };
@@ -222,6 +222,7 @@ pub enum Dialog {
     },
     Form(FormDialog),
     ProjectSettings(Box<crate::project_settings::ProjectSettings>),
+    LocalCopy { project: ProjectId, confirm_remove: bool },
     FactorySettings,
     ModelSetupRequired,
     ModelDefaultsConfigured { model: String },
@@ -414,6 +415,10 @@ impl Dialog {
             path,
         }
     }
+    pub(crate) fn local_copy(project: ProjectId) -> Self {
+        Self::LocalCopy { project, confirm_remove: false }
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, app: &mut App) -> bool {
         if matches!(self, Self::About) {
             return show_about(ctx);
@@ -474,6 +479,11 @@ impl Dialog {
         if matches!(self, Self::RestartLocalRunner { .. } | Self::RunnerDetails(_)) {
             content_size.x = content_size.x.min(480.0);
         }
+        if matches!(self, Self::LocalCopy { .. }) {
+            content_size.x = content_size.x.min(440.0);
+            // Reserve room for the frame stroke and the spacing around the footer divider.
+            content_size.y = (content_size.y - 16.0).max(0.0);
+        }
         let width = content_size.x;
         let body_height = (content_size.y - 62.0).max(40.0);
         let height = (body_height - 160.0).max(80.0);
@@ -497,7 +507,9 @@ impl Dialog {
             Self::TaskEditing { .. } | Self::TaskQueue(_) => unreachable!("Task admission uses a window overlay"),
             Self::IntentHistory { .. } => crate::tr!("Verlauf").into(),
             Self::Form(form) => crate::i18n::label(&form.title).into(),
-            Self::ProjectSettings(settings) => settings.title(app),
+             Self::ProjectSettings(settings) => settings.title(app),
+             Self::LocalCopy { confirm_remove: true, .. } => crate::tr!("Zuordnung entfernen").into(),
+             Self::LocalCopy { .. } => crate::tr!("Lokale Kopie").into(),
             Self::ConnectionInfo => crate::tr!("Verbindungsübersicht").into(),
             Self::FactorySettings => crate::tr!("Factory-Einstellungen").into(),
             Self::ModelSetupRequired => crate::tr!("OpenCode einrichten").into(),
@@ -522,9 +534,15 @@ impl Dialog {
             Self::ModelDefaultsConfigured { .. } => egui::Id::new("factory-model-defaults-configured"),
             Self::RestartLocalRunner { id, .. } => egui::Id::new(("factory-runner-restart", *id)),
             Self::RunnerDetails(editor) => egui::Id::new(("factory-runner-details", editor.id)),
+            Self::LocalCopy { project, .. } => egui::Id::new(("factory-local-copy", *project)),
             _ => egui::Id::new("factory-dialog"),
         };
         let modal = egui::Modal::new(modal_id).frame(frame);
+        let modal = if matches!(self, Self::LocalCopy { .. }) {
+            modal.area(egui::Modal::default_area(modal_id).constrain_to(viewport.shrink(design::DIALOG_OUTER_GAP)))
+        } else {
+            modal
+        };
         let blocked = matches!(self, Self::Task(task) if task.is_transferring(app))
             .then_some(crate::tr!("Der Intent wird gerade übertragen."))
             .or_else(|| matches!(self, Self::Form(form) if form.intent_confirmation_loading(app))
@@ -555,6 +573,10 @@ impl Dialog {
                  if let Self::ProjectSettings(settings)=self {
                     close=settings.show(ui,app,body_height);
                     return;
+                 }
+                 if let Self::LocalCopy { project, confirm_remove } = self {
+                     show_local_copy(ui, app, *project, confirm_remove, body_height);
+                     return;
                  }
                  if let Self::FactorySettings = self {
                      let mut settings = app.factory_settings.take()
@@ -705,7 +727,8 @@ impl Dialog {
              match self {
                  Self::About => unreachable!("About uses its own full-bleed layout"),
                   Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
-                  Self::RunnerDetails(_) => unreachable!("Runner details use a fixed footer"),
+                   Self::RunnerDetails(_) => unreachable!("Runner details use a fixed footer"),
+                   Self::LocalCopy { .. } => unreachable!("Local copy uses a fixed footer"),
                 Self::ConnectionInfo=>crate::connection_info::show(ui,app),
                 Self::Connection { server, token } => {
                     ui.label(crate::tr!("Serveradresse (HTTPS oder Loopback)")); ui.add(design::singleline(server).desired_width(f32::INFINITY));
@@ -826,6 +849,10 @@ impl Dialog {
         if matches!(self, Self::IntentHistory { .. }) {
             ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-bounds"), response.response.rect));
         }
+        #[cfg(test)]
+        if matches!(self, Self::LocalCopy { .. }) {
+            ctx.data_mut(|data| data.insert_temp(egui::Id::new("test-local-copy-bounds"), response.response.rect));
+        }
         if let Self::ProjectSettings(settings) = self {
             if !close && !settings.confirmation_open()
                 && (header_close || response.should_close()) {
@@ -870,6 +897,87 @@ impl Dialog {
         }
         close
     }
+}
+
+fn show_local_copy(ui: &mut egui::Ui, app: &mut App, project: ProjectId, confirm_remove: &mut bool, height: f32) {
+    let copy = app.settings.local_copies.iter().find(|c| c.server == app.server && c.project == project);
+    let picking = app.local_copy_picker.is_some().then_some(crate::tr!("Die Ordnerauswahl ist noch geöffnet."));
+    let body = egui::ScrollArea::vertical().id_salt(("local-copy-body", *confirm_remove))
+        .max_height(design::settings_body_height(ui, ui.cursor().top() + height))
+        .min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| {
+            if *confirm_remove {
+                if let Some(copy) = copy {
+                    ui.add(egui::Label::new(egui::RichText::new(copy.path.as_str()).monospace()).wrap().selectable(true));
+                }
+                ui.add_space(8.0);
+                ui.label(crate::tr!("Entfernt nur die Zuordnung. Dateien bleiben erhalten."));
+                return;
+            }
+            if let Some(project) = app.snapshot.as_ref().and_then(|s| s.projects.iter().find(|p| p.id == project)) {
+                ui.label(egui::RichText::new(crate::tr!("Projekt: {}", project.name)).strong());
+                ui.add_space(8.0);
+            }
+            if let Some(copy) = copy {
+                ui.label(crate::tr!("Zugeordneter Ordner auf diesem Gerät"));
+                ui.add(egui::Label::new(egui::RichText::new(copy.path.as_str()).monospace()).wrap().selectable(true));
+            } else {
+                ui.label(egui::RichText::new(crate::tr!("Keine lokale Kopie registriert")).strong());
+            }
+            ui.add_space(8.0);
+            if copy.is_none() {
+                ui.label(crate::tr!("Wähle einen leeren Ordner oder den Stammordner einer vorhandenen Arbeitskopie des Projekts."));
+            }
+            ui.label(crate::tr!("Die Ordnerauswahl wird direkt übernommen. Der Factory-Stand wird automatisch abgeglichen, ohne lokale Änderungen zu überschreiben."));
+        });
+    #[cfg(test)]
+    ui.ctx().data_mut(|d| {
+        let visible_height = body.inner_rect.height().min(body.content_size.y);
+        d.insert_temp(egui::Id::new("test-local-copy-body"), egui::Rect::from_min_size(
+            body.inner_rect.min, egui::vec2(body.inner_rect.width(), visible_height),
+        ));
+    });
+    let _ = body;
+    ui.separator();
+    let has_copy = copy.is_some();
+    design::dialog_footer(ui, |ui| {
+        if *confirm_remove {
+            let remove = design::accent_button(ui, egui::Button::new(crate::tr!("Zuordnung entfernen")), picking, RED.gamma_multiply(0.7));
+            let cancel = ui.button(crate::tr!("Abbrechen"));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-local-copy-confirm"), (remove.rect, cancel.rect)));
+            if remove.clicked() {
+                app.settings.local_copies.retain(|c| c.server != app.server || c.project != project);
+                app.local_copy_status.remove(&project);
+                app.backend.persist(app.settings.clone());
+                app.sync_details.refresh = true;
+                app.project_notice(ToastKind::Success, Some(project), crate::tr!("Zuordnung entfernt. Dateien bleiben erhalten."));
+                *confirm_remove = false;
+            } else if cancel.clicked() {
+                *confirm_remove = false;
+            }
+        } else {
+            let unsupported = app.snapshot.as_ref().is_none_or(|s| !server_supports(s, project_sync::TARGETS_CAPABILITY));
+            let choose = design::accent_button(ui, egui::Button::new(if has_copy {
+                crate::tr!("Ordner ändern …")
+            } else {
+                crate::tr!("Ordner auswählen …")
+            }), picking.or(unsupported.then_some(crate::tr!("Factory-Server für GUI-eigene lokale Kopien aktualisieren."))), BLUE.gamma_multiply(0.7));
+            #[cfg(test)]
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-local-copy-choose"), (choose.rect, choose.enabled())));
+            if choose.clicked() {
+                app.local_copy_picker = Some((app.server.clone(), project));
+                app.backend.choose_local_copy(project);
+            }
+            if has_copy {
+                let remove = design::button(ui, egui::Button::new(crate::tr!("Zuordnung entfernen")), picking);
+                #[cfg(test)]
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-local-copy-remove"), remove.rect));
+                if remove.clicked() {
+                    *confirm_remove = true;
+                }
+            }
+        }
+    });
 }
 
 fn is_project_usage(path: &str) -> bool {

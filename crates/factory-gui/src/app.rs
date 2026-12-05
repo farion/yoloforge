@@ -244,6 +244,7 @@ pub struct App {
     pub local_runners: Vec<crate::local_runners::LocalRunner>,
     pub(crate) sync_details: crate::project_sync_view::Details,
     pub(crate) local_copy_status: BTreeMap<ProjectId, factory_protocol::project_sync::TargetReport>,
+    pub(crate) local_copy_picker: Option<(String, ProjectId)>,
     local_copy_generation: u64,
     pub local_runners_busy: bool,
     pub(crate) restarting_runner: Option<RunnerId>,
@@ -417,6 +418,7 @@ impl App {
             local_runners: vec![],
             sync_details: Default::default(),
             local_copy_status: Default::default(),
+            local_copy_picker: None,
             local_copy_generation:0,
             session_prompts: BTreeMap::new(),
             queued_session_prompts: BTreeMap::new(),
@@ -3393,13 +3395,20 @@ impl App {
                         }
                     }
                 }
-                Event::LocalCopyFolder(project,Some(path)) => {
-                    self.settings.local_copies.retain(|c|c.server!=self.server || c.project!=project);
-                    self.settings.local_copies.push(crate::persistence::LocalCopy {server:self.server.clone(),project,path});
-                    self.backend.persist(self.settings.clone());
-                    self.sync_details.refresh=true;
+                Event::LocalCopyFolder(project, path) => {
+                    if self.local_copy_picker.as_ref().is_some_and(|(_, id)| *id == project) {
+                        if let (Some((server, _)), Some(path)) = (self.local_copy_picker.take(), path) {
+                            self.settings.local_copies.retain(|c| c.server != server || c.project != project);
+                            self.settings.local_copies.push(crate::persistence::LocalCopy { server: server.clone(), project, path });
+                            self.backend.persist(self.settings.clone());
+                            if self.server == server {
+                                self.local_copy_status.remove(&project);
+                                self.sync_details.refresh = true;
+                                self.project_notice(ToastKind::Success, Some(project), crate::tr!("Lokaler Ordner zugeordnet."));
+                            }
+                        }
+                    }
                 }
-                Event::LocalCopyFolder(_,None)=>{}
                 Event::Merger(project,result)=>crate::project_merger_view::receive(self,project,result),
                 Event::LocalTargets(project,request,result)=>{
                     if self.sync_details.matches(project,request) {

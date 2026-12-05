@@ -1,7 +1,7 @@
 use anyhow::{ensure, Context, Result};
 use factory_core::valid_git_oid;
 use factory_protocol::project_sync::TargetPhase;
-use std::{path::{Path, PathBuf}, process::Command};
+use std::{fs::File, path::{Path, PathBuf}, process::Command};
 
 fn git(path: &Path, args: &[&str]) -> Result<String> {
     let mut command = Command::new("git");
@@ -48,14 +48,24 @@ pub(crate) fn current(path: &str) -> Result<Option<String>> {
     Ok(git(root,&["rev-parse","--verify","HEAD"]).ok().filter(|oid|valid_git_oid(oid)))
 }
 
-pub(crate) fn lock(path: &str) -> Result<std::fs::File> {
+pub(crate) struct CheckoutLock(File);
+
+impl Drop for CheckoutLock {
+    fn drop(&mut self) {
+        // On Unix a concurrent fork can retain this open file description until
+        // exec, even with close-on-exec. Release ownership before closing our fd.
+        let _ = self.0.unlock();
+    }
+}
+
+pub(crate) fn lock(path: &str) -> Result<CheckoutLock> {
     let root=Path::new(path);
     let raw=git(root,&["rev-parse","--git-path","factory-local-sync.lock"])?;
     let raw=Path::new(&raw);
     let path=if raw.is_absolute() {raw.to_path_buf()} else {root.join(raw)};
     let file=std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
     file.try_lock().context("Eine andere GUI bearbeitet diese lokale Kopie")?;
-    Ok(file)
+    Ok(CheckoutLock(file))
 }
 
 pub(crate) fn local_phase(path: &str, head: &str) -> Result<(Option<String>,TargetPhase)> {
@@ -248,7 +258,25 @@ mod tests {
         let first=lock(path).unwrap();
         assert!(lock(path).is_err());
         drop(first);
-        assert!(lock(path).is_ok());
+        lock(path).expect("The checkout lock must be available after dropping its owner");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dropping_checkout_lock_releases_it_with_a_duplicated_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        prepare(path, "main").unwrap();
+        let guard = lock(path).unwrap();
+        // dup and fork both retain the same open file description. Hold a
+        // duplicate to reproduce the interval between a concurrent fork and exec.
+        let inherited = guard.0.try_clone().unwrap();
+        assert!(lock(path).is_err(), "A live owner must exclude another checkout operation");
+        drop(guard);
+        let next = lock(path).expect("A stale inherited descriptor must not extend ownership");
+        drop(inherited);
+        assert!(lock(path).is_err(), "Closing the inherited descriptor must not unlock the new owner");
+        drop(next);
     }
 
     #[test]

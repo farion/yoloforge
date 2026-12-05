@@ -201,8 +201,8 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
                 if let Some(copy)=&own {
                     if target.phase==wire::TargetPhase::Unavailable {
                         ui.label(crate::tr!("Pfad, Dateirechte und laufende Git-Vorgänge prüfen; der Abgleich wird automatisch erneut versucht."));
-                        if design::button(ui,egui::Button::new(crate::tr!("Ordner auswählen …")),None).clicked() {
-                            app.backend.choose_local_copy(project);
+                        if design::button(ui, egui::Button::new(crate::tr!("Lokale Kopie")), None).clicked() {
+                            app.dialog = Some(crate::dialogs::Dialog::local_copy(project));
                         }
                     }
                     let blocker=design::offline(app.online).or(design::pending(app.sync_details.writing))

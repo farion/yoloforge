@@ -713,12 +713,93 @@ fn open_project_menu_explains_why_actions_need_a_selected_project() {
     for _ in 0..4 { let _ = render(&mut app, vec![]); }
     let [_, settings, pause, usage, delete]: [egui::Rect; 5] =
         ctx.data(|d| d.get_temp(egui::Id::new("test-project-menu-rows"))).unwrap();
-    for row in [settings, pause, usage, delete] {
+    let local_copy: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new("test-project-menu-local-copy"))).unwrap();
+    for row in [settings, local_copy, pause, usage, delete] {
         assert_hover_tooltip(&ctx, row.center(), crate::tr!("Wähle zuerst ein Projekt aus."), |events| render(&mut app, events));
     }
     let _ = render(&mut app, click_events(delete.center()));
     assert!(app.dialog.is_none());
     assert!(app.settings.pending.is_empty());
+}
+
+#[test]
+fn local_copy_menu_opens_compact_dialog_with_safe_folder_actions() {
+    use crate::backend::Event;
+
+    for size in [egui::vec2(520.0, 360.0), egui::vec2(1440.0, 900.0)] {
+        let mut app = fixture();
+        app.backend.use_manual_snapshots_for_test();
+        let project = app.settings.project.unwrap();
+        let ctx = app.backend.context().clone();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let render = |app: &mut App, events| ctx.run(egui::RawInput {
+            screen_rect: Some(screen), events, ..Default::default()
+        }, |ctx| {
+            app.draw_shell(ctx);
+            app.draw_dialog(ctx);
+        });
+        let rect = |name| ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
+        let choose = || ctx.data(|d| d.get_temp::<(egui::Rect, bool)>(egui::Id::new("test-local-copy-choose"))).unwrap();
+        let confirm = || ctx.data(|d| d.get_temp::<(egui::Rect, egui::Rect)>(egui::Id::new("test-local-copy-confirm"))).unwrap();
+        let text_in = |output: egui::FullOutput, label: &str| {
+            let mut text = vec![];
+            for shape in output.shapes { shape_text(&shape.shape, &mut text); }
+            assert!(text.iter().any(|line| line.contains(label)), "Missing {label}: {text:?}");
+        };
+        for _ in 0..4 { let _ = render(&mut app, vec![]); }
+        let (_, menu): (egui::Rect, egui::Rect) = ctx.data(|d| d.get_temp(egui::Id::new("test-project-controls"))).unwrap();
+        let _ = render(&mut app, click_events(menu.center()));
+        for _ in 0..3 { let _ = render(&mut app, vec![]); }
+        let row = rect("test-project-menu-local-copy");
+        let [_, settings, ..]: [egui::Rect; 5] = ctx.data(|d| d.get_temp(egui::Id::new("test-project-menu-rows"))).unwrap();
+        assert_eq!((row.left(), row.width()), (settings.left(), settings.width()));
+        let _ = render(&mut app, click_events(row.center()));
+        assert!(matches!(app.dialog, Some(Dialog::LocalCopy { project: id, confirm_remove: false }) if id == project));
+        assert!(app.local_copy_picker.is_none());
+        for _ in 0..3 { let _ = render(&mut app, vec![]); }
+        text_in(render(&mut app, vec![]), crate::tr!("Keine lokale Kopie registriert"));
+        assert!(!choose().1, "A server without sync-target support cannot configure a folder");
+        let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.protocol_version = PROTOCOL_VERSION;
+        snapshot.server_capabilities.push(project_sync::TARGETS_CAPABILITY.into());
+        let _ = render(&mut app, vec![]);
+        assert!(choose().1);
+        let _ = render(&mut app, click_events(choose().0.center()));
+        assert_eq!(app.local_copy_picker, Some((app.server.clone(), project)));
+        let _ = render(&mut app, vec![]);
+        assert!(!choose().1);
+        app.backend.emit_for_test(Event::LocalCopyFolder(project, None));
+        app.receive();
+        assert!(app.settings.local_copies.is_empty());
+        let _ = render(&mut app, vec![]);
+        let _ = render(&mut app, click_events(choose().0.center()));
+        let path = "/home/test/Projekt mit Leerzeichen";
+        app.backend.emit_for_test(Event::LocalCopyFolder(project, Some(path.into())));
+        app.receive();
+        assert_eq!(app.settings.local_copies[0].path, path);
+        text_in(render(&mut app, vec![]), path);
+
+        let _ = render(&mut app, click_events(rect("test-local-copy-remove").center()));
+        text_in(render(&mut app, vec![]), crate::tr!("Entfernt nur die Zuordnung. Dateien bleiben erhalten."));
+        let bounds = rect("test-local-copy-bounds");
+        let body = rect("test-local-copy-body");
+        let (remove, cancel) = confirm();
+        let close = rect("test-dialog-close-rect");
+        assert!(screen.shrink(30.0).contains_rect(bounds), "{screen:?} vs {bounds:?}; body {body:?}, close {close:?}, remove {remove:?}");
+        assert!(bounds.height() < 260.0 && bounds.width() <= 490.0, "{bounds:?}");
+        assert!(bounds.contains_rect(close) && bounds.contains_rect(remove));
+        assert!((12.0..55.0).contains(&(remove.top() - body.bottom())), "{body:?} vs {remove:?}");
+        let _ = render(&mut app, click_events(cancel.center()));
+        assert_eq!(app.settings.local_copies[0].path, path);
+        let _ = render(&mut app, vec![]);
+        let _ = render(&mut app, click_events(rect("test-local-copy-remove").center()));
+        let _ = render(&mut app, vec![]);
+        let _ = render(&mut app, click_events(confirm().0.center()));
+        assert!(app.settings.local_copies.is_empty());
+        let _ = render(&mut app, vec![]);
+        let _ = render(&mut app, click_events(rect("test-dialog-close-rect").center()));
+        assert!(app.dialog.is_none());
+    }
 }
 
 #[test]
