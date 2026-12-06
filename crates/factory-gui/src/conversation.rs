@@ -944,6 +944,7 @@ fn error_message(error: &Value) -> &str {
 pub enum Part<'a> {
     Text(&'a str),
     Reasoning(&'a str),
+    EncryptedReasoning(&'a Value),
     Tool(&'a Value),
     Other(&'a Value),
 }
@@ -972,9 +973,17 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
                     } else {out.push(Part::Other(part));}
                 }
                 Some("reasoning") => {
-                    if let Some(text) = part["text"].as_str() {
-                        if !text.is_empty() {out.push(Part::Reasoning(text));}
-                    } else {out.push(Part::Other(part));}
+                    match part["text"].as_str() {
+                        Some("") if part["native"]["reasoningEncryptedContent"].as_str()
+                            .is_some_and(|encrypted| !encrypted.is_empty()) =>
+                        {
+                            // This V2 part is not empty even when it has no readable text.
+                            out.push(Part::EncryptedReasoning(part));
+                        }
+                        Some("") => {}
+                        Some(text) => out.push(Part::Reasoning(text)),
+                        None => out.push(Part::Other(part)),
+                    }
                 }
                 Some("tool" | "tool-call" | "tool_call" | "tool-result" | "tool_result") => {
                     out.push(Part::Tool(part))
@@ -1845,6 +1854,11 @@ fn message_content(
                         egui::CollapsingHeader::new(RichText::new(crate::tr!("Überlegungen")).color(MUTED))
                             .show(ui, |ui| markdown(ui, app, text));
                     }
+                    Part::EncryptedReasoning(part) => {
+                        let label = crate::tr!("Überlegungen · verschlüsselt");
+                        egui::CollapsingHeader::new(RichText::new(label).monospace().color(MUTED))
+                            .show(ui, |ui| json_read(ui, part));
+                    }
                     Part::Tool(tool) => tool_row(ui, tool),
                     Part::Other(other) => {
                         if other["type"] == "file" {
@@ -2279,6 +2293,74 @@ mod tests {
         assert!(parts[1..].iter().all(|part|matches!(part,Part::Other(_))));
         let legacy=json!({"content":[],"parts":[{"type":"text","text":"Not hidden by empty content"}]});
         assert_eq!(super::parts(&legacy),vec![Part::Text("Not hidden by empty content")]);
+    }
+
+    #[test]
+    fn encrypted_reasoning_is_a_compact_disclosure_not_a_tool_or_message_dump() {
+        use super::*;
+        let native = json!({
+            "id":"reasoning-only-message", "type":"assistant", "agent":"build",
+            "content":[
+                {"type":"reasoning", "text":"", "native":{
+                    "itemId":"native-reasoning-item", "reasoningEncryptedContent":"synthetic-ciphertext"
+                }, "time":{"created":10,"completed":12}},
+                {"type":"text", "text":""}
+            ],
+            "snapshot":{"start":"message-snapshot"}
+        });
+        assert_eq!(parts(&native), vec![Part::EncryptedReasoning(&native["content"][0])]);
+        let mut mixed = native.clone();
+        let content = mixed["content"].as_array_mut().unwrap();
+        content.insert(0, json!({"type":"text","text":"Before reasoning"}));
+        content.push(json!({"type":"text","text":"After reasoning"}));
+        assert_eq!(parts(&mixed), vec![
+            Part::Text("Before reasoning"), Part::EncryptedReasoning(&mixed["content"][1]),
+            Part::Text("After reasoning"),
+        ]);
+
+        for size in [egui::vec2(820.0, 560.0), egui::vec2(1440.0, 1000.0)] {
+            let mut app = crate::tests::fixture();
+            let command = app.snapshot.as_ref().unwrap().commands[0].id;
+            let entry = ArchivedMessage { sequence: 1, sample_revision: 1, captured_unix_ms: 1,
+                message: native.clone() };
+            let ctx = app.backend.context().clone();
+            ctx.style_mut(|style| style.animation_time = 0.0);
+            let mut render = |events| {
+                ctx.run(egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        message(ui, &mut app, command, &entry, false);
+                    });
+                })
+            };
+            let painted = |output: &egui::FullOutput| {
+                let mut text = Vec::new();
+                for shape in &output.shapes {
+                    crate::tests::shape_text(&shape.shape, &mut text);
+                }
+                text.join("\n")
+            };
+            let closed = render(vec![]);
+            let label = crate::tr!("Überlegungen · verschlüsselt");
+            let closed_text = painted(&closed);
+            assert!(closed_text.contains(label));
+            for raw in ["synthetic-ciphertext", "native-reasoning-item", "message-snapshot"] {
+                assert!(!closed_text.contains(raw), "Unexpected raw data: {closed_text}");
+            }
+            let header = closed.shapes.iter().find(|shape| {
+                let mut text = Vec::new();
+                crate::tests::shape_text(&shape.shape, &mut text);
+                text.iter().any(|text| text == label)
+            }).unwrap();
+            let _ = render(crate::tests::click_events(header.shape.visual_bounding_rect().center()));
+            let open_text = painted(&render(vec![]));
+            assert!(open_text.contains("synthetic-ciphertext") && open_text.contains("native-reasoning-item"));
+            assert!(!open_text.contains("message-snapshot"));
+            assert_eq!(entry.message, native);
+        }
     }
 
     #[test]
