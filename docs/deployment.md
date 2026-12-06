@@ -162,6 +162,15 @@ abweicht, die Artefakte samt Prüfsummen separat sichern und erneut bauen lassen
 
 ## Lokaler Rollout durch den Betreiber
 
+Vor jedem neuen Release-Tag muss `python3 scripts/release-check.py` für den
+exakten finalen Commit erfolgreich sein. Das Gate exportiert diesen Commit
+isoliert, prüft die generierten Dateien, zustandslose Regressionen, native
+Release-Builds und Android-Build/Unit-Tests/Lint. Es startet keine Testdatenbank.
+Der Beleg ist an die Commit-ID gebunden; jede Änderung erfordert einen neuen
+Lauf. `deploy-local-main.sh` regeneriert nach dem Versionswechsel die
+API-Dokumentation, führt das Gate vor dem Tag aus und verlangt auch bei
+`--resume` den passenden erfolgreichen Beleg.
+
 Für einen direkten Rollout ohne GitHub gibt es `scripts/deploy-local-main.sh`.
 Es arbeitet nur auf einem ausgecheckten lokalen `main` ohne uncommittete
 Änderungen am Release-Quellstand. Die beiden Deployment-Scripte und diese

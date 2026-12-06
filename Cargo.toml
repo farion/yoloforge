@@ -3,16 +3,25 @@ members = ["spikes/opencode", "crates/*"]
 resolver = "2"
 exclude = ["vendor/sdl3-sys"]
 
-# Keep useful line information without full development debug symbols.
+# Keep all builds free of debug symbols, including local development/tests.
 [profile.dev]
-debug = 1
+debug = 0
+strip = "debuginfo"
+
+[profile.test]
+debug = 0
+strip = "debuginfo"
+
+[profile.release]
+debug = 0
+strip = "debuginfo"
 
 [patch.crates-io]
 # SDL's Wayland receiver must prefer file URIs over accompanying plain text.
 sdl3-sys = { path = "vendor/sdl3-sys" }
 
 [workspace.package]
-version = "0.2.45"
+version = "0.2.46"
 edition = "2021"
 publish = false
 

@@ -108,10 +108,14 @@ if count != 1:
 manifest.write_text(manifest_text)
 lock.write_text("".join(chunks))
 PY
-    git commit --only -m "Release $tag" -- Cargo.toml Cargo.lock
+    python3 "$root/docs/api/generate.py"
+    git commit --only -m "Release $tag" -- Cargo.toml Cargo.lock \
+        docs/api/factoryd.openapi.json docs/api/model-gateway.openapi.json docs/api/factory-gui.openapi.json
+    python3 "$root/scripts/release-check.py"
     git tag -a "$tag" -m "Release $tag"
 fi
 [[ $mode != prepare ]] || exit 0
+python3 "$root/scripts/release-check.py" --require --commit "refs/tags/$tag"
 
 printf 'If deployment fails after tagging, retry with --resume %s.\n' "$tag"
 log=$(mktemp)

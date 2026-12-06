@@ -22,6 +22,25 @@
 
 - keine unnötige Datensicherung. Backups nur auf expliziten Wunsch.
 
+### Verbindliche Release-Prüfschranken
+
+- Maßgeblich ist der exakte Commit, nicht ein früher geprüfter Arbeitsstand.
+  Jede nachträgliche Änderung benötigt eine neue Prüfung.
+- Vor einem Release-Tag `python3 scripts/release-check.py` für den finalen
+  Commit erfolgreich ausführen. Das Gate prüft einen isolierten Git-Archivstand,
+  startet keine Testdatenbank und bindet seinen Beleg an diesen Commit.
+- Tags und Release-Push erst nach erfolgreichem Gate. Veröffentlichte Tags
+  niemals verschieben. Versionsänderungen schließen die regenerierte
+  API-Dokumentation ein.
+- Nur erfolgreich gebaute Pakete dieses Tags ausrollen. Danach tatsächliche
+  Version, Dienste, Healthcheck und betroffene Intents prüfen. Build, Push und
+  Rollout getrennt berichten; ein gestarteter Vorgang ist kein Erfolg.
+- Ausschließlich die Factory-Integration bestimmt den Intent-Abschluss.
+  Lokale Kopien und nachgelagerte Runner-Abgleiche dürfen ihn weder blockieren
+  noch zurückstufen. Persönliche Änderungen nur nach ausdrücklichem Einreichen.
+- Warten, Offline-Zustände und automatische Wiederholungen sind keine roten
+  Fehler. Zustands-, Farb- und Abschlussregeln durch Regressionstests absichern.
+
 ## Oberflächen
 
 - Die OpenCode Ansicht stellt die Daten des OpenCode Servers möglichst genauso dar wie das echte OpenCode.

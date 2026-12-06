@@ -1194,11 +1194,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(sync.rows.isEmpty())text("Noch kein Runner für dieses Projekt bekannt.");
         for(ProjectSync.Row row:sync.rows){
             sectionLabel(page,row.name());
-            int color=switch(row.status()){case FAILED->RED;case RUNNING->BLUE;case CURRENT->GREEN;default->MUTED;};
+            int color=switch(row.status()){case RETRYING,QUEUED->AMBER;case RUNNING->BLUE;case CURRENT->GREEN;default->MUTED;};
             page.addView(pill(this,row.status().label,color),new LinearLayout.LayoutParams(-2,-2));
             text("Bestätigter Stand: "+(row.applied().isEmpty()?"Nicht bestätigt":row.applied()));
             if(row.pending()&&!row.connected())text("Reparatur gespeichert. Sie startet nach Wiederverbindung des Runners.");
-            if(row.status()==ProjectSync.Status.FAILED)text("Der Sync ist blockiert. Details stehen im Log.");
+            if(row.status()==ProjectSync.Status.RETRYING)text("Der Sync wird automatisch wiederholt. Details stehen im Log.");
             if(row.status()!=ProjectSync.Status.CURRENT){
                 Button repair=FactoryStyle.button(this,"Factory-Stand übernehmen",false);addControl(page,repair,false);
                 actionAvailability(repair,common!=null?common:!row.supported()?"Dieser Runner unterstützt keine bestätigte Sync-Reparatur. Bitte aktualisiere diesen Runner."

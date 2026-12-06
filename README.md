@@ -29,12 +29,12 @@ cargo run --locked -p factory-gui --bin yoloforge-gui
 
 ### Speicherbedarf von Rust-Builds
 
-Lokale Entwicklungs- und Test-Builds verwenden reduzierte Debug-Informationen
-(`profile.dev.debug = 1`); inkrementelles Kompilieren bleibt lokal aktiv.
+Entwicklungs-, Test- und Release-Builds werden ohne Debugsymbole gebaut
+(`debug = 0`, `strip = "debuginfo"`); inkrementelles Kompilieren bleibt lokal aktiv.
 Verwaltete Runner geben ihren OpenCode-Unterprozessen für Cargo die Profile
 `DEV` und `TEST` mit `DEBUG=0` und `INCREMENTAL=false` mit. Diese Vorgaben gelten
 nach Neubau und Neustart des Runners auch für seine Agenten-Builds.
-Release-Profile bleiben unverändert.
+Auch reguläre Release-Builds übernehmen diese Vorgabe aus dem Projektprofil.
 
 Vorhandene Builddateien werden durch die Profiländerung nicht gelöscht.
 `cargo clean` entfernt sie, aber auch die gebauten Programme; daher nur ohne
