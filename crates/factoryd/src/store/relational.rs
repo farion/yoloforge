@@ -1211,7 +1211,7 @@ mod tests {
             "id":TicketId::new(),"project_id":ProjectId::new(),"revision":7,"key":"INT-1",
             "draft":false,"status":"blocked","title":"Original","description":"Unverändert",
             "acceptance_criteria":"Original prüfen","priority":2,"prompt":"Originaler Prompt",
-            "created_unix_ms":123,"updated_unix_ms":456,
+            "created_unix_ms":123,"updated_unix_ms":456,"state_changed_unix_ms":456,
             "depends_on":[TicketId::new(),TicketId::new()],
             "files":[{"name":"first.bin","mime":"application/octet-stream","data":"AP9B"},
                 {"name":"second.bin","mime":"application/octet-stream","data":"AP9B"}]

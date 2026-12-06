@@ -486,15 +486,14 @@ mod tests {
         store.autostart_runner(another).unwrap();
         store.observe_mcp_runner(another, true, false).unwrap();
         store.scheduler_tick().unwrap();
-        assert!(store
+        assert_eq!(store
             .snapshot()
             .unwrap()
             .tickets
             .iter()
             .find(|t| t.id == task.id)
             .unwrap()
-            .routing_note
-            .contains("Wartet auf verfügbaren Runner"));
+            .status,TicketState::WaitingRunner);
         assert!(store.pending(another).unwrap().is_empty());
         store.observe_mcp_runner(runner, true, false).unwrap();
         store.scheduler_tick().unwrap();

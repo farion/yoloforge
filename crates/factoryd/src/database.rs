@@ -340,7 +340,7 @@ impl Connection {
     ) -> std::result::Result<T, E> {
         let nested = self.in_transaction.get();
         self.execute_batch(if nested { "SAVEPOINT factory_journal_write" } else {
-            "BEGIN; SELECT pg_advisory_xact_lock(74320001)"
+            "BEGIN; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))"
         })?;
         self.in_transaction.set(true);
         struct Guard<'a> { db: &'a Connection, nested: bool, finished: bool }
@@ -424,7 +424,7 @@ impl Connection {
         // The previous Store serialized all access. Retain that invariant across
         // processes too, including event cursor commit order, during this port.
         self.execute_batch(
-            "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_advisory_xact_lock(74320001);",
+            "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001));",
         )?;
         self.in_transaction.set(true);
         Ok(Transaction {
@@ -460,7 +460,7 @@ fn serialized<T>(
         return action(client);
     }
     client.batch_execute(
-        "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_advisory_xact_lock(74320001)",
+        "BEGIN ISOLATION LEVEL READ COMMITTED; SELECT pg_advisory_xact_lock(hashtextextended((current_schemas(false))[array_length(current_schemas(false),1)],74320001))",
     )?;
     match action(client) {
         Ok(value) => {

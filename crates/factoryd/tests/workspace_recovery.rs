@@ -567,14 +567,23 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
     s.scheduler_tick().unwrap();
     prepared(&s, &s.pending(runner).unwrap()[0]);
     s.scheduler_tick().unwrap();
-    let evaluation = s.pending(runner).unwrap().pop().unwrap();
-    decision(
-        &s,
-        &evaluation,
-        r#"{"action":"target_git","reason":"Explicit release","worktree_prompt":null,"git":{"commit":true,"tag":{"kind":"patch"},"push":true}}"#,
-    );
-    s.scheduler_tick().unwrap();
-    let git = s.pending(runner).unwrap().pop().unwrap();
+    let work = s.pending(runner).unwrap().pop().unwrap();
+    // Retained pre-cutover TargetGit command. Fresh intents no longer ask a
+    // routing model to authorize Git operations; recovery must still preserve
+    // the already stored plan and owner of historical executions.
+    let db=factoryd::database::Connection::open_test(path).unwrap();
+    db.execute("DELETE FROM command_agents WHERE command_id=$1",[work.id.to_string()]).unwrap();
+    db.execute("UPDATE commands SET kind='target_git' WHERE id=$1",[work.id.to_string()]).unwrap();
+    db.execute("UPDATE command_workspaces SET git_present=true,git_resume=false,git_commit=true,
+        git_tag_kind='patch',git_push=true WHERE command_id=$1",[work.id.to_string()]).unwrap();
+    let controller=s.create_stream(CreateStream {request_id:RequestId::new(),project_id:p.id,
+        runner_id:runner,goal:"Recovery controller".into(),ticket_ids:vec![]}).unwrap();
+    db.execute("INSERT INTO orchestrators(project_id,stream_id) VALUES($1,$2)",
+        factoryd::database::params![p.id.to_string(),controller.id.to_string()]).unwrap();
+    let prep=s.enqueue(controller.id,EnqueueCommand {request_id:RequestId::new(),
+        expected_revision:controller.revision,kind:CommandKind::PrepareWorkspace,prompt:None}).unwrap();
+    prepared(&s,&prep);
+    let git = s.command_payload(work.id).unwrap();
     assert_eq!(git.kind, CommandKind::TargetGit);
     complete(
         &s,

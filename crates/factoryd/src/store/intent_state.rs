@@ -495,15 +495,28 @@ mod tests {
                 db.execute("UPDATE factory_schema SET version=$1",[version]).unwrap();
                 events=db.query_row("SELECT count(*) FROM events",[],|r|r.get(0)).unwrap();
             }
-            drop(store);
-            let upgraded=Store::open_test(&path).unwrap();
+            // Exercise the 84/85 -> 86 canonical migration itself. The fixture
+            // also has post-86 tables; replaying the later cutovers would not
+            // model a historical database (Inbox deliberately dropped notifications).
+            {
+                let mut db=store.0.get().unwrap();
+                let tx=db.transaction().unwrap();
+                tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql")).unwrap();
+                if version==84 {
+                    tx.execute_batch(include_str!("../../postgres/085_merger_timeline.sql")).unwrap();
+                }
+                migrate(&tx).unwrap();
+                tx.execute("UPDATE factory_schema SET version=$1",[SCHEMA_VERSION]).unwrap();
+                tx.commit().unwrap();
+            }
+            let upgraded=store;
             let recovered=upgraded.task_payload(ticket.id).unwrap();
             assert_eq!(recovered.status,TicketState::StateUnresolved);
             assert_eq!(recovered.description,"Original details");
             assert_eq!(recovered.acceptance_criteria,"Original criteria");
             assert!(recovered.routing_note.starts_with("unknown historical explanation"));
             let db=upgraded.0.get().unwrap();
-            assert_eq!(db.query_row("SELECT version FROM factory_schema",[],|r|r.get::<_,u32>(0)).unwrap(),86);
+            assert_eq!(db.query_row("SELECT version FROM factory_schema",[],|r|r.get::<_,u32>(0)).unwrap(),SCHEMA_VERSION);
             assert_eq!(db.query_row("SELECT count(*) FROM events",[],|r|r.get::<_,u64>(0)).unwrap(),events);
         }
     }

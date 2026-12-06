@@ -191,7 +191,7 @@ fn scoped_budgeted_context_retirement_and_deduplication_survive_restart() {
 }
 
 #[test]
-fn queued_agent_prompt_keeps_branch_selected_knowledge_after_supersession_and_replay() {
+fn queued_agent_prompt_does_not_inject_unrequested_knowledge_after_supersession_or_replay() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("db");
     let store = Store::open_test(&path).unwrap();
@@ -283,7 +283,7 @@ fn queued_agent_prompt_keeps_branch_selected_knowledge_after_supersession_and_re
         .unwrap()
         .prompt
         .contains(&unrelated.id.to_string()));
-    assert!(command
+    assert!(!command
         .agent_spec
         .as_ref()
         .unwrap()

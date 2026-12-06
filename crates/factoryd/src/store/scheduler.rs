@@ -785,22 +785,8 @@ mod automatic_runner_tests {
                 base_commit: "a".repeat(40),
             }});
             store.scheduler_tick().unwrap();
-            let [routing]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
-            assert_eq!(routing.agent_spec.as_ref().unwrap().role, "orchestrator");
-            store.acknowledge(source, routing.id, ack(&routing)).unwrap();
-            complete(&routing, CommandOutput::Agent { agent: AgentProgress {
-                session_id: routing.session_id(), message_id: agent_message_id(routing.id),
-                phase: AgentPhase::Succeeded, summary: r#"{"action":"new","reason":"New workspace"}"#.into(),
-            }});
-            store.scheduler_tick().unwrap();
-            let [prepare]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
-            assert_eq!(prepare.kind, CommandKind::PrepareWorkspace);
-            store.acknowledge(source, prepare.id, ack(&prepare)).unwrap();
-            complete(&prepare, CommandOutput::Workspace { workspace: Workspace {
-                path: "/source/implementation".into(), branch: prepare.workspace_spec.as_ref().unwrap().branch.clone(),
-                base_commit: "a".repeat(40),
-            }});
-            store.scheduler_tick().unwrap();
+            assert!(store.task_payload(ticket.id).unwrap().execution_command.is_some(),
+                "The intent owns its workspace directly, without routing");
             let [checkpoint]: [RunnerCommand; 1] = store.pending(source).unwrap().try_into().unwrap();
             assert_eq!(checkpoint.kind, CommandKind::Checkpoint);
             assert!(store.checkpoint(checkpoint.id).unwrap().unwrap().committed_only);

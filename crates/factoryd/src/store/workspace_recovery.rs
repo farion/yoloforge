@@ -188,6 +188,7 @@ fn retry(tx: &Transaction<'_>, t: &mut Ticket, failed: &RunnerCommand) -> Result
     tx.execute("UPDATE scheduler_runs SET prepare_id=$1 WHERE ticket_id=$2 AND prepare_id=$3 AND agent_id IS NULL",
         params![next.id.to_string(), t.id.to_string(), failed.id.to_string()])?;
     t.execution_command = Some(next.id);
+    t.status = TicketState::ImplementationPreparing;
     super::routing::note(
         tx,
         t,
@@ -245,7 +246,8 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     for (((_,_,previous),failed),mut t) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         let agent = failed.kind == CommandKind::RunAgent;
         if t.draft || t.status==TicketState::StateUnresolved
-            || !(t.status==TicketState::RecoveryQueued || t.status.lifecycle() == TicketState::InProgress || (agent && t.status.lifecycle() == TicketState::Blocked))
+            || !(t.status==TicketState::RecoveryQueued
+                || matches!(t.status.lifecycle(),TicketState::InProgress | TicketState::Blocked))
             || t.execution_command != Some(failed.id)
             || (agent && (failed.requires_target_git() || failed.agent_spec.as_ref().is_none_or(|s| s.read_only)
                 || super::question_orchestrator::requests_interview(t.prompt.as_deref().unwrap_or(&t.description))))

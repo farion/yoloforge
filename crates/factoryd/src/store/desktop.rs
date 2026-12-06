@@ -775,34 +775,38 @@ mod event_history_tests {
 
     // Compile-only unless database tests are explicitly authorized.
     #[test]
-    fn unread_notifications_and_mark_all_cover_unloaded_pages_without_marking_future_entries() {
+    fn inbox_pages_cover_unloaded_entries_and_opening_does_not_mark_future_cases() {
         let store=Store::open_test(std::path::Path::new(":memory:")).unwrap();
+        let project=store.create_project(CreateProject {request_id:RequestId::new(),
+            name:"Inbox paging".into(),key:None,logo:None,runner_mapping:None,
+            repository:"factory:managed".into(),base_branch:"main".into()}).unwrap();
         let seed=|start: u64,end: u64|store.mutate(RequestId::new(),"test.notifications.seed",&(start,end),|tx| {
             for id in start..=end {
-                super::super::catalog_storage::insert_notification(tx,&format!("test:{id}"),&Notification {
-                    id,project_id:None,command_id:None,question_id:None,ticket_id:None,
-                    title:format!("Notification {id}"),kind:"test".into(),created_unix_ms:id,read:false,
-                })?;
+                tx.execute("INSERT INTO inbox_entries(case_key,kind,project_id,created_ms,is_open,summary)
+                    VALUES($1,'error',$2,$3,false,$1)",params![format!("test:{id}"),project.id.to_string(),id])?;
             }
             Ok(())
         }).unwrap();
         seed(1,151);
-        store.mark_notifications("device",MarkNotifications {
-            request_id:RequestId::new(),ids:(52..=150).collect(),read:true,
-        }).unwrap();
-        let head=store.notifications("device",None).unwrap();
-        assert_eq!(head.unread,52);
-        assert_eq!(head.entries.iter().filter(|n|!n.read).count(),1);
-        let unread=store.notifications_filtered("device",None,true).unwrap();
-        assert_eq!(unread.entries.len(),52);
-        assert!(unread.entries.iter().all(|n|!n.read));
-        let body=MarkAllNotifications {request_id:RequestId::new()};
-        assert_eq!(store.mark_all_notifications("device",body.clone()).unwrap().unread,0);
-        assert_eq!(store.notifications("other-device",None).unwrap().unread,151);
+        assert_eq!(store.inbox_badge().unwrap().count,151);
+        let mut ids=Vec::new();
+        let mut before=None;
+        loop {
+            let page=store.inbox_page(factory_protocol::inbox::Query {before,..Default::default()}).unwrap();
+            assert!(page.entries.len()<=24);
+            ids.extend(page.entries.iter().map(|e|e.id));
+            before=page.next_before;
+            if before.is_none(){break;}
+        }
+        assert_eq!(ids.len(),151);
+        for id in &ids {store.open_inbox_entry(*id).unwrap();}
+        assert_eq!(store.inbox_badge().unwrap().count,0);
         seed(152,152);
-        assert_eq!(store.mark_all_notifications("device",body).unwrap().unread,1,
-            "Replaying an acknowledged request must not mark future notifications");
-        assert_eq!(store.notifications_filtered("device",None,true).unwrap().entries[0].id,152);
+        for id in ids {store.open_inbox_entry(id).unwrap();}
+        let page=store.inbox_page(Default::default()).unwrap();
+        assert_eq!(page.entries.len(),1);
+        assert!(!page.entries[0].seen);
+        assert_eq!(page.entries[0].summary,"test:152");
     }
 
     fn summary(sequence: u64) -> FactoryEvent {

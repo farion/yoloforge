@@ -10,17 +10,15 @@ fn status(s: &Store, id: TicketId, status: TicketState) {
         .into_iter()
         .find(|t| t.id == id)
         .unwrap();
-    s.update_ticket(
+    assert_eq!(status,TicketState::Ready);
+    s.run_intent_action(
         id,
-        UpdateTicket {
+        RunIntentAction {
             request_id: RequestId::new(),
             expected_revision: t.revision,
-            title: None,
-            description: None,
-            acceptance_criteria: None,
-            priority: None,
-            status: Some(status),
+            action: IntentAction::Requeue,
         },
+        None,
     )
     .unwrap();
 }

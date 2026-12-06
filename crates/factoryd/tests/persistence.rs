@@ -170,7 +170,7 @@ fn update(title: &str) -> UpdateTicket {
         description: None,
         acceptance_criteria: None,
         priority: None,
-        status: Some(TicketState::Ready),
+        status: None,
     }
 }
 

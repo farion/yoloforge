@@ -247,9 +247,9 @@ mod tests {
         tx.commit().unwrap();
         {
             let tx=db.read_transaction().unwrap();
-            assert_eq!(query(&tx,"",[]).unwrap(),[(project,state.clone()),(other,empty.clone())].into());
-            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state.clone())].into());
-            assert!(query(&tx,"WHERE p.project_id=$1",[ProjectId::new().to_string()]).unwrap().is_empty());
+            assert_eq!(query_base(&tx,"",[]).unwrap(),[(project,state.clone()),(other,empty.clone())].into());
+            assert_eq!(query_base(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state.clone())].into());
+            assert!(query_base(&tx,"WHERE p.project_id=$1",[ProjectId::new().to_string()]).unwrap().is_empty());
         }
         let rowid:u64=db.query_row("SELECT rowid FROM project_sync WHERE project_id=$1",
             [project.to_string()],|r|r.get(0)).unwrap();
@@ -260,16 +260,16 @@ mod tests {
         {
             let tx=db.transaction().unwrap();
             save(&tx,project,&empty).unwrap();
-            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,empty.clone())].into());
+            assert_eq!(query_base(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,empty.clone())].into());
             // Drop restores both the header and all source/runner relationships.
         }
         {
             let tx=db.read_transaction().unwrap();
-            assert_eq!(query(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state)].into());
+            assert_eq!(query_base(&tx,"WHERE p.project_id=$1",[project.to_string()]).unwrap(),[(project,state)].into());
         }
         let tx=db.transaction().unwrap();
         save(&tx,project,&empty).unwrap();
-        assert_eq!(query(&tx,"",[]).unwrap(),[(project,empty.clone()),(other,empty)].into());
+        assert_eq!(query_base(&tx,"",[]).unwrap(),[(project,empty.clone()),(other,empty)].into());
         tx.commit().unwrap();
     }
 

@@ -140,7 +140,7 @@ fn task_edit_is_exclusive_durable_replayable_and_blocks_scheduling_until_release
 }
 
 #[test]
-fn tasks_cannot_be_edited_after_orchestrator_processing_even_without_a_work_session() {
+fn tasks_cannot_be_edited_after_automatic_work_session_assignment() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_test(&dir.path().join("routing.state")).unwrap();
     let p = project(&store);
@@ -150,8 +150,8 @@ fn tasks_cannot_be_edited_after_orchestrator_processing_even_without_a_work_sess
     let snapshot = store.snapshot().unwrap();
     let processed = &snapshot.tickets[0];
     assert!(
-        processed.execution_command.is_none(),
-        "This regression must cover processing before work-session assignment"
+        processed.execution_command.is_some(),
+        "Ordinary intents now start their own work session without routing"
     );
     assert!(!snapshot.commands.is_empty());
     assert!(!snapshot.editable_tasks.contains_key(&original.id));

@@ -613,11 +613,7 @@ async fn legacy_runner_cannot_poll_or_ack_new_lifecycle_payloads() {
             .unwrap();
         assert_eq!(
             response.status(),
-            if capability == CONTEXT_PLANNING_CAPABILITY {
-                reqwest::StatusCode::BAD_REQUEST
-            } else {
-                reqwest::StatusCode::CONFLICT
-            }
+            reqwest::StatusCode::CONFLICT
         );
         input.capabilities.push(capability.into());
         register()

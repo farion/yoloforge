@@ -49,10 +49,11 @@ async fn releases_dispatch_only_to_registered_waiting_runner() {
     let mut runner = runner();
     runner.capabilities.push(rel::CAPABILITY.into());
     let registration = client.register(&runner).await.unwrap().registration_id;
-    let project: Project = serde_json::from_value(client.management_request("POST", "/v1/projects", &json!({
+    // Retained legacy checkout: new HTTP projects must be Factory-managed.
+    let project = http.store.create_project(serde_json::from_value(json!({
         "request_id": RequestId::new(), "name": "Release fixture", "repository": dir.path().join("repo").to_str().unwrap(),
         "base_branch": "main", "runner_mapping": ProjectRunnerMapping::Runner(runner.id)
-    })).await.unwrap()).unwrap();
+    })).unwrap()).unwrap();
     let [checkout] = client.release_checkouts(runner.id, registration).await.unwrap().try_into().unwrap();
     let script = "a".repeat(40);
     let path = format!("/v1/projects/{}/releases", project.id);
@@ -619,7 +620,7 @@ async fn project_ticket_routes_expose_revision_conflicts_and_durable_event_curso
             key: None,
             request_id: RequestId::new(),
             name: "api-test".into(),
-            repository: "/tmp/repo".into(),
+            repository: "factory:managed".into(),
             base_branch: "main".into(),
         })
         .send()
@@ -644,7 +645,7 @@ async fn project_ticket_routes_expose_revision_conflicts_and_durable_event_curso
         .await
         .unwrap();
     let path = format!("/v1/tickets/{}", ticket.id);
-    let update = serde_json::json!({"request_id": RequestId::new(), "expected_revision": 1, "status":"ready"});
+    let update = serde_json::json!({"request_id": RequestId::new(), "expected_revision": 1, "title":"Ready for work"});
     let response = request(&client, &server, reqwest::Method::PATCH, &path)
         .json(&update)
         .send()
@@ -653,7 +654,7 @@ async fn project_ticket_routes_expose_revision_conflicts_and_durable_event_curso
     assert_eq!(response.status(), StatusCode::OK);
     let stale_id = RequestId::new();
     let response = request(&client, &server, reqwest::Method::PATCH, &path)
-        .json(&serde_json::json!({"request_id": stale_id, "expected_revision": 1, "status":"done"}))
+        .json(&serde_json::json!({"request_id": stale_id, "expected_revision": 1, "title":"Stale edit"}))
         .send()
         .await
         .unwrap();
@@ -670,7 +671,7 @@ async fn project_ticket_routes_expose_revision_conflicts_and_durable_event_curso
         .await
         .unwrap();
     assert_eq!(view.snapshot.event_cursor, 3);
-    assert_eq!(view.rows[0].status, TicketState::Ready);
+    assert_eq!(view.rows[0].status, TicketState::Backlog);
     let page = request(
         &client,
         &server,
@@ -690,6 +691,7 @@ async fn project_ticket_routes_expose_revision_conflicts_and_durable_event_curso
 struct Server {
     url: String,
     task: tokio::task::JoinHandle<()>,
+    store: factoryd::store::Store,
 }
 impl Drop for Server {
     fn drop(&mut self) {
@@ -705,6 +707,7 @@ async fn server_with_proxy(proxy: Option<factoryd::TrustedClientProxy>) -> Serve
     // Schema/pool initialization is synchronous; finish it before starting
     // client request deadlines on the current-thread test runtime.
     let store = factoryd::store::Store::open_test(std::path::Path::new(":memory:")).unwrap();
+    let fixture_store=store.clone();
     let task = tokio::spawn(async move {
         let router = factoryd::router(
             TOKEN,
@@ -721,7 +724,7 @@ async fn server_with_proxy(proxy: Option<factoryd::TrustedClientProxy>) -> Serve
         .await
         .unwrap();
     });
-    Server { url, task }
+    Server { url, task, store: fixture_store }
 }
 fn runner() -> RegisterRunner {
     RegisterRunner {

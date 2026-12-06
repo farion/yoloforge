@@ -966,10 +966,7 @@ mod tests {
             request_id: RequestId::new(), project_id: p.id, title: "New intent".into(),
             description: "Implement a change".into(), acceptance_criteria: "Use the confirmed basis".into(), priority: 1,
         }).unwrap();
-        store.update_ticket(ticket.id, UpdateTicket {
-            request_id: RequestId::new(), expected_revision: ticket.revision, status: Some(TicketState::Ready),
-            title: None, description: None, acceptance_criteria: None, priority: None,
-        }).unwrap();
+        assert_eq!(ticket.status,TicketState::Backlog);
         store.scheduler_tick().unwrap();
         assert!(store.snapshot().unwrap().commands.is_empty());
 
