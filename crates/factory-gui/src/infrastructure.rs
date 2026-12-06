@@ -144,7 +144,7 @@ impl Activity {
             return false;
         }
         let current_intent = snapshot.tickets.iter().any(|ticket| {
-            !ticket.draft && !matches!(ticket.status, TicketState::Done | TicketState::Cancelled)
+            ticket.status != TicketState::Draft && !matches!(ticket.status.lifecycle(), TicketState::Done | TicketState::Cancelled)
                 && (ticket.execution_command == Some(command.id)
                     || snapshot.intent_routing_commands.get(&ticket.id) == Some(&command.id)
                     || command.agent_spec.as_ref().is_some_and(|spec|

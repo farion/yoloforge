@@ -2027,7 +2027,7 @@ fn publication_notice(ui: &mut egui::Ui, app: &App, command: CommandId, value: &
                 } else if merger.is_some_and(|c| c.state == CommandState::Pending) {
                     crate::tr!("Merger steht in der Warteschlange")
                 } else if snapshot.tickets.iter().any(|t| t.execution_command == Some(command)
-                    && t.status == TicketState::Validating) {
+                    && t.status.lifecycle() == TicketState::Validating) {
                     crate::tr!("Wartet auf Review")
                 } else {
                     // This archived event describes only the local runner.

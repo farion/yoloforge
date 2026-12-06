@@ -2,6 +2,39 @@ use factory_core::*;
 use factory_protocol::*;
 use factoryd::store::Store;
 
+// Delivery is mocked like Runner command/archive outcomes in this file.
+// Seed the exact relational receipt, not a forged public Ticket.status update.
+// The main-delivery suite separately tests leases and rejected/stale receipts.
+fn confirm_test_main_receipt(s:&Store,path:&std::path::Path,ticket:TicketId,
+    project:ProjectId,source:CommandId,runner:RunnerId) {
+    let db=factoryd::database::Connection::open_test(path).unwrap();
+    let oid=format!("{}00000000",source.to_string().replace('-',""));
+    db.execute("INSERT INTO runner_identities(id,name) VALUES($1,'test-target')
+        ON CONFLICT(id) DO NOTHING",[runner.to_string()]).unwrap();
+    db.execute("INSERT INTO project_main_targets(project_id,runner_id,path,branch,revision)
+        VALUES($1,$2,'/test/target-main','main',1)
+        ON CONFLICT(project_id) DO NOTHING",
+        factoryd::database::params![project.to_string(),runner.to_string()]).unwrap();
+    db.execute("UPDATE project_sync SET head=$1 WHERE project_id=$2",
+        factoryd::database::params![oid,project.to_string()]).unwrap();
+    let sequence:u64=db.query_row("INSERT INTO project_integrations(project_id,source,command_id,
+        oid,status,result_oid,main_target_revision) VALUES($1,'intent',$2,$3,'integrated',$3,1)
+        ON CONFLICT(command_id) WHERE command_id IS NOT NULL
+        DO UPDATE SET status='integrated',result_oid=excluded.result_oid
+        RETURNING sequence",factoryd::database::params![project.to_string(),source.to_string(),oid],
+        |r|r.get(0)).unwrap();
+    db.execute("INSERT INTO integration_main_deliveries(request_id,integration_sequence,project_id,
+        runner_id,target_revision,path,branch,required_oid,state,main_oid,factory_oid,observed_ms,lease_token)
+        VALUES($1,$2,$3,$4,1,'/test/target-main','main',$5,'confirmed',$5,$5,$6,$7)",
+        factoryd::database::params![RequestId::new().to_string(),sequence,project.to_string(),
+            runner.to_string(),oid,std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64,
+            RequestId::new().to_string()]).unwrap();
+    db.execute("UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1",[ticket.to_string()]).unwrap();
+    drop(db);
+    s.merger_tick().unwrap();
+    assert_eq!(s.task_payload(ticket).unwrap().status,TicketState::TargetMainConfirmed);
+}
+
 fn handoff_fixture() -> (tempfile::TempDir, Store, Ticket, RunnerCommand) {
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_test(&dir.path().join("db")).unwrap();
@@ -64,7 +97,7 @@ fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
         final_archive(&s,&first);
         let next=s.prompt_manual_session(first.id,PromptSession {
             request_id:RequestId::new(),prompt:prompt.into(),images:vec![],files:vec![],
-        }).unwrap();
+        }).unwrap_or_else(|error|panic!("Prompt rejected: {error:?}; canonical state: {:?}",s.task_payload(ticket.id).unwrap().status));
         handoff_start(&s,&next);
         agent_reply(&s,&next,&format!("{PUBLICATION_PREPARED_PREFIX}\nWork retained"));
         s.scheduler_tick().unwrap();
@@ -76,7 +109,7 @@ fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
         let automatic=prompt=="continue";
         assert_eq!(s.snapshot().unwrap().manual_sessions.contains(&first.id),!automatic);
         assert_eq!(s.task_payload(ticket.id).unwrap().status,
-            if automatic {TicketState::Validating} else {TicketState::InProgress});
+            if automatic {TicketState::Validating} else {TicketState::ManualHeld});
         s.scheduler_tick().unwrap();
         assert_eq!(s.snapshot().unwrap().manual_sessions.contains(&first.id),!automatic);
     }
@@ -104,14 +137,14 @@ fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archived_snapsho
         let mut stale = input.clone(); stale.ownership_epoch += 1;
         assert!(s.sync_questions(command.runner_id, command.id, stale).is_err());
         s.scheduler_tick().unwrap();
-        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::InProgress);
+        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::HandoffPending);
         handoff_ack(&s, &command, &question);
         drop(s);
         let s = Store::open_test(&dir.path().join("db")).unwrap();
         assert_eq!(s.snapshot().unwrap().manual_sessions, [first.id]);
         agent_reply(&s, &command, &format!("{PUBLICATION_PREPARED_PREFIX}\nCommitted and tested"));
         s.scheduler_tick().unwrap();
-        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::InProgress, "Archive must finish first");
+        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::HandoffPending, "Archive must finish first");
         final_archive(&s, &command);
         s.scheduler_tick().unwrap();
         assert!(s.snapshot().unwrap().manual_sessions.is_empty());
@@ -158,10 +191,10 @@ fn newer_input_supersedes_a_handoff_and_missing_snapshot_or_receipt_is_actionabl
         s.scheduler_tick().unwrap();
         let current = s.task_payload(ticket.id).unwrap();
         if outcome=="new_input" {
-            assert_eq!(current.status, TicketState::InProgress);
+            assert_eq!(current.status, TicketState::ManualHeld);
             assert!(!current.routing_note.contains("Übergabe angefordert"));
         } else {
-            assert_eq!(current.status, TicketState::Blocked);
+            assert_eq!(current.status, TicketState::HandoffBlocked);
             assert!(current.routing_note.contains(if outcome=="failed_turn" { "Jetzt implementieren" }
                 else { "Session fortsetzen" }), "{}",current.routing_note);
             assert!(s.desktop_snapshot().unwrap().intent_problems.iter().any(|p| p.ticket_id==ticket.id));
@@ -171,7 +204,7 @@ fn newer_input_supersedes_a_handoff_and_missing_snapshot_or_receipt_is_actionabl
         if outcome=="failed_turn" {
             let retry = s.run_intent_action(ticket.id, RunIntentAction { request_id:RequestId::new(),
                 expected_revision:current.revision, action:IntentAction::Implement }, None).unwrap();
-            assert_eq!(retry.status, TicketState::Backlog, "The suggested recovery action must actually work");
+            assert_eq!(retry.status, TicketState::ImplementationQueued, "The suggested recovery action must actually work");
         }
     }
 }
@@ -297,7 +330,7 @@ async fn explicit_intent_actions_requeue_prioritize_and_review_the_selected_work
     let current = s.task_payload(ticket.id).unwrap();
     let validating = s.run_intent_action(ticket.id, RunIntentAction { request_id: RequestId::new(),
         expected_revision: current.revision, action: IntentAction::Validate }, None).unwrap();
-    assert_eq!((validating.status, validating.execution_command), (TicketState::Validating, Some(implementer.id)));
+    assert_eq!((validating.status, validating.execution_command), (TicketState::ValidationManualQueued, Some(implementer.id)));
     s.scheduler_tick().unwrap();
     for c in s.pending(runner).unwrap().iter().filter(|c| c.kind == CommandKind::PrepareWorkspace) { prepare(&s, c); }
     s.scheduler_tick().unwrap();
@@ -353,7 +386,8 @@ fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_review
     assert_ne!(retry.id, merger.id);
     agent_reply(&s, &retry, PUBLICATION_CONFIRMED_PREFIX);
     let finished = s.task_payload(ticket.id).unwrap();
-    assert_eq!(finished.status, TicketState::Done);
+    assert_eq!(finished.status, TicketState::TargetMainBlocked,
+        "An agent's publication marker is not a registered target-main receipt");
     assert!(s.run_intent_action(ticket.id, merge(finished.revision), Some(device)).is_err());
 }
 
@@ -444,7 +478,7 @@ fn intent_title_is_visible_before_the_orchestrator_finishes_routing() {
     let titled = store.task_payload(ticket.id).unwrap();
     assert_eq!(titled.intent_title.as_deref(), Some("Suche beschleunigen"));
     assert_eq!(titled.prompt, ticket.prompt);
-    assert_eq!(titled.status, TicketState::Backlog);
+    assert_eq!(titled.status, TicketState::Dispatching);
     assert!(titled.execution_command.is_none());
     store.scheduler_tick().unwrap();
     assert!(store.task_payload(ticket.id).unwrap().execution_command.is_none());
@@ -476,7 +510,7 @@ fn missing_intent_title_is_retried_without_changing_execution() {
     store.autostart_runner(runner).unwrap();
     route_new(&store, ticket.id);
     let executing = store.task_payload(ticket.id).unwrap();
-    assert_eq!(executing.status, TicketState::InProgress);
+    assert_eq!(executing.status, TicketState::ImplementationPreparing);
     assert!(executing.intent_title.is_none());
 
     // Simulate an existing intent from before the title timestamp was added.
@@ -659,8 +693,9 @@ fn check_preparation_retry(error: &str, access_denied: bool) {
         "Routine preparation failures belong in task history, not in notifications");
     let history = s.task_history(ticket.id, None).unwrap();
     if access_denied {
-        assert_eq!(s.task_payload(ticket.id).unwrap().routing_note,
-            "Orchestrator wartet: Runner hat keinen Zugriff auf den Projektpfad");
+        let blocked=s.task_payload(ticket.id).unwrap();
+        assert_eq!(blocked.status,TicketState::DispatchBlocked);
+        assert!(blocked.routing_note.contains("Pfad und Zugriffsrechte"));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
         let db = factoryd::database::Connection::open_test(&path).unwrap();
         db.execute("UPDATE events SET created_unix_ms=$1 WHERE aggregate_id=$2 AND kind='command.updated'",
@@ -785,7 +820,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
                 base_branch: "main".into(),
             })
             .unwrap();
-        s.create_ticket(CreateTicket {
+        let ticket=s.create_ticket(CreateTicket {
             request_id: RequestId::new(),
             project_id: p.id,
             title: "Calculator".into(),
@@ -821,6 +856,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
         agent_reply(&s, &review, r#"{"action":"approve"}"#);
         s.scheduler_tick().unwrap();
         finish_publication(&s, runner);
+        confirm_test_main_receipt(&s,&path,ticket.id,p.id,work.id,runner);
          assert!(s.pending(runner).unwrap().is_empty(), "Memory must wait for final archive");
         s.report_archive(
             runner,
@@ -951,6 +987,7 @@ fn completed_task_memory_is_once_only_provenanced_and_branch_scoped() {
              agent_reply(&s, &review, r#"{"action":"approve"}"#);
              s.scheduler_tick().unwrap();
             finish_publication(&s, runner);
+            confirm_test_main_receipt(&s,&path,follow_ticket.id,p.id,follow.id,runner);
             s.scheduler_tick().unwrap();
             let evaluation = s
                 .pending(runner)
@@ -1347,7 +1384,7 @@ fn orchestrator_discussion_stays_open_and_can_be_resumed_or_implemented() {
 }
 
 #[test]
-fn discussion_chat_can_start_implementation_without_waiting_for_archive() {
+fn discussion_chat_never_authorizes_implementation_without_explicit_action() {
     run_discussion_handoff(true);
 }
 
@@ -1377,6 +1414,7 @@ fn run_discussion_handoff(from_chat: bool) {
     let first = store.pending(runner).unwrap().pop().unwrap();
     let spec = first.agent_spec.as_ref().unwrap();
     assert!(spec.discussion && spec.read_only && !spec.defer_publication);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::DiscussionPreparing);
     assert!(spec.prompt.starts_with(DISCUSSION_INSTRUCTIONS));
     assert!(spec.prompt.contains("native OpenCode `question` tool"));
     assert!(spec.prompt.contains("ask it with the `question` tool in the same run"));
@@ -1386,6 +1424,7 @@ fn run_discussion_handoff(from_chat: bool) {
     store.acknowledge(runner, first.id, AckCommand {
         request_id: RequestId::new(), ownership_epoch: first.ownership_epoch,
     }).unwrap();
+    assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::DiscussionRunning);
     let questions = store.sync_questions(runner, first.id, QuestionSnapshot {
         ownership_epoch: first.ownership_epoch,
         questions: vec![ExternalQuestion {
@@ -1395,6 +1434,7 @@ fn run_discussion_handoff(from_chat: bool) {
         }],
     }).unwrap();
     assert_eq!(questions[0].state, QuestionState::Pending);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::DiscussionNeedsReply);
     assert!(questions[0].orchestration_note.is_empty());
     let queued = store.answer_question(questions[0].id, AnswerQuestion {
         request_id: RequestId::new(), legacy_revision: None, answer: serde_json::json!({"format":"JSON"}),
@@ -1438,7 +1478,8 @@ fn run_discussion_handoff(from_chat: bool) {
     assert_eq!(snapshot.tickets[0].routing_note, DISCUSSION_OPEN_NOTE);
     assert_eq!(snapshot.manual_sessions, [first.id]);
     assert!(store.pending(runner).unwrap().is_empty());
-    assert_eq!(action(DiscussionAction::Close).unwrap().status, TicketState::Done);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::DiscussionNeedsDecision);
+    assert_eq!(action(DiscussionAction::Close).unwrap().status, TicketState::DiscussionClosed);
     assert!(store.snapshot().unwrap().manual_sessions.is_empty());
     let reopen = PromptSession {
         request_id: RequestId::new(), prompt: "We decided on JSON only".into(), files: vec![], images: vec![],
@@ -1446,9 +1487,9 @@ fn run_discussion_handoff(from_chat: bool) {
     assert!(store.reopen_discussion_with_prompt(ticket.id, PromptSession {
         request_id: RequestId::new(), prompt: "  ".into(), files: vec![], images: vec![],
     }).is_err());
-    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::Done);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::DiscussionClosed);
     let reopened = store.reopen_discussion_with_prompt(ticket.id, reopen.clone()).unwrap();
-    assert_eq!(reopened.status, TicketState::InProgress);
+    assert_eq!(reopened.status, TicketState::DiscussionPreparing);
     assert_eq!(reopened.routing_note, DISCUSSION_OPEN_NOTE);
     assert_eq!(store.reopen_discussion_with_prompt(ticket.id, reopen).unwrap().execution_command, reopened.execution_command);
     let pending = store.pending(runner).unwrap();
@@ -1505,13 +1546,17 @@ fn run_discussion_handoff(from_chat: bool) {
         assert!(turn.agent_spec.as_ref().unwrap().read_only);
         assert_eq!(turn.agent_spec.as_ref().unwrap().user_prompt.as_deref(), Some("Alles klar, bitte jetzt umsetzen!"));
         agent_reply(&store, &turn, "Implement JSON import with UTF-8.");
+        assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::DiscussionNeedsDecision);
+        assert!(store.pending(runner).unwrap().is_empty(),"Chat prose is never implementation authorization");
+        final_archive(&store,&turn);
+        action(DiscussionAction::Implement).unwrap();
         Some(turn)
     } else {
         action(DiscussionAction::Implement).unwrap();
         None
     };
     let queued = store.task_payload(ticket.id).unwrap();
-    assert_eq!(queued.status, TicketState::Backlog);
+    assert_eq!(queued.status, TicketState::ImplementationQueued);
     assert_ne!(queued.routing_note, DISCUSSION_OPEN_NOTE);
     assert!(store.snapshot().unwrap().manual_sessions.is_empty());
     store.scheduler_tick().unwrap();
@@ -1562,7 +1607,8 @@ fn manual_followup_after_unsent_failure_waits_for_empty_archive_then_starts_once
     let body = PromptSession {
         request_id: RequestId::new(), prompt: "los".into(), images: vec![], files: vec![],
     };
-    let queued = store.prompt_manual_session(first.id, body.clone()).unwrap();
+    let queued = store.prompt_manual_session(first.id, body.clone())
+        .unwrap_or_else(|error|panic!("Prompt rejected: {error:?}; canonical state: {:?}",store.task_payload(ticket.id).unwrap().status));
     store.scheduler_tick().unwrap();
     assert_eq!(store.snapshot().unwrap().deferred_manual_turns[0].id, queued.id);
     assert!(store.pending(first.runner_id).unwrap().is_empty());
@@ -1654,7 +1700,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             assert_eq!(s.run_intent_action(intent.id, RunIntentAction {
                 request_id: RequestId::new(), expected_revision: snapshot.tickets[0].revision,
                 action: IntentAction::Implement,
-            }, None).unwrap().status, TicketState::Backlog);
+            }, None).unwrap().status, TicketState::ImplementationQueued);
             continue;
         }
         agent_reply(&s, &first, &format!("{PUBLICATION_PREPARED_PREFIX}\nOriginal work"));
@@ -1691,7 +1737,7 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
         assert_eq!(snapshot.tickets.len(), 1);
         assert_eq!(snapshot.tickets[0].id, intent.id);
         assert_eq!(snapshot.tickets[0].description, intent.description);
-        assert_eq!(snapshot.tickets[0].status, TicketState::InProgress);
+        assert_eq!(snapshot.tickets[0].status, TicketState::ManualHeld);
         assert!(s.pending(runner).unwrap().is_empty());
 
         assert!(!s.set_session_manual(first.id, change_mode(false)).unwrap());
@@ -1729,19 +1775,21 @@ fn manual_session_preserves_the_intent_and_only_reviews_after_handoff() {
             s.merger_tick().unwrap();
             let pending = s.pending(runner).unwrap();
             assert!(!pending.iter().any(is_merger_recovery), "Retry must respect backoff: {pending:?}");
-            assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+            assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::IntegrationRetry);
             factoryd::database::Connection::open_test(&path).unwrap()
-                .execute("UPDATE delivery_retries SET next_ms=0 WHERE step='integration'", []).unwrap();
+                .execute("UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1",
+                    [intent.id.to_string()]).unwrap();
             s.merger_tick().unwrap();
             let merger = s.pending(runner).unwrap().into_iter().find(is_merger_recovery).unwrap();
             assert_ne!(merger.id, retry.id);
             agent_reply(&s, &merger, &format!("{PUBLICATION_CONFIRMED_PREFIX}\nPublished"));
+            confirm_test_main_receipt(&s,&path,intent.id,project.id,turn.id,runner);
             let file = PromptFile::from_bytes("notes.txt".into(), b"Prior format options").unwrap();
             let prompt = PromptSession { request_id: RequestId::new(), prompt: "Could we also support TSV?".into(),
                 files: vec![file.clone()], images: vec![] };
             let reopened = s.reopen_discussion_with_prompt(intent.id, prompt.clone()).unwrap();
             assert_eq!(reopened.routing_note, DISCUSSION_OPEN_NOTE);
-            assert_eq!(reopened.status, TicketState::Backlog);
+            assert_eq!(reopened.status, TicketState::DiscussionQueued);
             s.scheduler_tick().unwrap();
             let prepare_command = s.pending(runner).unwrap().into_iter()
                 .find(|c| c.kind == CommandKind::PrepareWorkspace).unwrap();
@@ -1847,21 +1895,22 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     let run = s.pending(runner).unwrap().pop().unwrap();
     assert!(run.agent_spec.as_ref().unwrap().defer_publication);
     agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nSnapshot failed\n\nAgentenergebnis:\nImplemented change"));
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::SnapshotRetry);
     let grant_id = RequestId::new();
     assert!(!s.claim_review_snapshot_recovery(runner, run.id, grant_id).unwrap());
     assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty());
     s.merger_tick().unwrap();
     let blocked = s.task_payload(intent.id).unwrap();
-    assert_eq!(blocked.status, TicketState::InProgress);
+    assert_eq!(blocked.status, TicketState::SnapshotRetry);
     assert_eq!(blocked.routing_note, SNAPSHOT_RETRY_NOTE);
     assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty(),
         "Queued recovery still requires a final archive");
     final_archive(&s, &run);
-    // Model the deployed legacy state and restart, as with WOAI-4.
+    // Model the canonical state after the one-time legacy migration. Readers
+    // and polling must not reconstruct this state from the historical note.
     drop(s);
     factoryd::database::Connection::open_test(&path).unwrap().execute(
-        "UPDATE tickets SET status='blocked',routing_note='Review-Snapshot ausstehend; Lösung in der Inbox.' WHERE id=$1",
+        "UPDATE tickets SET status='snapshot_retry',routing_note='Review-Snapshot ausstehend; Lösung in der Inbox.' WHERE id=$1",
         [intent.id.to_string()]).unwrap();
     let s = Store::open_test(&path).unwrap();
     let db = factoryd::database::Connection::open_test(&path).unwrap();
@@ -1887,7 +1936,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
         }
     }
     s.merger_tick().unwrap();
-    assert_eq!(s.task_payload(intent.id).unwrap().routing_note, SNAPSHOT_RETRY_NOTE);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::SnapshotRetry);
     assert_eq!(s.pending_review_snapshot_recoveries(runner).unwrap(), vec![run.id]);
     assert!(s.pending_publication_recoveries(runner).unwrap().is_empty(),
         "Neither the current unreviewed snapshot nor older results may enter publication recovery");
@@ -1896,8 +1945,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     db.execute("UPDATE tickets SET updated_ms=0 WHERE id=$1",
         [intent.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
-    assert_eq!(s.task_payload(intent.id).unwrap().routing_note, SNAPSHOT_RETRY_NOTE);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::SnapshotRetry);
     assert_eq!(s.pending_review_snapshot_recoveries(runner).unwrap(), vec![run.id],
         "Age must not park a claimable recovery");
     assert!(!s.claim_publication_recovery(runner, run.id, grant_id).unwrap());
@@ -1933,6 +1981,9 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
         factoryd::database::params![APPROVED_PUBLICATION_ROLE, run.id.to_string().into_bytes(), publication.id.to_string()]).unwrap();
     s.merger_tick().unwrap();
     assert_eq!(s.command_payload(publication.id).unwrap().state, CommandState::Failed);
+    db.execute("UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1",
+        [intent.id.to_string()]).unwrap();
+    s.merger_tick().unwrap();
     let publication = s.pending(runner).unwrap().pop().unwrap();
     assert_eq!(direct_merge_source(&publication), Some(run.id));
 
@@ -1942,7 +1993,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     let retry = s.pending(runner).unwrap().pop().unwrap();
     assert_eq!(direct_merge_source(&retry), Some(run.id));
     agent_reply(&s, &retry, &format!("{PUBLICATION_CONFLICT_PREFIX}\nBoth sides changed the same file"));
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::IntegrationRetry);
     s.merger_tick().unwrap();
     assert!(s.pending(runner).unwrap().is_empty(), "Retries must respect durable pacing");
     drop(s);
@@ -1957,7 +2008,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert!(reviewed_merger(merger));
     assert!(merger.agent_spec.as_ref().unwrap().prompt.contains(&format!("refs/yoloforge/merger-targets/{}", merger.id)));
     agent_reply(&s, merger, &format!("{PUBLICATION_BLOCKED_PREFIX}\nTarget changed during resolution"));
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::InProgress);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::IntegrationRetry);
     db.execute("UPDATE delivery_retries SET next_ms=0", []).unwrap();
     s.merger_tick().unwrap();
     let newer = s.pending(runner).unwrap().pop().unwrap();
@@ -1966,10 +2017,10 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert_eq!(newer.agent_spec.as_ref().unwrap().prompt.lines().next(),
         merger.agent_spec.as_ref().unwrap().prompt.lines().next());
     agent_reply(&s, &newer, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Done);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::TargetMainBlocked);
     assert!(s.snapshot().unwrap().intent_problems.iter().all(|problem|
-        problem.ticket_id == intent.id && problem.command_id == run.id),
-        "Only the historical snapshot escalation may remain");
+        problem.ticket_id == intent.id && problem.command_id == newer.id),
+        "Only the current target-main blocker may remain; old snapshot alerts are resolved");
     assert_eq!(s.snapshot().unwrap().commands.iter().filter(|c|
         c.kind == CommandKind::RunAgent && c.stream_id == run.stream_id
         && c.agent_spec.as_ref().is_some_and(|a| a.role.is_empty())).count(), 1);
@@ -2033,7 +2084,8 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
     s.report_recovered_publication(runner, run.id, proof.clone()).unwrap();
     s.report_recovered_publication(runner, run.id, proof).unwrap();
     let ticket = s.task_payload(intent.id).unwrap();
-    assert_eq!(ticket.status, TicketState::Done);
+    assert_eq!(ticket.status, TicketState::TargetMainBlocked,
+        "Publication recovery cannot invent the destination receipt");
     assert_eq!(ticket.execution_command, Some(run.id));
     assert!(!s.claim_publication_recovery(runner, run.id, RequestId::new()).unwrap());
     assert!(s.pending(runner).unwrap().is_empty());
@@ -2071,7 +2123,7 @@ fn inactive_delete_accepts_unstarted_and_publication_blocked_intents_but_not_act
     assert!(delete(&running).is_err());
     agent_reply(&s, &run, &format!("{PUBLICATION_BLOCKED_PREFIX}\nProject checkout dirty"));
     let blocked = s.task_payload(intent.id).unwrap();
-    assert_eq!(blocked.status, TicketState::InProgress);
+    assert_eq!(blocked.status, TicketState::SnapshotRetry);
     assert_eq!(blocked.routing_note, SNAPSHOT_RETRY_NOTE);
     assert_eq!(delete(&blocked).unwrap().status, TicketState::Cancelled);
     assert!(s.task_payload(intent.id).is_err());
@@ -2206,7 +2258,7 @@ fn recovery_answer_restarts_diagnosis_but_does_not_authorize_a_retry() {
     s.scheduler_tick().unwrap();
     assert!(s.pending(runner).unwrap().is_empty());
     let [question]: [Question; 1] = s.snapshot().unwrap().questions.try_into().unwrap();
-    assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::Blocked);
+    assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::RecoveryNeedsReply);
     s.answer_question(question.id, AnswerQuestion {
         request_id: RequestId::new(), legacy_revision: None,
         answer: serde_json::json!({"response":"Use the existing destination."}),
@@ -2263,7 +2315,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     assert_eq!(agent.role, MERGER_ROLE);
     assert_eq!(agent.prompt, format!("{DIRECT_MERGE_PREFIX}{}", implementation.id));
     agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(current().status, TicketState::Done);
+    assert_eq!(current().status, TicketState::TargetMainBlocked);
 }
 
 #[test]
@@ -2312,15 +2364,14 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
         if read_only {
             agent_reply(&s, &reviewer, r#"{"action":"approve","no_change_reason":"The report identifies how the six Overview columns mix queue and execution statuses; the request was analysis only."}"#);
             s.scheduler_tick().unwrap();
-            let merger = s.pending(runner).unwrap().pop().unwrap();
-            assert_eq!(direct_merge_source(&merger), Some(implementation.id));
-            agent_reply(&s, &merger, PUBLICATION_CONFIRMED_PREFIX);
             assert_eq!(current().status, TicketState::Done);
+            assert!(current().state_changed_unix_ms>0);
+            assert!(s.pending(runner).unwrap().is_empty(),"No publication or invented main receipt for a justified no-change result");
         } else {
             agent_reply(&s, &reviewer, r#"{"action":"rework","problem":"The requested four-column Overview was not implemented.","evidence":"The Implementer explicitly reports that nothing was changed and only proposes the reduction.","followup":"Implement the requested four-column Overview instead of only describing a proposal."}"#);
             s.scheduler_tick().unwrap();
             s.scheduler_tick().unwrap();
-            assert!(matches!(current().status, TicketState::ReworkQueued | TicketState::InProgress));
+            assert!(matches!(current().status, TicketState::ReworkQueued | TicketState::ImplementationStarting | TicketState::InProgress));
             assert!(s.desktop_snapshot().unwrap().intent_problems.is_empty());
         }
     }
@@ -2462,9 +2513,10 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
         .find(|c| direct_merge_source(c).is_some()).unwrap();
     assert_eq!(direct_merge_source(&publication), Some(rework.id));
     assert_eq!(publication.workspace_spec, rework.workspace_spec);
-    assert_eq!(current(&s, intent.id).status, TicketState::InProgress);
+    assert_eq!(current(&s, intent.id).status, TicketState::IntegrationQueued);
     agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(current(&s, intent.id).status, TicketState::Done);
+    assert_eq!(current(&s, intent.id).status, TicketState::TargetMainBlocked,
+        "Publication needs a matching registered target-main receipt");
     let history = s.task_history(intent.id, None).unwrap();
     assert!(history.entries.iter().any(|e| e.message.contains("Nacharbeit")));
     assert!(history.entries.iter().any(|e| e.message == "Reviewer hat die Erfüllung anhand des Textes bestätigt"
@@ -3068,7 +3120,9 @@ fn orchestrator_routes_legacy_wait_to_implementer_and_keeps_technical_blocks() {
             assert_eq!(snap.tickets[0].prompt.as_deref(), Some("Follow up"));
             assert!(s.task_history(t.id,None).unwrap().entries.iter().any(|e| e.message.contains("Intent verworfen")));
         } else {
-            assert_eq!(snap.tickets[0].status, TicketState::Backlog);
+            assert_eq!(snap.tickets[0].status, if answer.contains("\"defer\"") {
+                TicketState::DispatchWaiting
+            } else {TicketState::Dispatching});
         }
         assert!(snap.questions.is_empty());
     }

@@ -64,9 +64,11 @@ final class Api {
         snapshot.put("_page",response.opt("next"));
         snapshot.put("_sequence",response.opt("next_sequence"));
         snapshot.put("_counts",response.opt("counts"));
+        snapshot.put("_inbox_order",response.opt("inbox_order"));
         snapshot.put("_query",new JSONObject(query.toString()));
         JSONArray questions=snapshot.optJSONArray("questions");
         if(questions!=null)for(int i=0;i<questions.length();i++)questions.getJSONObject(i).put("_metadata",true);
+        IntentFlow.validate(snapshot);
         return snapshot;
     }
     JSONObject optionalObject(String path) throws Exception {
@@ -95,7 +97,11 @@ final class Api {
         return (JSONArray) requestJson("GET",path,null);
     }
     Object requestJson(String method,String path,JSONObject body) throws Exception {
-        try{return exchange(method,path,body);}
+        try{
+            Object result=exchange(method,path,body);
+            validateIntentResponse(method,path,result);
+            return result;
+        }
         catch(Exception failure){
             if(diagnostic!=null){
                 // Never include credentials, query strings, resource IDs, bodies or raw exception messages.
@@ -106,6 +112,31 @@ final class Api {
             }
             throw failure;
         }
+    }
+    /** Validate before Outbox clears a receipt or any UI callback can inspect it. */
+    static void validateIntentResponse(String method,String path,Object result){
+        boolean ticketResponse=("GET".equals(method)&&path.matches("/v1/tasks/[^/?]+"))
+            ||(("GET".equals(method)||"PATCH".equals(method))&&path.matches("/v1/tickets/[^/?]+"))
+            ||"POST".equals(method)&&(path.equals("/v1/tasks")||path.equals("/v1/tasks/submit")
+                ||path.matches("/v1/tasks/[^/?]+/(action|retry|discussion|discussion-prompt|accept-solution|skip-blocked-mcp)"));
+        boolean editResponse="POST".equals(method)&&path.matches("/v1/tasks/[^/?]+/edit");
+        if(ticketResponse){
+            if(!(result instanceof JSONObject ticket))throw new IntentFlow.IncompatibleServer();
+            IntentFlow.state(ticket);
+        }
+        if(result instanceof JSONObject object){
+            if(editResponse||object.has("ticket")){
+                JSONObject ticket=object.optJSONObject("ticket");
+                if(ticket==null)throw new IntentFlow.IncompatibleServer();
+                IntentFlow.state(ticket);
+            }
+            JSONArray tickets=object.optJSONArray("tickets");
+            if(tickets!=null)for(int i=0;i<tickets.length();i++){
+                JSONObject ticket=tickets.optJSONObject(i);
+                if(ticket==null)throw new IntentFlow.IncompatibleServer();
+                IntentFlow.state(ticket);
+            }
+        }else if(editResponse)throw new IntentFlow.IncompatibleServer();
     }
     private Object exchange(String method,String path,JSONObject body) throws Exception {
         HttpURLConnection connection = open(path);

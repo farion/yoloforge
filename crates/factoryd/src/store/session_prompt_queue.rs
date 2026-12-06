@@ -45,14 +45,8 @@ impl Store {
             {
                 return Err(StoreError::WorkConflict);
             }
-            // A discussion handoff is a distinct Factory action, not chat input
-            // to be appended after (or folded into) a different answer.
-            if spec.discussion && ((body.images.is_empty() && body.files.is_empty()
-                && super::manual_sessions::requests_implementation(&body.prompt))
-                || super::manual_sessions::requests_implementation(spec.user_prompt.as_deref().unwrap_or(&spec.prompt)))
-            {
-                return Err(StoreError::Invalid("Use the discussion handoff after OpenCode finishes the current answer"));
-            }
+            // Text never authorizes a handoff. The explicit typed discussion
+            // action remains available after the current turn has settled.
             super::agent_handoff::supersede(tx, root)?;
             super::workflow_storage::insert_queued_prompt(tx, command.id, &body)?;
             Ok(QueuedPromptReceipt { request_id: body.request_id, command_id: command.id, root })

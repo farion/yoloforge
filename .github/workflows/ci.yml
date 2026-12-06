@@ -29,6 +29,8 @@ jobs:
         run: |
           python3 docs/api/generate.py --check
           python3 -m unittest discover -s docs/api -p 'test_*.py'
+      - name: Check the shared Intent state catalogue
+        run: python3 scripts/generate-intent-states.py --check
   build:
     if: ${{ inputs.android_only != true }}
     uses: ./.github/workflows/build.yml
@@ -47,9 +49,11 @@ jobs:
         run: |
           test -f "${ANDROID_HOME:?Android SDK not found}/platforms/android-36/android.jar"
           test -x "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+      - name: Verify compiled Android Intent state parity
+        run: python3 scripts/generate-intent-states.py --check --verify-java
       - name: Build and lint the Android debug APK
         working-directory: android
-        run: ./gradlew :app:assembleDebug :app:lintDebug
+        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yoloforge-android-development

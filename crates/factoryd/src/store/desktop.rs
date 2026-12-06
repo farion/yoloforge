@@ -40,6 +40,7 @@ pub(super) fn require_intent_attention(tx: &Transaction<'_>, ticket: &Ticket, re
 pub(super) fn report_intent_problem(
     tx: &Transaction<'_>, ticket: &Ticket, reason: &str, solution: Option<IntentSolution>,
 ) -> Result<()> {
+    if !ticket.status.requires_attention() {return Ok(());}
     let Some(command_id) = ticket.execution_command.or_else(||
         (solution == Some(IntentSolution::ReassignSession)).then_some(ticket.requested_session).flatten())
     else { return Ok(()); };
@@ -78,7 +79,7 @@ pub(super) fn report_mcp_blocker(tx: &Transaction<'_>, owner: &Workstream, faile
 
 pub(super) fn require_execution_attention(tx: &Transaction<'_>, owner: &Workstream, command: CommandId, reason: &str) -> Result<()> {
     for ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND t.status='blocked'
+        "t.execution_command=$1 AND factory_intent_lifecycle(t.status)='blocked'
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         params![command.to_string()])? {
         require_intent_attention(tx,&ticket,reason)?;
@@ -93,6 +94,11 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
          FROM events e JOIN tickets t ON t.id=e.aggregate_id
          JOIN active_projects p ON p.id=t.project_id
          WHERE e.kind=$1 AND e.command_id IS NOT NULL
+           AND NOT t.draft AND factory_intent_needs_attention(t.status)
+           AND (t.execution_command=e.command_id OR (e.solution='reassign_session'
+                AND t.status='waiting_session' AND t.requested_session=e.command_id
+                AND t.execution_command IS NULL))
+           AND NOT EXISTS(SELECT 1 FROM draft_resets r WHERE r.ticket_id=t.id AND r.completed=0)
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
            AND NOT EXISTS(SELECT 1 FROM events newer WHERE newer.kind=e.kind
                AND newer.aggregate_id=e.aggregate_id AND newer.sequence>e.sequence
@@ -102,22 +108,18 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
     let mut problems = query.query_map([INTENT_ATTENTION_EVENT], super::structured_storage::problem_from_event_row)?
         .collect::<pg::Result<Vec<_>>>()?;
 
-    // This blocker is tied to current runner evidence, not a terminal failure.
-    // Project it even for commands quarantined before this version, and drop
-    // it automatically when the original runner journal resumes the command.
+    // Older uncertain executions may have no attention event. Their typed
+    // state, never a diagnostic prefix, keeps the reconciliation visible.
     let mut quarantined = tx.prepare(
         "SELECT t.id, c.id FROM tickets t
          JOIN active_projects p ON p.id=t.project_id
          JOIN commands c ON c.id=t.execution_command
-         JOIN command_progress progress ON progress.command_id=c.id
-         WHERE t.status IN ('in_progress','blocked')
+          WHERE t.status IN ('discussion_uncertain','implementation_uncertain')
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
             AND c.state='accepted' AND c.kind='run_agent'
-            AND progress.phase='unknown'
-            AND substring(progress.summary_utf8 FROM 1 FOR octet_length(convert_to($1,'UTF8')))=convert_to($1,'UTF8')
          ORDER BY c.rowid NULLS FIRST",
     )?;
-    for row in quarantined.query_map([EXECUTION_JOURNAL_MISSING], |row| {
+    for row in quarantined.query_map([], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })? {
         let (ticket, command) = row?;
@@ -128,7 +130,7 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
         }
         problems.push(IntentProblem {
             ticket_id, command_id, solution: None, mcp: None,
-            reason: "Das Ausführungsjournal fehlt auf dem zugeordneten Runner. Stelle dessen ursprüngliches Runner-Profil mit dem Journal aus einer Sicherung wieder her und starte den Runner neu. Der Prompt wird nicht erneut gesendet.".into(),
+            reason: "Der native Ausgang ist ungeklärt. Original-Runner verbinden und dessen ursprüngliches Ausführungsjournal prüfen bzw. wiederherstellen; anschließend den nativen Endzustand abgleichen. Der Prompt wird nicht erneut gesendet.".into(),
         });
     }
     Ok(problems)

@@ -88,7 +88,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         save(tx, &e)?;
     }
     // New prompts and pending questions get the shared controller first.
-    let waiting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND t.status IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND q.state='pending')",[p.project_id.to_string()],|r|r.get(0))?;
+    let waiting:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND q.state='pending')",[p.project_id.to_string()],|r|r.get(0))?;
     if waiting {
         return Ok(());
     }
@@ -97,10 +97,10 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
         return Ok(());
     }
     let source=super::command_storage::select(tx,"SELECT c.id FROM commands c JOIN streams s ON s.id=c.stream_id JOIN archive_status a ON a.command_id=c.id LEFT JOIN command_agents ca ON ca.command_id=c.id LEFT JOIN memory_evaluations e ON e.source_command_id=c.id WHERE s.project_id=$1 AND c.state='succeeded' AND c.kind='run_agent' AND NOT COALESCE(ca.read_only,false) AND a.final_scan_complete AND e.source_command_id IS NULL
-         AND NOT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.agent_id=c.id AND t.status IN ('in_progress','validating','rework_queued','blocked','cancelled'))
+         AND NOT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id WHERE r.agent_id=c.id AND factory_intent_lifecycle(t.status) IN ('in_progress','validating','rework_queued','blocked','cancelled'))
          AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.rework_id IS NOT NULL)
          AND NOT EXISTS(SELECT 1 FROM validations v JOIN tickets t ON t.id=v.ticket_id
-             WHERE v.source_id=c.id AND v.retired=0 AND t.status<>'done')
+             WHERE v.source_id=c.id AND v.retired=0 AND factory_intent_lifecycle(t.status)<>'done')
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id)
         AND NOT EXISTS(SELECT 1 FROM manual_sessions m LEFT JOIN commands source ON source.id=m.review_source
             WHERE m.stream_id=c.stream_id AND (m.held=1 OR c.rowid<source.rowid))

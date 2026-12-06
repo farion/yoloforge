@@ -67,8 +67,7 @@ final class Infrastructure {
         if(flow.manual(root))return true;
         if(flow.list("directs").stream().anyMatch(d->"open".equals(field(d,"state"))&&id.equals(field(d,"current_command_id"))))return true;
         JSONObject spec=IntentFlow.spec(command);
-        return flow.list("tickets").stream().anyMatch(t->!t.optBoolean("draft")&&
-            !List.of("done","cancelled").contains(field(t,"status"))&&
+        return flow.list("tickets").stream().anyMatch(t->flow.bucket(t)==IntentFlow.CURRENT&&
             (id.equals(field(t,"execution_command"))||id.equals(field(flow.routing(t),"id"))||
                 field(t,"id").equals(field(spec,"review_of"))&&!field(spec,"review_source").isEmpty()&&
                     field(spec,"review_source").equals(field(t,"execution_command"))));

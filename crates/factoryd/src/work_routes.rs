@@ -465,6 +465,11 @@ pub(super) async fn ack_command(
         .capabilities
         .iter()
         .any(|c| c == SESSION_LIFECYCLE_CAPABILITY);
+    if !guard.entries[&runner].input.capabilities.iter()
+        .any(|c|c==factory_core::INTENT_STATE_CAPABILITY) {
+        return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,
+            "Runner aktualisieren: Dieser Server benötigt typed-intent-state-v1. Der Auftrag bleibt erhalten und wurde nicht gestartet.");
+    }
     let reviews = guard.entries[&runner]
         .input
         .capabilities

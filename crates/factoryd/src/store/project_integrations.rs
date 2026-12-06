@@ -361,6 +361,7 @@ impl Store {
             processing_token=NULL,processing_until_ms=0,processing_failed=false
             WHERE sequence=$4 RETURNING {FIELDS}"),
             params![if merged.is_some() { "integrated" } else { "conflict" },head,merged,sequence], decode)?;
+        super::intent_state::integration_transition(&db,project,sequence)?;
         super::sync_targets::changed(&db,project)?;
         db.commit()?;
         self.wake_scheduler();
@@ -448,6 +449,7 @@ impl Store {
                 WHERE sequence=$1", [sequence])?;
         }
         let row = entry(&db, project, sequence)?;
+        super::intent_state::integration_transition(&db,project,sequence)?;
         db.commit()?;
         self.wake_scheduler();
         Ok(row)

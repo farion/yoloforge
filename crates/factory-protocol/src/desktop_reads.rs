@@ -61,14 +61,19 @@ pub struct IntentRow {
     pub intent_title: Option<String>,
     pub has_prompt: bool,
     pub preview: String,
+    /// Canonical business state. Explanations and execution previews cannot
+    /// override it, including when a list row has no execution detail loaded.
     pub status: TicketState,
     pub draft: bool,
     pub execution_command: Option<CommandId>,
     pub requested_session: Option<CommandId>,
+    /// Display-only explanation; never a status, permission or routing signal.
     pub routing_note: String,
     pub priority: u8,
     pub created_unix_ms: u64,
     pub updated_unix_ms: u64,
+    /// Timestamp of the last canonical state transition, not a title/note edit.
+    pub state_changed_unix_ms: u64,
     pub attachment_count: usize,
 }
 impl IntentRow {
@@ -101,6 +106,7 @@ impl IntentRow {
             priority: ticket.priority,
             created_unix_ms: ticket.created_unix_ms,
             updated_unix_ms: ticket.updated_unix_ms,
+            state_changed_unix_ms: ticket.state_changed_unix_ms,
             attachment_count: ticket.images.len() + ticket.files.len(),
         }
     }
@@ -130,6 +136,7 @@ impl IntentRow {
             intent_title_requested_unix_ms: None,
             created_unix_ms: self.created_unix_ms,
             updated_unix_ms: self.updated_unix_ms,
+            state_changed_unix_ms: self.state_changed_unix_ms,
         }
     }
 }
@@ -334,6 +341,7 @@ mod tests {
                 routing_note: "🔧".repeat(320),
                 priority: 1,
                 updated_unix_ms: i as u64,
+                state_changed_unix_ms: i as u64,
                 attachment_count: 100,
             })
             .collect();

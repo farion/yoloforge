@@ -108,15 +108,16 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let mut stmt = tx.prepare("SELECT t.id,c.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
             JOIN commands c ON c.id=t.execution_command
             LEFT JOIN delivery_retries scan ON scan.ticket_id=t.id AND scan.step='main-confirmation'
-            WHERE t.status IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
+            WHERE factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND c.state IN ('succeeded','failed')
               AND NOT p.paused AND NOT t.draft
               AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
               AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
               AND NOT EXISTS(SELECT 1 FROM commands n WHERE n.stream_id=c.stream_id AND n.rowid>c.rowid
                   AND (n.state IN ('pending','accepted') OR n.kind='run_agent'))
-               AND t.routing_note<>$2 AND COALESCE(scan.next_ms,0)<=$1
+               AND t.status<>$2 AND t.status NOT IN ('state_unresolved','legacy_factory_confirmed')
+               AND COALESCE(scan.next_ms,0)<=$1
              ORDER BY COALESCE(scan.next_ms,0),c.rowid NULLS FIRST,c.id LIMIT 16")?;
-        let rows = stmt.query_map(params![crate::unix_ms(),MERGER_ATTEMPTS_EXHAUSTED_NOTE], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let rows = stmt.query_map(params![crate::unix_ms(),TicketState::MergerExhausted.code()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<pg::Result<Vec<_>>>()?
     };
     let ids=rows.iter().map(|(id,_)|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
@@ -124,7 +125,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
     let latest_commands=super::command_storage::for_ids(tx,&cmd_ids)?;
     for (latest,mut ticket) in latest_commands.into_iter().zip(super::relational::tickets_for_ids(tx,&ids)?) {
         super::delivery::defer(tx,ticket.id,"main-confirmation")?;
-        if ticket.routing_note == MERGER_ATTEMPTS_EXHAUSTED_NOTE { continue; }
+        if ticket.status == TicketState::MergerExhausted { continue; }
         let summary = match &latest.result { Some(CommandOutput::Agent { agent }) => agent.summary.as_str(), _ => "" };
         if is_implementer(&latest)
             && !latest.requires_target_git() && latest.state == CommandState::Succeeded && publication_was_blocked(summary)
@@ -133,8 +134,8 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         {
             // The source command is the durable recovery job. Its eligibility
             // can change as the archive finishes or the runner reconnects.
-            if ticket.status != TicketState::InProgress || ticket.routing_note != SNAPSHOT_RETRY_NOTE {
-                ticket.status = TicketState::InProgress;
+            if ticket.status != TicketState::SnapshotRetry {
+                ticket.status = TicketState::SnapshotRetry;
                 ticket.routing_note = SNAPSHOT_RETRY_NOTE.into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
@@ -156,8 +157,9 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                     super::delivery::clear(tx,ticket.id,"main-confirmation")?;
                 } else {
                     let reason=row.delivery_reason.clone().ok_or(StoreError::Internal)?;
-                    if ticket.status!=TicketState::InProgress || ticket.routing_note!=reason {
-                        ticket.status=TicketState::InProgress;
+                    let state=if row.blocker.is_some() {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending};
+                    if ticket.status!=state {
+                        ticket.status=state;
                         ticket.routing_note=reason.clone();
                         super::scheduler::save_ticket(tx,&mut ticket)?;
                     }
@@ -167,8 +169,8 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 }
                 continue;
             }
-            if ticket.routing_note != INTEGRATION_WAITING_NOTE {
-                ticket.status = TicketState::InProgress;
+            if ticket.status != TicketState::IntegrationQueued {
+                ticket.status = TicketState::IntegrationQueued;
                 ticket.routing_note = INTEGRATION_WAITING_NOTE.into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
@@ -197,7 +199,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
             continue;
         }
         if failed_merger_attempts(tx, latest.stream_id, source.id)? >= 2 {
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::MergerExhausted;
             ticket.routing_note = MERGER_ATTEMPTS_EXHAUSTED_NOTE.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::delivery::clear(tx, ticket.id, "integration")?;
@@ -207,12 +209,13 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         }
         let checkout_overlap = summary.contains(LOCAL_PUBLICATION_OVERLAP);
         // Migrate previously parked checkouts back into automatic recovery.
-        if ticket.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE {
+        if ticket.status == TicketState::IntegrationCheckoutBlocked {
             super::delivery::clear(tx, ticket.id, "integration")?;
         }
         let note = if central_conflict { INTEGRATION_WAITING_NOTE } else { INTEGRATION_RETRY_NOTE };
-        if ticket.status != TicketState::InProgress || ticket.routing_note != note {
-            ticket.status = TicketState::InProgress;
+        let state=if central_conflict {TicketState::IntegrationQueued} else {TicketState::IntegrationRetry};
+        if ticket.status != state {
+            ticket.status = state;
             ticket.routing_note = note.into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
         }
@@ -279,6 +282,7 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
                 tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                     params![next.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                 ticket.execution_command = Some(next.id);
+                ticket.status = TicketState::IntegrationQueued;
                 ticket.routing_note = if central_conflict { INTEGRATION_WAITING_NOTE }
                 else if merge { "Merger gleicht den geprüften Stand mit dem Zielbranch ab." }
                     else { "Übernahme des geprüften Stands eingereiht." }.into();
@@ -375,7 +379,7 @@ fn find_existing_publication_problems(tx: &Transaction<'_>) -> Result<()> {
          JOIN commands c ON c.id=t.execution_command
          LEFT JOIN command_agents ca ON ca.command_id=c.id
          LEFT JOIN command_results cr ON cr.command_id=c.id
-         WHERE t.status IN ('in_progress','blocked') AND NOT t.draft AND NOT p.paused
+         WHERE factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND NOT t.draft AND NOT p.paused
            AND c.state IN ('succeeded','failed')
            AND (c.rowid=(SELECT MAX(n.rowid) FROM commands n WHERE n.stream_id=c.stream_id)
                 OR (COALESCE(cr.publication_conflict,false)
@@ -510,7 +514,7 @@ impl Store {
             for ticket in super::relational::tickets_for_ids(&tx,&owner.ticket_ids)? {
                 if ticket.execution_command == Some(latest.id)
                     && ticket.status != TicketState::Cancelled
-                    && (!recovery || ticket.status == TicketState::Blocked)
+                    && (!recovery || ticket.status.lifecycle() == TicketState::Blocked)
                 {
                     tickets.push(ticket);
                 }
@@ -552,13 +556,13 @@ impl Store {
                     }
                     for mut ticket in tickets {
                         ticket.execution_command = Some(merge.id);
-                        ticket.status = TicketState::InProgress;
+                        ticket.status = TicketState::IntegrationQueued;
                         ticket.revision.0 += 1;
                         ticket.updated_unix_ms = super::super::unix_ms();
                         ticket.routing_note = if recovery {
                             "Merger zur Wiederaufnahme eingereiht; ursprünglicher Snapshot bleibt erhalten."
                         } else { "Merger bearbeitet einen Git-Konflikt." }.into();
-                        super::relational::save_ticket_header(&tx,&ticket)?;
+                        super::relational::save_ticket_header(&tx,&mut ticket)?;
                         tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
                             params![merge.id.to_string(), ticket.id.to_string(), latest.id.to_string()])?;
                         if recovery {
@@ -829,15 +833,21 @@ mod tests {
             integrated_snapshot: "b".repeat(40),
             target_commit: "c".repeat(40),
         };
-        assert!(matches!(store.reconcile_publication(blocked.id, confirmation.clone()), Err(StoreError::WorkConflict)));
+        assert!(store.reconcile_publication(blocked.id, confirmation.clone()).is_err());
         confirmation.request_id = RequestId::new();
         confirmation.base_branch = "main".into();
-        assert_eq!(store.reconcile_publication(blocked.id, confirmation).unwrap().status, TicketState::Done);
+        assert!(store.reconcile_publication(blocked.id, confirmation).is_err(),
+            "A caller-supplied commit is not a registered target-main receipt");
         let snapshot = store.snapshot().unwrap();
         assert_eq!(snapshot.intent_problems[0].ticket_id, blocked.id);
         let reconciled = snapshot.commands.iter().find(|c| c.id == sources[0].1.id).unwrap();
-        assert!(!command_publication_blocked(reconciled));
-        assert!(!command_publication_unconfirmed(reconciled));
+        assert!(command_publication_blocked(reconciled));
+        assert!(command_publication_unconfirmed(reconciled));
+        store.update_ticket(blocked.id,UpdateTicket {
+            request_id:RequestId::new(),expected_revision:blocked.revision,
+            title:None,description:None,acceptance_criteria:None,priority:None,
+            status:Some(TicketState::Cancelled),
+        }).unwrap();
         assert_eq!(
             store.task_payload(sources[1].0).unwrap().execution_command,
             Some(merge.id)
@@ -931,18 +941,23 @@ mod tests {
         }).unwrap();
         assert_eq!(
             store.task_payload(sources[1].0).unwrap().status,
-            if success { TicketState::Done } else { TicketState::Blocked }
+            if success { TicketState::TargetMainBlocked } else { TicketState::Blocked }
         );
         store.merger_tick().unwrap();
         assert!(store.pending(runner).unwrap().is_empty());
         if !success {
             let blocked = store.task_payload(sources[1].0).unwrap();
-            let done = store.update_ticket(blocked.id, UpdateTicket {
+            assert!(store.update_ticket(blocked.id, UpdateTicket {
                 request_id: RequestId::new(), expected_revision: blocked.revision,
                 title: None, description: None, acceptance_criteria: None, priority: None,
                 status: Some(TicketState::Done),
+            }).is_err(),"Public updates cannot manufacture completion");
+            let done = store.update_ticket(blocked.id, UpdateTicket {
+                request_id:RequestId::new(),expected_revision:blocked.revision,
+                title:None,description:None,acceptance_criteria:None,priority:None,
+                status:Some(TicketState::Cancelled),
             }).unwrap();
-            assert_eq!(done.status, TicketState::Done);
+            assert_eq!(done.status, TicketState::Cancelled);
             assert_eq!(done.execution_command, Some(retry.id));
             assert_eq!(store.snapshot().unwrap().commands.iter().find(|c| c.id == retry.id).unwrap().state,
                 CommandState::Failed);
@@ -969,7 +984,7 @@ mod tests {
                 super::super::scheduler::save_ticket(&tx, ticket).unwrap();
                 tx.commit().unwrap();
             };
-            relink(&mut earlier, TicketState::InProgress);
+            relink(&mut earlier, TicketState::IntegrationCheckoutBlocked);
             let request = ReturnIntentToDraft {
                 request_id: RequestId::new(), expected_revision: earlier.revision, previous_command: source.id,
             };
@@ -979,7 +994,7 @@ mod tests {
             assert!(store.return_intent_to_draft_with_mergers(earlier.id, request.clone(), &[runner]).is_err(),
                 "Never retire a workspace with another open executed intent");
             other.execution_command = Some(retry.id);
-            other.status = TicketState::Done;
+            other.status = TicketState::Cancelled;
             {
                 let mut db = store.0.get().unwrap();
                 let tx = db.transaction().unwrap();
@@ -987,7 +1002,15 @@ mod tests {
                 tx.commit().unwrap();
             }
             store.merger_tick().unwrap();
-            assert!(store.snapshot().unwrap().intent_problems.iter().any(|p| p.ticket_id == earlier.id));
+            let inbox=store.desktop_view(&factory_protocol::desktop_reads::ViewQuery {
+                view:"questions".into(),project:Some(project.id),..Default::default()
+            }).unwrap();
+            assert!(inbox.inbox_order.iter().any(|row|
+                row.id==format!("unresolved/{}",earlier.id) || row.id==format!("problem/{}",earlier.id)),
+                "The typed checkout blocker must stay actionable: {:?}",inbox.inbox_order);
+            let request=ReturnIntentToDraft {
+                expected_revision:store.task_payload(earlier.id).unwrap().revision,..request
+            };
             let reset = store.return_intent_to_draft_with_mergers(earlier.id, request, &[runner]).unwrap();
             assert_eq!(reset.merger_commands, vec![merge.id, retry.id]);
             assert!(!store.task_payload(earlier.id).unwrap().draft);

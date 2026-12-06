@@ -1,4 +1,10 @@
 {
+  "Original-Runner verbinden und fehlende Projekt- oder Modellkonfiguration korrigieren. Bei ungeklärtem Altzustand den Originalverlauf prüfen; erst nach bestätigtem Ausführungsende ausdrücklich neu einreihen oder abbrechen. Keine automatische Wiederholung.": ["Original-Runner verbinden und fehlende Projekt- oder Modellkonfiguration korrigieren. Bei ungeklärtem Altzustand den Originalverlauf prüfen; erst nach bestätigtem Ausführungsende ausdrücklich neu einreihen oder abbrechen. Keine automatische Wiederholung.", "Connect the original Runner and correct missing project or model configuration. For an unresolved legacy state, check the original transcript; explicitly requeue or cancel only after execution has conclusively ended. No automatic replay."],
+  "Intent anzeigen": ["Intent anzeigen", "Show Intent"],
+  "Factory und Desktop-GUI für eindeutige Intent-Zustände gemeinsam aktualisieren.": ["Factory und Desktop-GUI für eindeutige Intent-Zustände gemeinsam aktualisieren.", "Update Factory and the desktop GUI together for unambiguous Intent states."],
+  "Aktualisiere den Factory-Server für eindeutige Intent-Zustände.": ["Aktualisiere den Factory-Server für eindeutige Intent-Zustände.", "Update the Factory server for typed Intent states."],
+  "Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.": ["Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.", "This action is not permitted in the current Intent state."],
+  "Für eindeutige Intent-Zustände ist ein Factory-Server-Update erforderlich. Aktualisiere den Server und verbinde dich erneut.": ["Für eindeutige Intent-Zustände ist ein Factory-Server-Update erforderlich. Aktualisiere den Server und verbinde dich erneut.", "Typed Intent states require a Factory server update. Update the server and reconnect."],
   "Diskussion: Entscheidung benötigt": ["Diskussion: Entscheidung benötigt", "Discussion: decision needed"],
   "Umsetzen": ["Umsetzen", "Implement"],
   "Abschließen": ["Abschließen", "Close"],

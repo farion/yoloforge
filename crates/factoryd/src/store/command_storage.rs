@@ -185,7 +185,8 @@ fn children(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     workspaces::write(tx,value.id,value.workspace_spec.as_ref())?;
     agents::write(tx,value.id,value.agent_spec.as_ref())?;
     outputs::write(tx,value.id,value.result.as_ref())?;
-    progress(tx,value)
+    progress(tx,value)?;
+    super::intent_state::observe(tx,value.id)
 }
 
 fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
@@ -203,16 +204,24 @@ fn progress(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
 /// Progress/acknowledgement never rewrite the immutable execution inputs.
 /// The explicit callers only change state/progress; other mutations use save.
 pub(super) fn save_observation(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
+    update_observation_row(tx,value)?;
+    progress(tx,value)?;
+    super::intent_state::observe(tx,value.id)
+}
+
+fn update_observation_row(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
     let changed=tx.execute("UPDATE commands SET state=$6 WHERE id=$1 AND stream_id=$2 AND runner_id=$3
         AND ownership_epoch=$4 AND kind=$5",params![value.id.to_string(),value.stream_id.to_string(),
             value.runner_id.to_string(),value.ownership_epoch,kind_name(value.kind),state_name(value.state)])?;
     if changed!=1 {return Err(StoreError::WorkConflict);}
-    progress(tx,value)
+    Ok(())
 }
 
 pub(super) fn save_result(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {
-    save_observation(tx,value)?;
-    outputs::write(tx,value.id,value.result.as_ref())
+    update_observation_row(tx,value)?;
+    outputs::write(tx,value.id,value.result.as_ref())?;
+    progress(tx,value)?;
+    super::intent_state::observe(tx,value.id)
 }
 
 pub(super) fn insert(tx: &Transaction<'_>,value: &RunnerCommand) -> Result<()> {

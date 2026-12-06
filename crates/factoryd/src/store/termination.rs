@@ -58,7 +58,7 @@ impl Store {
             "SELECT
              EXISTS(SELECT 1 FROM stream_tickets WHERE stream_id=$1)
              AND NOT EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
-                 WHERE st.stream_id=$1 AND t.status NOT IN ('done','cancelled'))
+                 WHERE st.stream_id=$1 AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled'))
              AND NOT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",
             [stream], |row| row.get(0))?)
     }

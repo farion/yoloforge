@@ -64,7 +64,7 @@ pub(super) fn rename(tx: &Transaction<'_>, project: ProjectId, key: &str) -> Res
         let suffix=ticket.key.rsplit_once('-').ok_or(StoreError::Internal)?.1;
         ticket.key=format!("{key}-{suffix}");
         ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
-        super::relational::save_ticket_header(tx,&ticket)?;
+        super::relational::save_ticket_header(tx,&mut ticket)?;
         event(tx,"ticket.updated",ticket.id.to_string(),&ticket)?;
     }
     Ok(())

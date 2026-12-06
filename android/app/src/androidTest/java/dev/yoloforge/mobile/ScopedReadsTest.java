@@ -12,10 +12,11 @@ public final class ScopedReadsTest {
     @Test public void onePagePreservesCursorWithoutFetchingHistory() throws Exception {
         try(DelayedFactory factory=new DelayedFactory()){
             JSONObject row=new JSONObject().put("id","intent").put("preview","Preview")
-                .put("has_prompt",true).put("attachment_count",7);
+                .put("status","draft").put("has_prompt",true).put("attachment_count",7);
             JSONObject cursor=new JSONObject().put("sort_key",42).put("id","intent");
             factory.reply("POST "+Api.VIEW_PATH,200,new JSONObject()
-                .put("snapshot",new JSONObject().put("tickets",new JSONArray()))
+                .put("snapshot",new JSONObject().put("tickets",new JSONArray())
+                    .put("server_capabilities",new JSONArray().put(IntentState.CAPABILITY)))
                 .put("rows",new JSONArray().put(row)).put("next",cursor).toString());
             Api api=new Api(factory.endpoint(),"test");
             JSONObject query=new JSONObject().put("view","tasks").put("project","project")
@@ -51,6 +52,24 @@ public final class ScopedReadsTest {
                 new Api(factory.endpoint(),"test").view(new JSONObject().put("view","overview"));
                 fail("Uncompressed list budget must be enforced");
             }catch(Exception failure){assertTrue(failure.getMessage().contains("Groessenlimit"));}
+        }
+    }
+
+    @Test public void missingCapabilityAndUnknownStateNeverBecomeQueued() throws Exception {
+        try(DelayedFactory factory=new DelayedFactory()){
+            JSONObject snapshot=new JSONObject().put("tickets",new JSONArray());
+            for(int scenario=0;scenario<3;scenario++){
+                if(scenario>0){
+                    snapshot.put("server_capabilities",new JSONArray().put(IntentState.CAPABILITY));
+                    snapshot.put("tickets",new JSONArray().put(scenario==1?
+                        new JSONObject().put("status","future_state"):new JSONObject()));
+                }
+                factory.reply("POST "+Api.VIEW_PATH,200,new JSONObject().put("snapshot",snapshot).toString());
+                try{new Api(factory.endpoint(),"test").view(new JSONObject().put("view","overview"));fail("Incompatible response accepted");}
+                catch(IntentFlow.IncompatibleServer expected){assertTrue(expected.getMessage().contains(IntentState.CAPABILITY));}
+            }
+            assertEquals(0,factory.count("GET /v1/desktop/snapshot"));
+            assertEquals(0,factory.count("GET /v1/snapshot"));
         }
     }
 }

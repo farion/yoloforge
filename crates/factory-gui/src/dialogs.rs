@@ -1329,7 +1329,7 @@ impl TaskDialog {
             {
                 design::routing_note_spacing(ui);
                 history_line(ui, ticket.updated_unix_ms, note,
-                    design::history_color(task_routing_level(note), ui.visuals().text_color()),
+                    crate::views::intent_pill_color(ticket.status),
                 );
             } else if app.online && !self.history.loading && self.history.error.is_none() {
                 ui.colored_label(MUTED, crate::tr!("Noch keine Einträge."));
@@ -1738,7 +1738,7 @@ impl TaskDialog {
                         }
                     }
                 } else {
-                    history = s.tickets.iter().filter(|t| !t.draft && t.project_id == self.draft.project)
+                    history = s.tickets.iter().filter(|t| t.status != TicketState::Draft && t.project_id == self.draft.project)
                         .filter_map(|t| t.prompt.as_deref().map(|text| (t.created_unix_ms, text))).collect();
                 }
             }
@@ -1890,7 +1890,7 @@ impl TaskDialog {
         use crate::persistence::DraftQueueResolution;
         let project = Some(self.draft.project);
         let newer = app.online && app.server == self.draft.server && app.snapshot.as_ref().is_some_and(|s|
-            s.tickets.iter().any(|t| Some(t.id) == self.draft.ticket && t.draft && t.revision.0 > self.draft.revision.0));
+            s.tickets.iter().any(|t| Some(t.id) == self.draft.ticket && t.status == TicketState::Draft && t.revision.0 > self.draft.revision.0));
         if let Some(request) = self.request {
             if let Some(result) = app.responses.get(&request) {
                 if let Err(error) = result {
@@ -3295,8 +3295,22 @@ impl FormDialog {
             else { Some(DELETE_FAILED_TASK_CAPABILITY) };
         let incompatible = capability.is_some_and(|cap| app.snapshot.as_deref()
             .is_some_and(|s| !server_supports(s, cap)));
+        let state_blocked = self.path.ends_with("/action").then(|| {
+            let target = (|| {
+                let request = serde_json::from_value::<RunIntentAction>(self.body.clone()).ok()?;
+                let id = self.path.split('/').nth(3)?.parse::<TicketId>().ok()?;
+                let snapshot = app.snapshot.as_deref()?;
+                let ticket = snapshot.tickets.iter().find(|t| t.id == id)?;
+                Some((snapshot, ticket, request.action))
+            })();
+            match target {
+                Some((snapshot, ticket, action)) => crate::views::intent_action_blocker(snapshot, ticket, action),
+                None => Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")),
+            }
+        }).flatten();
         design::dialog_footer(ui, |ui| {
-            let blocked = design::offline(app.online).or(design::incompatible(incompatible)).or(design::pending(self.request.is_some()));
+            let blocked = design::offline(app.online).or(design::incompatible(incompatible))
+                .or(design::pending(self.request.is_some())).or(state_blocked);
             let confirm = design::accent_button(ui, egui::Button::new(action), blocked, color.gamma_multiply(0.7));
             #[cfg(test)]
             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(_test_id), confirm.rect));
@@ -3995,7 +4009,7 @@ fn management_editor(ui: &mut egui::Ui, value: &mut Value, key: &str, app: &App,
             } else {
                 s.tickets
                     .iter()
-                    .filter(|t| Some(t.project_id) == app.settings.project && !t.draft)
+                    .filter(|t| Some(t.project_id) == app.settings.project && t.status != TicketState::Draft)
                     .map(|t| (json!(t.id), task_summary(s, t)))
                     .collect()
             };

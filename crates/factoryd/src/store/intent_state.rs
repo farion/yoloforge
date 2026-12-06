@@ -1,0 +1,476 @@
+//! Canonical state transitions. No diagnostic text is ever consulted here.
+use super::*;
+
+/// Update only tickets assigned to this command, in the caller's business
+/// transaction. Question and command writes call this, never a polling repair.
+pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
+    let rows=tx.prepare("SELECT t.id FROM tickets t WHERE t.execution_command=$1
+        AND t.status IN ('discussion_preparing','discussion_running','discussion_needs_reply',
+            'discussion_needs_decision','discussion_uncertain','implementation_preparing',
+            'implementation_starting','implementation_needs_reply','implementation_uncertain','manual_held','in_progress')
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
+        .query_map([command.to_string()],|r|r.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for raw in rows {
+        let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
+        let previous=ticket.status;
+        refine(tx,&mut ticket)?;
+        if ticket.status!=previous { scheduler::save_ticket(tx,&mut ticket)?; }
+    }
+    Ok(())
+}
+
+pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
+    // `draft` is a legacy transport projection, never an independent state.
+    ticket.draft=ticket.status==TicketState::Draft;
+    if ticket.status==TicketState::Draft {return Ok(());}
+    if ticket.status==TicketState::TargetMainConfirmed {
+        let source:Option<String>=tx.query_row("SELECT COALESCE(a.merge_source,parent.merge_source,
+            a.approved_publication_source,c.id) FROM commands c
+            LEFT JOIN command_agents a ON a.command_id=c.id
+            LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent WHERE c.id=$1",
+            [ticket.execution_command.map(|id|id.to_string())],|r|r.get(0)).optional()?;
+        let integration=source.map(|id|id.parse().map_err(|_|StoreError::Internal))
+            .transpose()?.map(|id|project_integrations::intent_entry(tx,id)).transpose()?.flatten();
+        ticket.status=if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::target_main_confirmed) {
+            TicketState::TargetMainConfirmed
+        } else {
+            ticket.routing_note="Abschluss nicht bestätigt: Gespeicherten Stand in Synchronisation prüfen und Ziel-main mit registriertem Ziel-Runner festlegen; vorhandene Ergebnisse bleiben erhalten.".into();
+            TicketState::TargetMainBlocked
+        };
+        return Ok(());
+    }
+    let Some(command)=ticket.execution_command else {return Ok(());};
+    let eligible=ticket.status.is_discussion() || matches!(ticket.status,
+        TicketState::InProgress|TicketState::ImplementationPreparing|TicketState::ImplementationStarting
+        |TicketState::ImplementationNeedsReply|TicketState::ImplementationUncertain|TicketState::ManualHeld);
+    if !eligible {return Ok(());}
+    let command=command_storage::load(tx,command)?;
+    let discussion=command.agent_spec.as_ref().is_some_and(|s|s.discussion)
+        || ticket.status.is_discussion();
+    let open:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
+        AND state IN ('pending','rejected','answer_queued'))",[command.id.to_string()],|r|r.get(0))?;
+    let phase=command.agent_progress.as_ref().map(|progress|progress.phase)
+        .or_else(||match &command.result {Some(CommandOutput::Agent {agent})=>Some(agent.phase),_=>None});
+    let uncertain=command.state==CommandState::Accepted
+        && matches!(phase,Some(AgentPhase::Unknown|AgentPhase::Interrupted));
+    let manually_held:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manual_sessions
+        WHERE stream_id=$1 AND ticket_id=$2 AND held=1 AND review_source IS NULL)",
+        params![command.stream_id.to_string(),ticket.id.to_string()],|r|r.get(0))?;
+    ticket.status=if open {
+        if discussion {TicketState::DiscussionNeedsReply} else {TicketState::ImplementationNeedsReply}
+    } else if uncertain {
+        if discussion {TicketState::DiscussionUncertain} else {TicketState::ImplementationUncertain}
+    } else if discussion && command.kind==CommandKind::PrepareWorkspace {
+        // A prepared checkout is not a completed native discussion turn.
+        if command.state==CommandState::Failed {TicketState::Blocked}
+        else {TicketState::DiscussionPreparing}
+    } else if discussion {
+        match command.state {
+            CommandState::Pending=>TicketState::DiscussionPreparing,
+            CommandState::Accepted=>TicketState::DiscussionRunning,
+            CommandState::Succeeded=>TicketState::DiscussionNeedsDecision,
+            CommandState::Failed=>{
+                // A proven unsent continuation leaves the last completed
+                // discussion intact. It is not an uncertain native execution.
+                let unsent:bool=tx.query_row("SELECT EXISTS(SELECT 1
+                    FROM command_results result JOIN command_agents a ON a.command_id=result.command_id
+                    JOIN commands previous ON previous.id=a.continuation_previous
+                    WHERE result.command_id=$1 AND previous.state='succeeded'
+                      AND (result.unsent_continuation OR result.workspace_identity_failed))",
+                    [command.id.to_string()],|r|r.get(0))?;
+                if unsent {TicketState::DiscussionNeedsDecision} else {TicketState::DiscussionUncertain}
+            },
+        }
+    } else if manually_held && command.state!=CommandState::Failed {
+        TicketState::ManualHeld
+    } else {
+        match (command.kind,command.state) {
+            (_,CommandState::Failed)=>TicketState::Blocked,
+            (CommandKind::PrepareWorkspace,_)=>TicketState::ImplementationPreparing,
+            (_,CommandState::Pending)=>TicketState::ImplementationStarting,
+            _=>TicketState::InProgress,
+        }
+    };
+    Ok(())
+}
+
+/// Integration and destination receipts change the originating intent in the
+/// SAME transaction. Never called by readers or by a state-repair poller.
+pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,sequence: u64) -> Result<()> {
+    let row=project_integrations::entry(tx,project,sequence)?;
+    let Some(source)=row.command else {return Ok(());};
+    let row=project_integrations::intent_entry(tx,source)?.ok_or(StoreError::Internal)?;
+    use factory_protocol::project_sync::IntegrationStatus;
+    let state=if row.target_main_confirmed() {TicketState::TargetMainConfirmed}
+        else if row.status==IntegrationStatus::Integrated {
+            if row.blocker.is_some() {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending}
+        } else if row.blocker.is_some() {TicketState::IntegrationRetry} else {TicketState::IntegrationQueued};
+    let ids=tx.prepare("SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
+        LEFT JOIN command_agents a ON a.command_id=c.id
+        LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent
+        WHERE t.project_id=$1 AND COALESCE(a.merge_source,parent.merge_source,
+            a.approved_publication_source,c.id)=$2
+        AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
+          'integration_checkout_resume','target_main_pending','target_main_blocked',
+          'target_main_confirmed','legacy_factory_confirmed')
+        AND t.status<>$3 AND NOT t.draft
+        AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
+        .query_map(params![project.to_string(),source.to_string(),state.code()],|r|r.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for raw in ids {
+        let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
+        ticket.status=state;
+        ticket.routing_note=row.delivery_reason.clone().unwrap_or_else(||
+            if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
+            else {"Gespeicherter Stand wird integriert. Bei einem Blocker Synchronisation öffnen und Ziel-Runner oder Merger-Konfiguration prüfen.".into()});
+        scheduler::save_ticket(tx,&mut ticket)?;
+        if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
+    }
+    Ok(())
+}
+
+/// Generated, pure SQL contract for lifecycle predicates. It stores no data,
+/// parses no notes and is indexed for the scheduler's project-scoped queries.
+pub(super) fn lifecycle_sql() -> String {
+    let cases=TicketState::ALL.iter().map(|state|format!("WHEN '{}' THEN '{}'",
+        state.code(),state.lifecycle().code())).collect::<Vec<_>>().join("\n");
+    let attention=TicketState::ALL.iter().filter(|state|state.requires_attention())
+        .map(|state|format!("'{}'",state.code())).collect::<Vec<_>>().join(",");
+    format!("CREATE OR REPLACE FUNCTION factory_intent_lifecycle(value text) RETURNS text
+        LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $contract$
+          SELECT CASE value {cases} ELSE NULL END $contract$;
+        CREATE OR REPLACE FUNCTION factory_intent_needs_attention(value text) RETURNS boolean
+        LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $contract$
+          SELECT value IN ({attention}) $contract$;")
+}
+
+pub(super) fn install_contract(tx: &Transaction<'_>) -> Result<()> {
+    let codes=TicketState::ALL.iter().map(|state|format!("'{}'",state.code()))
+        .collect::<Vec<_>>().join(",");
+    tx.execute_batch(&lifecycle_sql())?;
+    tx.execute_batch(&format!("
+        SET CONSTRAINTS ALL IMMEDIATE;
+        ALTER TABLE tickets DROP CONSTRAINT IF EXISTS tickets_status_check;
+        ALTER TABLE tickets ADD CONSTRAINT tickets_status_check CHECK(status IN ({codes}));
+        CREATE INDEX IF NOT EXISTS tickets_project_lifecycle ON tickets
+            (project_id,factory_intent_lifecycle(status),created_ms,id);
+        CREATE INDEX IF NOT EXISTS tickets_execution_lifecycle ON tickets
+            (execution_command,factory_intent_lifecycle(status));
+        CREATE INDEX IF NOT EXISTS tickets_completion_recent ON tickets
+            (factory_intent_lifecycle(status),state_changed_ms DESC,id);
+        SET CONSTRAINTS ALL DEFERRED;")).map_err(|error| {
+                eprintln!("Canonical state contract: {error:?}"); StoreError::Internal
+            })?;
+    Ok(())
+}
+
+pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
+    install_contract(tx)?;
+    tx.execute_batch(include_str!("../../postgres/086_canonical_intent_state.sql")).map_err(|error| {
+        eprintln!("Canonical state migration: {error:?}"); StoreError::Internal
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stateless_notes_are_never_state_inputs() {
+        let source=include_str!("intent_state.rs").split("#[cfg(test)]").next().unwrap();
+        for forbidden in ["routing_note ==","routing_note !=","routing_note.as_str()",
+            "routing_note.starts_with","routing_note.contains"] {
+            assert!(!source.contains(forbidden));
+        }
+        for &state in TicketState::ALL {
+            assert_eq!(TicketState::parse(state.code()),Some(state));
+        }
+        for state in [TicketState::InProgress,TicketState::IntegrationQueued,
+            TicketState::IntegrationRetry,TicketState::TargetMainPending] {assert!(!state.requires_attention());}
+        for state in [TicketState::StateUnresolved,TicketState::DiscussionNeedsDecision,
+            TicketState::DiscussionNeedsReply,TicketState::TargetMainBlocked] {assert!(state.requires_attention());}
+    }
+
+    #[test]
+    fn postgres_canonical_migration_and_note_independence() {
+        let store=Store::open_test(Path::new(":memory:")).unwrap();
+        let project=store.create_project(CreateProject {
+            request_id:RequestId::new(),name:"Canonical state regression".into(),key:None,
+            repository:"/repo".into(),base_branch:"main".into(),logo:None,runner_mapping:None,
+        }).unwrap();
+        let ticket=store.create_ticket(CreateTicket {
+            request_id:RequestId::new(),project_id:project.id,title:"Retained original".into(),
+            description:"Original description".into(),acceptance_criteria:String::new(),
+            priority:1,
+        }).unwrap();
+        let mut connection=store.0.get().unwrap();
+        let tx=connection.transaction().unwrap();
+        let mut original=relational::load_ticket(&tx,ticket.id).unwrap();
+        original.status=TicketState::DiscussionQueued;
+        original.routing_note="not a control field".into();
+        relational::save_ticket_header(&tx,&mut original).unwrap();
+        for note in [DISCUSSION_CLOSED_NOTE,INTEGRATION_CONFIRMED_NOTE,MERGER_ATTEMPTS_EXHAUSTED_NOTE,""] {
+            tx.execute("UPDATE tickets SET routing_note=$1 WHERE id=$2",params![note,ticket.id.to_string()]).unwrap();
+            let loaded=relational::load_ticket(&tx,ticket.id).unwrap();
+            assert_eq!(loaded.status,TicketState::DiscussionQueued);
+            assert!(!loaded.status.permits("close"));
+            assert!(!loaded.status.completed());
+            assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+                [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        }
+        for &state in TicketState::ALL {
+            let (phase,attention):(String,bool)=tx.query_row(
+                "SELECT factory_intent_lifecycle($1),factory_intent_needs_attention($1)",
+                [state.code()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(phase,state.lifecycle().code());
+            assert_eq!(attention,state.requires_attention());
+        }
+        tx.execute_batch("SET LOCAL enable_seqscan=off").unwrap();
+        let plan=tx.prepare("EXPLAIN SELECT id FROM tickets
+            WHERE factory_intent_lifecycle(status)='done' AND state_changed_ms>$1
+            ORDER BY state_changed_ms DESC,id LIMIT 25").unwrap()
+            .query_map([0_u64],|r|r.get::<_,String>(0)).unwrap()
+            .collect::<pg::Result<Vec<_>>>().unwrap().join("\n");
+        assert!(plan.contains("tickets_completion_recent"),"{plan}");
+        tx.execute_batch("SET LOCAL enable_seqscan=on").unwrap();
+        let owner=Store::create_stream_in(&tx,&CreateStream {
+            request_id:RequestId::new(),project_id:project.id,runner_id:RunnerId::new(),
+            goal:"Typed discussion transitions".into(),ticket_ids:vec![ticket.id],
+        }).unwrap();
+        let mut command=RunnerCommand {
+            id:CommandId::new(),stream_id:owner.id,runner_id:owner.runner_id,
+            ownership_epoch:owner.ownership_epoch,kind:CommandKind::RunAgent,state:CommandState::Pending,
+            intent_key:Some(ticket.key.clone()),workspace_spec:None,result:None,agent_progress:None,
+            created_unix_ms:1,agent_spec:Some(AgentSpec {
+                factory_handoff:false,user_prompt:None,discussion:true,manual_turn:false,
+                defer_publication:false,repo_skills:None,factory_skills:vec![],local_mcps:vec![],
+                remote_mcps:vec![],files:vec![],role:String::new(),review_of:None,review_source:None,
+                images:vec![],read_only:true,continuation:None,prompt:"Is this a question?".into(),
+                profile:ExecutionProfile::default(),
+            }),
+        };
+        let mut preparation=RunnerCommand {
+            id:CommandId::new(),kind:CommandKind::PrepareWorkspace,agent_spec:None,
+            ..command.clone()
+        };
+        command_storage::insert(&tx,&preparation).unwrap();
+        original.execution_command=Some(preparation.id);
+        original.status=TicketState::DiscussionPreparing;
+        scheduler::save_ticket(&tx,&mut original).unwrap();
+        preparation.state=CommandState::Succeeded;
+        command_storage::save_observation(&tx,&preparation).unwrap();
+        let prepared=relational::load_ticket(&tx,ticket.id).unwrap();
+        assert_eq!(prepared.status,TicketState::DiscussionPreparing);
+        assert!(!prepared.status.permits("close"));
+        assert!(!prepared.status.permits("implement"));
+        command_storage::insert(&tx,&command).unwrap();
+        original.execution_command=Some(command.id);
+        original.status=TicketState::DiscussionPreparing;
+        scheduler::save_ticket(&tx,&mut original).unwrap();
+        assert_eq!(original.status,TicketState::DiscussionPreparing);
+        command.state=CommandState::Accepted;
+        command_storage::save_observation(&tx,&command).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionRunning);
+        command.agent_progress=Some(AgentProgress {
+            session_id:command.session_id(),message_id:"typed-progress".into(),
+            phase:AgentPhase::Interrupted,summary:"This prose is not state evidence.".into(),
+        });
+        command_storage::save_observation(&tx,&command).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionUncertain);
+        questions::request_clarification(&tx,&original,&command,"Review","An actual typed form").unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionNeedsReply);
+        questions::close(&tx,command.id).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionUncertain);
+        command.state=CommandState::Succeeded;
+        command_storage::save_observation(&tx,&command).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::DiscussionNeedsDecision);
+        tx.execute("UPDATE tickets SET status='in_progress',routing_note='original explanation with ?' WHERE id=$1",
+            [ticket.id.to_string()]).unwrap();
+        migrate(&tx).unwrap();
+        let migrated=relational::load_ticket(&tx,ticket.id).unwrap();
+        assert_eq!(migrated.status,TicketState::DiscussionNeedsDecision);
+        assert_eq!(migrated.routing_note,"original explanation with ?");
+        command.agent_spec.as_mut().unwrap().discussion=false;
+        command_storage::save(&tx,&command).unwrap();
+        original.status=TicketState::ImplementationStarting;
+        scheduler::save_ticket(&tx,&mut original).unwrap();
+        command.state=CommandState::Accepted;
+        command_storage::save_observation(&tx,&command).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ImplementationUncertain);
+        command.agent_progress.as_mut().unwrap().phase=AgentPhase::Running;
+        command_storage::save_observation(&tx,&command).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::InProgress);
+        tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held)
+            VALUES($1,$2,$3,1)",params![command.id.to_string(),owner.id.to_string(),ticket.id.to_string()]).unwrap();
+        original.status=TicketState::ManualHeld;
+        scheduler::save_ticket(&tx,&mut original).unwrap();
+        questions::request_clarification(&tx,&original,&command,"Manual","A typed manual question").unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ImplementationNeedsReply);
+        questions::close(&tx,command.id).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::ManualHeld);
+        tx.execute("DELETE FROM manual_sessions WHERE root_id=$1",[command.id.to_string()]).unwrap();
+        original.status=TicketState::InProgress;
+        scheduler::save_ticket(&tx,&mut original).unwrap();
+        command.state=CommandState::Failed;
+        command_storage::save_observation(&tx,&command).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::Blocked);
+        command.state=CommandState::Succeeded;
+        command_storage::save_observation(&tx,&command).unwrap();
+        original.status=TicketState::IntegrationQueued;
+        scheduler::save_ticket(&tx,&mut original).unwrap();
+        let sequence:u64=tx.query_row("INSERT INTO project_integrations(project_id,source,command_id,
+            oid,status,result_oid) VALUES($1,'intent',$2,$3,'integrated',$3) RETURNING sequence",
+            params![project.id.to_string(),command.id.to_string(),"a".repeat(40)],|r|r.get(0)).unwrap();
+        integration_transition(&tx,project.id,sequence).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainBlocked);
+        assert!(desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
+        let warnings:u64=tx.query_row("SELECT count(*) FROM events WHERE aggregate_id=$1
+            AND kind='intent.attention_required'",[ticket.id.to_string()],|r|r.get(0)).unwrap();
+        tx.execute("INSERT INTO runner_identities(id,name) VALUES($1,'canonical-test-target')",
+            [owner.runner_id.to_string()]).unwrap();
+        tx.execute("INSERT INTO project_main_targets(project_id,runner_id,path,branch,revision)
+            VALUES($1,$2,'/test/main','main',1)",params![project.id.to_string(),owner.runner_id.to_string()]).unwrap();
+        let receipt=RequestId::new();
+        tx.execute("INSERT INTO integration_main_deliveries(request_id,integration_sequence,project_id,
+            runner_id,target_revision,path,branch,required_oid,state)
+            VALUES($1,$2,$3,$4,1,'/test/main','main',$5,'pending')",
+            params![receipt.to_string(),sequence,project.id.to_string(),owner.runner_id.to_string(),"a".repeat(40)]).unwrap();
+        integration_transition(&tx,project.id,sequence).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainPending);
+        assert!(!desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
+        let mut pending=relational::load_ticket(&tx,ticket.id).unwrap();
+        routing::note(&tx,&mut pending,"Explanation changed, delivery is still automatic.").unwrap();
+        desktop::require_intent_attention(&tx,&pending,"An old warning must not be re-opened.").unwrap();
+        assert!(!desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
+        assert_eq!(tx.query_row("SELECT count(*) FROM events WHERE aggregate_id=$1
+            AND kind='intent.attention_required'",[ticket.id.to_string()],|r|r.get::<_,u64>(0)).unwrap(),warnings);
+        tx.execute("UPDATE integration_main_deliveries SET state='confirmed',main_oid=required_oid,
+            factory_oid=required_oid,observed_ms=1,lease_token=$2 WHERE request_id=$1",
+            params![receipt.to_string(),RequestId::new().to_string()]).unwrap();
+        integration_transition(&tx,project.id,sequence).unwrap();
+        let mut completed=relational::load_ticket(&tx,ticket.id).unwrap();
+        assert_eq!(completed.status,TicketState::TargetMainConfirmed);
+        let completion_time=completed.state_changed_unix_ms;
+        assert!(completion_time>0);
+        completed.title="Changed title, not a new completion".into();
+        completed.routing_note="Changed explanation".into();
+        scheduler::save_ticket(&tx,&mut completed).unwrap();
+        assert_eq!(completed.state_changed_unix_ms,completion_time);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().state_changed_unix_ms,completion_time);
+        let event_sequence:u64=tx.query_row("SELECT sequence FROM events WHERE aggregate_id=$1
+            AND kind='ticket.updated' ORDER BY sequence DESC LIMIT 1",[ticket.id.to_string()],|r|r.get(0)).unwrap();
+        let payload=structured_storage::event_payloads_by_sequences(&tx,&[event_sequence]).unwrap();
+        assert_eq!(payload[&event_sequence]["state_changed_unix_ms"],completion_time);
+        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+            [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        tx.execute("UPDATE tickets SET status='done',routing_note='original receipt note' WHERE id=$1",
+            [ticket.id.to_string()]).unwrap();
+        migrate(&tx).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
+        tx.execute("UPDATE tickets SET routing_note='arbitrary prose' WHERE id=$1",[ticket.id.to_string()]).unwrap();
+        assert!(tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+            [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        // Simulate pre-86 rows in this one isolated schema. The one-time
+        // classifier must retain the original prose, never replay the work.
+        tx.execute("UPDATE tickets SET status='done',execution_command=NULL,routing_note=$1 WHERE id=$2",
+            params!["invented old completion",ticket.id.to_string()]).unwrap();
+        migrate(&tx).unwrap();
+        let unresolved=relational::load_ticket(&tx,ticket.id).unwrap();
+        assert_eq!(unresolved.status,TicketState::StateUnresolved);
+        assert!(unresolved.routing_note.starts_with("invented old completion"));
+        assert!(unresolved.routing_note.contains("prüfen"));
+        assert_eq!(unresolved.description,"Original description");
+        assert!(unresolved.execution_command.is_none());
+        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
+            [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        drop(tx); // rollback the simulated legacy data
+        drop(connection);
+        for forged in [TicketState::TargetMainConfirmed,TicketState::DiscussionNeedsDecision,
+            TicketState::DiscussionClosed,TicketState::Done] {
+            assert!(store.update_ticket(ticket.id,UpdateTicket {
+                request_id:RequestId::new(),expected_revision:ticket.revision,title:None,description:None,
+                acceptance_criteria:None,priority:None,status:Some(forged),
+            }).is_err());
+            assert_eq!(store.task_payload(ticket.id).unwrap().status,TicketState::Backlog);
+        }
+        store.0.get().unwrap().execute("UPDATE tickets SET state_changed_ms=1 WHERE id=$1",
+            [ticket.id.to_string()]).unwrap();
+        let cancelled=store.update_ticket(ticket.id,UpdateTicket {
+            request_id:RequestId::new(),expected_revision:ticket.revision,title:None,description:None,
+            acceptance_criteria:None,priority:None,status:Some(TicketState::Cancelled),
+        }).unwrap();
+        assert!(cancelled.state_changed_unix_ms>1);
+        assert_eq!(cancelled.state_changed_unix_ms,store.task_payload(ticket.id).unwrap().state_changed_unix_ms);
+        let edited=store.update_ticket(ticket.id,UpdateTicket {
+            request_id:RequestId::new(),expected_revision:cancelled.revision,title:Some("Edited after cancellation".into()),
+            description:None,acceptance_criteria:None,priority:None,status:None,
+        }).unwrap();
+        assert_eq!(edited.state_changed_unix_ms,cancelled.state_changed_unix_ms);
+    }
+
+    #[test]
+    fn postgres_upgrade_from_84_and_85_preserves_originals() {
+        for version in [84,85] {
+            let directory=tempfile::tempdir().unwrap();
+            let path=directory.path().join("store");
+            let store=Store::open_test(&path).unwrap();
+            let project=store.create_project(CreateProject {
+                request_id:RequestId::new(),name:format!("Upgrade {version}"),key:None,
+                repository:"/repo".into(),base_branch:"main".into(),logo:None,runner_mapping:None,
+            }).unwrap();
+            let ticket=store.create_ticket(CreateTicket {
+                request_id:RequestId::new(),project_id:project.id,title:"Original title".into(),
+                description:"Original details".into(),acceptance_criteria:"Original criteria".into(),priority:1,
+            }).unwrap();
+            let events:u64;
+            {
+                let db=store.0.get().unwrap();
+                db.execute("UPDATE tickets SET status='done',routing_note='unknown historical explanation' WHERE id=$1",
+                    [ticket.id.to_string()]).unwrap();
+                db.execute_batch(include_str!("../../postgres/071_ticket_archive.sql")).unwrap();
+                db.execute_batch("DROP INDEX tickets_project_lifecycle;
+                    DROP INDEX tickets_execution_lifecycle;
+                    DROP INDEX tickets_completion_recent;
+                    DROP FUNCTION factory_intent_lifecycle(text);
+                    DROP FUNCTION factory_intent_needs_attention(text);
+                    ALTER TABLE tickets DROP CONSTRAINT tickets_canonical_draft;
+                    ALTER TABLE tickets DROP CONSTRAINT tickets_status_check;
+                    ALTER TABLE tickets ADD CONSTRAINT tickets_status_check
+                        CHECK(status IN ('backlog','ready','in_progress','blocked','review',
+                            'validating','rework_queued','done','cancelled'));
+                    DROP INDEX tickets_legacy_factory_completion;
+                    CREATE INDEX tickets_legacy_factory_completion ON tickets(created_ms,id)
+                        WHERE status='done' AND routing_note='Ergebnis im Factory-Stand bestätigt.';").unwrap();
+                db.execute_batch("ALTER TABLE tickets DROP COLUMN state_changed_ms;
+                    ALTER TABLE history_ticket DROP COLUMN state_changed_unix_ms_present,
+                        DROP COLUMN state_changed_unix_ms_value;
+                    ALTER TABLE history_task_edit DROP COLUMN ticket_state_changed_unix_ms_present,
+                        DROP COLUMN ticket_state_changed_unix_ms_value;
+                    ALTER TABLE history_task_retry_evidence DROP COLUMN ticket_state_changed_unix_ms_present,
+                        DROP COLUMN ticket_state_changed_unix_ms_value;
+                    ALTER TABLE history_task_reallocated_evidence DROP COLUMN ticket_state_changed_unix_ms_present,
+                        DROP COLUMN ticket_state_changed_unix_ms_value;").unwrap();
+                if version==84 {
+                    // This isolated fixture has no timeline entries. Remove
+                    // only the source-85 additions to reproduce production84.
+                    db.execute_batch("ALTER TABLE project_merger_git_operations
+                        DROP COLUMN integration_step,DROP COLUMN commit_oid,
+                        DROP COLUMN target_branch,DROP COLUMN blocker;").unwrap();
+                }
+                db.execute("UPDATE factory_schema SET version=$1",[version]).unwrap();
+                events=db.query_row("SELECT count(*) FROM events",[],|r|r.get(0)).unwrap();
+            }
+            drop(store);
+            let upgraded=Store::open_test(&path).unwrap();
+            let recovered=upgraded.task_payload(ticket.id).unwrap();
+            assert_eq!(recovered.status,TicketState::StateUnresolved);
+            assert_eq!(recovered.description,"Original details");
+            assert_eq!(recovered.acceptance_criteria,"Original criteria");
+            assert!(recovered.routing_note.starts_with("unknown historical explanation"));
+            let db=upgraded.0.get().unwrap();
+            assert_eq!(db.query_row("SELECT version FROM factory_schema",[],|r|r.get::<_,u32>(0)).unwrap(),86);
+            assert_eq!(db.query_row("SELECT count(*) FROM events",[],|r|r.get::<_,u64>(0)).unwrap(),events);
+        }
+    }
+}

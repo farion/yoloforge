@@ -31,7 +31,7 @@ impl Store {
             if body.expected_revision != ticket.revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
-            if ticket.draft || !matches!(ticket.status, TicketState::InProgress | TicketState::Blocked)
+            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
                 || ticket.execution_command != Some(body.previous_command) {
                 return Err(StoreError::WorkConflict);
             }
@@ -72,12 +72,12 @@ impl Store {
                 super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1 AND t.id<>$2
                     AND (t.requested_session=$3
                         OR EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id AND st.stream_id=$4))
-                    AND t.status NOT IN ('done','cancelled')
+                    AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
                     AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                     params![ticket.project_id.to_string(),id.to_string(),root.to_string(),owner.id.to_string()])?
             };
             for mut other in related {
-                if other.execution_command.is_some() || !matches!(other.status, TicketState::Backlog | TicketState::Ready) {
+                if other.execution_command.is_some() || !matches!(other.status.lifecycle(), TicketState::Backlog | TicketState::Ready) {
                     return Err(StoreError::Invalid("Eine andere Ausführung nutzt den Worktree noch"));
                 }
                 other.requested_session = None;
@@ -153,7 +153,7 @@ impl Store {
             }
             detach(&tx, &mut owner, ticket.id)?;
             super::work::save_stream(&tx, &mut owner, StreamState::Blocked)?;
-            ticket.status = TicketState::Backlog;
+            ticket.status = TicketState::Draft;
             ticket.draft = true;
             ticket.execution_command = None;
             ticket.requested_session = None;

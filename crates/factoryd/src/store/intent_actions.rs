@@ -17,6 +17,9 @@ impl Store {
             if ticket.draft {
                 return Err(StoreError::Invalid("Entwurf zuerst freigeben"));
             }
+            if !body.action.permitted_by(ticket.status) {
+                return Err(StoreError::Invalid("Aktion ist im aktuellen Intent-Zustand nicht erlaubt"));
+            }
             if body.action != IntentAction::Requeue && paused {
                 return Err(StoreError::Invalid("Projekt zuerst fortsetzen"));
             }
@@ -25,6 +28,29 @@ impl Store {
                 Some(super::command_storage::load(tx,id)?)
             } else { None };
             require_idle(tx, &ticket)?;
+            if ticket.status==TicketState::StateUnresolved {
+                if body.action!=IntentAction::Requeue {return Err(StoreError::WorkConflict);}
+                let evidence=if let Some(current)=&current {Some(current.clone())}
+                    else {ticket.requested_session.map(|id|super::command_storage::load(tx,id)).transpose()?};
+                if let Some(command)=&evidence {
+                    let owner=work::stream(tx,command.stream_id)?;
+                    if owner.runner_id!=command.runner_id || owner.ownership_epoch!=command.ownership_epoch
+                        || owner.project_id!=ticket.project_id {
+                        return Err(StoreError::Invalid("Runner-Zuordnung ist nicht geklärt. Original-Runner und aktuellen Session-Eigentümer prüfen; nicht erneut ausführen."));
+                    }
+                    if !matches!(command.state,CommandState::Succeeded|CommandState::Failed)
+                        || termination::active(tx,owner.id)?
+                        || !tx.query_row("SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
+                            AND final_scan_complete)",[command.id.to_string()],|r|r.get::<_,bool>(0))? {
+                        return Err(StoreError::Invalid("Original-Runner verbinden, native Ausführung beenden und vollständigen Archivscan abwarten; anschließend Verlauf prüfen und ausdrücklich neu einreihen."));
+                    }
+                    if tx.query_row("SELECT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
+                        AND state IN ('pending','answer_queued','rejected','unknown'))",
+                        [command.id.to_string()],|r|r.get::<_,bool>(0))? {
+                        return Err(StoreError::Invalid("Offene oder unklare native Fragen zuerst im Originalverlauf klären; danach ausdrücklich neu einreihen oder den Intent abbrechen."));
+                    }
+                }
+            }
 
             match body.action {
                 IntentAction::Requeue | IntentAction::Implement => {
@@ -40,7 +66,9 @@ impl Store {
                     ticket.execution_command = None;
                     ticket.requested_session = None;
                     ticket.session_prompt_request = None;
-                    ticket.status = TicketState::Backlog;
+                    ticket.status = if body.action == IntentAction::Implement {
+                        TicketState::ImplementationQueued
+                    } else { TicketState::Backlog };
                     ticket.routing_note = if body.action == IntentAction::Implement {
                         "Implementierung ohne Orchestrator eingereiht."
                     } else {
@@ -84,7 +112,7 @@ impl Store {
                     if body.action == IntentAction::Validate {
                         tx.execute("UPDATE validations SET retired=1 WHERE ticket_id=$1", [id.to_string()])?;
                         ticket.execution_command = Some(source.id);
-                        ticket.status = TicketState::Validating;
+                        ticket.status = TicketState::ValidationManualQueued;
                         ticket.routing_note = "Validierung manuell eingereiht.".into();
                     } else {
                         if report.lines().next() != Some(PUBLICATION_PREPARED_PREFIX)
@@ -103,7 +131,7 @@ impl Store {
                         }))?;
                         super::delivery::clear(tx, id, "integration")?;
                         ticket.execution_command = Some(next.id);
-                        ticket.status = TicketState::InProgress;
+                        ticket.status = TicketState::IntegrationQueued;
                         ticket.routing_note = "Manuell freigegebener Stand ist beim Merger eingereiht.".into();
                     }
                     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
@@ -151,7 +179,7 @@ fn require_idle(tx: &Transaction<'_>, ticket: &Ticket) -> Result<()> {
 /// priority even when routing notes change to explain runner or model blockers.
 pub(super) fn priority_implementations(tx: &Transaction<'_>, project: ProjectId) -> Result<std::collections::BTreeSet<TicketId>> {
     let mut stmt = tx.prepare("SELECT DISTINCT t.id FROM tickets t JOIN events e ON e.aggregate_id=t.id
-        WHERE t.project_id=$1 AND NOT t.draft AND t.status IN ('backlog','ready')
+        WHERE t.project_id=$1 AND NOT t.draft AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
         AND e.kind='intent.action' AND e.action='implement'
         AND NOT EXISTS(SELECT 1 FROM events n WHERE n.aggregate_id=e.aggregate_id AND n.sequence>e.sequence
             AND n.kind IN ('intent.action','scheduler.assigned'))")?;

@@ -415,6 +415,7 @@ pub(super) fn save_question(tx: &Transaction<'_>, q: &Question) -> Result<()> {
     super::question_payloads::save(tx,q.id,&q.external.payload,&q.external.external_id,&q.session_id)?;
 
     super::question_answers::save(tx,q.id,answer.as_ref())?;
+    super::intent_state::observe(tx,q.command_id)?;
     Ok(())
 }
 

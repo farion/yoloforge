@@ -15,11 +15,11 @@ record InboxRecovery(JSONObject problem, JSONObject command, long revision, bool
         if(problem==null)return null;
         JSONObject command=flow.command(ticket);
         boolean active=online&&isOpen.test(problem);
-        boolean done=active&&"merger".equals(IntentFlow.role(command))&&"failed".equals(IntentFlow.field(command,"state"))
+        boolean done=active&&IntentFlow.permits(ticket,"approve")&&"merger".equals(IntentFlow.role(command))&&"failed".equals(IntentFlow.field(command,"state"))
             &&flow.list("commands").stream().noneMatch(c->IntentFlow.field(command,"stream_id").equals(c.optString("stream_id"))
                 &&IntentFlow.live(c));
         return new InboxRecovery(problem,command,ticket.optLong("revision"),active,active&&IntentFlow.retryable(ticket,command),
-            done,active&&flow.supports("cancel-intent-v1"),active&&flow.canReturnToDraft(ticket,problem,command));
+            done,active&&IntentFlow.permits(ticket,"cancel")&&flow.supports("cancel-intent-v1"),active&&flow.canReturnToDraft(ticket,problem,command));
     }
 
     String renderKey() {

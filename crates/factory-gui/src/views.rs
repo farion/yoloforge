@@ -43,8 +43,14 @@ fn session_menu_item(ui: &mut egui::Ui, label: &str, blocked: Option<&str>) -> e
     response
 }
 
-fn intent_action_blocker(snapshot: &Snapshot, ticket: &Ticket, action: IntentAction) -> Option<&'static str> {
-    if ticket.draft { return Some(crate::tr!("Gib den Entwurf zuerst frei.")); }
+pub(crate) fn intent_action_blocker(snapshot: &Snapshot, ticket: &Ticket, action: IntentAction) -> Option<&'static str> {
+    if !server_supports(snapshot, INTENT_STATE_CAPABILITY) {
+        return Some(crate::tr!("Aktualisiere den Factory-Server für eindeutige Intent-Zustände."));
+    }
+    if !action.permitted_by(ticket.status) {
+        return Some(crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."));
+    }
+    if ticket.status == TicketState::Draft { return Some(crate::tr!("Gib den Entwurf zuerst frei.")); }
     let lookup = |id| snapshot.commands.iter().find(|command| command.id == id);
     let execution = ticket.execution_command.and_then(lookup);
     if execution.is_some_and(|execution| snapshot.deferred_manual_turns.iter().any(|c|
@@ -56,7 +62,7 @@ fn intent_action_blocker(snapshot: &Snapshot, ticket: &Ticket, action: IntentAct
         && (streams.contains(&Some(c.stream_id)) || Some(&c.id) == snapshot.intent_routing_commands.get(&ticket.id)
             || snapshot.streams.iter().any(|stream| stream.id == c.stream_id && stream.ticket_ids.contains(&ticket.id))
             || c.agent_spec.as_ref().is_some_and(|spec| spec.review_of == Some(ticket.id))))
-        || (ticket.execution_command.is_some() && execution.is_none() && ticket.status == TicketState::InProgress)
+        || (ticket.execution_command.is_some() && execution.is_none() && ticket.status.lifecycle() == TicketState::InProgress)
     {
         return Some(crate::tr!("Für den Intent läuft noch ein Auftrag oder er ist bereits eingeplant."));
     }
@@ -811,9 +817,23 @@ impl App {
         let execution_status = execution.map(|command| session_status(s, command));
         let label = tab.title_intent(s).map(|ticket| task_display_status(s, ticket)).or(execution_status);
         status.label = label;
-        status.color = label.map_or(MUTED, intent_pill_color);
+        status.color = tab.title_intent(s).map_or_else(
+            || label.map_or(MUTED, |label| if [crate::tr!("Abgeschlossen"), crate::tr!("Abgebrochen")].contains(&label) {
+                MUTED
+            } else { status_color(label) }), |ticket| intent_pill_color(ticket.status));
         status.working = self.online && execution.is_some_and(|command| crate::overview::agent_running(s, command))
             && self.session_working(index, s.questions.iter().filter(|q| question_blocks_prompt(q) && tab.has_question(s, q)));
+        if let Some(ticket) = tab.title_intent(s) {
+            let state = ticket.status;
+            status.working &= !state.requires_attention();
+            status.glyph = if state.permits("answer") { QUESTION }
+                else if state.permits("implement") { ARROW_RIGHT }
+                else if state.requires_attention() { WARNING }
+                else if state.completed() { CHECK }
+                else if !status.working { CLOCK }
+                else { TERMINAL_WINDOW };
+            return status;
+        }
         let question = [crate::tr!("Braucht Antwort"), crate::tr!("Diskussion: Antwort benötigt")];
         status.glyph = if !status.working && (label.is_some_and(|s| question.contains(&s))
             || execution_status.is_some_and(|s| question.contains(&s))) {
@@ -985,7 +1005,7 @@ impl App {
         let all = s
             .tickets
             .iter()
-            .filter(|t| t.project_id == project && !(t.draft && queuing == Some(t.id))
+            .filter(|t| t.project_id == project && !(t.status == TicketState::Draft && queuing == Some(t.id))
                 && !self.intent_archive_refs.contains(&t.id))
             .collect::<Vec<_>>();
         if self.task_filter > 2 {
@@ -1102,7 +1122,7 @@ impl App {
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-task-row-title", t.id)), _title.rect));
                                 let _pills = ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                                    badge(ui, status, intent_pill_color(status));
+                                    badge(ui, status, intent_pill_color(t.status));
                                     design::token_pill(ui, tokens);
                                 });
                                 #[cfg(test)]
@@ -1117,9 +1137,10 @@ impl App {
                                 let galley = ui.painter().layout_job(job);
                                 ui.add(egui::Label::new(galley));
                             }
-                                   let editable = t.draft || s.editable_tasks.contains_key(&t.id);
+                                    let editable = t.status.permits("edit")
+                                        && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id));
                                   let retryable = retryable_task(&s, t);
-                                  let cancellable = !t.draft && !matches!(t.status, TicketState::Done | TicketState::Cancelled)
+                                  let cancellable = t.status.permits("cancel")
                                       && server_supports(&s, CANCEL_INTENT_CAPABILITY);
                                   let full_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_TASK_CAPABILITY);
                                   let inactive_delete = s.server_capabilities.iter().any(|cap| cap == DELETE_INACTIVE_TASK_CAPABILITY);
@@ -1130,7 +1151,7 @@ impl App {
                                   } else {
                                       t.execution_command.is_some() && task_command(&s, t).is_some_and(|c|
                                           c.state == CommandState::Failed && matches!(c.kind, CommandKind::PrepareWorkspace | CommandKind::RunAgent | CommandKind::TargetGit))
-                                          && matches!(t.status, TicketState::InProgress | TicketState::Blocked) && !t.draft
+                                          && matches!(t.status.lifecycle(), TicketState::InProgress | TicketState::Blocked) && t.status != TicketState::Draft
                                           && s.server_capabilities.iter().any(|cap| cap == DELETE_FAILED_TASK_CAPABILITY)
                                   };
                                   let show_delete = deletable || retryable && task_command(&s, t).is_some_and(|c| c.state == CommandState::Failed);
@@ -1164,7 +1185,7 @@ impl App {
                                                 self.edit_task(t.id);
                                             }
                                          }
-                                          if t.draft {
+                                           if t.status == TicketState::Draft {
                                               if self.settings.task_drafts.iter().any(|d| d.server == self.server
                                                   && d.ticket == Some(t.id) && d.queue_resolution == Some(crate::persistence::DraftQueueResolution::Conflict))
                                               {
@@ -1302,6 +1323,7 @@ impl App {
             .map(|t|IntentArchiveRow {
                 id:t.id,key:t.key.clone(),title:t.title.clone(),intent_title:t.intent_title.clone(),
                 has_prompt:t.prompt.is_some(),preview:t.description.clone(),status:t.status,
+                state_changed_unix_ms:t.state_changed_unix_ms,
                 execution_command:t.execution_command,created_unix_ms:t.created_unix_ms,
                 attachment_count:self.desktop_attachments[&t.id],
             }).collect();
@@ -1391,16 +1413,7 @@ impl App {
             else if row.title.trim().is_empty() { design::elide_first_line(&row.preview, 80) }
             else { row.title.clone() }
         });
-        let status = match row.status {
-            TicketState::Cancelled => crate::tr!("Abgebrochen"),
-            TicketState::Done => crate::tr!("Abgeschlossen"),
-            // Membership in this server-side archive is the completion proof;
-            // missing live context must not turn a closed row into "queued".
-            _ if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) =>
-                crate::tr!("Abgeschlossen"),
-            _ => snapshot.tickets.iter().find(|ticket| ticket.id == row.id)
-                .map_or_else(|| crate::tr!("Abgeschlossen"), |ticket| task_display_status(snapshot, ticket)),
-        };
+        let status = if crate::i18n::is_german() { row.status.label_de() } else { row.status.label_en() };
         let tokens = row.execution_command.and_then(|id| snapshot.token_totals.by_execution.get(&id).copied());
         design::task_row_frame().show(&mut inner, |ui| {
             ui.set_width(ui.available_width());
@@ -1411,7 +1424,7 @@ impl App {
                 design::ticket_title(ui, design::ListEntryKind::Intent, &row.key, &title,
                     egui::FontId::proportional(18.0), (ui.available_width() - reserved.max(155.0)).max(1.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-                    badge(ui, status, intent_pill_color(status));
+                    badge(ui, status, intent_pill_color(row.status));
                     design::token_pill(ui, tokens);
                 });
             });
@@ -1479,10 +1492,11 @@ impl App {
         }
         ui.horizontal_wrapped(|ui| {
             let status = task_display_status(&s, t);
-            badge(ui, status, intent_pill_color(status));
+            badge(ui, status, intent_pill_color(t.status));
             design::token_pill(ui, task_tokens(&s, t));
-            if (t.draft || s.editable_tasks.contains_key(&t.id)) && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
-            if !t.draft && s.editable_tasks.contains_key(&t.id)
+            if t.status.permits("edit") && (t.status == TicketState::Draft || s.editable_tasks.contains_key(&t.id))
+                && ui.button(crate::tr!("Bearbeiten …")).clicked() { self.edit_task(t.id); }
+            if t.status != TicketState::Draft && t.status.permits("enqueue") && s.editable_tasks.contains_key(&t.id)
                 && design::button(ui, egui::Button::new(crate::tr!("Aus der Queue nehmen")), design::offline(self.online)).clicked()
             { self.take_out_of_queue(t.id); }
             if ui.button(crate::tr!("Technisches Ticket bearbeiten …")).clicked() { self.dialog = Some(Dialog::form(crate::tr!("Ticket bearbeiten"), crate::tr!("Status und Metadaten des Tickets ändern. Eine Änderung beendet keine laufenden Prozesse."), "PATCH", format!("/v1/tickets/{}", t.id), json!(UpdateTicket { request_id: RequestId::new(), expected_revision: t.revision, title: Some(t.title.clone()), description: Some(t.description.clone()), acceptance_criteria: Some(t.acceptance_criteria.clone()), priority: Some(t.priority), status: Some(t.status) }))); }
@@ -1530,9 +1544,9 @@ impl App {
                 ui.separator();
                 if let Some(note) = visible_routing_note(t) {
                     design::routing_note_spacing(ui);
-                    ui.colored_label(design::history_color(task_routing_level(note), ui.visuals().text_color()), note);
+                    ui.colored_label(intent_pill_color(t.status), note);
                 }
-                if t.routing_note == INTEGRATION_WAITING_NOTE && ui.link(crate::tr!("Zu Sync")).clicked() {
+                if t.status == TicketState::IntegrationQueued && ui.link(crate::tr!("Zu Sync")).clicked() {
                     self.set_project(Some(t.project_id));
                     self.set_page(Page::Synchronization);
                 }
@@ -1636,6 +1650,11 @@ impl App {
             needle.is_empty() || [&ticket.key, &ticket.title, &problem.reason]
                 .into_iter().any(|text| text.to_lowercase().contains(&needle))).collect();
         let show_problems = self.inbox_filter != InboxFilter::Questions;
+        // State-only blockers need no synthetic command or historical event.
+        // The server pages these entries under unresolved/<Intent ID>.
+        let state_blockers:Vec<_>=s.tickets.iter().filter(|ticket|show_problems && !self.show_answered
+            && ticket.status.requires_attention()
+            && self.desktop_inbox_order.contains_key(&format!("unresolved/{}",ticket.id))).collect();
         let sync_conflict = sync_conflict.filter(|state| show_problems && !self.show_answered
             && (needle.is_empty() || crate::tr!("Projektstand nicht synchronisiert").to_lowercase().contains(&needle)
                 || crate::tr!("Projekt kann noch nicht starten").to_lowercase().contains(&needle)
@@ -1649,7 +1668,7 @@ impl App {
         if self.inbox_filter == InboxFilter::Problems {
             groups.clear();
         }
-        if groups.is_empty() && discussions.is_empty() && sync_conflict.is_none() && (!show_problems || problems.is_empty()) {
+        if groups.is_empty() && discussions.is_empty() && state_blockers.is_empty() && sync_conflict.is_none() && (!show_problems || problems.is_empty()) {
             if self.inbox_filter == InboxFilter::Problems {
                 design::list_empty_state(ui, Page::Questions.icon(), if needle.is_empty() {
                     if self.show_answered { crate::tr!("Keine archivierten Probleme") }
@@ -1668,6 +1687,7 @@ impl App {
             return;
         }
         enum Row<'a> {
+            StateBlocker(&'a Ticket),
             Problem((&'a IntentProblem,&'a Ticket)),
             Discussion(DiscussionInboxEntry<'a>),
             Question(QuestionTaskGroup<'a>),
@@ -1675,6 +1695,7 @@ impl App {
         impl Row<'_> {
             fn key(&self) -> String {
                 match self {
+                    Self::StateBlocker(t)=>format!("unresolved/{}",t.id),
                     Self::Problem((p,_))=>format!("problem/{}",p.ticket_id),
                     Self::Discussion(d)=>format!("discussion/{}",d.command.id),
                     Self::Question(g)=>format!("question/{}",g.command.id),
@@ -1682,6 +1703,7 @@ impl App {
             }
         }
         let mut items=Vec::new();
+        items.extend(state_blockers.into_iter().map(Row::StateBlocker));
         if show_problems {items.extend(problems.into_iter().map(Row::Problem));}
         items.extend(discussions.into_iter().map(Row::Discussion));
         items.extend(groups.into_iter().map(Row::Question));
@@ -1731,6 +1753,18 @@ impl App {
                 }
                 for item in items {
                     match item {
+                    Row::StateBlocker(ticket)=>{
+                        let start=ui.next_widget_position().y;
+                        design::task_row_frame().show(ui,|ui|{
+                            ui.set_width(ui.available_width());
+                            design::ticket_title(ui,design::ListEntryKind::Problem,&ticket.key,&ticket.title,
+                                egui::FontId::proportional(18.0),ui.available_width()).on_hover_text(&ticket.title);
+                            badge(ui,task_display_status(&s,ticket),intent_pill_color(ticket.status));
+                            ui.label(crate::tr!("Original-Runner verbinden und fehlende Projekt- oder Modellkonfiguration korrigieren. Bei ungeklärtem Altzustand den Originalverlauf prüfen; erst nach bestätigtem Ausführungsende ausdrücklich neu einreihen oder abbrechen. Keine automatische Wiederholung."));
+                            if ui.button(crate::tr!("Intent anzeigen")).clicked(){self.view_intent(ticket.id);}
+                        });
+                        scroll.record(&format!("unresolved/{}",ticket.id),start,ui.next_widget_position().y-start);
+                    }
                     Row::Problem(pair)=>{
                         let start=ui.next_widget_position().y;
                         let key=format!("problem/{}",pair.0.ticket_id);
@@ -1908,23 +1942,29 @@ impl App {
                             {
                                 let stream_busy = s.commands.iter().any(|c| c.stream_id == command.stream_id
                                     && matches!(c.state, CommandState::Pending | CommandState::Accepted));
-                                let confirm = design::button(ui, egui::Button::new(crate::tr!("Als umgesetzt bestätigen")),
-                                    design::offline(self.online).or(design::pending(busy))
-                                        .or(stream_busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))));
+                                 let confirm = design::button(ui, egui::Button::new(crate::tr!("Als umgesetzt bestätigen")),
+                                     design::offline(self.online).or(design::pending(busy))
+                                        .or((!ticket.status.permits("approve")).then_some(
+                                            crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")))
+                                         .or(stream_busy.then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-complete", ticket.id)), confirm.rect));
                                 if confirm.clicked() {
                                     self.confirm_intent_state(ticket, TicketState::Done);
                                 }
                             }
-                            if server_supports(s, CANCEL_INTENT_CAPABILITY)
+                            if server_supports(s, CANCEL_INTENT_CAPABILITY) && ticket.status.permits("cancel")
                                 && design::icon_button(ui, egui_phosphor::regular::X_CIRCLE,
                                     crate::tr!("Intent abbrechen"), design::offline(self.online).or(design::pending(busy))).clicked()
                             {
                                 self.confirm_intent_state(ticket, TicketState::Cancelled);
                             }
                             if let Some(suggestion) = suggestion {
-                                let accept = design::button(ui, egui::Button::new(crate::tr!("Lösung annehmen")), design::offline(self.online).or(design::pending(busy)));
+                                let permitted = ticket.status.permits("retry") || ticket.status.permits("reconcile")
+                                    || ticket.status.permits("prompt");
+                                let accept = design::button(ui, egui::Button::new(crate::tr!("Lösung annehmen")),
+                                    design::offline(self.online).or(design::pending(busy)).or((!permitted).then_some(
+                                        crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."))));
                                 #[cfg(test)]
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(("test-inbox-accept", ticket.id)), accept.rect));
                                 if accept.clicked() {
@@ -1999,7 +2039,7 @@ impl App {
             let archived = |c: &RunnerCommand| session_archived_for_page(&s, c, page, now, &self.settings.archived_orchestrator_failures);
             if page == Page::Reviewer {
                 awaiting_review.extend(s.tickets.iter().filter(|t| t.project_id == project
-                    && t.status == TicketState::Validating
+                    && t.status.lifecycle() == TicketState::Validating
                     && !sessions.iter().any(|c| !archived(c)
                         && c.agent_spec.as_ref().is_some_and(|a| a.review_of == Some(t.id)))));
                 awaiting_review.sort_by_key(|t| (t.updated_unix_ms, t.id));
@@ -2625,9 +2665,8 @@ impl App {
                 let id = ticket.id;
                 let title = task_text(&snapshot, ticket);
                 let current = active.filter(|(active_id, _)| *active_id == id);
-                let status = current.and_then(|(_, question)| question)
-                    .unwrap_or_else(|| task_display_status(&snapshot, ticket));
-                let color = if current.is_some() { intent_pill_color(status) } else { MUTED };
+                let status = task_display_status(&snapshot, ticket);
+                let color = if current.is_some() { intent_pill_color(ticket.status) } else { MUTED };
                 let kind = crate::tr!("Intent");
                 let action = crate::tr!("Anzeigen");
                 ui.push_id(id, |ui| {
@@ -2716,7 +2755,7 @@ impl App {
             })
         } else {
             intent.map(|(s, ticket)| (
-                crate::overview::intent_status_label(s, ticket), intent_pill_color(task_display_status(s, ticket)),
+                crate::overview::intent_status_label(s, ticket), intent_pill_color(ticket.status),
             ))
         };
         let status = status.as_ref().map(|(label, color)| (label.as_ref(), *color));
@@ -2938,8 +2977,8 @@ impl App {
                 });
                 let title = task_intent_text(ticket);
                 let question = active.filter(|(active_id, _)| *active_id == id).and_then(|(_, question)| question);
-                let status = question.unwrap_or_else(|| task_display_status(&snapshot, ticket));
-                let color = if is_selected || question.is_some() { intent_pill_color(status) } else { MUTED };
+                let status = task_display_status(&snapshot, ticket);
+                let color = if is_selected || question.is_some() { intent_pill_color(ticket.status) } else { MUTED };
                 let row = ui.push_id(id, |ui| {
                     design::selectable_list_row(ui, is_selected, |ui| {
                         ui.set_width(ui.available_width());
@@ -2974,13 +3013,13 @@ impl App {
         let root = self.tabs[index].root;
         let project = self.tabs[index].project;
         if let Some((s, ticket)) = intent {
-            if !ticket.draft {
+            if ticket.status != TicketState::Draft {
                 let button = session_menu_item(ui, crate::tr!("Verlauf"), None);
                 #[cfg(test)]
                 ui.data_mut(|data| data.insert_temp(egui::Id::new("test-intent-history-button"), button.rect));
                 if button.clicked() { self.view_intent_history(ticket.id); }
             }
-            if let Some(target) = task_session_command(s, ticket).filter(|cmd| ticket.routing_note == DISCUSSION_OPEN_NOTE
+            if let Some(target) = task_session_command(s, ticket).filter(|cmd| ticket.status.is_discussion()
                 && cmd.session_root() != root && cmd.agent_spec.as_ref().is_some_and(|spec| spec.discussion))
             {
                 if session_menu_item(ui, crate::tr!("Aktuelle Diskussion öffnen"), None).clicked() {
@@ -2996,7 +3035,7 @@ impl App {
             ui.separator();
             for action in [IntentAction::Requeue, IntentAction::Implement, IntentAction::Validate, IntentAction::Merge] {
                 // Use the dedicated discussion handoff to preserve discussion history.
-                if action == IntentAction::Implement && ticket.routing_note == DISCUSSION_OPEN_NOTE
+                if action == IntentAction::Implement && ticket.status.is_discussion()
                     && server_supports(s, DISCUSSION_CAPABILITY) { continue; }
                 let blocked = base.or_else(|| intent_action_blocker(s, ticket, action));
                 let item = session_menu_item(ui, &format!("{} …", intent_action_label(action)), blocked);
@@ -3066,7 +3105,12 @@ impl App {
         } else {
             (!self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag."))
         };
-        SessionPromptState { show_composer, send_blocked, finishing_factory_turn }
+        let state_blocked = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t|
+            t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root))))
+            .filter(|t| !t.status.permits("prompt") && !t.status.permits("manual")
+                && !t.status.permits("answer") && !t.status.permits("reopen"))
+            .map(|_| crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."));
+        SessionPromptState { show_composer, send_blocked: send_blocked.or(state_blocked), finishing_factory_turn }
     }
 
     pub(crate) fn session_execution_details(&self, execution: Option<&RunnerCommand>,
@@ -3155,11 +3199,11 @@ impl App {
             // After a discussion handoff, task_status can still see the completed
             // discussion as the most recent command until a new one is assigned.
             let implementation_queued = self.tabs[index].implementation_after.is_some()
-                && ticket.routing_note == IMPLEMENT_DISCUSSION && ticket.execution_command.is_none()
+                && ticket.status == TicketState::ImplementationQueued && ticket.execution_command.is_none()
                 && !s.scheduler_policies.iter().any(|p| p.project_id == project && !p.enabled)
                 && s.runners.iter().any(|r| r.connection == ConnectionState::Online);
-            matches!(ticket.status, TicketState::Backlog | TicketState::Ready | TicketState::InProgress | TicketState::ReworkQueued)
-                && !ticket.draft && !s.projects.iter().any(|p| p.id == project && p.paused)
+            matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready | TicketState::InProgress | TicketState::ReworkQueued)
+                && ticket.status != TicketState::Draft && !s.projects.iter().any(|p| p.id == project && p.paused)
                 && task_command(s, ticket).is_none_or(|c| !runner_offline_for_command(s, c))
                 && (implementation_queued || [crate::tr!("Eingereiht"), crate::tr!("Wird vorbereitet"), crate::tr!("Wartet auf Start"),
                         crate::tr!("Orchestrator prüft"), crate::tr!("Wird gestartet")].contains(&task_status(s, ticket)))
@@ -3202,11 +3246,10 @@ impl App {
             conversation::execution_outcome(shown, &archived, published)
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
-        let discussion_decision=self.discussion_ticket(root).filter(|_|
-            self.discussion_ready(root) && self.snapshot.as_ref().is_some_and(|s|
-                s.commands.iter().rev().find(|c|c.session_root()==root)
-                    .is_some_and(|c|selected.is_none_or(|id|id==c.id)
-                        && crate::model::discussion_turn_needs_decision(c))));
+        let discussion_decision=self.discussion_ticket(root).filter(|id|
+            self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
+                t.id == *id && crate::model::discussion_turn_needs_decision(t)
+                    && selected.is_none_or(|selected| t.execution_command == Some(selected)))));
         if let Some(ticket)=discussion_decision {
             let has_draft=self.session_prompts.get(&root).is_some_and(|p|
                 !p.draft.prompt.trim().is_empty() || !p.draft.images.is_empty() || !p.draft.files.is_empty());
@@ -3522,16 +3565,30 @@ impl App {
     }
 
     fn discussion_ready(&self, root: CommandId) -> bool {
-        self.manual_session_idle(root) && self.snapshot.as_ref()
-            .and_then(|s| s.commands.iter().rev().find(|c| c.session_root() == root))
-            .is_some_and(|c| c.state == CommandState::Succeeded)
+        self.manual_session_idle(root) && self.discussion_ticket(root).is_some_and(|id|
+            self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
+                t.id == id && t.status.permits("implement") && t.status.permits("close"))))
     }
 
-    fn discussion_blocker(&self, root: CommandId, ticket: TicketId) -> Option<&'static str> {
+    pub(crate) fn discussion_blocker(&self, root: CommandId, ticket: TicketId) -> Option<&'static str> {
         let path = format!("/v1/tasks/{ticket}/discussion");
         let pending = self.settings.pending.iter().any(|r| r.server == self.server && r.path == path);
         design::offline(self.online).or(design::pending(pending))
+            .or_else(|| self.snapshot.as_ref().and_then(|s|
+                (!server_supports(s, INTENT_STATE_CAPABILITY)).then_some(
+                    crate::tr!("Aktualisiere den Factory-Server für eindeutige Intent-Zustände."))))
+            .or_else(|| self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == ticket))
+                .filter(|t| !DiscussionAction::Implement.permitted_by(t.status)
+                    || !DiscussionAction::Close.permitted_by(t.status))
+                .map(|t| if t.status.permits("answer") {
+                    crate::tr!("Beantworte zuerst die offene Frage in dieser Session.")
+                } else {
+                    crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.")
+                }))
             .or((!self.discussion_ready(root)).then_some(crate::tr!("Warte, bis ein OpenCode-Prompt erfolgreich abgeschlossen ist.")))
+            .or_else(|| self.session_prompts.get(&root).filter(|p|
+                !p.draft.prompt.trim().is_empty() || !p.draft.images.is_empty() || !p.draft.files.is_empty())
+                .map(|_| crate::tr!("Sende deinen Entwurf zuerst oder leere das Eingabefeld.")))
     }
 
     fn discussion_menu_actions(&mut self, ui: &mut egui::Ui, root: CommandId, ticket: TicketId) {
@@ -3559,7 +3616,12 @@ impl App {
                 && matches!(&c.result, Some(CommandOutput::Agent { agent })
                     if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX)));
         let label = if manual { crate::tr!("An Factory übergeben") } else { crate::tr!("Session übernehmen") };
+        let state_blocked = self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t|
+            t.execution_command.is_some_and(|id| s.commands.iter().any(|c| c.id == id && c.session_root() == root))))
+            .filter(|t| !t.status.permits(if manual { "handoff" } else { "manual" }))
+            .map(|_| crate::tr!("Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt."));
         let blocked = design::offline(self.online).or(design::incompatible(!supported)).or(design::pending(pending))
+            .or(state_blocked)
             .or_else(|| self.session_chat_blocker(root))
             .or((manual && !self.manual_session_idle(root)).then_some(crate::tr!("In dieser Session läuft noch ein Auftrag.")))
             .or((manual && !has_snapshot).then_some(crate::tr!("Für die Übergabe muss ein OpenCode-Prompt erfolgreich abgeschlossen sein.")));
@@ -3575,7 +3637,7 @@ impl App {
     fn discussion_ticket(&self, root: CommandId) -> Option<TicketId> {
         let s = self.snapshot.as_ref()?;
         if !server_supports(s, DISCUSSION_CAPABILITY) { return None; }
-        s.tickets.iter().filter(|ticket| ticket.routing_note == DISCUSSION_OPEN_NOTE)
+        s.tickets.iter().filter(|ticket| ticket.status.is_discussion() && !ticket.status.completed())
             .find(|ticket| ticket.execution_command.is_some_and(|id| s.commands.iter().any(|c|
                 c.id == id && c.session_root() == root && c.agent_spec.as_ref().is_some_and(|spec| spec.discussion))))
             .map(|ticket| ticket.id)
@@ -3584,7 +3646,7 @@ impl App {
     pub(crate) fn closed_discussion_ticket(&self, root: CommandId) -> Option<TicketId> {
         let s = self.snapshot.as_ref()?;
         let intent = self.tabs.iter().find(|tab| tab.root == root).and_then(|tab| tab.intent);
-        s.tickets.iter().find(|ticket| !ticket.draft && ticket.status == TicketState::Done
+        s.tickets.iter().find(|ticket| ticket.status.completed()
             && (intent == Some(ticket.id) || (intent.is_none()
                 && task_session_command(s, ticket).is_some_and(|c| c.session_root() == root))))
             .map(|ticket| ticket.id)
@@ -3598,7 +3660,7 @@ impl App {
         let mut rows = BTreeMap::new();
         let mut seen = std::collections::BTreeSet::new();
         let mut add_ticket = |request, ticket: &Ticket| {
-            if ticket.requested_session != Some(root) || ticket.draft || !seen.insert(request) {
+            if ticket.requested_session != Some(root) || ticket.status == TicketState::Draft || !seen.insert(request) {
                 return;
             }
             let id = ticket.execution_command.map(agent_message_id).unwrap_or_else(|| format!("queued/{request}"));
@@ -3902,7 +3964,7 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
     if page == Page::Sessions && !session_closed(s, c) {
         if let Some(ticket) = last_task {
             let status = task_display_status(s, ticket);
-            return (status, intent_pill_color(status));
+            return (status, intent_pill_color(ticket.status));
         }
     }
     if let Some(status) = merger_pending_status(s, c) {
@@ -3925,9 +3987,13 @@ fn session_list_pill(s: &Snapshot, page: Page, c: &RunnerCommand, last_task: Opt
     (status, color)
 }
 
-fn intent_pill_color(status: &str) -> egui::Color32 {
-    if [crate::tr!("Abgeschlossen"), crate::tr!("Abgebrochen")].contains(&status) { MUTED }
-    else { status_color(status) }
+pub(crate) fn intent_pill_color(state: TicketState) -> egui::Color32 {
+    match state.tone() {
+        "neutral" => MUTED,
+        "warning" => AMBER,
+        "error" => RED,
+        _ => BLUE,
+    }
 }
 
 pub(crate) fn status_color(status: &str) -> egui::Color32 {
@@ -3992,6 +4058,42 @@ fn log_event_message(event: &FactoryEvent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn canonical_action_fences_cover_all_states_and_ignore_prose() {
+        for language in [crate::i18n::Language::German, crate::i18n::Language::English] {
+            let app = crate::tests::fixture();
+            crate::i18n::set_language(language);
+            let mut s = (*app.snapshot.unwrap()).clone();
+            s.questions.clear();
+            s.commands[0].state = CommandState::Succeeded;
+            s.commands[0].agent_spec.as_mut().unwrap().defer_publication = true;
+            let mut agent = s.commands[0].agent_progress.clone().unwrap();
+            agent.phase = AgentPhase::Succeeded;
+            agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nSnapshot ready");
+            s.commands[0].result = Some(CommandOutput::Agent { agent });
+            for &state in TicketState::ALL {
+                s.tickets[0].status = state;
+                s.tickets[0].draft = state == TicketState::Draft;
+                for action in [IntentAction::Requeue, IntentAction::Implement,
+                    IntentAction::Validate, IntentAction::Merge] {
+                    let baseline = intent_action_blocker(&s, &s.tickets[0], action);
+                    assert_eq!(baseline.is_none(), action.permitted_by(state) && state != TicketState::Draft,
+                        "{} {action:?}", state.code());
+                    for note in [DISCUSSION_OPEN_NOTE, INTEGRATION_WAITING_NOTE,
+                        MERGER_ATTEMPTS_EXHAUSTED_NOTE, "Requirements agreed?", "Approved!"] {
+                        s.tickets[0].routing_note = note.into();
+                        assert_eq!(intent_action_blocker(&s, &s.tickets[0], action), baseline);
+                    }
+                }
+            }
+            s.tickets[0].status = TicketState::ValidationBlocked;
+            s.server_capabilities.clear();
+            assert_eq!(intent_action_blocker(&s, &s.tickets[0], IntentAction::Merge),
+                Some(crate::tr!("Aktualisiere den Factory-Server für eindeutige Intent-Zustände.")));
+        }
+        crate::i18n::set_language(crate::i18n::Language::German);
+    }
+
     #[test]
     fn log_severity_thresholds_render_labels_and_combine_with_component_filters() {
         use crate::diagnostics::Severity;

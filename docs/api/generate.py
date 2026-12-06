@@ -115,6 +115,19 @@ def load():
     for name in re.findall(r"id!\((\w+)\)", (ROOT / "crates/factory-core/src/lib.rs").read_text()):
         SCHEMAS["core." + name] = {"type": "string", "format": "uuid"}
     SCHEMAS["core.Revision"] = {"type": "integer", "minimum": 0}
+    # TicketState is generated at build time, not independently declared in
+    # Rust source. The HTTP schema must consume the very same state contract.
+    states = [line.split("\t") for line in (ROOT / "shared/intent-states.tsv").read_text().splitlines()
+              if line and not line.startswith("#")]
+    SCHEMAS["core.TicketState"] = {
+        "type": "string",
+        "description": "Canonical Intent business state. routing_note is explanatory only.",
+        "enum": [row[0] for row in states],
+        "x-intent-state-contract": [
+            {"code": row[0], "overview": row[3], "labels": {"de": row[4], "en": row[5]},
+             "actions": row[6].split(",")} for row in states
+        ],
+    }
 
 
 def resolve(name, path):

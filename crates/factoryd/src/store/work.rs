@@ -1203,8 +1203,7 @@ impl Store {
                 if merger || approved_publication {
                     let (state, note) = if publication_blocked {
                         if approved_publication || reviewed_merge {
-                            (TicketState::InProgress, if matches!(&value.result, Some(CommandOutput::Agent { agent })
-                                if agent.summary.starts_with(INTEGRATION_WAITING_NOTE)) { INTEGRATION_WAITING_NOTE } else { INTEGRATION_RETRY_NOTE })
+                            (TicketState::IntegrationRetry, INTEGRATION_RETRY_NOTE)
                         } else {
                             (TicketState::Blocked, "Übernahme nicht abgeschlossen; der geprüfte Stand bleibt erhalten.")
                         }
@@ -1253,7 +1252,6 @@ impl Store {
                     },
                 )?;
                 super::directs::completed(tx, &value)?;
-                super::manual_sessions::complete_discussion_turn(tx, &value)?;
                 Ok(value)
             },
         );

@@ -347,12 +347,13 @@ pub(super) fn save_intent(
     let owner = super::work::stream(tx, command.stream_id)?;
     project(tx, owner.project_id)?;
     let now = super::super::unix_ms();
-    let ticket = Ticket {
+    let mut ticket = Ticket {
+        state_changed_unix_ms:now,
         id: TicketId::new(), key: super::numbering::next_reference(tx, owner.project_id)?,
         project_id: owner.project_id, revision: Revision(1), title: intent.title.clone(),
         description: intent.prompt.clone(), acceptance_criteria: String::new(),
         prompt: Some(format!("{}\n\n{}", intent.title, intent.prompt)),
-        priority: 1, status: TicketState::Backlog, draft: !intent.enqueue,
+        priority: 1, status: if intent.enqueue {TicketState::Backlog} else {TicketState::Draft}, draft: !intent.enqueue,
         created_unix_ms: now, updated_unix_ms: now, depends_on: vec![], images: vec![], files: vec![],
         execution_command: None, requested_session: None, session_prompt_request: None,
         intent_title: None, intent_title_requested_unix_ms: intent.enqueue.then_some(now),
@@ -362,7 +363,7 @@ pub(super) fn save_intent(
     let skills = super::skills::selected(tx, owner.project_id)?;
     let optional = super::mcp::default_optional(tx, owner.project_id)?;
     let mcps = super::mcp::resolve(tx, owner.project_id, &optional)?;
-    super::relational::save_ticket(tx,&ticket)?;
+    super::relational::save_ticket(tx,&mut ticket)?;
     if !ticket.draft { super::skills::pin(tx, ticket.id, &skills)?; }
     super::mcp::pin(tx, ticket.id, mcps, optional)?;
     if let Some(models) = models { super::models::save_ticket(tx, ticket.id, &models)?; }
