@@ -1,6 +1,8 @@
 use crate::{CommandId, ProjectId, QuestionId, RequestId, TicketId};
 use serde::{Deserialize, Serialize};
 
+pub const CAPABILITY: &str = "inbox-v1";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {

@@ -1,4 +1,5 @@
 //! A native CLI-style transcript, not an archive-card inspector or terminal emulator.
+mod native_blocks;
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     design,
@@ -1055,6 +1056,33 @@ fn response_footer(message: &Value, content: &[Part<'_>]) -> Option<String> {
     Some(fields.join(" · "))
 }
 
+pub(crate) fn fold_turn_outcomes(entries: &mut Vec<(CommandId,Arc<ArchivedMessage>)>) {
+    let mut footer=None;
+    let mut folded=BTreeSet::new();
+    for index in 0..entries.len() {
+        let value=&entries[index].1.message;
+        match value["type"].as_str().or(value["role"].as_str()) {
+            Some("user")=>footer=None,
+            Some("assistant") if response_footer(value,&parts(value)).is_some()=>footer=Some(index),
+            Some("idle")=>{
+                if native_blocks::turn_outcome(value).is_some() {
+                    if let Some(target)=footer {
+                        let marker=value.clone();
+                        // Presentation copy only: original archive rows and the
+                        // technical revision view retain the native idle entry.
+                        Arc::make_mut(&mut entries[target].1).message["_factory_turn_marker"]=marker;
+                        folded.insert(index);
+                    }
+                }
+                footer=None;
+            }
+            _=>{}
+        }
+    }
+    let mut index=0;
+    entries.retain(|_|{let keep=!folded.contains(&index);index+=1;keep});
+}
+
 pub(crate) fn fold_publication_into_footer(
     entries: &mut Vec<(CommandId, std::sync::Arc<ArchivedMessage>)>,
     snapshot: Option<&factory_protocol::Snapshot>,
@@ -1330,7 +1358,11 @@ fn inferred_code_language(code: &str) -> Option<&'static str> {
 const MAX_HIGHLIGHT_BYTES: usize = 16 * 1024;
 
 fn read_code(ui: &mut egui::Ui, code: &str, language: Option<&str>) {
-    if let Some(language) = language.filter(|_| code.len() <= MAX_HIGHLIGHT_BYTES) {
+    read_code_with_limit(ui,code,language,MAX_HIGHLIGHT_BYTES);
+}
+
+fn read_code_with_limit(ui: &mut egui::Ui,code: &str,language: Option<&str>,limit: usize) {
+    if let Some(language) = language.filter(|_| code.len() <= limit) {
         use egui_extras::syntax_highlighting::{highlight, CodeTheme};
 
         let mut job = highlight(ui.ctx(), ui.style(), &CodeTheme::dark(CLI_FONT_SIZE), code, language);
@@ -1601,6 +1633,7 @@ pub fn show_display_row(
 /// Project painted transcript text instead of maintaining a second set of
 /// Markdown, tool, and message formatting rules for the Overview.
 pub fn preview_text(app: &mut App, root: CommandId, mut entries: Vec<(CommandId, Arc<ArchivedMessage>)>, count: usize) -> String {
+    fold_turn_outcomes(&mut entries);
     fold_publication_into_footer(&mut entries, app.snapshot.as_deref());
     let rows = transcript_rows(entries, app.snapshot.as_deref(), root, None);
     let rows = display_rows(&rows, false);
@@ -1739,7 +1772,7 @@ fn message_content(
     let user = role == "user";
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
-    let mut snapshot = if can_show_decision { app.snapshot.clone() } else { None };
+    let mut snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
     if let Some(snapshot) = &mut snapshot {
         let snapshot = std::sync::Arc::make_mut(snapshot);
         for detail in app.tabs.iter().flat_map(|tab| tab.execution_details.values()) {
@@ -1748,15 +1781,22 @@ fn message_content(
             }
         }
     }
-    let agent_spec = snapshot.as_ref().and_then(|s|
-        s.commands.iter().find(|c| c.id == command).and_then(|c|c.agent_spec.as_ref()));
+    let owner=snapshot.as_ref().and_then(|s| {
+        let archive=s.commands.iter().find(|c|c.id==command)?;
+        s.commands.iter().find(|c|c.session_root()==archive.session_root()
+            && value["id"].as_str()==Some(agent_message_id(c.id).as_str()))
+    });
+    let agent_spec=owner.or_else(||snapshot.as_ref().and_then(|s|s.commands.iter().find(|c|c.id==command)))
+        .and_then(|c|c.agent_spec.as_ref());
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
         return publication_notice(ui, app, command, value);
     }
     if role == "idle" {
-        return ui.scope(|ui|json_read(ui,value)).response;
+        return ui.scope(|ui| {
+            if versions || !native_blocks::idle(ui,value) {json_read(ui,value);}
+        }).response;
     }
     // Reserve the background layer before text; paint background and marker
     // from the very same rect afterwards, with no differing frame margins.
@@ -1773,7 +1813,7 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    read_text(ui, text, true);
+                    native_blocks::prompt(ui,text,agent_spec,owner.is_some());
                 }
             }
             let content = parts(value);
@@ -1788,7 +1828,7 @@ fn message_content(
                 ui.push_id(("content", index), |ui| match part {
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
-                            read_text(ui, text, true);
+                            native_blocks::prompt(ui,text,agent_spec,owner.is_some());
                         } else {
                             egui::Frame::new()
                                 .inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
@@ -1821,6 +1861,8 @@ fn message_content(
                 });
             }
             if tail {
+                let turn_error=&value["_factory_turn_marker"]["error"];
+                if !turn_error.is_null() && value["error"]!=*turn_error {json_read(ui,turn_error);}
                 if let Some(error) = value.get("error").filter(|v| !v.is_null()) {
                     let message = design_error_line(error);
                     transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
@@ -1840,8 +1882,11 @@ fn message_content(
                         ui.add_space(height);
                         egui::Frame::new().inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
                             .show(ui, |ui| {
-                                ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
-                                    .truncate()).on_hover_text(footer);
+                                ui.horizontal_wrapped(|ui| {
+                                    native_blocks::turn_icon(ui,&value["_factory_turn_marker"]);
+                                    ui.add(egui::Label::new(RichText::new(&footer).monospace().color(MUTED))
+                                        .truncate()).on_hover_text(footer);
+                                });
                             });
                     }
                 }
@@ -2011,7 +2056,9 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
         if let Some(output) = output.filter(|text| !text.is_empty()) {
             let height = line_height(ui);
             ui.add_space(height);
-            read_activity_output(ui, output, role == Some("shell") || result.is_some());
+            if !native_blocks::source(ui,output,None) {
+                read_activity_output(ui, output, role == Some("shell") || result.is_some());
+            }
         }
     });
     copy_block(ui, &block, || match output.filter(|text| !text.is_empty()) {
@@ -2060,6 +2107,7 @@ fn transcript_block(ui: &mut egui::Ui, fill: Color32, contents: impl FnOnce(&mut
 }
 
 fn tool_row(ui: &mut egui::Ui, part: &Value) {
+    if native_blocks::question(ui,part) {return;}
     let status = tool_status(part);
     let state = match status {
         "completed" | "success" => "",
@@ -2127,7 +2175,11 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
         if !output.is_empty() {
             let height = line_height(ui);
             ui.add_space(height);
-            read_activity_output(ui, &output, matches!(name, "shell" | "bash"));
+            let source=matches!(name,"read"|"read_file").then(||input["filePath"].as_str()
+                .or(input["path"].as_str()).or(input["file_path"].as_str())).flatten();
+            if !native_blocks::source(ui,&output,source) {
+                read_activity_output(ui, &output, matches!(name, "shell" | "bash"));
+            }
         }
         if let Some(error) = error {
             ui.colored_label(RED, crate::tr!("Toolfehler"));
@@ -2304,12 +2356,22 @@ mod tests {
         let entry=ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
             message:json!({"id":agent_message_id(id),"type":"user","text":text})};
         let ctx=app.backend.context().clone();
-        let output=ctx.run(egui::RawInput::default(),|ctx|{
+        ctx.style_mut(|style|style.animation_time=0.0);
+        let mut render=|events|ctx.run(egui::RawInput {events,..Default::default()},|ctx|{
             egui::CentralPanel::default().show(ctx,|ui|{message(ui,&mut app,id,&entry,false);});
         });
+        let mut output=render(vec![]);
+        if let Some(header)=ctx.data(|data|data.get_temp::<egui::Rect>(egui::Id::new("test-native-factory-prompt"))) {
+            let _=render(crate::tests::click_events(header.center()));
+            output=render(vec![]);
+        }
         let mut painted=Vec::new();
         for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut painted);}
-        assert!(painted.iter().any(|value|value==text),"{painted:?}");
+        let painted=painted.join("\n");
+        for line in text.lines().filter(|line|!line.trim().is_empty()) {
+            assert!(painted.contains(line),"Missing original line {line}: {painted}");
+        }
+        assert_eq!(entry.message["text"],text,"Styling must not modify archived source");
     }
 
     #[test]
@@ -2988,7 +3050,7 @@ mod tests {
     }
 
     #[test]
-    fn factory_prompt_in_rearchived_discussion_is_visible_without_toggling() {
+    fn factory_prompt_in_rearchived_discussion_is_collapsed_but_user_text_stays_visible() {
         let mut app = crate::tests::fixture();
         let commands = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands;
         let command = &mut commands[0];
@@ -3012,6 +3074,7 @@ mod tests {
             message: json!({"id":agent_message_id(id),"type":"user","text":archived,
                 "content":[{"type":"file","name":"Anhang.txt"}]}) };
         let ctx = app.backend.context().clone();
+        ctx.style_mut(|style|style.animation_time=0.0);
         let mut render = |events| {
             let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| { message(ui, &mut app, archive_command, &entry, false); });
@@ -3026,6 +3089,10 @@ mod tests {
             (has("collaboratively"), has("Factory input files"))
         };
         let (opening, files) = render(vec![]);
+        assert!(!opening&&!files);
+        let header=ctx.data(|data|data.get_temp::<egui::Rect>(egui::Id::new("test-native-factory-prompt"))).unwrap();
+        let _=render(crate::tests::click_events(header.center()));
+        let (opening,files)=render(vec![]);
         assert!(opening && files);
     }
 
@@ -3085,7 +3152,7 @@ mod tests {
     }
 
     #[test]
-    fn archived_handoff_parts_render_completely_at_both_window_sizes() {
+    fn archived_handoff_parts_fold_only_factory_text_at_both_window_sizes() {
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
             let mut app = crate::tests::fixture();
             let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3109,7 +3176,8 @@ mod tests {
                 egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
             }).collect::<Vec<_>>().join("\n");
             assert!(text.contains("Bitte prüfen"), "{text}");
-            assert!(text.contains("Historical internal instructions"), "{text}");
+            assert!(text.contains(crate::tr!("Factory Prompt")),"{text}");
+            assert!(!text.contains("Historical internal instructions"), "{text}");
         }
     }
 

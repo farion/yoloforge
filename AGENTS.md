@@ -138,6 +138,11 @@ Diese Designregeln des Nutzers gelten bei UI-Arbeiten in diesem Repository:
   paginieren; ältere Seiten beim Zurückscrollen laden, nicht im Hintergrund
   die gesamte Historie einsammeln. Kompakte Live-Snapshots dürfen bereits
   geladene Fragen und Antworten nicht aus dem Verlauf entfernen.
+- Belegbare Factory-Prompt-Anteile standardmäßig einklappen. Das gilt auch
+  für Diskussionseinleitung, Interviewanweisungen und Workflow-Handoffs.
+  Den eigentlichen Nutzerprompt dabei immer offen lassen; fehlende oder
+  leere Metadaten sind kein Beleg, dass der gesamte Text ein Factory-Prompt ist.
+  Unbekannte bzw. nicht sicher trennbare Inhalte bleiben vollständig sichtbar.
 - Textfelder haben einen ausgewogenen, sichtbar angenehmen Innenabstand auf
   allen Seiten. Links und rechts ähnlich viel Platz wie oben und unten; etwas
   weniger als Buttons, aber nicht der knappe Framework-Standard.

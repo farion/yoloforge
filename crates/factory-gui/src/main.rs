@@ -9,6 +9,7 @@ mod dialogs;
 mod directs;
 mod infrastructure;
 mod intent_archive;
+mod inbox_view;
 mod scroll_window;
 mod list_scroll;
 mod project_sync_view;

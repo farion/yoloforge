@@ -238,6 +238,7 @@ pub struct SessionTab {
     pub awaiting_session: bool,
     pub(crate) implementation_after: Option<Revision>,
     pub(crate) discussion_after: Option<Revision>,
+    pub(crate) phase_commands: BTreeMap<CommandId,RunnerCommand>,
     pub direct_id: Option<CommandId>,
     pub direct_options: crate::directs::Options,
     pub(crate) scroll_to_end: bool,
@@ -267,6 +268,25 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
+    fn remember_phases(&mut self,commands: impl IntoIterator<Item=RunnerCommand>) {
+        for command in commands {
+            if command.kind==CommandKind::RunAgent {self.phase_commands.insert(command.id,command);}
+        }
+        while self.phase_commands.len()>50 {
+            let oldest=self.phase_commands.values().filter(|c|c.session_root()!=self.root)
+                .min_by_key(|c|(c.created_unix_ms,c.id)).map(|c|c.id)
+                .or_else(||self.phase_commands.values().filter(|c|Some(c.id)!=self.selected_execution)
+                    .min_by_key(|c|(c.created_unix_ms,c.id)).map(|c|c.id));
+            let Some(id)=oldest else {break;};
+            self.phase_commands.remove(&id);
+        }
+    }
+
+    pub(crate) fn archive_in_phase(&self,snapshot: Option<&Snapshot>,id: CommandId) -> bool {
+        id==self.root || snapshot.into_iter().flat_map(|s|&s.commands).chain(self.phase_commands.values())
+            .any(|command|command.id==id&&command.session_root()==self.root)
+    }
+
     fn remember_question(&mut self,question: &Question) {
         if question_metadata_only(question) || self.question_details.get(&question.id)
             .is_some_and(|old|old.update_seq.0>question.update_seq.0) {return;}
@@ -338,6 +358,7 @@ impl SessionTab {
     pub(crate) fn select_intent(&mut self, intent: TicketId, execution: Option<CommandId>) {
         if self.intent.is_some_and(|id| id != intent) {
             self.intent_caption = None;
+            self.phase_commands.clear();
         }
         if self.intent != Some(intent) || self.selected_execution != execution {
             self.intent = Some(intent);
@@ -349,6 +370,7 @@ impl SessionTab {
 }
 
 pub struct App {
+    pub(crate) inbox: crate::inbox_view::State,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
@@ -553,6 +575,7 @@ impl App {
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
             desktop_question_counts: BTreeMap::new(),
+            inbox: Default::default(),
             navigation_counts: None,
             indexed_contexts: BTreeSet::new(),
             intent_context_next: BTreeMap::new(),
@@ -739,6 +762,7 @@ impl App {
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
         self.desktop_question_counts.clear();
+        self.inbox=Default::default();
         self.navigation_counts=None;
         self.indexed_contexts.clear();
         self.intent_context_next.clear();
@@ -1183,6 +1207,7 @@ impl App {
             awaiting_session: false,
             implementation_after: None,
             discussion_after: None,
+            phase_commands:BTreeMap::new(),
             direct_id,
             direct_options: Default::default(),
             scroll_to_end: false,
@@ -1412,7 +1437,7 @@ impl App {
         self.error = Some(error);
         self.enter_offline_mode();
     }
-    fn record_connection_log(&mut self, severity: crate::diagnostics::Severity, message: String) {
+    pub(crate) fn record_connection_log(&mut self, severity: crate::diagnostics::Severity, message: String) {
         if self.connection_log.len() >= 200 {
             self.connection_log.pop_front();
         }
@@ -1740,10 +1765,19 @@ impl App {
                 existing
             }
         } else if let Some(index) = by_intent.or(source) {
+            if self.tabs[index].intent==Some(intent) {
+                // Native archives remain keyed by their real execution. The
+                // viewport filters by root; changing phase must not erase the
+                // previously opened discussion or its pagination state.
+                self.tabs[index].root=root;
+                self.tabs[index].implementation_after=None;
+                self.tabs[index].discussion_after=None;
+            } else {
             // Archive state belongs to the old root; prompt drafts are stored separately.
             let mut tab = Self::new_session_tab(project, root, title.clone(), None);
             tab.sidebar_visible = self.tabs[index].sidebar_visible;
             self.tabs[index] = tab;
+            }
             index
         } else {
             self.push_session_tab(project, root, title.clone(), None);
@@ -1764,9 +1798,14 @@ impl App {
         {
             return; // Don't steal focus if the user left the discussion before the receipt.
         }
-        let index = self.activate_intent_tab(ticket.project_id, ticket.id, CommandId::new(),
-            task_intent_text(ticket), None, true, self.active_tab.checked_sub(1));
-        self.tabs[index].implementation_after = Some(ticket.revision);
+        let index=self.active_tab-1;
+        let commands=self.snapshot.iter().flat_map(|s|&s.commands)
+            .filter(|command|command.session_root()==source).cloned().collect::<Vec<_>>();
+        let tab=&mut self.tabs[index];
+        tab.remember_phases(commands);
+        tab.select_intent(ticket.id,None);
+        tab.awaiting_session=false;
+        tab.implementation_after=Some(ticket.revision);
     }
 
     fn resolve_discussion_transition(&mut self, index: usize) -> usize {
@@ -1779,7 +1818,7 @@ impl App {
             self.tabs[index].discussion_after = None;
             return index;
         }
-        let Some((root, execution, title)) = self.snapshot.as_ref().and_then(|s| {
+        let Some((root, execution, title, terminal)) = self.snapshot.as_ref().and_then(|s| {
             // Until the scheduler assigns a RunAgent, the ticket can still point
             // at workspace preparation. Wait for the requested phase.
             let ticket = s.tickets.iter().find(|t| t.id == intent && t.revision.0 >= revision.0)?;
@@ -1787,8 +1826,26 @@ impl App {
             let command = s.commands.iter().find(|c| c.id == execution && c.kind == CommandKind::RunAgent
                 && if discussion { c.agent_spec.as_ref().is_some_and(|spec| spec.discussion) }
                     else { c.state != CommandState::Pending && intent_run_stage(c) == "Implementer" })?;
-            Some((command.session_root(), execution, session_title(s, command)))
+            Some((command.session_root(), execution, session_title(s, command),
+                !matches!(command.state,CommandState::Pending|CommandState::Accepted)))
         }) else { return index; };
+        if !discussion && root!=tab.root && !terminal
+            && tab.archives.get(&execution).is_none_or(Vec::is_empty) {
+            // Acceptance is not native content. Read the new phase separately
+            // while the completed discussion stays visible in the viewport.
+            if Instant::now()>=tab.next_poll && !tab.loading.contains_key(&execution) {
+                let request=self.next_request;
+                self.next_request+=1;
+                let tab=&mut self.tabs[index];
+                let mode=if tab.initialized.contains(&execution) {
+                    ArchiveRead::Newer(tab.cursors.get(&execution).copied().unwrap_or(0))
+                } else {ArchiveRead::Latest};
+                tab.loading.insert(execution,(request,mode));
+                tab.next_poll=Instant::now()+Duration::from_secs(2);
+                self.backend.archive(execution,mode,request,tab.show_versions);
+            }
+            return index;
+        }
         let placeholder = tab.root;
         let active = self.active_tab == index + 1;
         let index = if let Some(existing) = self.tabs.iter().enumerate()
@@ -1799,9 +1856,6 @@ impl App {
             if active { self.active_tab = existing + 1; }
             existing
         } else {
-            if discussion && root != placeholder {
-                self.tabs[index] = Self::new_session_tab(tab.project, root, title.clone(), None);
-            }
             index
         };
         if discussion && root != placeholder {
@@ -2169,6 +2223,8 @@ impl App {
                 event=>event,
             };
             match event {
+                event @ (Event::InboxPage(..)|Event::InboxBadge(..)|Event::InboxOpened(..))=>
+                    crate::inbox_view::receive(self,event),
                 Event::DesktopView(..)=>continue, // normalized above
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
@@ -2185,6 +2241,15 @@ impl App {
                         }
                     }
                     if s.server_capabilities.iter().any(|c| c==factory_protocol::desktop_reads::CAPABILITY) {
+                        if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get_mut(i)) {
+                            let refreshed=s.commands.iter().filter(|c|tab.phase_commands.contains_key(&c.id))
+                                .cloned().collect::<Vec<_>>();
+                            tab.remember_phases(refreshed);
+                            for command in tab.phase_commands.values() {
+                                if !s.commands.iter().any(|c|c.id==command.id) {s.commands.push(command.clone());}
+                            }
+                            s.commands.sort_by_key(|c|(c.created_unix_ms,c.id));
+                        }
                         if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                             if let Some(old)=&self.snapshot {
                                 for ticket in old.tickets.iter().filter(|t| Some(t.id)==tab.intent) {
@@ -2309,6 +2374,7 @@ impl App {
                         self.factory_flow.clear_activity();
                         for tab in &mut self.tabs {
                             tab.archives.clear();
+                            tab.phase_commands.clear();
                             tab.question_details.clear();
                             tab.question_details_loading.clear();
                             tab.question_details_failed=false;
@@ -3619,6 +3685,7 @@ impl App {
                     self.intent_context_pending.remove(&id);
                     match result {
                         Ok(context) => {
+                            let phases=context.commands.clone();
                             self.session_context_loaded.extend(context.commands.iter().map(RunnerCommand::session_root));
                             if let Some(next)=context.next_before { self.intent_context_next.insert(id,next); }
                             else { self.intent_context_next.remove(&id); }
@@ -3644,6 +3711,9 @@ impl App {
                             if let Some((_,execution))=self.opening_indexed_intent.filter(|(ticket,_)| *ticket==id) {
                                 self.opening_indexed_intent=None;
                                 self.view_intent_run(id,execution);
+                            }
+                            for tab in self.tabs.iter_mut().filter(|tab|tab.intent==Some(id)) {
+                                tab.remember_phases(phases.clone());
                             }
                         }
                         Err(error) => {
@@ -4006,6 +4076,7 @@ impl App {
         // write may produce no event at all, especially on a quiet Factory.
         self.reconcile_deliveries(Instant::now(), false);
         crate::model_settings::tick(self);
+        crate::inbox_view::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
                 if tab.merger {continue;}
