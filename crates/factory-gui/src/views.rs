@@ -333,12 +333,10 @@ impl App {
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
                                 Page::Overview,
-                                Page::Questions,
                                 Page::Notifications,
                                 Page::Infrastructure,
                                 Page::Diagnostics,
                              ] {
-                                   if page==Page::Questions&&!crate::inbox_view::supported(self) {continue;}
                                    if page==Page::Notifications&&crate::inbox_view::supported(self) {continue;}
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
@@ -377,7 +375,7 @@ impl App {
                                               ),
                                           }
                                       } else {
-                                         let unread = (page == Page::Notifications||page==Page::Questions).then(|| (
+                                         let unread = (page == Page::Notifications).then(|| (
                                               usize::try_from(if crate::inbox_view::supported(self) {
                                                   self.inbox.badge.unwrap_or(0)
                                               } else {self.visible_unread_notifications(&self.notification_reads_pending())}).unwrap_or(usize::MAX),
@@ -626,7 +624,9 @@ impl App {
     fn header_actions(&mut self, ui: &mut egui::Ui, budget: f32) {
         use crate::connection_info::{header_factory, header_personal, header_runners, HeaderItem};
         let gap = ui.spacing().item_spacing.x;
-        let buttons = 2.0 * design::ICON_BUTTON_SIZE + 3.0 * gap;
+        let show_inbox=crate::inbox_view::supported(self);
+        let button_count=if show_inbox {3.0} else {2.0};
+        let buttons = button_count * design::ICON_BUTTON_SIZE + (button_count+1.0) * gap;
         let available = (budget - buttons).max(2.0 * HeaderItem::MIN_WIDTH);
         let (status, color) = self.header_connection_status();
         let factory = header_factory(ui, self, &status, color, (available - HeaderItem::MIN_WIDTH).min(320.0));
@@ -651,6 +651,10 @@ impl App {
             &mut actions, egui_phosphor::regular::GEAR,
             crate::tr!("Factory-Einstellungen"), design::offline(self.online),
         );
+        if show_inbox {
+            let inbox=crate::inbox_view::header(self,&mut actions);
+            if inbox.clicked() {self.set_page(Page::Questions);}
+        }
         let local = actions.push_id("local-copy", |ui| personal.show(ui)).inner;
         let mut runner_clicked = None;
         if show_runners {
