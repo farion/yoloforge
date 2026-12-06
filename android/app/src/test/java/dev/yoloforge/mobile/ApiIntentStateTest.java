@@ -7,6 +7,23 @@ import static org.junit.Assert.*;
 
 /** Admission validation runs before a delivery may be acknowledged or rendered. */
 public final class ApiIntentStateTest {
+    @Test public void reviewQueueAndRecoveryAreNotRenderedAsRunningValidationOrRedErrors() throws Exception {
+        IntentState[] states={IntentState.ValidationQueued,IntentState.ValidationStarting,
+            IntentState.ValidationRecovering,IntentState.ValidationFinalizing};
+        String[] labels={"Wartet auf Reviewer","Reviewer wird gestartet",
+            "Reviewer wird wiederhergestellt","Review wird gespeichert"};
+        for(int i=0;i<states.length;i++){
+            IntentState state=states[i];
+            assertEquals(state,IntentState.parse(state.code));
+            assertEquals("validating",state.lifecycle);
+            assertEquals("Validation",state.column);
+            assertEquals(labels[i],state.label(true));
+            assertFalse(state.requiresAttention());
+            assertNotEquals("error",state.tone());
+            assertNotEquals(IntentState.Validating.label(true),state.label(true));
+            Api.validateIntentResponse("POST","/v1/tasks",new JSONObject().put("status",state.code));
+        }
+    }
     @Test public void allTicketAndEditReceiptsRejectUnknownMissingOrNonObjectStates() throws Exception {
         String[] routes={"/v1/tasks","/v1/tasks/submit","/v1/tasks/intent/action","/v1/tasks/intent/retry",
             "/v1/tasks/intent/discussion","/v1/tasks/intent/discussion-prompt","/v1/tasks/intent/accept-solution",

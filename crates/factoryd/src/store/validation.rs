@@ -426,6 +426,7 @@ Evidence:
     super::work::save_command(tx, &cmd, "pending")?;
     tx.execute("INSERT INTO validations(source_id,ticket_id,reviewer_id) VALUES($1,$2,$3)",
         params![source.id.to_string(), ticket.id.to_string(), cmd.id.to_string()])?;
+    super::intent_state::observe(tx,cmd.id)?;
     Ok(())
 }
 

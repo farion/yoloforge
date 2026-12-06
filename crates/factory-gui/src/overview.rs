@@ -2770,6 +2770,21 @@ mod tests {
     }
 
     #[test]
+    fn reviewer_queue_start_and_recovery_keep_their_server_status_and_never_turn_red() {
+        let app=crate::tests::fixture();
+        let mut s=(*app.snapshot.unwrap()).clone();
+        for state in [TicketState::ValidationQueued,TicketState::ValidationStarting,
+            TicketState::Validating,TicketState::ValidationRecovering,TicketState::ValidationFinalizing] {
+            s.tickets[0].status=state;
+            s.tickets[0].routing_note="In Validierung (stale prose)".into();
+            let tile=card(&s,&s.tickets[0]);
+            assert_eq!(tile.stage,Stage::Validation);
+            assert_eq!(tile.status(&s),state.label_de());
+            assert_ne!(tile.color(&s),RED);
+        }
+    }
+
+    #[test]
     fn validation_renders_distinct_review_and_merger_statuses_in_one_column() {
         let mut app = crate::tests::fixture();
         app.settings.page = Page::Overview;

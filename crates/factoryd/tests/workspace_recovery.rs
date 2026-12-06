@@ -416,7 +416,7 @@ fn approved_repair_does_not_retry_original_before_confirmed_target_main_delivery
     decision(&s, worker, "Verified safe repair completed");
     s.scheduler_tick().unwrap();
     let reviewing = s.snapshot().unwrap();
-    assert_eq!(reviewing.tickets.iter().find(|t| t.id == repair).unwrap().status, TicketState::Validating);
+    assert_eq!(reviewing.tickets.iter().find(|t| t.id == repair).unwrap().status, TicketState::ValidationQueued);
     let reviewer = reviewing.commands.iter().find(|c| c.state == CommandState::Pending
         && c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
     decision(&s, reviewer, r#"{"action":"approve"}"#);

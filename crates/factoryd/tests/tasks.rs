@@ -128,7 +128,7 @@ fn recovery_only_turn_returns_to_review_but_an_interview_stays_manual() {
         let automatic=prompt=="continue";
         assert_eq!(s.snapshot().unwrap().manual_sessions.contains(&first.id),!automatic);
         assert_eq!(s.task_payload(ticket.id).unwrap().status,
-            if automatic {TicketState::Validating} else {TicketState::ManualHeld});
+            if automatic {TicketState::ValidationQueued} else {TicketState::ManualHeld});
         s.scheduler_tick().unwrap();
         assert_eq!(s.snapshot().unwrap().manual_sessions.contains(&first.id),!automatic);
     }
@@ -167,7 +167,7 @@ fn agent_handoff_is_durable_scoped_idempotent_and_waits_for_the_archived_snapsho
         final_archive(&s, &command);
         s.scheduler_tick().unwrap();
         assert!(s.snapshot().unwrap().manual_sessions.is_empty());
-        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::Validating);
+        assert_eq!(s.task_payload(ticket.id).unwrap().status, TicketState::ValidationQueued);
         for prep in s.pending(command.runner_id).unwrap().iter().filter(|c| c.kind==CommandKind::PrepareWorkspace) { prepare(&s, prep); }
         s.scheduler_tick().unwrap();
         let pending = s.pending(command.runner_id).unwrap();
@@ -2002,7 +2002,7 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     s.report_recovered_review_snapshot(runner, run.id, proof.clone()).unwrap();
     s.report_recovered_review_snapshot(runner, run.id, proof).unwrap();
     assert!(s.pending_review_snapshot_recoveries(runner).unwrap().is_empty());
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::Validating);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::ValidationQueued);
     assert_eq!(s.task_payload(intent.id).unwrap().execution_command, Some(run.id));
     assert!(s.task_history(intent.id, None).unwrap().entries.iter().any(|entry|
         entry.message == "Review-Snapshot nachträglich gesichert"));
@@ -2343,7 +2343,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     assert_eq!(current().status, TicketState::Blocked);
     assert!(!s.claim_publication_recovery(runner, implementation.id, RequestId::new()).unwrap());
     s.scheduler_tick().unwrap();
-    assert_eq!(current().status, TicketState::Validating);
+    assert_eq!(current().status, TicketState::ValidationQueued);
     prepare(&s, &s.pending(runner).unwrap()[0]);
     s.scheduler_tick().unwrap();
     approve_review(&s, runner);
@@ -2391,7 +2391,7 @@ fn unchanged_implementation_requires_a_justified_approval_or_an_actionable_block
         agent_reply(&s, &reviewer, r#"{"action":"approve"}"#);
         s.scheduler_tick().unwrap();
         let current = || s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == intent.id).unwrap();
-        assert_eq!(current().status, TicketState::Validating);
+        assert_eq!(current().status, TicketState::ValidationQueued);
         assert!(s.pending(runner).unwrap().is_empty(), "No Merger without a justified approval");
         factoryd::database::Connection::open_test(&path).unwrap().execute(
             "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1 AND step='review'", [intent.id.to_string()],
@@ -2463,7 +2463,7 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert_eq!(s.desktop_snapshot().unwrap().intent_session_activity[&intent.id], "Implementer response");
     assert!(s.snapshot().unwrap().intent_session_activity.is_empty());
     let current = |s: &Store, id| s.snapshot().unwrap().tickets.into_iter().find(|t| t.id == id).unwrap();
-    assert_eq!(current(&s, intent.id).status, TicketState::Validating);
+    assert_eq!(current(&s, intent.id).status, TicketState::ValidationQueued);
     let owner = s.snapshot().unwrap().streams.into_iter().find(|w| w.id == first.stream_id).unwrap();
     s.scheduler_tick().unwrap();
     prepare(&s, &s.pending(runner).unwrap()[0]);
@@ -2523,7 +2523,7 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     agent_reply(&s, &reviewer, r#"{"action":"rework","followup":"The visible diff is incomplete. Check the draft preview call sites and repeat the UI tests."}"#);
     s.scheduler_tick().unwrap();
     let retried = current(&s, intent.id);
-    assert_eq!(retried.status, TicketState::Validating);
+    assert_eq!(retried.status, TicketState::ValidationQueued);
     assert_eq!(retried.execution_command, Some(rework.id), "A request merely to check/test must retry only the Reviewer, not the Implementer");
     factoryd::database::Connection::open_test(&path).unwrap().execute(
         "UPDATE delivery_retries SET next_ms=0 WHERE ticket_id=$1 AND step='review'", [intent.id.to_string()]).unwrap();

@@ -17,6 +17,18 @@ pub(super) fn observe(tx: &Transaction<'_>, command: CommandId) -> Result<()> {
         refine(tx,&mut ticket)?;
         if ticket.status!=previous { scheduler::save_ticket(tx,&mut ticket)?; }
     }
+    let rows=tx.prepare("SELECT t.id FROM tickets t JOIN validations v ON v.ticket_id=t.id
+        WHERE v.reviewer_id=$1 AND v.retired=0 AND v.source_id=t.execution_command
+          AND factory_intent_lifecycle(t.status)='validating'
+          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
+        .query_map([command.to_string()],|r|r.get::<_,String>(0))?
+        .collect::<pg::Result<Vec<_>>>()?;
+    for raw in rows {
+        let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
+        let previous=ticket.status;
+        refine(tx,&mut ticket)?;
+        if ticket.status!=previous { scheduler::save_ticket(tx,&mut ticket)?; }
+    }
     Ok(())
 }
 
@@ -24,6 +36,18 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     // `draft` is a legacy transport projection, never an independent state.
     ticket.draft=ticket.status==TicketState::Draft;
     if ticket.status==TicketState::Draft {return Ok(());}
+    if ticket.status.lifecycle()==TicketState::Validating {
+        let reviewer:Option<String>=tx.query_row("SELECT reviewer_id FROM validations
+            WHERE ticket_id=$1 AND source_id=$2 AND retired=0",
+            params![ticket.id.to_string(),ticket.execution_command.map(|id|id.to_string())],
+            |r|r.get(0)).optional()?;
+        let command=reviewer.map(|id|id.parse().map_err(|_|StoreError::Internal))
+            .transpose()?.map(|id|command_storage::load(tx,id)).transpose()?;
+        if command.is_some() || ticket.status!=TicketState::ValidationManualQueued {
+            ticket.status=review_state(command.as_ref());
+        }
+        return Ok(());
+    }
     if ticket.status==TicketState::TargetMainConfirmed {
         let source:Option<String>=tx.query_row("SELECT COALESCE(a.merge_source,parent.merge_source,
             a.approved_publication_source,c.id) FROM commands c
@@ -92,6 +116,32 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             _=>TicketState::InProgress,
         }
     };
+    Ok(())
+}
+
+fn review_state(command: Option<&RunnerCommand>) -> TicketState {
+    let Some(command)=command else {return TicketState::ValidationQueued;};
+    let phase=command.agent_progress.as_ref().map(|p|p.phase);
+    match (command.state,phase) {
+        (CommandState::Failed,_)=>TicketState::ValidationRecovering,
+        (CommandState::Succeeded,_)=>TicketState::ValidationFinalizing,
+        (CommandState::Pending,_)=>TicketState::ValidationQueued,
+        (_,Some(AgentPhase::Running))=>TicketState::Validating,
+        (_,Some(AgentPhase::WaitingInput))=>TicketState::ValidationNeedsReply,
+        (_,Some(AgentPhase::Unknown|AgentPhase::Interrupted|AgentPhase::Failed))=>TicketState::ValidationRecovering,
+        (_,Some(AgentPhase::Finalizing|AgentPhase::Succeeded))=>TicketState::ValidationFinalizing,
+        _=>TicketState::ValidationStarting,
+    }
+}
+
+pub(super) fn migrate_reviews(tx: &Transaction<'_>) -> Result<()> {
+    install_contract(tx)?;
+    let ids=tx.prepare("SELECT id FROM tickets WHERE factory_intent_lifecycle(status)='validating'")?
+        .query_map([],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?;
+    for id in ids {
+        let mut ticket=relational::load_ticket(tx,id.parse().map_err(|_|StoreError::Internal)?)?;
+        scheduler::save_ticket(tx,&mut ticket)?;
+    }
     Ok(())
 }
 
@@ -184,6 +234,34 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stateless_review_status_requires_a_running_reviewer_not_just_a_validation_request() {
+        assert_eq!(review_state(None),TicketState::ValidationQueued);
+        let mut command:RunnerCommand=serde_json::from_value(serde_json::json!({
+            "id":CommandId::new(),"stream_id":StreamId::new(),"runner_id":RunnerId::new(),
+            "ownership_epoch":1,"kind":"run_agent","state":"pending","created_unix_ms":1
+        })).unwrap();
+        assert_eq!(review_state(Some(&command)),TicketState::ValidationQueued);
+        command.state=CommandState::Accepted;
+        for (phase,state) in [
+            (AgentPhase::Starting,TicketState::ValidationStarting),
+            (AgentPhase::Running,TicketState::Validating),
+            (AgentPhase::Unknown,TicketState::ValidationRecovering),
+            (AgentPhase::Interrupted,TicketState::ValidationRecovering),
+            (AgentPhase::WaitingInput,TicketState::ValidationNeedsReply),
+            (AgentPhase::Finalizing,TicketState::ValidationFinalizing),
+        ] {
+            command.agent_progress=Some(AgentProgress {session_id:"s".into(),message_id:"m".into(),
+                phase,summary:"This prose is not state evidence".into()});
+            assert_eq!(review_state(Some(&command)),state);
+            if state!=TicketState::ValidationNeedsReply {assert!(!state.requires_attention());}
+            assert_ne!(state.tone(),"error");
+        }
+        command.state=CommandState::Failed;
+        assert_eq!(review_state(Some(&command)),TicketState::ValidationRecovering);
+        command.state=CommandState::Succeeded;
+        assert_eq!(review_state(Some(&command)),TicketState::ValidationFinalizing);
+    }
     #[test]
     fn stateless_notes_are_never_state_inputs() {
         let source=include_str!("intent_state.rs").split("#[cfg(test)]").next().unwrap();

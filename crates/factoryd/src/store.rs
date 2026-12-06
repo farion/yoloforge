@@ -23,7 +23,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 91;
+pub const SCHEMA_VERSION: u32 = 92;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -300,6 +300,12 @@ impl Store {
                 .map_err(|error|anyhow::anyhow!("Factory integration state contract migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=91")?;
             version=91;
+        }
+        if version == 91 {
+            intent_state::migrate_reviews(&tx)
+                .map_err(|error|anyhow::anyhow!("Reviewer state migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=92")?;
+            version=92;
         }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
@@ -587,8 +593,8 @@ impl Store {
                     ticket.draft = false;
                     ticket.routing_note = "Vom Benutzer abgebrochen".into();
                 }
-                if matches!(body.status, Some(TicketState::Validating | TicketState::ReworkQueued))
-                    || (matches!(ticket.status, TicketState::Validating | TicketState::ReworkQueued)
+                if body.status.is_some_and(|s|matches!(s.lifecycle(),TicketState::Validating|TicketState::ReworkQueued))
+                    || (matches!(ticket.status.lifecycle(), TicketState::Validating | TicketState::ReworkQueued)
                         && body.status != Some(TicketState::Cancelled))
                 {
                     return Err(StoreError::Invalid("Ticket validation is managed by the Reviewer"));

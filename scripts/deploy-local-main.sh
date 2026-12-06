@@ -112,6 +112,8 @@ PY
     git commit --only -m "Release $tag" -- Cargo.toml Cargo.lock \
         docs/api/factoryd.openapi.json docs/api/model-gateway.openapi.json docs/api/factory-gui.openapi.json
     python3 "$root/scripts/release-check.py"
+    [[ $(git symbolic-ref -q HEAD) == refs/heads/main ]] || die "Release checkout changed during verification"
+    python3 "$root/scripts/release-check.py" --require
     git tag -a "$tag" -m "Release $tag"
 fi
 [[ $mode != prepare ]] || exit 0
