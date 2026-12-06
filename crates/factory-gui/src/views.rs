@@ -3348,7 +3348,8 @@ impl App {
         let older = self.snapshot.as_ref().and_then(|s| tab.older_archive(s));
         let older_blocked = design::offline(self.online).or(older.filter(|(id, _)| tab.loading.contains_key(id))
             .map(|_| crate::tr!("OpenCode-Verlauf wird geladen …")));
-        let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
+        let mut rows = conversation::transcript_rows_with_history(entries, self.snapshot.as_deref(), root, None,
+            &tab.question_details);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
         if merger_tab {
             rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
@@ -3391,7 +3392,9 @@ impl App {
         let selecting = selection.is_some() && ui.input(|i| i.pointer.primary_down());
         let scroll = egui::ScrollArea::vertical()
             .id_salt(("session-archive", root))
-            .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag:false,mouse_wheel:!history_prepended,..Default::default()
+            })
             // egui applies the stored offset even on a disabled scroll axis.
             .horizontal_scroll_offset(0.0)
             .auto_shrink([false, false])
@@ -3542,6 +3545,12 @@ impl App {
         ui.data_mut(|d| d.insert_temp(selection_id, selection));
         let wheel = ui.input(|input| input.raw_scroll_delta.y);
         let over_transcript = ui.ctx().pointer_hover_pos().is_some_and(|pos| scroll.inner_rect.contains(pos));
+        if over_transcript && wheel>0.0 && scroll.state.offset.y<=96.0
+            && older.is_some() && older_blocked.is_none() && !loading_older {
+            // Read one older page on an actual upward scroll, not a background
+            // frame. The existing prepend anchor keeps native rows in place.
+            load_older=true;
+        }
         if !awaiting_session && !toggled_activity && over_transcript && wheel != 0.0 {
             self.tabs[index].follow = scroll.state.offset.y + scroll.inner_rect.height()
                 >= scroll.content_size.y - 4.0;

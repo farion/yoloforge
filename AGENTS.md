@@ -129,6 +129,15 @@ Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
 
 Diese Designregeln des Nutzers gelten bei UI-Arbeiten in diesem Repository:
 
+- Die OpenCode-Session zeigt den vollständigen nativen Verlauf: Prompts,
+  Diskussionen, Fragen samt Antworten und Tool-Ausgaben in Quellreihenfolge.
+  Native Texte nicht anhand von Factory-Metadaten ausblenden, umschreiben
+  oder nach Zeitstempeln neu sortieren. Unbekannte Inhalte sichtbar als
+  Plaintext darstellen, statt sie zu verstecken. Lange Nachrichtentexte
+  nicht in separate Textabschnitte zerlegen. Transportseitig weiter gezielt
+  paginieren; ältere Seiten beim Zurückscrollen laden, nicht im Hintergrund
+  die gesamte Historie einsammeln. Kompakte Live-Snapshots dürfen bereits
+  geladene Fragen und Antworten nicht aus dem Verlauf entfernen.
 - Textfelder haben einen ausgewogenen, sichtbar angenehmen Innenabstand auf
   allen Seiten. Links und rechts ähnlich viel Platz wie oben und unten; etwas
   weniger als Buttons, aber nicht der knappe Framework-Standard.
