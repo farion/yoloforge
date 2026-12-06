@@ -247,32 +247,25 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
     // An empty native projection is not evidence that the user answered.
     let command = record.command.clone();
     let Some(path) = args.opencode_registration.as_ref() else {
+        if record.agent.is_some() {
+            return Err(factory_opencode::ObservationReadFailed("OpenCode-Registrierung fehlt; Beobachtung wird erneut versucht, der letzte bestätigte Ausführungszustand bleibt erhalten".into()).into());
+        }
         return Ok(progress(
             &command,
-            if record.agent.is_some() {
-                AgentPhase::Unknown
-            } else {
-                AgentPhase::Failed
-            },
+            AgentPhase::Failed,
             "OpenCode registration not configured",
         ));
     };
-    let client = match OpenCodeClient::from_registration(path) {
-        Ok(client) => client,
-        Err(_) => {
-            return Ok(progress(
-                &command,
-                AgentPhase::Unknown,
-                "OpenCode registration unavailable",
-            ))
-        }
-    };
-    if !matches!(client.status().await, OpenCodeStatus::Ready { .. }) {
-        return Ok(progress(
-            &command,
-            AgentPhase::Unknown,
-            "Supported OpenCode service unavailable; no external write attempted",
-        ));
+    let client = OpenCodeClient::from_registration(path)
+        .map_err(|error| factory_opencode::ObservationReadFailed(format!("OpenCode-Registrierung nicht lesbar ({error}); letzter bestätigter Ausführungszustand bleibt erhalten")))?;
+    // Transport/health observations are not native execution outcomes. Returning
+    // an error here keeps the existing business state and retries the same read;
+    // it must not publish a fabricated AgentProgress or replay a prompt.
+    match client.status().await {
+        OpenCodeStatus::Ready {..}=>{},
+        OpenCodeStatus::Unavailable=>return Err(factory_opencode::ObservationReadFailed(
+            "OpenCode-Erreichbarkeitstest fehlgeschlagen; Beobachtung wird erneut versucht, letzter bestätigter Ausführungszustand bleibt erhalten".into()).into()),
+        status=>return Err(factory_opencode::ObservationReadFailed(format!("OpenCode-Service derzeit nicht nutzbar ({status:?}); letzter bestätigter Ausführungszustand bleibt erhalten")).into()),
     }
     if record.agent.is_none() {
         if let Some(base) = reviewed_integration_base(&command) {
@@ -399,6 +392,8 @@ pub async fn step(journal: &Journal, record: &mut Record, args: &Args, factory: 
     }
     match advance(&client, journal, record, args, factory).await {
         Ok(value) => Ok(value),
+        Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() =>
+            Err(error.context("OpenCode-Beobachtung wird erneut versucht; letzter bestätigter Ausführungszustand bleibt erhalten")),
         Err(error) if command.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some())
             && record.agent.as_ref().is_some_and(|execution| !execution.prompt_attempted) =>
         {
@@ -1441,16 +1436,20 @@ mod tests {
         let spec = fake.command.agent_spec.as_ref().unwrap();
         let mode = fake.mode.load(Ordering::SeqCst);
         let value = if path == "/api/info" {
+            if mode==11 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
+            if mode==12 {return Json(json!({"version":"9.0.0"})).into_response();}
+            if mode==13 {return Json(json!({"broken":"response"})).into_response();}
             json!({"version":"2.0.27"})
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
         } else if path == "/api/session/active" {
-            if mode == 6 {
+            if matches!(mode, 6 | 15) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
             }
         } else if path == format!("/api/session/{id}") {
+            if mode==14 {return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();}
             if mode == 0 {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
@@ -1481,6 +1480,10 @@ mod tests {
         Json(value).into_response()
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn connection_hiccup_preserves_confirmed_execution_and_never_reposts() {
+        reconcile(false).await;
+    }
     #[tokio::test(flavor = "multi_thread")]
     async fn restart_reconciles_uncertain_session_and_prompt_without_reposting() {
         reconcile(false).await;
@@ -1616,6 +1619,34 @@ mod tests {
             repositories: None,
             workspace_root: Some(PathBuf::from("/prepared")),
         };
+        record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
+        journal.save(&record).unwrap();
+        let before=serde_json::to_value(&record.command.agent_progress).unwrap();
+        let registration = args.opencode_registration.as_ref().unwrap();
+        let credentials = std::fs::read(registration).unwrap();
+        std::fs::write(registration, br#"{"url":"http://127.0.0.1:0","password":"test"}"#).unwrap();
+        let error = step(&journal, &mut record, &args, None).await.unwrap_err();
+        assert!(error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some());
+        assert_eq!(serde_json::to_value(&record.command.agent_progress).unwrap(), before);
+        assert_eq!(posts.load(Ordering::SeqCst), 0);
+        std::fs::write(registration, credentials).unwrap();
+        for failed_health in [11,12,13].into_iter().chain((!automatic_model).then_some(14)) {
+            mode.store(failed_health,Ordering::SeqCst);
+            let error = step(&journal, &mut record, &args, None).await.unwrap_err();
+            assert!(error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some(),
+                "The polling loop must recognize the observation failure without restarting the runner");
+            assert_eq!(serde_json::to_value(&record.command.agent_progress).unwrap(),before);
+            let restored=journal.receive(record.command.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&restored.command.agent_progress).unwrap(),before);
+            assert_eq!(posts.load(Ordering::SeqCst),0,"Failed health reads cannot trigger any external write");
+        }
+        if !automatic_model {
+            mode.store(15, Ordering::SeqCst);
+            assert_eq!(step(&journal, &mut record, &args, None).await.unwrap().phase,
+                AgentPhase::Running, "The same native session is observed again automatically after recovery");
+            assert_eq!(posts.load(Ordering::SeqCst), 0, "Recovery must not replay the prompt");
+        }
+        mode.store(0,Ordering::SeqCst);
         assert_eq!(
             step(&journal, &mut record, &args, None).await.unwrap().phase,
             AgentPhase::Unknown

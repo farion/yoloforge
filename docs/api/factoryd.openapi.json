@@ -27886,8 +27886,8 @@
             "code": "discussion_uncertain",
             "overview": "Implementer",
             "labels": {
-              "de": "Diskussion: Ausgang ungeklärt",
-              "en": "Discussion: outcome uncertain"
+              "de": "Diskussion: Ausführungsnachweis fehlt",
+              "en": "Discussion: execution proof missing"
             },
             "actions": [
               "reconcile",
@@ -27956,8 +27956,8 @@
             "code": "implementation_uncertain",
             "overview": "Implementer",
             "labels": {
-              "de": "Ausgang ungeklärt",
-              "en": "Outcome uncertain"
+              "de": "Ausführungsnachweis fehlt",
+              "en": "Execution proof missing"
             },
             "actions": [
               "reconcile",
@@ -28189,8 +28189,8 @@
             "code": "state_unresolved",
             "overview": "Orchestrator",
             "labels": {
-              "de": "Zustand muss geklärt werden",
-              "en": "State requires reconciliation"
+              "de": "Altabschluss prüfen",
+              "en": "Check legacy completion"
             },
             "actions": [
               "reconcile",

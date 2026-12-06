@@ -25,13 +25,13 @@ enum IntentState {
     DiscussionRunning("discussion_running","in_progress","Implementer","Diskussion läuft","Discussion running","prompt,cancel",false,"info"),
     DiscussionNeedsReply("discussion_needs_reply","in_progress","Implementer","Diskussion: Antwort benötigt","Discussion: reply needed","answer,cancel",true,"warning"),
     DiscussionNeedsDecision("discussion_needs_decision","in_progress","Implementer","Diskussion: Entscheidung benötigt","Discussion: decision needed","prompt,implement,close,cancel",true,"warning"),
-    DiscussionUncertain("discussion_uncertain","in_progress","Implementer","Diskussion: Ausgang ungeklärt","Discussion: outcome uncertain","reconcile,cancel",true,"warning"),
+    DiscussionUncertain("discussion_uncertain","in_progress","Implementer","Diskussion: Ausführungsnachweis fehlt","Discussion: execution proof missing","reconcile,cancel",true,"warning"),
     DiscussionClosed("discussion_closed","done","Completed","Diskussion abgeschlossen","Discussion closed","reopen",false,"neutral"),
     ImplementationQueued("implementation_queued","backlog","Orchestrator","Umsetzung eingereiht","Implementation queued","cancel",false,"info"),
     ImplementationPreparing("implementation_preparing","in_progress","Implementer","Wird vorbereitet","Preparing","manual,cancel",false,"info"),
     ImplementationStarting("implementation_starting","in_progress","Implementer","Wird gestartet","Starting","manual,cancel",false,"info"),
     ImplementationNeedsReply("implementation_needs_reply","in_progress","Implementer","Antwort benötigt","Reply needed","answer,cancel",true,"warning"),
-    ImplementationUncertain("implementation_uncertain","in_progress","Implementer","Ausgang ungeklärt","Outcome uncertain","reconcile,cancel",true,"warning"),
+    ImplementationUncertain("implementation_uncertain","in_progress","Implementer","Ausführungsnachweis fehlt","Execution proof missing","reconcile,cancel",true,"warning"),
     ManualHeld("manual_held","in_progress","Implementer","Session wird manuell geführt","Session under manual control","prompt,manual,handoff,cancel",false,"info"),
     HandoffPending("handoff_pending","in_progress","Implementer","Übergabe an Factory läuft","Handing over to Factory","cancel",false,"info"),
     HandoffBlocked("handoff_blocked","blocked","Implementer","Übergabe blockiert","Handoff blocked","prompt,manual,retry,cancel",true,"error"),
@@ -50,7 +50,7 @@ enum IntentState {
     MergerExhausted("merger_exhausted","blocked","Validation","Merger benötigt Entscheidung","Merger needs a decision","validate,approve,cancel",true,"error"),
     RecoveryQueued("recovery_queued","backlog","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info"),
     RecoveryNeedsReply("recovery_needs_reply","blocked","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning"),
-    StateUnresolved("state_unresolved","blocked","Orchestrator","Zustand muss geklärt werden","State requires reconciliation","reconcile,enqueue,cancel",true,"error");
+    StateUnresolved("state_unresolved","blocked","Orchestrator","Altabschluss prüfen","Check legacy completion","reconcile,enqueue,cancel",true,"error");
     static final String CAPABILITY="typed-intent-state-v1";
     static final long COMPLETION_VISIBLE_MS=120000L;
     final String code,lifecycle,column,de,en,actions,tone;

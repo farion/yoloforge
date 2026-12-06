@@ -461,7 +461,17 @@ async fn commands(
                     .await?;
                 return Ok(true);
             }
-            let mut progress = agent::step(journal, &mut record, args, Some((client, registration))).await?;
+            let mut progress = match agent::step(journal, &mut record, args, Some((client, registration))).await {
+                Ok(progress) => progress,
+                Err(error) if error.downcast_ref::<factory_opencode::ObservationReadFailed>().is_some() => {
+                    // Retry this same journal/session on the next round-robin poll.
+                    // No synthetic progress, command result, prompt replay or
+                    // process restart: the managed native turn keeps running.
+                    eprintln!("OpenCode observation deferred for {}: {error:#}", record.command.id);
+                    return Ok(true);
+                }
+                Err(error) => return Err(error),
+            };
             // A stop can be requested while observing OpenCode. Process it
             // before delivering answers or starting a new Git publication.
             if termination::process(client, journal, &mut record, args, registration).await?
