@@ -151,6 +151,10 @@ impl App {
             self.settings_dirty = true;
             self.dialog = Some(Dialog::FactorySettings);
         }
+        if self.settings.page==Page::Notifications&&crate::inbox_view::supported(self) {
+            self.settings.page=Page::Questions;
+            self.settings_dirty=true;
+        }
         let snapshot = self.snapshot.clone();
         let projects = self.available_projects().to_vec();
         egui::TopBottomPanel::top("tabs")
@@ -253,7 +257,8 @@ impl App {
                               for page in [
                                   Page::Tasks, Page::Questions,
                                   Page::Sessions, Page::Releases, Page::ProjectActivity, Page::Synchronization,
-                              ] {
+                               ] {
+                                   if page==Page::Questions&&crate::inbox_view::supported(self) {continue;}
                                   let release_running = page == Page::Releases && self.online
                                       && self.settings.project.is_some_and(|project| crate::releases::is_running(self, project));
                                   let (badges, hint) = if page == Page::Tasks && !self.online {
@@ -266,13 +271,7 @@ impl App {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
                                            |(s, project)| {
-                                               if page==Page::Questions&&crate::inbox_view::supported(self) {
-                                                   let badges=if self.inbox.project_only {vec![]} else {
-                                                       self.inbox.badge.filter(|count|*count>0).map(|count|
-                                                           vec![(usize::try_from(count).unwrap_or(usize::MAX),AMBER)]).unwrap_or_default()
-                                                   };
-                                                   (badges,crate::tr!("Inbox").to_string())
-                                               } else if server_supports(s, factory_protocol::desktop_reads::CAPABILITY) {
+                                               if server_supports(s, factory_protocol::desktop_reads::CAPABILITY) {
                                                   // A paged snapshot cannot supply navigation totals.
                                                   self.navigation_counts.as_ref().filter(|n| n.project_id==project)
                                                       .map_or_else(|| (Vec::new(),if self.desktop_window.as_ref()
@@ -334,10 +333,13 @@ impl App {
                                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("test-overview-navigation-attention"), attention));
                               for page in [
                                 Page::Overview,
+                                Page::Questions,
                                 Page::Notifications,
                                 Page::Infrastructure,
                                 Page::Diagnostics,
-                            ] {
+                             ] {
+                                   if page==Page::Questions&&!crate::inbox_view::supported(self) {continue;}
+                                   if page==Page::Notifications&&crate::inbox_view::supported(self) {continue;}
                                   let blocked = design::offline(self.online || page.available_offline());
                                   let row = ui.add_enabled_ui(blocked.is_none(), |ui| {
                                      let selected = self.page() == page;
@@ -375,7 +377,7 @@ impl App {
                                               ),
                                           }
                                       } else {
-                                         let unread = (page == Page::Notifications).then(|| (
+                                         let unread = (page == Page::Notifications||page==Page::Questions).then(|| (
                                               usize::try_from(if crate::inbox_view::supported(self) {
                                                   self.inbox.badge.unwrap_or(0)
                                               } else {self.visible_unread_notifications(&self.notification_reads_pending())}).unwrap_or(usize::MAX),
