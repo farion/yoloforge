@@ -31,7 +31,6 @@ mod factory_skills;
 mod heartbeat;
 mod presence;
 mod publication;
-mod main_delivery;
 mod project_sync;
 mod questions;
 mod recovery;
@@ -1133,9 +1132,9 @@ async fn run(mut args: Args) -> Result<()> {
                     let (client, args, reg) = (client.clone(), args.clone(), current.registration_id);
                     let journal_path = journal.path().to_owned();
                     project_sync_job = Some(tokio::spawn(async move {
-                        if let Err(error)=main_delivery::run(&client,&args,reg).await {
-                            eprintln!("Verified target-main delivery deferred: {error:#}");
-                        }
+                        // Factory integration is authoritative. Personal copies
+                        // use their own synchronization and explicit submission;
+                        // they never receive Intent-completion delivery jobs.
                         let _ = project_sync::step(&client, &args, reg, &journal_path).await;
                     }));
                     next_project_sync = std::time::Instant::now() + Duration::from_secs(2);

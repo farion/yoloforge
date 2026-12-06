@@ -487,7 +487,7 @@ pub const SNAPSHOT_RETRY_NOTE: &str = "Review-Snapshot wird automatisch erneut g
 pub const INTEGRATION_RETRY_NOTE: &str = "Geprüftes Ergebnis wird automatisch erneut integriert.";
 pub const INTEGRATION_WAITING_NOTE: &str = "Wartet auf Integration";
 pub const MERGER_HANDOFF_SUMMARY: &str = "Merger-Auftrag abgeschlossen – Ergebnis an Factory übergeben.";
-pub const INTEGRATION_CONFIRMED_NOTE: &str = "Ergebnis im Ziel-main bestätigt.";
+pub const INTEGRATION_CONFIRMED_NOTE: &str = "Ergebnis im Factory-Stand bestätigt.";
 /// Compatibility owner for Factory-local commands, never a registered Runner.
 pub const FACTORY_EXECUTOR_ID: &str = "00000000-0000-4000-8000-000000000001";
 pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =

@@ -406,7 +406,7 @@ fn explicit_merge_uses_only_the_confirmed_snapshot_and_does_not_require_a_review
     assert_ne!(retry.id, merger.id);
     agent_reply(&s, &retry, PUBLICATION_CONFIRMED_PREFIX);
     let finished = s.task_payload(ticket.id).unwrap();
-    assert_eq!(finished.status, TicketState::TargetMainBlocked,
+    assert_eq!(finished.status, TicketState::TargetMainPending,
         "An agent's publication marker is not a registered target-main receipt");
     assert!(s.run_intent_action(ticket.id, merge(finished.revision), Some(device)).is_err());
 }
@@ -2039,10 +2039,10 @@ fn failed_review_snapshot_resumes_validation_without_reimplementation_or_publica
     assert_eq!(newer.agent_spec.as_ref().unwrap().prompt.lines().next(),
         merger.agent_spec.as_ref().unwrap().prompt.lines().next());
     agent_reply(&s, &newer, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::TargetMainBlocked);
+    assert_eq!(s.task_payload(intent.id).unwrap().status, TicketState::TargetMainPending);
     assert!(s.snapshot().unwrap().intent_problems.iter().all(|problem|
         problem.ticket_id == intent.id && problem.command_id == newer.id),
-        "Only the current target-main blocker may remain; old snapshot alerts are resolved");
+         "Old snapshot alerts are resolved; personal checkouts do not create Intent blockers");
     assert_eq!(s.snapshot().unwrap().commands.iter().filter(|c|
         c.kind == CommandKind::RunAgent && c.stream_id == run.stream_id
         && c.agent_spec.as_ref().is_some_and(|a| a.role.is_empty())).count(), 1);
@@ -2106,8 +2106,8 @@ fn saved_publication_requires_the_current_runner_grant_and_does_not_rerun_the_ag
     s.report_recovered_publication(runner, run.id, proof.clone()).unwrap();
     s.report_recovered_publication(runner, run.id, proof).unwrap();
     let ticket = s.task_payload(intent.id).unwrap();
-    assert_eq!(ticket.status, TicketState::TargetMainBlocked,
-        "Publication recovery cannot invent the destination receipt");
+    assert_eq!(ticket.status, TicketState::TargetMainPending,
+        "Publication recovery cannot invent a Factory integration");
     assert_eq!(ticket.execution_command, Some(run.id));
     assert!(!s.claim_publication_recovery(runner, run.id, RequestId::new()).unwrap());
     assert!(s.pending(runner).unwrap().is_empty());
@@ -2334,7 +2334,7 @@ fn legacy_checkout_block_resumes_review_after_restart_without_reimplementing() {
     assert_eq!(agent.role, MERGER_ROLE);
     assert_eq!(agent.prompt, format!("{DIRECT_MERGE_PREFIX}{}", implementation.id));
     agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(current().status, TicketState::TargetMainBlocked);
+    assert_eq!(current().status, TicketState::TargetMainPending);
 }
 
 #[test]
@@ -2532,8 +2532,8 @@ fn reviewer_requeues_remaining_work(interrupted: bool) {
     assert_eq!(publication.workspace_spec, rework.workspace_spec);
     assert_eq!(current(&s, intent.id).status, TicketState::IntegrationQueued);
     agent_reply(&s, &publication, PUBLICATION_CONFIRMED_PREFIX);
-    assert_eq!(current(&s, intent.id).status, TicketState::TargetMainBlocked,
-        "Publication needs a matching registered target-main receipt");
+    assert_eq!(current(&s, intent.id).status, TicketState::TargetMainPending,
+        "A Runner publication alone cannot invent the Factory integration record");
     let history = s.task_history(intent.id, None).unwrap();
     assert!(history.entries.iter().any(|e| e.message.contains("Nacharbeit")));
     assert!(history.entries.iter().any(|e| e.message == "Reviewer hat die Erfüllung anhand des Textes bestätigt"

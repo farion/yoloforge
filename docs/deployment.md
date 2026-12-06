@@ -60,60 +60,33 @@ cargo test --locked -p factory-protocol --features client intent_state_contract_
 Diese Vertragsprüfungen ersetzen nicht die gezielten, ausdrücklich
 freizugebenden Datenbanktests für Migration und Zustandsübergänge.
 
-### Verbindliche Bestätigung aus Ziel-main
+### Maßgeblicher Factory-Stand
 
-Ab Schema 84 beendet ein erfolgreicher Factory-Merge den Intent **nicht**.
-Die Factory erzeugt einen dauerhaften Übernahmeauftrag für den bestehenden
-Ziel-Runner. Er prüft die konfigurierte Arbeitskopie, checkt den Basisbranch
-aus und übernimmt nur per Fast-forward. Er bestätigt erst nach erneuter
-Prüfung von Pfad, Branch, sauberem Index/Arbeitsbaum, aktuellem HEAD und
-Enthaltensein des geprüften Ergebnisses. Ein Cache-ACK zählt niemals.
+Ab Schema 91 schließt die gespeicherte Factory-Integration den Git-Anteil eines
+Intents ab. Persönliche Arbeitskopien und sämtliche Runner-Abgleiche sind davon
+unabhängig: lokale Änderungen, abweichende Branches oder fehlgeschlagene
+nachgelagerte Abgleiche können einen Factory-Merge weder blockieren noch
+zurückstufen. Änderungen einer persönlichen Kopie gelangen ausschließlich
+durch ausdrückliches **Einreichen** in die Factory.
 
-Ist der Zielbranch voraus oder divergiert, reicht der Runner genau dessen
-Commit an die vorhandene Projektintegration zurück. Der Factory-interne
-Merger löst diese Abweichung; danach versucht der Runner die Übernahme erneut.
-Feature-Commits werden nicht ungefragt zum Zielstand erklärt. Lokale Änderungen,
-laufende Git-Vorgänge oder ein in einem anderen Worktree belegter Basisbranch
-bleiben unangetastet und erscheinen mit einer konkreten Lösung in der Inbox.
+Die frühere Kopplung aus Schema 84 ist entfernt. Die Factory erzeugt keine
+Intent-Abschlussaufträge für persönliche Checkouts mehr; neue Runner führen
+diesen Ablauf auch gegenüber älteren Servern nicht mehr aus. Historische
+Quittungen und Diagnosen bleiben erhalten, sind aber keine Abschlussbedingung.
+Der lokale Tracking-Abgleich bleibt ein separater Vorgang.
 
-Die Migration übernimmt ausschließlich eine einzige bereits registrierte
-persönliche Spiegelkopie als eindeutiges Ziel. Bei mehreren oder fehlenden
-Zuordnungen wird kein Ziel geraten. Ein Admin kann es mit
-`GET /v1/projects/{id}/main-target` lesen und mit
-`PUT /v1/projects/{id}/main-target` festlegen:
+Die Migration schließt vorhandene wartende Intents ausschließlich dann ab,
+wenn ihre zugehörige Factory-Integration bereits einen gespeicherten
+Ergebnis-Commit enthält. Der Status `target_main_blocked` entfällt; alte
+Nachrichten werden lesekompatibel auf `target_main_pending` normalisiert.
+Der technische Kompatibilitätsname `target_main_confirmed` bezeichnet jetzt
+den Abschluss im Factory-Stand, nicht eine lokale Checkout-Quittung.
 
-```json
-{
-  "request_id": "<neue UUID>",
-  "expected_revision": 0,
-  "runner": "<bestehende Runner-ID>",
-  "path": "/absoluter/registrierter/checkout"
-}
-```
-
-`expected_revision` ist die bisherige Zielrevision, beim ersten Festlegen 0.
-Der Admin autorisiert damit ausdrücklich diesen Pfad auf dem gewählten,
-nicht entfernten Runner. Der Runner prüft vor jeder Änderung die kanonische
-Checkout-Identität und die gemeinsame Git-Historie; der Branch kommt aus der
-Projektkonfiguration. Ein Zielwechsel entwertet
-alte Übernahmebelege, löscht sie aber nicht. Frühere Abschlüsse mit der Notiz
-„Ergebnis im Factory-Stand bestätigt.“ werden in begrenzten Batches wieder
-aufgenommen und erst nach Zielbestätigung erneut abgeschlossen.
-
-Factory und Ziel-Runner müssen gemeinsam aktualisiert werden
-(`verified-target-main-v1`). Ein älterer Runner kann keine gültige
-Abschlussbestätigung liefern. Es wird kein zusätzlicher Runner, Worker oder
-Container eingerichtet. Datenbanktests werden nur nach ausdrücklicher
-Freigabe gestartet; Compile- und zustandslose Git-Tests ersetzen keinen
-vollständig geprüften Datenbank-Rollout.
-
-Ein laufender automatischer Ziel-main-Abgleich ist kein Aufmerksamkeitsfall.
-Eine gelbe Intent-Meldung entsteht erst bei einem konkreten Blocker, etwa
-fehlendem Ziel oder lokalen Änderungen. Nach bestätigtem Abschluss wechselt
-die Overview sofort nach „Erledigt“ und zeigt die Karte dort zwei Minuten;
-historische Merger-Ausgaben dürfen diese Einordnung nicht überstimmen.
-Auch die paginierte Overview liefert diese jüngsten Abschlüsse innerhalb ihrer
-normalen Seitengrenze. Dafür müssen Server und Desktop-GUI aktualisiert werden.
+Factory/API, Runner, Desktop-GUI und Android für diesen Ablauf gemeinsam
+aktualisieren. Es wird kein zusätzlicher Runner, Worker oder Container
+eingerichtet. Keine Testdatenbank und keine Datenbanksicherung beim Rollout
+anlegen. Die Overview zeigt den bestätigten Factory-Abschluss zwei Minuten
+unter „Erledigt“; danach bleibt der Intent im Archiv.
 
 ### Projekt-Merger in der Factory
 

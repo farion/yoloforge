@@ -265,7 +265,7 @@ fn role_precedence_and_ticket_override_are_frozen_and_used_for_real_command_enqu
         session_id: publication.session_id(), message_id: agent_message_id(publication.id),
         phase: AgentPhase::Succeeded, summary: PUBLICATION_CONFIRMED_PREFIX.into(),
     }});
-    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::TargetMainBlocked);
+    assert_eq!(store.task_payload(ticket.id).unwrap().status, TicketState::TargetMainPending);
     store.scheduler_tick().unwrap();
     let pending = store.pending(runner).unwrap();
     assert!(pending.iter().all(|c|c.agent_spec.as_ref().is_none_or(|s|s.role!="memorizer")),

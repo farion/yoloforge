@@ -102,7 +102,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         request_details(app, project);
     }
     let active=app.sync_details.page.as_ref().and_then(|page|page.entries.iter()
-        .find(|row|row.status!=wire::IntegrationStatus::Integrated || !row.target_confirmed)).cloned();
+        .find(|row|!row.factory_integrated())).cloned();
     let color=if state.integration.blocked || !state.conflict.is_empty() || active.as_ref().is_some_and(|r|r.blocker.is_some() || r.merger_retry_available) {RED}
         else if state.integration.working || active.as_ref().is_some_and(|r|r.working) {BLUE}
         else if state.integration.waiting>0 || active.is_some() {crate::app::AMBER}
@@ -112,8 +112,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else if state.integration.waiting>0 {crate::tr!("Wartet auf Integration")}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
     },|row| {
-        if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {crate::tr!("Zielbranch wird abgeglichen")}
-        else if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Blockiert")}
+        if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Blockiert")}
         else if row.working {crate::tr!("Projekt-Merger synchronisiert.")}
         else if row.status==wire::IntegrationStatus::Conflict {crate::tr!("Git-Konflikt · Commit bleibt gespeichert")}
         else {crate::tr!("Wartet auf Integration")}
@@ -123,16 +122,10 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         if !server_supports(snapshot,wire::FACTORY_MERGER_CAPABILITY) {
             ui.label(crate::tr!("Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren."));
         }
-        if !server_supports(snapshot,wire::MAIN_DELIVERY_CAPABILITY) {
-            ui.label(crate::tr!("Factory und Runner für bestätigtes Ziel-main gemeinsam aktualisieren."));
-        }
         let detail=app.sync_details.page.as_ref().and_then(|p|p.factory_git_path.as_deref()).unwrap_or_default();
         ui.label(crate::tr!("Factory-Stand: {commit}",commit=short_commit(state.head.as_deref())))
             .on_hover_text(format!("{}\n{detail}",state.head.as_deref().unwrap_or_default()));
         if let Some(row)=&active {
-            if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {
-                if let Some(reason)=&row.delivery_reason {ui.label(reason);}
-            }
             if row.merger_retry_available {
                 ui.label(crate::tr!("Der Merger hat keine Lösung gespeichert. Runner und Merger-Modell prüfen, dann erneut versuchen."));
                 if design::button(ui, egui::Button::new(crate::tr!("Merge erneut starten")),
@@ -621,8 +614,8 @@ mod tests {
             let action=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-open-project-merger"))).unwrap();
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
-            assert_eq!(color,if target_confirmed {GREEN} else {crate::app::AMBER});
-            assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen"))>0,!target_confirmed);
+            assert_eq!(color,GREEN,"Personal checkout state must not change Factory status");
+            assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen")),0);
             let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");

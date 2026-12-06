@@ -45,7 +45,7 @@ pub(super) struct Input {
 pub(super) fn inputs(store: &Store) -> Result<std::collections::BTreeMap<ProjectId, Input>> {
     let rows = {
         let db = store.0.read().map_err(|_| StoreError::Internal)?;
-        let confirmed = super::main_delivery::CONFIRMED_SQL;
+        let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
         let mut stmt = db.prepare(&format!("SELECT p.id,i.command_id,i.base_oid,i.result_oid
             FROM active_projects p JOIN scheduler_policies policy ON policy.project_id=p.id AND policy.enabled
             JOIN LATERAL (SELECT i.command_id,i.base_oid,i.result_oid FROM project_integrations i
@@ -194,7 +194,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy, input: Option<&Inp
 }
 
 fn integrated_commit(tx: &Transaction<'_>, project: ProjectId, source: CommandId) -> Result<Option<String>> {
-    let confirmed = super::main_delivery::CONFIRMED_SQL;
+    let confirmed = super::project_integrations::FACTORY_INTEGRATED_SQL;
     Ok(tx.query_row(&format!("SELECT i.result_oid FROM project_integrations i JOIN active_projects p ON p.id=i.project_id
         WHERE i.project_id=$1 AND i.command_id=$2 AND i.status='integrated' AND i.base_oid<>i.result_oid
             AND p.base_branch='main' AND ({confirmed})"), params![project.to_string(), source.to_string()], |r| r.get(0)).optional()?)

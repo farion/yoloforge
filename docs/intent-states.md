@@ -6,7 +6,7 @@ Freitext ist kein Eingang dieses Vertrags.
 
 **Implementierungsstatus:** Gemeinsamer Vertrag für Factory/API, Runner,
 Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.
-Er wird mit dem koordinierten Update auf Schema 86 aktiviert.
+Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.
 
 `Erledigt` zeigt bestätigte Abschlüsse für höchstens 120.000 ms ab
 `state_changed_unix_ms` (bei zukünftiger Serverzeit ab erster Beobachtung).
@@ -16,10 +16,14 @@ Ohne gültigen Zustandszeitpunkt wird keine neue Erledigt-Anzeige erfunden.
 `draft` und `cancelled` werden nie im Overview angezeigt.
 
 `done` bezeichnet einen belegten Abschluss ohne Git-Übernahme;
-`target_main_confirmed` verlangt die passende Ziel-main-Quittung.
-Eine gespeicherte Factory-Integration allein genügt nicht.
+`target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss
+im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich
+ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.
+`target_main_blocked` ist entfernt; alte Nachrichten werden als
+`target_main_pending` gelesen. Lokale Änderungen werden ausschließlich
+nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 86), Runner,
+Erforderliches koordiniertes Update: Factory/API (Schema 91),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -64,12 +68,11 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung |
 | `integration_queued` | Reintegrieren | Reintegrating | Validierung |
 | `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung |
-| `integration_checkout_blocked` | Merge blockiert: lokale Änderungen | Merge blocked: local changes | Validierung |
+| `integration_checkout_blocked` | Merger wird fortgesetzt | Resuming Merger | Validierung |
 | `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung |
-| `target_main_pending` | Zielbranch wird abgeglichen | Reconciling target branch | Validierung |
-| `target_main_blocked` | Ziel-main-Übernahme blockiert | Target-main delivery blocked | Validierung |
+| `target_main_pending` | Factory-Integration läuft | Factory integration in progress | Validierung |
 | `target_main_confirmed` | Abgeschlossen | Completed | Erledigt (2 Minuten) |
-| `legacy_factory_confirmed` | Ziel-main wird nachgeprüft | Rechecking target main | Validierung |
+| `legacy_factory_confirmed` | Factory-Stand wird geprüft | Checking Factory state | Validierung |
 | `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung |
 | `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator |
 | `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator |

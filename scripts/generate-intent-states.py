@@ -36,6 +36,9 @@ def outputs():
         assert len(actions) == len(set(actions)) and set(actions) <= allowed
     quote = lambda value: json.dumps(value, ensure_ascii=False)
     by_variant = {row[1]: row[0] for row in rows}
+    aliases = [alias.split(":") for alias in settings.get("aliases", "").split(",") if alias]
+    assert all(old not in {row[0] for row in rows} and variant in by_variant
+               for old, variant in aliases)
     def attention(row):
         return (row[2] in settings["attention_lifecycles"].split(",")
                 or row[1] in settings["attention_states"].split(",")
@@ -72,6 +75,8 @@ def outputs():
         "        return false;",
         "    }",
         "    static IntentState parse(String code) {",
+        *['        if(' + quote(old) + '.equals(code)) return ' + variant + ';'
+          for old, variant in aliases],
         "        for(IntentState state:values()) if(state.code.equals(code)) return state;",
         '        throw new IllegalArgumentException("Unsupported Intent state: "+code);',
         "    }",
@@ -86,7 +91,7 @@ def outputs():
            "Freitext ist kein Eingang dieses Vertrags.", "",
            "**Implementierungsstatus:** Gemeinsamer Vertrag für Factory/API, Runner,",
            "Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.",
-           "Er wird mit dem koordinierten Update auf Schema 86 aktiviert.", "",
+            "Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.", "",
            "`Erledigt` zeigt bestätigte Abschlüsse für höchstens 120.000 ms ab",
            "`state_changed_unix_ms` (bei zukünftiger Serverzeit ab erster Beobachtung).",
            "Titel- und Erläuterungsänderungen verlängern die Anzeige nicht.",
@@ -94,9 +99,13 @@ def outputs():
            "Ohne gültigen Zustandszeitpunkt wird keine neue Erledigt-Anzeige erfunden.",
            "`draft` und `cancelled` werden nie im Overview angezeigt.", "",
            "`done` bezeichnet einen belegten Abschluss ohne Git-Übernahme;",
-           "`target_main_confirmed` verlangt die passende Ziel-main-Quittung.",
-           "Eine gespeicherte Factory-Integration allein genügt nicht.", "",
-           "Erforderliches koordiniertes Update: Factory/API (Schema 86), Runner,",
+            "`target_main_confirmed` bezeichnet aus Kompatibilitätsgründen den Git-Abschluss",
+            "im maßgeblichen Factory-Stand. Eine lokale Kopie oder ein Runner-Abgleich",
+            "ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.",
+            "`target_main_blocked` ist entfernt; alte Nachrichten werden als",
+            "`target_main_pending` gelesen. Lokale Änderungen werden ausschließlich",
+            "nach ausdrücklichem Einreichen zur Factory übertragen.", "",
+            "Erforderliches koordiniertes Update: Factory/API (Schema 91),",
            "Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich",
            "abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.", "",
            "| Kennung | Deutsch | English | Overview |",
@@ -122,6 +131,10 @@ final class CheckIntentStates {
             System.out.println(String.join("\\t",state.code,state.name(),state.lifecycle,
                 state.column,state.de,state.en,state.actions,Boolean.toString(state.requiresAttention()),state.tone()));
         }
+        if(IntentState.parse("target_main_blocked")!=IntentState.TargetMainPending)
+            throw new AssertionError("Retired checkout state must normalize on read");
+        if(IntentState.parse("target_main_blocked").requiresAttention())
+            throw new AssertionError("A local checkout must not create Intent attention");
         try {IntentState.parse("unknown_future_state");throw new AssertionError();}
         catch(IllegalArgumentException expected) {}
     }

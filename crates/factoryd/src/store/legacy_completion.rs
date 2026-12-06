@@ -111,9 +111,9 @@ impl Store {
             VALUES($1,$2,$3,$4,'integrated',$5) RETURNING sequence",
             params![proof.project.to_string(),format!("intent/{}",proof.source),proof.source.to_string(),
                 proof.snapshot,proof.integrated],|r|r.get(0))?;
-        ticket.status=TicketState::LegacyFactoryConfirmed;
+        ticket.status=TicketState::TargetMainConfirmed;
         // Preserve the original migration note and native results in full.
-        ticket.routing_note.push_str("\nHistorische Git-Übernahme geprüft und relational zugeordnet. Die erneute Bestätigung des registrierten Ziel-main läuft über den zuständigen Runner; keine erneute Intent-Ausführung.");
+        ticket.routing_note.push_str("\nHistorische Git-Übernahme im Factory-Stand geprüft und relational zugeordnet; keine erneute Intent-Ausführung.");
         if let Some(reason)=&proof.replacement_reason {
             ticket.routing_note.push_str(&format!("\nGeprüfter Ersatzstand {}: {reason}",proof.snapshot));
         }
@@ -126,8 +126,7 @@ impl Store {
         })?;
         super::sync_targets::changed(&tx,proof.project)?;
         tx.commit()?;
-        // main_delivery_tick creates pending work. Only a genuine leased receipt
-        // from the owning Runner may change this ticket to TargetMainConfirmed.
+        // The verified Factory history is authoritative; no Runner receipt.
         Ok(Some(sequence))
     }
 }
@@ -160,8 +159,8 @@ mod tests {
     #[test]
     fn stateless_legacy_adoption_never_fabricates_completion_or_runner_receipts() {
         let code=include_str!("legacy_completion.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(code.contains("ticket.status=TicketState::LegacyFactoryConfirmed"));
-        assert!(!code.contains("ticket.status=TicketState::TargetMainConfirmed"));
+        assert!(code.contains("ticket.status=TicketState::TargetMainConfirmed"));
+        assert!(code.contains("project_sync::ancestor(&repo,required,&head)"));
         assert!(!code.contains("INSERT INTO integration_main_deliveries"));
         assert!(!code.contains("agent.summary ="));
         for guard in ["expected_revision","s.runner_id=c.runner_id","s.ownership_epoch=c.ownership_epoch",

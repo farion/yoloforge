@@ -151,13 +151,13 @@ fn reviewed_delivery(tx: &Transaction<'_>) -> Result<()> {
         let central_conflict = integration.as_ref().is_some_and(|row| row.status == IntegrationStatus::Conflict);
         if let Some(row) = &integration {
             if row.status == IntegrationStatus::Integrated {
-                if row.target_main_confirmed() {
+                if row.factory_integrated() {
                     super::tasks::set_publication_state(tx, &owner, latest.id, TicketState::Done, INTEGRATION_CONFIRMED_NOTE)?;
                     super::delivery::clear(tx, ticket.id, "integration")?;
                     super::delivery::clear(tx,ticket.id,"main-confirmation")?;
                 } else {
                     let reason=row.delivery_reason.clone().ok_or(StoreError::Internal)?;
-                    let state=if row.blocker.is_some() {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending};
+                    let state=TicketState::TargetMainPending;
                     if ticket.status!=state {
                         ticket.status=state;
                         ticket.routing_note=reason.clone();
@@ -942,7 +942,7 @@ mod tests {
         }).unwrap();
         assert_eq!(
             store.task_payload(sources[1].0).unwrap().status,
-            if success { TicketState::TargetMainBlocked } else { TicketState::Blocked }
+            if success { TicketState::TargetMainPending } else { TicketState::Blocked }
         );
         store.merger_tick().unwrap();
         assert!(store.pending(runner).unwrap().is_empty());

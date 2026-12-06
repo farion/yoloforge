@@ -218,8 +218,8 @@ fn shell_argument(argument: &str) -> String {
 
 pub(crate) fn timeline_steps(tab: &crate::app::SessionTab) -> Vec<TimelineStep> {
     let progress=tab.merger_integration.as_ref().filter(|progress| {
-        !progress.target_confirmed || !tab.merger_events.iter().any(|event|event.integration==progress.integration
-            && matches!(event.step,MergerIntegrationStep::TargetConfirmed))
+        progress.status!=IntegrationStatus::Integrated || !tab.merger_events.iter().any(|event|event.integration==progress.integration
+            && matches!(event.step,MergerIntegrationStep::FactoryMerged))
     });
     tab.merger_git.iter().cloned().map(TimelineStep::Git)
         .chain(tab.merger_events.iter().cloned().map(TimelineStep::Integration))
@@ -314,9 +314,7 @@ impl TimelineStep {
             }
             Self::Progress(progress)=>{
                 let (title,status)=match progress.status {
-                    IntegrationStatus::Integrated=>(target_title(progress.branch.as_deref()),if progress.target_confirmed {crate::tr!("Im Zielbranch bestätigt")}
-                        else if progress.working {crate::tr!("Ziel-Runner arbeitet")}
-                        else {crate::tr!("Bestätigung vom Ziel-Runner ausstehend")}),
+                    IntegrationStatus::Integrated=>(crate::tr!("Git Merge"),crate::tr!("Im Factory-Stand übernommen")),
                     IntegrationStatus::Proposed=>(crate::tr!("Git Merge"),crate::tr!("Factory prüft die übergebene Konfliktlösung")),
                     IntegrationStatus::Queued=>(crate::tr!("Git Merge"),if progress.working {crate::tr!("Factory führt den Git Merge aus")}
                         else {crate::tr!("Factory übernimmt automatisch")}),
@@ -384,7 +382,8 @@ mod tests {
         receive(&mut app,project,Ok(MergerView {integration_events:vec![staged.clone()],
             integration_progress:Some(progress.clone()),..Default::default()}));
         let steps=timeline_steps(&app.tabs[0]);
-        assert!(matches!(steps.as_slice(),[TimelineStep::Integration(_),TimelineStep::Progress(p)] if !p.target_confirmed));
+        assert!(matches!(steps.as_slice(),[TimelineStep::Integration(_)]),
+            "The Factory merge completes integration without any Runner checkout receipt");
         receive(&mut app,project,Ok(MergerView {integration_events:vec![confirmed,staged],
             integration_progress:Some(MergerIntegrationProgress {target_confirmed:true,..progress}),..Default::default()}));
         let rows=crate::conversation::interleave_factory_steps(vec![message(1,10),message(3,30)],timeline_steps(&app.tabs[0]));

@@ -28,7 +28,17 @@ fn main() {
     let mut code=String::from(
         "#[derive(Clone,Copy,Debug,Eq,PartialEq,serde::Serialize,serde::Deserialize)]\n\
          pub enum TicketState {\n");
-    for row in &rows {code.push_str(&format!("#[serde(rename={:?})] {},\n",row[0],row[1]));}
+    let aliases=setting("aliases").split(',').map(|alias|
+        alias.split_once(':').expect("Invalid legacy state alias")).collect::<Vec<_>>();
+    for (old,variant) in &aliases {
+        assert!(!codes.contains(old) && variants.contains(variant),"Invalid legacy state alias");
+    }
+    for row in &rows {
+        for (old,variant) in &aliases {
+            if *variant==row[1] {code.push_str(&format!("#[serde(alias={old:?})]\n"));}
+        }
+        code.push_str(&format!("#[serde(rename={:?})] {},\n",row[0],row[1]));
+    }
     code.push_str("}\nimpl TicketState {\npub const ALL:&'static [Self]=&[");
     for row in &rows {code.push_str(&format!("Self::{},",row[1]));}
     code.push_str("];\n");
@@ -58,6 +68,7 @@ fn main() {
     }
     code.push_str("}}\npub fn parse(raw:&str)->Option<Self> {match raw {");
     for row in &rows {code.push_str(&format!("{:?}=>Some(Self::{}),",row[0],row[1]));}
+    for (old,variant) in &aliases {code.push_str(&format!("{old:?}=>Some(Self::{variant}),"));}
     code.push_str("_=>None}}\n}\n");
     code.push_str(&format!("pub const INTENT_STATE_CAPABILITY:&str={:?};\n",
         setting("capability")));

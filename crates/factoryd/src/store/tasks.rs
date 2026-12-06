@@ -134,14 +134,14 @@ pub(super) fn set_publication_state(
             LEFT JOIN command_agents parent ON parent.command_id=a.merge_parent WHERE c.id=$1",
             [command.to_string()],|r|r.get(0))?;
         let integration=super::project_integrations::intent_entry(tx,source.parse().map_err(|_|StoreError::Internal)?)?;
-        if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::target_main_confirmed) {
+        if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::factory_integrated) {
             state=TicketState::TargetMainConfirmed;
             note=INTEGRATION_CONFIRMED_NOTE.into();
         } else {
             needs_attention=integration.as_ref().is_none_or(|row| row.blocker.is_some());
-            state=if needs_attention {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending};
+            state=TicketState::TargetMainPending;
             note=integration.and_then(|row|row.delivery_reason).unwrap_or_else(||
-                "Abschluss gesperrt: Das Ergebnis ist noch nicht über die Factory-Projektintegration im Ziel-main bestätigt. Gespeicherten Stand in Synchronisation prüfen und zur Integration einreichen.".into());
+                "Der gespeicherte Arbeitsstand wird in den Factory-Stand integriert.".into());
         }
     }
     for mut ticket in super::relational::related_tickets(tx,&owner.ticket_ids,

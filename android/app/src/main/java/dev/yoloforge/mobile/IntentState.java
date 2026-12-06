@@ -41,12 +41,11 @@ enum IntentState {
     ValidationExhausted("validation_exhausted","blocked","Validation","Nacharbeit benötigt Entscheidung","Rework needs a decision","prompt,manual,validate,approve,cancel",true,"error"),
     IntegrationQueued("integration_queued","in_progress","Validation","Reintegrieren","Reintegrating","cancel",false,"info"),
     IntegrationRetry("integration_retry","in_progress","Validation","Integration wird erneut versucht","Retrying integration","retry,cancel",false,"info"),
-    IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Merge blockiert: lokale Änderungen","Merge blocked: local changes","retry,cancel",true,"error"),
+    IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Merger wird fortgesetzt","Resuming Merger","cancel",false,"warning"),
     IntegrationCheckoutResume("integration_checkout_resume","in_progress","Validation","Git-Übernahme wird fortgesetzt","Resuming Git delivery","cancel",false,"info"),
-    TargetMainPending("target_main_pending","in_progress","Validation","Zielbranch wird abgeglichen","Reconciling target branch","cancel",false,"warning"),
-    TargetMainBlocked("target_main_blocked","in_progress","Validation","Ziel-main-Übernahme blockiert","Target-main delivery blocked","retry,cancel",true,"error"),
+    TargetMainPending("target_main_pending","in_progress","Validation","Factory-Integration läuft","Factory integration in progress","cancel",false,"warning"),
     TargetMainConfirmed("target_main_confirmed","done","Completed","Abgeschlossen","Completed","reopen",false,"neutral"),
-    LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Ziel-main wird nachgeprüft","Rechecking target main","reconcile,cancel",true,"warning"),
+    LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Factory-Stand wird geprüft","Checking Factory state","reconcile,cancel",true,"warning"),
     MergerExhausted("merger_exhausted","blocked","Validation","Merger benötigt Entscheidung","Merger needs a decision","validate,approve,cancel",true,"error"),
     RecoveryQueued("recovery_queued","backlog","Orchestrator","Recovery eingereiht","Recovery queued","cancel",false,"info"),
     RecoveryNeedsReply("recovery_needs_reply","blocked","Orchestrator","Recovery: Antwort benötigt","Recovery: reply needed","answer,cancel",true,"warning"),
@@ -69,6 +68,7 @@ enum IntentState {
         return false;
     }
     static IntentState parse(String code) {
+        if("target_main_blocked".equals(code)) return TargetMainPending;
         for(IntentState state:values()) if(state.code.equals(code)) return state;
         throw new IllegalArgumentException("Unsupported Intent state: "+code);
     }

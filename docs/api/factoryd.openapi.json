@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Factory API",
-    "version": "0.2.42",
+    "version": "0.2.43",
     "description": "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
   },
   "servers": [
@@ -29027,7 +29027,6 @@
           "integration_checkout_blocked",
           "integration_checkout_resume",
           "target_main_pending",
-          "target_main_blocked",
           "target_main_confirmed",
           "legacy_factory_confirmed",
           "merger_exhausted",
@@ -29521,11 +29520,10 @@
             "code": "integration_checkout_blocked",
             "overview": "Validation",
             "labels": {
-              "de": "Merge blockiert: lokale Änderungen",
-              "en": "Merge blocked: local changes"
+              "de": "Merger wird fortgesetzt",
+              "en": "Resuming Merger"
             },
             "actions": [
-              "retry",
               "cancel"
             ]
           },
@@ -29544,22 +29542,10 @@
             "code": "target_main_pending",
             "overview": "Validation",
             "labels": {
-              "de": "Zielbranch wird abgeglichen",
-              "en": "Reconciling target branch"
+              "de": "Factory-Integration läuft",
+              "en": "Factory integration in progress"
             },
             "actions": [
-              "cancel"
-            ]
-          },
-          {
-            "code": "target_main_blocked",
-            "overview": "Validation",
-            "labels": {
-              "de": "Ziel-main-Übernahme blockiert",
-              "en": "Target-main delivery blocked"
-            },
-            "actions": [
-              "retry",
               "cancel"
             ]
           },
@@ -29578,8 +29564,8 @@
             "code": "legacy_factory_confirmed",
             "overview": "Validation",
             "labels": {
-              "de": "Ziel-main wird nachgeprüft",
-              "en": "Rechecking target main"
+              "de": "Factory-Stand wird geprüft",
+              "en": "Checking Factory state"
             },
             "actions": [
               "reconcile",

@@ -178,7 +178,7 @@ public final class IntentFlowTest {
                 assertEquals(state.code,state.requiresAttention(),flow.attention(ticket)<2);
             }
             String[] statuses={"target_main_blocked","target_main_pending","integration_queued","snapshot_retry","in_progress","blocked"};
-            boolean[] expected={true,false,false,false,false,true};
+            boolean[] expected={false,false,false,false,false,true};
             for(int i=0;i<statuses.length;i++){
                 ticket.put("status",statuses[i]);
                 assertEquals(statuses[i],expected[i],flow.problemOpen(problem));

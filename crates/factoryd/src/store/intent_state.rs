@@ -32,11 +32,11 @@ pub(super) fn refine(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
             [ticket.execution_command.map(|id|id.to_string())],|r|r.get(0)).optional()?;
         let integration=source.map(|id|id.parse().map_err(|_|StoreError::Internal))
             .transpose()?.map(|id|project_integrations::intent_entry(tx,id)).transpose()?.flatten();
-        ticket.status=if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::target_main_confirmed) {
+        ticket.status=if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::factory_integrated) {
             TicketState::TargetMainConfirmed
         } else {
-            ticket.routing_note="Abschluss nicht bestätigt: Gespeicherten Stand in Synchronisation prüfen und Ziel-main mit registriertem Ziel-Runner festlegen; vorhandene Ergebnisse bleiben erhalten.".into();
-            TicketState::TargetMainBlocked
+            ticket.routing_note="Der gespeicherte Arbeitsstand wird in den Factory-Stand integriert; vorhandene Ergebnisse bleiben erhalten.".into();
+            TicketState::TargetMainPending
         };
         return Ok(());
     }
@@ -102,9 +102,9 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
     let Some(source)=row.command else {return Ok(());};
     let row=project_integrations::intent_entry(tx,source)?.ok_or(StoreError::Internal)?;
     use factory_protocol::project_sync::IntegrationStatus;
-    let state=if row.target_main_confirmed() {TicketState::TargetMainConfirmed}
+    let state=if row.factory_integrated() {TicketState::TargetMainConfirmed}
         else if row.status==IntegrationStatus::Integrated {
-            if row.blocker.is_some() {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending}
+            TicketState::TargetMainPending
         } else if row.blocker.is_some() {TicketState::IntegrationRetry} else {TicketState::IntegrationQueued};
     let ids=tx.prepare("SELECT t.id FROM tickets t JOIN commands c ON c.id=t.execution_command
         LEFT JOIN command_agents a ON a.command_id=c.id
@@ -122,7 +122,7 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
         let note=row.delivery_reason.clone().unwrap_or_else(||
             if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
-            else {"Gespeicherter Stand wird integriert. Bei einem Blocker Synchronisation öffnen und Ziel-Runner oder Merger-Konfiguration prüfen.".into()});
+            else {"Gespeicherter Stand wird in die Factory integriert. Bei einem technischen Fehler Factory-Log und Merger-Konfiguration prüfen.".into()});
         if ticket.status!=state || ticket.routing_note!=note {
             ticket.status=state;
             ticket.routing_note=note;
@@ -197,7 +197,9 @@ mod tests {
         for state in [TicketState::InProgress,TicketState::IntegrationQueued,
             TicketState::IntegrationRetry,TicketState::TargetMainPending] {assert!(!state.requires_attention());}
         for state in [TicketState::StateUnresolved,TicketState::DiscussionNeedsDecision,
-            TicketState::DiscussionNeedsReply,TicketState::TargetMainBlocked] {assert!(state.requires_attention());}
+            TicketState::DiscussionNeedsReply] {assert!(state.requires_attention());}
+        assert!(!TicketState::TargetMainPending.requires_attention());
+        assert_eq!(TicketState::parse("target_main_blocked"),Some(TicketState::TargetMainPending));
     }
 
     #[test]
@@ -357,8 +359,8 @@ mod tests {
         tx.execute("UPDATE project_integrations SET status='integrated',result_oid=oid WHERE sequence=$1",
             [sequence]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainBlocked);
-        assert!(desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
+        assert!(!desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
         let warnings:u64=tx.query_row("SELECT count(*) FROM events WHERE aggregate_id=$1
             AND kind='intent.attention_required'",[ticket.id.to_string()],|r|r.get(0)).unwrap();
         tx.execute("INSERT INTO runner_identities(id,name) VALUES($1,'canonical-test-target')",
@@ -371,7 +373,7 @@ mod tests {
             VALUES($1,$2,$3,$4,1,'/test/main','main',$5,'pending')",
             params![receipt.to_string(),sequence,project.id.to_string(),owner.runner_id.to_string(),"a".repeat(40)]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();
-        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainPending);
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainConfirmed);
         assert!(!desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
         let mut pending=relational::load_ticket(&tx,ticket.id).unwrap();
         routing::note(&tx,&mut pending,"Explanation changed, delivery is still automatic.").unwrap();

@@ -72,7 +72,7 @@ WITH classified AS (
   WHEN t.routing_note='Merge erneut angefordert.' THEN 'integration_checkout_resume'
   WHEN t.routing_note='Geprüftes Ergebnis wird automatisch erneut integriert.' THEN 'integration_retry'
   WHEN t.routing_note LIKE 'Wartet auf Ziel-main%' OR t.routing_note LIKE 'Factory-Merge gespeichert;%' THEN 'target_main_pending'
-  WHEN t.routing_note LIKE 'Integration in Ziel-main%blockiert:%' THEN 'target_main_blocked'
+  WHEN t.routing_note LIKE 'Integration in Ziel-main%blockiert:%' THEN 'target_main_pending'
   WHEN t.routing_note LIKE 'Wartet auf Integration%' OR t.routing_note LIKE 'Übernahme des geprüften Stands eingereiht.%'
     OR t.routing_note LIKE 'Merger gleicht den geprüften Stand%' THEN 'integration_queued'
   WHEN t.routing_note='Umsetzung aus Diskussion angefordert' THEN 'implementation_queued'
