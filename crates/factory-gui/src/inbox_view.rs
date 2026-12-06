@@ -235,6 +235,47 @@ mod tests {
     }
 
     #[test]
+    fn inbox_summary_shows_only_one_tooltip_even_when_elided() {
+        let mut app = crate::tests::fixture();
+        app.online = true;
+        app.inbox.query = Some(Query::default());
+        app.inbox.loading = Some((1, Query::default()));
+        let mut row = entry(&app, 20);
+        row.summary = format!("{}\nOriginal second line", "A long Inbox summary ".repeat(12));
+        let summary = row.summary.clone();
+        let single_line = design::single_line_title(&summary);
+        app.inbox.page.entries = vec![row];
+
+        let ctx = app.backend.context().clone();
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.0);
+        let mut draw = |events| {
+            ctx.run(egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0))),
+                events,
+                ..Default::default()
+            }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| { show(&mut app, ui); });
+            })
+        };
+        let _ = draw(vec![]);
+        let output = draw(vec![]);
+        let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == single_line && text.galley.elided => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        }).expect("Expected a truncated Inbox summary");
+        let _ = draw(vec![egui::Event::PointerMoved(pos)]);
+        for _ in 0..7 { let _ = draw(vec![]); }
+        let mut text = Vec::new();
+        for shape in draw(vec![]).shapes {
+            crate::tests::shape_text(&shape.shape, &mut text);
+        }
+        assert_eq!(text.iter().filter(|s| *s == &summary).count(), 1, "Show the original summary");
+        assert_eq!(text.iter().filter(|s| *s == &single_line).count(), 1, "Only the row renders the flattened summary");
+    }
+
+    #[test]
     fn inbox_is_global_via_header_mail_icon_not_a_menu_entry_and_works_without_project() {
         assert!(Page::Questions.global());
         for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
@@ -670,7 +711,7 @@ fn show(app: &mut App,ui: &mut egui::Ui) -> bool {
                     if entry.open {ui.colored_label(AMBER,crate::tr!("Offen"));}
                 });
                 ui.add(egui::Label::new(egui::RichText::new(design::single_line_title(&entry.summary)).strong())
-                    .truncate()).on_hover_text(&entry.summary);
+                    .truncate().show_tooltip_when_elided(false)).on_hover_text(&entry.summary);
             })).inner.response;
             let row=design::disabled_tooltip(row,blocked);
             #[cfg(test)]
