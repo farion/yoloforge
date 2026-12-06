@@ -69,6 +69,31 @@ mod tests {
         tx.commit().unwrap();
     }
 
+    // Compile-only without explicit database test permission.
+    #[test]
+    fn sync_summary_distinguishes_local_commits_from_unavailable_copies() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open_test(&directory.path().join("targets.db")).unwrap();
+        let project = store.create_project(CreateProject {
+            request_id: RequestId::new(), name: "Targets".into(), key: None, logo: None,
+            repository: "factory:managed".into(), base_branch: "main".into(), runner_mapping: None,
+        }).unwrap().id;
+        save_fixture(&store, project, &wire::State { head: Some("a".repeat(40)), ..Default::default() });
+        let report = |phase, commit| wire::TargetReport {
+            name: "Desktop".into(), path: "/checkout".into(), commit, phase,
+        };
+        let summary = || state(&store.0.read().unwrap(), project).unwrap().unwrap().local_targets;
+        store.report_local_target(project, RequestId::new(),
+            report(wire::TargetPhase::LocalChanges, Some("b".repeat(40)))).unwrap();
+        assert_eq!(summary(), wire::LocalTargetActivity {
+            waiting: 1, local_changes: true, ..Default::default()
+        });
+        store.report_local_target(project, RequestId::new(), report(wire::TargetPhase::Unavailable, None)).unwrap();
+        assert_eq!(summary(), wire::LocalTargetActivity {
+            waiting: 2, local_changes: true, blocked: true, ..Default::default()
+        });
+    }
+
     fn history() -> (tempfile::TempDir, String, String, String) {
         let dir = tempfile::tempdir().unwrap();
         let repo = dir.path();

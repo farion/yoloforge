@@ -1,5 +1,5 @@
 //! Project-scoped synchronization and explicit, recoverable Factory-wins repair.
-use crate::{app::{App, ToastKind, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
+use crate::{app::{App, ToastKind, AMBER, BLUE, GREEN, MUTED, RED}, backend::Failure, design, model::{Page, server_supports}, persistence::PendingWrite};
 use egui::{Color32, RichText};
 use factory_core::*;
 use factory_protocol::{project_sync as wire, Snapshot};
@@ -242,12 +242,13 @@ fn filesystem_label(scope: wire::FilesystemScope) -> &'static str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status { Failed, Syncing, Current, Offline, Queued, Unknown }
+enum Status { Failed, LocalChanges, Syncing, Current, Offline, Queued, Unknown }
 
 impl Status {
     fn label(self) -> &'static str {
         match self {
             Self::Failed => crate::tr!("Sync fehlgeschlagen"),
+            Self::LocalChanges => crate::tr!("Lokale Änderungen einreichen"),
             Self::Syncing => crate::tr!("Synchronisieren"),
             Self::Current => crate::tr!("Synchron"),
             Self::Offline => crate::tr!("Offline · Sync nicht bestätigt"),
@@ -256,12 +257,12 @@ impl Status {
         }
     }
     fn color(self) -> Color32 {
-        match self { Self::Failed => RED, Self::Current => GREEN, Self::Syncing => BLUE, _ => MUTED }
+        match self { Self::Failed => RED, Self::LocalChanges => AMBER, Self::Current => GREEN, Self::Syncing => BLUE, _ => MUTED }
     }
     fn icon(self) -> &'static str {
         use egui_phosphor::regular as icons;
         match self {
-            Self::Failed => icons::WARNING, Self::Current => icons::CHECK,
+            Self::Failed | Self::LocalChanges => icons::WARNING, Self::Current => icons::CHECK,
             Self::Syncing => icons::GEAR, Self::Offline => icons::CLOUD_SLASH,
             _ => icons::CLOCK,
         }
@@ -372,19 +373,16 @@ fn summary(app: &App) -> Status {
     if snapshot.project_sync.get(&project).is_some_and(|s| !s.conflict.is_empty() || !s.blocked.is_empty())
         || rows.iter().any(|r| r.status == Status::Failed) { return Status::Failed; }
     if !app.online { return Status::Offline; }
-    if let Some(s)=snapshot.project_sync.get(&project) {
-        if s.integration.blocked || s.local_targets.blocked {return Status::Failed;}
-        if s.integration.working || s.local_targets.working {return Status::Syncing;}
-        if s.integration.waiting>0 || s.local_targets.waiting>0 {return Status::Queued;}
-    }
-    if let Some(copy)=app.local_copy_status.get(&project) {
-        match copy.phase {
-            wire::TargetPhase::Syncing=>return Status::Syncing,
-            wire::TargetPhase::LocalChanges|wire::TargetPhase::Unavailable=>return Status::Failed,
-            wire::TargetPhase::Waiting=>return Status::Unknown,
-            wire::TargetPhase::Current=>{},
-        }
-    }
+    let state = snapshot.project_sync.get(&project);
+    let local_phase = app.local_copy_status.get(&project).map(|copy| copy.phase);
+    if state.is_some_and(|s| s.integration.blocked || s.local_targets.blocked)
+        || local_phase == Some(wire::TargetPhase::Unavailable) { return Status::Failed; }
+    if state.is_some_and(|s| s.integration.working || s.local_targets.working)
+        || local_phase == Some(wire::TargetPhase::Syncing) { return Status::Syncing; }
+    if state.is_some_and(|s| s.local_targets.local_changes)
+        || local_phase == Some(wire::TargetPhase::LocalChanges) { return Status::LocalChanges; }
+    if state.is_some_and(|s| s.integration.waiting > 0 || s.local_targets.waiting > 0) { return Status::Queued; }
+    if local_phase == Some(wire::TargetPhase::Waiting) { return Status::Unknown; }
     if rows.iter().any(|r| r.status == Status::Syncing) { return Status::Syncing; }
     if !rows.is_empty() && rows.iter().all(|r| r.status == Status::Current) { return Status::Current; }
     if rows.iter().any(|r| r.pending) { return Status::Queued; }
@@ -643,7 +641,7 @@ mod tests {
         assert_eq!(summary(&app),Status::Queued);
         let state=Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap();
         state.integration=Default::default();
-        state.local_targets=wire::IntegrationActivity {waiting:1,working:false,blocked:true};
+        state.local_targets=wire::LocalTargetActivity {waiting:1,blocked:true,..Default::default()};
         assert_eq!(summary(&app),Status::Failed);
         assert!(app.sync_details.page.is_none(),"Navigation does not fetch integration history");
     }
@@ -967,6 +965,23 @@ mod tests {
         let contains = |output: &egui::FullOutput, icon: &str, color| output.shapes.iter().any(|s|
             matches!(&s.shape, egui::Shape::Text(t) if t.galley.job.text == icon && t.fallback_color == color));
         assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK, GREEN));
+        let warning = egui_phosphor::regular::WARNING;
+        app.local_copy_status.insert(project, wire::TargetReport {
+            name: "Desktop".into(), path: "/checkout".into(), commit: Some("b".repeat(40)),
+            phase: wire::TargetPhase::LocalChanges,
+        });
+        assert!(contains(&draw(&app, 0.0), warning, AMBER));
+        app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
+        assert!(contains(&draw(&app, 0.0), warning, RED));
+        app.local_copy_status.remove(&project);
+
+        let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
+        *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};
+        assert!(contains(&draw(&app, 0.0), warning, AMBER));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets.blocked = true;
+        assert!(contains(&draw(&app, 0.0), warning, RED));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
+
         let evidence = Arc::make_mut(app.snapshot.as_mut().unwrap()).runners[0].project_sync_status.get_mut(&project).unwrap();
         evidence.confirmed = false;
         evidence.syncing = true;

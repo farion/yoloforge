@@ -127,6 +127,19 @@ impl IntegrationActivity {
     pub fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked}
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTargetActivity {
+    pub waiting: u64,
+    pub working: bool,
+    pub blocked: bool,
+    /// Local work awaiting submission is not a checkout failure.
+    #[serde(default)]
+    pub local_changes: bool,
+}
+impl LocalTargetActivity {
+    fn is_empty(&self) -> bool {self.waiting==0 && !self.working && !self.blocked && !self.local_changes}
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetPhase { Waiting, Syncing, Current, LocalChanges, Unavailable }
@@ -421,8 +434,8 @@ pub struct State {
     /// as a duplicate state or reconstructed from execution bodies.
     #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
     pub integration: IntegrationActivity,
-    #[serde(default,skip_serializing_if="IntegrationActivity::is_empty")]
-    pub local_targets: IntegrationActivity,
+    #[serde(default,skip_serializing_if="LocalTargetActivity::is_empty")]
+    pub local_targets: LocalTargetActivity,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -488,6 +501,22 @@ mod tests {
         assert_eq!(serde_json::from_slice::<State>(&bytes).unwrap(),state);
         let legacy:PersonalSubmission=serde_json::from_value(serde_json::json!({"oid":"a".repeat(40),"runner":RunnerId::new()})).unwrap();
         assert!(legacy.runner.is_some() && legacy.desktop.is_none());
+    }
+
+    #[test]
+    fn local_target_activity_separates_local_changes_from_failures() {
+        let legacy: LocalTargetActivity = serde_json::from_value(serde_json::json!({
+            "waiting": 1, "working": false, "blocked": true,
+        })).unwrap();
+        assert!(legacy.blocked && !legacy.local_changes);
+        // Even a dirty copy at the same commit needs attention.
+        let state = State {
+            local_targets: LocalTargetActivity {local_changes: true, ..Default::default()},
+            ..Default::default()
+        };
+        let encoded = serde_json::to_value(&state).unwrap();
+        assert_eq!(encoded["local_targets"]["local_changes"], true);
+        assert_eq!(serde_json::from_value::<State>(encoded).unwrap(), state);
     }
 
     #[test]

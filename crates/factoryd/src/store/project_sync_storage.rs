@@ -108,11 +108,11 @@ fn activity(db: &Connection,states: &mut BTreeMap<ProjectId,wire::State>) -> Res
         }
         let mut statement=db.prepare("SELECT t.project_id,COUNT(*) FILTER(WHERE t.commit_oid IS DISTINCT FROM s.head),
             bool_or(t.phase='syncing' AND t.seen_ms>=$2),
-            bool_or(t.phase IN ('local_changes','unavailable'))
+            bool_or(t.phase='unavailable'),bool_or(t.phase='local_changes')
             FROM project_local_targets t JOIN project_sync s ON s.project_id=t.project_id
             WHERE t.project_id=ANY($1::text[]) GROUP BY t.project_id")?;
         for row in statement.query_map(params![keys,now.saturating_sub(30_000)],|r|Ok((r.get::<_,String>(0)?,
-            wire::IntegrationActivity {waiting:r.get(1)?,working:r.get(2)?,blocked:r.get(3)?})))? {
+            wire::LocalTargetActivity {waiting:r.get(1)?,working:r.get(2)?,blocked:r.get(3)?,local_changes:r.get(4)?})))? {
             let (id,activity)=row?;selected(states,&id)?.local_targets=activity;
         }
     Ok(())
