@@ -7,6 +7,7 @@ pub const INTEGRATION_CAPABILITY: &str = "project-integration-v1";
 pub const CHECKOUT_VERIFICATION_CAPABILITY: &str = "personal-checkout-verification-v1";
 pub const TARGETS_CAPABILITY: &str = "project-sync-targets-v1";
 pub const FACTORY_MERGER_CAPABILITY: &str = "factory-owned-merger-v1";
+pub const MERGER_TIMELINE_CAPABILITY: &str = "merger-timeline-v1";
 pub const MAIN_DELIVERY_CAPABILITY: &str = "verified-target-main-v1";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -177,6 +178,10 @@ pub struct MergerView {
     pub git_next_before: Option<u64>,
     #[serde(default)]
     pub git_before: Option<u64>,
+    #[serde(default)]
+    pub integration_events: Vec<MergerIntegrationEvent>,
+    #[serde(default)]
+    pub integration_progress: Option<MergerIntegrationProgress>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -185,6 +190,35 @@ pub struct MergerQuery {
     pub requests: Vec<RequestId>,
     #[serde(default)]
     pub git_before: Option<u64>,
+    #[serde(default)]
+    pub timeline: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergerIntegrationStep { Handoff, FactoryMerged, Conflict, TargetConfirmed, TargetBlocked }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerIntegrationEvent {
+    pub sequence: u64,
+    pub integration: u64,
+    pub at_ms: u64,
+    pub step: MergerIntegrationStep,
+    pub commit: String,
+    pub branch: Option<String>,
+    pub directory: Option<String>,
+    pub blocker: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MergerIntegrationProgress {
+    pub integration: u64,
+    pub status: IntegrationStatus,
+    pub branch: Option<String>,
+    pub target_confirmed: bool,
+    pub working: bool,
+    pub blocker: Option<String>,
+    pub delivery_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -2663,23 +2663,14 @@ impl App {
             return;
         }
         if self.tabs[index].merger && self.tabs[index].awaiting_session {
-            ui.heading(&self.tabs[index].title);
-            crate::project_merger_view::toolbox(ui,self,index);
             if self.tabs[index].merger_blocker.is_some() {
                 crate::project_merger_view::blocker(ui,self,index);
             } else if self.tabs[index].merger_preparing {
                 ui.horizontal(|ui| {ui.spinner();ui.label(crate::tr!("Projekt-Merger wird vorbereitet."));});
-            } else {
+            } else if self.tabs[index].merger_integration.is_none() {
                 ui.label(crate::tr!("Der Merger ist bereit. Er startet bei einer Integration oder deinem Prompt."));
             }
-            for (_, (prompt,color)) in crate::project_merger_view::pending_entries(self,index) {prompt.show(ui,color);}
-            let mut footer=crate::dialogs::SessionPromptFooter::default();
-            crate::project_merger_view::composer(ui,self,index,&mut footer);
-            footer.paint(self.tabs[index].merger_prompt_request.is_some());
-            return;
-        }
-        if self.tabs[index].merger {
-            crate::project_merger_view::toolbox(ui,self,index);
+        } else if self.tabs[index].merger {
             crate::project_merger_view::blocker(ui,self,index);
         }
         let intent=self.tabs[index].intent;
@@ -3291,6 +3282,9 @@ impl App {
             .map(|_| crate::tr!("OpenCode-Verlauf wird geladen …")));
         let mut rows = conversation::transcript_rows(entries, self.snapshot.as_deref(), root, None);
         rows.retain(|row| !matches!(row, conversation::TranscriptRow::Question(q) if question_blocks_prompt(q)));
+        if merger_tab {
+            rows=conversation::interleave_factory_steps(rows,crate::project_merger_view::timeline_steps(tab));
+        }
         let mut submitted = self.submitted_session_prompts(index);
         if self.tabs[index].merger {submitted.extend(crate::project_merger_view::pending_entries(self,index));}
         let restored = if submitted.is_empty() {
@@ -3354,6 +3348,13 @@ impl App {
             conversation::transcript_surface(ui, visible, retained, |ui| {
             if loading_older || older.is_some() {
                 load_older = conversation::older_history_control(ui, loading_older, older_blocked);
+            }
+            if merger_tab {
+                if self.snapshot.as_ref().is_some_and(|s| server_supports(s,factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY)
+                    && !server_supports(s,factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY)) {
+                    ui.colored_label(MUTED,crate::tr!("Factory aktualisieren, um Integrationsschritte im Verlauf zu sehen."));
+                }
+                crate::project_merger_view::page_controls(ui,self,index);
             }
             if let Some(anchor) = prior_anchor {
                 conversation::restore_history_anchor(ui, self, &display_rows, show_versions, visible.top(), anchor);
@@ -3437,7 +3438,8 @@ impl App {
             }
             viewport.top()
         });
-        footer.paint(starting || self.session_working(index, &active_questions));
+        footer.paint(starting || self.session_working(index, &active_questions)
+            || merger_tab && self.tabs[index].merger_prompt_request.is_some());
         // Status lives inside the empty viewport without reserving layout space.
         // Background polls must not move the transcript or change its height.
         // After a failure the toast reports the retry. Don't flash the initial

@@ -63,13 +63,14 @@ pub(super) fn enqueue(db: &Transaction<'_>, project: ProjectId, prompt: String) 
 
 fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query: &wire::MergerQuery) -> Result<wire::MergerView> {
     let requests=&query.requests;
-    let row=db.query_row("SELECT m.command_id,p.state IN ('pending','accepted') FROM project_mergers m
-        JOIN commands p ON p.id=m.prepare_id WHERE m.project_id=$1",[project.to_string()],
-        |r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,bool>(1)?))).optional()?;
-    let preparing=row.as_ref().is_some_and(|(_,preparing)|*preparing);
-    let row=row.and_then(|(command,_)|command);
-    let command=row.map(|id|command_storage::load(db,id.parse().map_err(|_|StoreError::Internal)?)).transpose()?;
-    let root=command.as_ref().map(|c|c.session_root());
+    let row=db.query_row("SELECT COALESCE(a.continuation_root,c.id),p.state IN ('pending','accepted'),c.runner_id,c.state
+        FROM project_mergers m JOIN commands p ON p.id=m.prepare_id
+        LEFT JOIN commands c ON c.id=m.command_id LEFT JOIN command_agents a ON a.command_id=c.id
+        WHERE m.project_id=$1",[project.to_string()],
+        |r|Ok((r.get::<_,Option<String>>(0)?,r.get::<_,bool>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<String>>(3)?)))
+        .optional()?.unwrap_or_default();
+    let (root,preparing,runner,state)=row;
+    let root=root.map(|id|id.parse().map_err(|_|StoreError::Internal)).transpose()?;
     let queued=db.query_row("SELECT blocker FROM project_merger_prompts WHERE project_id=$1
         AND command_id IS NULL ORDER BY sequence LIMIT 1",[project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
     let paused:bool=db.query_row("SELECT paused FROM active_projects WHERE id=$1",[project.to_string()],|r|r.get(0))?;
@@ -77,10 +78,10 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
         JOIN project_mergers m ON e.command_id=COALESCE(m.command_id,m.prepare_id) WHERE m.project_id=$1",
         [project.to_string()],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
     let blocker=blocker.or_else(||paused.then(||"paused".into()))
-        .or_else(||command.as_ref().filter(|c|c.runner_id!=super::factory_merger::actor()).map(|_|"legacy_takeover_required".into()))
+        .or_else(||runner.filter(|id|id!=FACTORY_EXECUTOR_ID).map(|_|"legacy_takeover_required".into()))
         .or(execution_blocker)
         .or_else(||queued.filter(|code|code!="busy"))
-        .or_else(||command.as_ref().filter(|c|c.state==CommandState::Failed).map(|_|"agent_failed".into()));
+        .or_else(||state.filter(|state|state=="failed").map(|_|"agent_failed".into()));
     let prompts=if requests.is_empty() {vec![]} else {
         db.prepare("SELECT q.request_id,q.command_id,COALESCE(a.continuation_root,c.id),c.state IN ('succeeded','failed')
             FROM project_merger_prompts q LEFT JOIN commands c ON c.id=q.command_id
@@ -93,9 +94,13 @@ fn view(db: &Transaction<'_>, project: ProjectId, blocker: Option<String>, query
                 finished:r.get::<_,Option<bool>>(3)?.unwrap_or(false),
             }))?.collect::<pg::Result<Vec<_>>>()?
     };
-    let (git_operations,git_next_before)=super::git_journal::page(db,project,query.git_before)?;
-    Ok(wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
-        git_operations,git_next_before,git_before:query.git_before})
+    let integration_progress=if query.timeline {
+        super::project_integrations::merger_progress(db,project,paused,blocker.as_deref())?
+    } else {None};
+    let mut view=wire::MergerView {root,preparing:preparing && blocker.is_none(),blocker,prompts,
+        integration_progress,git_before:query.git_before,..Default::default()};
+    super::git_journal::page(db,project,query.git_before,query.timeline,&mut view)?;
+    Ok(view)
 }
 
 impl Store {

@@ -277,18 +277,24 @@ impl Store {
         if let Some(oid)=result_oid {
             if !valid_git_oid(oid) {return Err(StoreError::Invalid("Invalid Merger result"));}
             let project=super::work::stream(&db,command.stream_id)?.project_id;
-            if let Some((sequence,base,source))=personal_merger(&command) {
+            let sequence=if let Some((sequence,base,source))=personal_merger(&command) {
                 if db.execute("UPDATE project_integrations SET status='proposed',resolution_oid=$1
                     WHERE project_id=$2 AND sequence=$3 AND base_oid=$4 AND oid=$5 AND status='conflict'
                       AND merger_command=$6",
                     params![oid,project.to_string(),sequence,base,source,id.to_string()])?!=1 {
                     return Err(StoreError::WorkConflict);
                 }
+                sequence
             } else {
+                let source=format!("merger/{id}");
                 db.execute("INSERT INTO project_integrations(project_id,source,command_id,oid)
                     VALUES($1,$2,$3,$4) ON CONFLICT(project_id,source,oid) DO NOTHING",
-                    params![project.to_string(),format!("merger/{id}"),id.to_string(),oid])?;
-            }
+                    params![project.to_string(),source,id.to_string(),oid])?;
+                db.query_row("SELECT sequence FROM project_integrations WHERE command_id=$1",
+                    [id.to_string()],|r|r.get(0))?
+            };
+            super::git_journal::milestone(&db,project,sequence,
+                factory_protocol::project_sync::MergerIntegrationStep::Handoff,oid,None,None)?;
             super::sync_targets::changed(&db,project)?;
         }
         let succeeded=matches!(&output,CommandOutput::Workspace {..})

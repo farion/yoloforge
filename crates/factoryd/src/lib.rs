@@ -1199,6 +1199,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
         controls: durable.controls,
     };
     snapshot.server_capabilities.push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
     snapshot
 }

@@ -119,12 +119,13 @@ fn paint_marked_background(ui: &egui::Ui, background: egui::layers::ShapeIdx, re
 }
 
 #[derive(Clone)]
-pub enum TranscriptRow {
+pub(crate) enum TranscriptRow {
     Message(CommandId, std::sync::Arc<ArchivedMessage>),
     Question(Question),
+    Factory(crate::project_merger_view::TimelineStep),
 }
 
-pub enum DisplayRow<'a> {
+pub(crate) enum DisplayRow<'a> {
     Original(&'a TranscriptRow),
     MessageSlice(CommandId, &'a ArchivedMessage, Range<usize>, bool),
     Activity(Vec<Activity<'a>>),
@@ -136,6 +137,7 @@ impl DisplayRow<'_> {
             Self::Original(TranscriptRow::Message(_, entry)) if versions => egui::Id::new(("revision", entry.sequence)),
             Self::Original(TranscriptRow::Message(_, entry)) => egui::Id::new(("message", entry.message["id"].as_str())),
             Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
+            Self::Original(TranscriptRow::Factory(step)) => egui::Id::new(("factory", step.key())),
             Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", entry.message["id"].as_str(), range.start)),
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
@@ -409,8 +411,27 @@ impl TranscriptRow {
         match self {
             Self::Message(_, entry) => format!("message/{}/{}", entry.message["id"].as_str().unwrap_or(""), entry.sequence),
             Self::Question(q) => format!("question/{}/{}", q.id, q.update_seq.0),
+            Self::Factory(step) => format!("factory/{:?}", step.key()),
         }
     }
+}
+
+/// Merge independent clocks without changing native message/question adjacency.
+pub(crate) fn interleave_factory_steps(rows: Vec<TranscriptRow>, mut steps: Vec<crate::project_merger_view::TimelineStep>) -> Vec<TranscriptRow> {
+    steps.sort_by_key(|step| step.order());
+    let mut steps=steps.into_iter().peekable();
+    let mut merged=Vec::with_capacity(rows.len()+steps.len());
+    for row in rows {
+        if let TranscriptRow::Message(_, message)=&row {
+            let time=message.message["time"]["created"].as_u64().unwrap_or(message.captured_unix_ms);
+            while steps.peek().is_some_and(|step|step.order().0<time) {
+                merged.push(TranscriptRow::Factory(steps.next().unwrap()));
+            }
+        }
+        merged.push(row);
+    }
+    merged.extend(steps.map(TranscriptRow::Factory));
+    merged
 }
 
 /// Questions come from the durable snapshot, not optional native tool output.
@@ -793,7 +814,12 @@ pub(crate) fn execution_outcome(
     let fallback = progress.filter(|p| failure || (command.state == CommandState::Succeeded && p.phase == AgentPhase::Succeeded))
         .map(|p| {
             let summary = p.summary.trim();
-            if command_publication_blocked(command) {
+            if command.runner_id.to_string() == FACTORY_EXECUTOR_ID && !failure
+                && matches!(summary, INTEGRATION_WAITING_NOTE | MERGER_HANDOFF_SUMMARY) {
+                // This is a Factory receipt, not an assistant reply. The project
+                // timeline shows the actual handoff and subsequent integration.
+                std::borrow::Cow::Borrowed("")
+            } else if command_publication_blocked(command) {
                 summary.lines().skip_while(|line| line.starts_with("[yoloforge:")).collect::<Vec<_>>().join("\n").into()
             } else if summary.starts_with(PUBLICATION_PREPARED_PREFIX) {
                 std::borrow::Cow::Borrowed(summary.split_once("\n\nAgentenergebnis:\n").map_or("", |(_, answer)| answer.trim()))
@@ -1642,6 +1668,7 @@ pub fn show_display_row(
         DisplayRow::Original(TranscriptRow::Question(q)) => {
             ui.push_id(("question", q.id), |ui| question(ui, q, (!preview).then_some(app)));
         }
+        DisplayRow::Original(TranscriptRow::Factory(step)) => return step.show(ui),
         DisplayRow::MessageSlice(command, entry, range, tail) => {
             ui.push_id(("slice", entry.message["id"].as_str(), range.start), |ui| {
                 message_content(ui, app, *command, entry, false, Some(range.clone()), *tail, preview);
@@ -2096,14 +2123,20 @@ fn native_activity(ui: &mut egui::Ui, value: &Value) {
     });
 }
 
-pub(crate) fn factory_git_step(ui: &mut egui::Ui, command: &str, metadata: &str) {
-    ui.scope(|ui| {
-        ui.style_mut().override_font_id=Some(FontId::monospace(CLI_FONT_SIZE));
-        let block=activity_block(ui,command,|ui| {
-            ui.add(egui::Label::new(RichText::new(metadata).monospace()).wrap());
+pub(crate) fn factory_step(ui: &mut egui::Ui, key: (bool,u64), title: &str, details: &str) -> bool {
+    let width=ui.available_width();
+    let block=egui::Frame::new().fill(Color32::from_rgb(35,25,48))
+        .inner_margin(egui::Margin::symmetric(12,4)).show(ui,|ui| {
+            ui.set_min_width((width-24.0).max(1.0));
+            egui::CollapsingHeader::new(RichText::new(title).monospace().color(Color32::from_rgb(218,190,250)))
+                .id_salt(("factory-step",key)).default_open(false).show(ui,|ui| {
+                    ui.add(egui::Label::new(RichText::new(details).monospace()).wrap());
+                })
         });
-        copy_block(ui,&block,||format!("{command}\n{metadata}"));
-    });
+    copy_block(ui,&block.response,||format!("{title}\n{details}"));
+    #[cfg(test)]
+    ui.data_mut(|d|d.insert_temp(egui::Id::new("test-factory-step-header"),block.inner.header_response.rect));
+    block.inner.header_response.clicked()
 }
 
 fn activity_block(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) -> egui::Response {

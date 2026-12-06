@@ -1,5 +1,6 @@
 use super::{project_sync as git, *};
 use factory_protocol::project_sync::{self as wire, IntegrationStatus as Status};
+use wire::MergerIntegrationStep;
 use std::path::Path;
 
 const FIELDS: &str = "sequence,source,command_id,oid,status,base_oid,resolution_oid,result_oid";
@@ -42,6 +43,52 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
             target_status(row,&mut item,11,true)?;
             Ok(item)
         }).optional()?)
+}
+
+pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool, blocker: Option<&str>)
+    -> Result<Option<wire::MergerIntegrationProgress>> {
+    let confirmed=super::main_delivery::CONFIRMED_SQL;
+    let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
+    let item=db.query_row(&format!("SELECT {fields},({confirmed}),mt.runner_id,mt.path,
+        mt.branch=p.base_branch,md.blocker,i.processing_until_ms>$2,i.processing_failed,
+        EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
+            AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id),
+        COALESCE(md.lease_until_ms>$2,false),({PERSONAL_RETRYABLE}),p.base_branch
+        FROM (SELECT sequence FROM project_integrations WHERE project_id=$1 ORDER BY sequence DESC LIMIT 1) latest
+        JOIN project_integrations i ON i.sequence=latest.sequence JOIN projects p ON p.id=i.project_id
+        LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
+        LEFT JOIN integration_main_deliveries md ON md.integration_sequence=i.sequence AND md.target_revision=mt.revision"),
+        params![project.to_string(),crate::unix_ms()], |row| {
+            let mut item=decode(row)?;
+            target_status(row,&mut item,8,true)?;
+            let working=row.get::<_,bool>(13)? || row.get::<_,bool>(16)?;
+            let failed:bool=row.get(14)?;
+            let sync_ready:bool=row.get(15)?;
+            let retryable:bool=row.get(17)?;
+            let reason=if item.target_confirmed {None}
+                else if paused {Some("paused")}
+                else if !sync_ready {Some("factory_state")}
+                else if item.status==Status::Integrated {item.blocker.as_deref()}
+                else if failed {Some("git_failed")}
+                else if item.status==Status::Conflict {blocker.or(retryable.then_some("agent_failed"))}
+                else {None};
+            Ok(wire::MergerIntegrationProgress {integration:item.sequence,status:item.status,
+                branch:row.get(18)?,target_confirmed:item.target_confirmed,working,
+                blocker:reason.map(str::to_owned),delivery_reason:item.delivery_reason})
+        }).optional()?;
+    let mut item=item;
+    if let Some(item)=item.as_mut().filter(|item|item.status==Status::Conflict && item.blocker.is_none()) {
+        let available=models::role_selection(db,project,MERGER_ROLE).and_then(|selection| {
+            if let Some(model)=&selection {models::require_available(db,model)?;}
+            Ok(selection.is_some())
+        });
+        match available {
+            Ok(true)=>{},
+            Ok(false)|Err(StoreError::Invalid(_))=>item.blocker=Some("model_missing".into()),
+            Err(error)=>return Err(error),
+        }
+    }
+    Ok(item)
 }
 
 fn target_status(row: &pg::Row,item: &mut wire::Integration,start: usize,details: bool) -> pg::Result<()> {
@@ -308,6 +355,8 @@ impl Store {
             return entry(&*self.0.read().map_err(|_|StoreError::Internal)?,project,sequence);
         }
         if let Some(commit) = &merged { advance(&db, project, &head, commit)?; }
+        super::git_journal::milestone(&db,project,sequence,if merged.is_some() {MergerIntegrationStep::FactoryMerged}
+            else {MergerIntegrationStep::Conflict},merged.as_deref().unwrap_or(&row.oid),None,None)?;
         let row = db.query_row(&format!("UPDATE project_integrations SET status=$1,base_oid=$2,result_oid=$3,
             processing_token=NULL,processing_until_ms=0,processing_failed=false
             WHERE sequence=$4 RETURNING {FIELDS}"),
@@ -391,6 +440,7 @@ impl Store {
         if base(&db, project)? == input.base {
             advance(&db, project, &input.base, &input.resolution)?;
             db.execute("UPDATE project_integrations SET status='integrated',result_oid=resolution_oid,resolution_oid=NULL WHERE sequence=$1", [sequence])?;
+            super::git_journal::milestone(&db,project,sequence,MergerIntegrationStep::FactoryMerged,&input.resolution,None,None)?;
         } else {
             // The original candidate is still pinned. Do not silently use a
             // different tree than the one the operator has just approved.

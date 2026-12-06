@@ -276,7 +276,7 @@ async fn run_command(store: &Store, client: &OpenCodeClient, execution: &Executi
     } else {None};
     store.factory_merger_finished(command.id,CommandOutput::Agent {agent:AgentProgress {
         session_id:session,message_id:message,phase:if success {AgentPhase::Succeeded} else {AgentPhase::Failed},
-        summary:if success {INTEGRATION_WAITING_NOTE.into()} else {"Factory-Merger fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
+        summary:if success {MERGER_HANDOFF_SUMMARY.into()} else {"Factory-Merger fehlgeschlagen; Arbeitsstand und Verlauf bleiben erhalten.".into()},
     }},result.as_deref()).map_err(store_error)?;
     Ok(())
 }

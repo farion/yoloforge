@@ -637,7 +637,7 @@ impl Backend {
         let sender=self.sender();
         self.runtime.spawn(async move {
             let result=perform_request(&client,"POST",&format!("/v1/projects/{project}/merger/open"),
-                &serde_json::json!(project_sync::MergerQuery {requests,git_before}))
+                &serde_json::json!(project_sync::MergerQuery {requests,git_before,timeline:true}))
                 .await.and_then(|value|serde_json::from_value(value)
                     .map_err(|e|Failure {message:e.to_string(),uncertain:false}));
             sender.send(Event::Merger(project,result));

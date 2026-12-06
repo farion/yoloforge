@@ -224,7 +224,13 @@ impl Store {
             observed_ms=$5,retry_after_ms=$6,lease_until_ms=0 WHERE request_id=$7",
             params![next,input.error,input.head,input.factory_head,crate::unix_ms(),
                 crate::unix_ms().saturating_add(10_000),request.to_string()])?;
-        if state!=next || blocker!=input.error {super::sync_targets::changed(&db,job.project)?;}
+        if state!=next || blocker!=input.error {
+            super::git_journal::milestone(&db,job.project,job.integration,
+                if success {wire::MergerIntegrationStep::TargetConfirmed} else {wire::MergerIntegrationStep::TargetBlocked},
+                if success {input.head.as_deref().ok_or(StoreError::Internal)?} else {&job.required},
+                Some((&job.target.branch,&job.target.path)),input.error.as_deref())?;
+            super::sync_targets::changed(&db,job.project)?;
+        }
         db.commit()?;
         self.wake_scheduler();
         Ok(())
@@ -317,6 +323,12 @@ mod database_tests {
             db.query_row(&format!("SELECT ({CONFIRMED_SQL}) FROM project_integrations i WHERE i.sequence=$1"),
                 [sequence],|r|r.get::<_,bool>(0)).unwrap()
         };
+        let timeline=|| {
+            let db=store.0.read().unwrap();
+            let mut view=wire::MergerView::default();
+            super::super::git_journal::page(&db,project.id,None,true,&mut view).unwrap();
+            view.integration_events
+        };
         assert!(!confirmed(),"A cache ACK is not target-main evidence");
         store.main_delivery_tick().unwrap();
         let job=store.next_main_delivery(runner).unwrap().unwrap();
@@ -331,13 +343,19 @@ mod database_tests {
         assert!(store.finish_main_delivery(runner,job.request,wrong).is_err());
         assert!(store.finish_main_delivery(RunnerId::new(),job.request,receipt.clone()).is_err());
         assert!(!confirmed());
+        assert!(timeline().is_empty(),"No timeline success without the actual target receipt");
         store.finish_main_delivery(runner,job.request,receipt.clone()).unwrap();
         assert!(confirmed());
+        let events=timeline();
+        assert!(matches!(events.as_slice(),[event] if event.integration==sequence
+            && matches!(event.step,wire::MergerIntegrationStep::TargetConfirmed)
+            && event.branch.as_deref()==Some("main") && event.commit==head));
         assert!(!store.runner_is_busy(runner).unwrap());
         store.0.get().unwrap().execute("UPDATE project_sync SET head=$1 WHERE project_id=$2",
             params!["c".repeat(40),project.id.to_string()]).unwrap();
         store.finish_main_delivery(runner,job.request,receipt.clone()).unwrap();
         assert!(confirmed(),"Lost confirmation stays idempotent after a later Factory advance");
+        assert_eq!(timeline().len(),1,"Replayed receipts must not duplicate timeline steps");
         store.set_main_target(project.id,wire::SetMainTarget {request_id:RequestId::new(),
             expected_revision:1,runner,path:directory.path().join("different").to_str().unwrap().into()}).unwrap();
         assert!(!confirmed(),"Old destination proof must not cover a new target revision");
