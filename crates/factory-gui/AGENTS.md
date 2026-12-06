@@ -122,6 +122,10 @@ Models, Provider, Skills, Sessions und Tools bleiben englisch.
 - **Icons:** Phosphor über `egui-phosphor` verwenden. Keine Emoji oder zufälligen
   Unicode-Zeichen als Icon-Ersatz. Icon-Aktionen erhalten lokalisierte Tooltips und
   zugängliche Namen. Icons nur einsetzen, wenn sie eine Funktion unterstützen.
+- **Inbox:** projektübergreifend über ein Mail-Icon mit Badge oben im Header
+  öffnen, direkt links neben den Factory-Settings. Kein Inbox-Menüeintrag im
+  Projekt- oder Factory-Bereich. Der Badge verwendet den serverseitigen
+  Inbox-Zähler, nicht die Anzahl der gerade geladenen Listeneinträge.
 - Gemeinsame Abstände und Komponenten zentral ändern und mit Geometrie- und
   Interaktionstests absichern, statt einzelne Ansichten unterschiedlich zu stylen.
 - Toasts nutzen die Statusfarben der Pills: Erfolg grün, Fragen und Hinweise

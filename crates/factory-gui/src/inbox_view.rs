@@ -25,6 +25,29 @@ pub(crate) fn supported(app: &App) -> bool {
     app.snapshot.as_deref().is_some_and(|s|server_supports(s,inbox::CAPABILITY))
 }
 
+pub(crate) fn header(app:&App,ui:&mut egui::Ui)->egui::Response {
+    let count=app.inbox.badge.unwrap_or(0);
+    let label=if count>0 {format!("{} · {count}",crate::tr!("Inbox"))}
+        else {crate::tr!("Inbox").into()};
+    let response=design::flat_icon_button(ui,egui_phosphor::regular::ENVELOPE,
+        &label,design::offline(app.online));
+    if count>0 {
+        let text=if count>99 {"99+".into()} else {count.to_string()};
+        let width=if count>99 {25.0} else {19.0};
+        let badge=egui::Rect::from_min_size(
+            egui::pos2(response.rect.right()-width,response.rect.top()),
+            egui::vec2(width,16.0));
+        ui.painter().rect_filled(badge,8.0,AMBER);
+        ui.painter().text(badge.center(),egui::Align2::CENTER_CENTER,text,
+            egui::FontId::proportional(11.0),egui::Color32::BLACK);
+        #[cfg(test)]
+        ui.data_mut(|data|data.insert_temp(egui::Id::new("test-header-inbox-badge"),(badge,count)));
+    }
+    #[cfg(test)]
+    ui.data_mut(|data|data.insert_temp(egui::Id::new("test-header-inbox"),response.rect));
+    response
+}
+
 impl State {
     fn serial(&mut self) -> u64 {self.serial=self.serial.wrapping_add(1);self.serial}
 
@@ -205,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn inbox_is_global_replaces_notifications_and_works_without_selected_project() {
+    fn inbox_is_global_via_header_mail_icon_not_a_menu_entry_and_works_without_project() {
         assert!(Page::Questions.global());
         for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
             let mut app=crate::tests::fixture();
@@ -225,10 +248,19 @@ mod tests {
                 egui::Id::new((group,page))));
             assert!(rect("test-project-navigation",Page::Questions).is_none());
             assert!(rect("test-factory-navigation",Page::Notifications).is_none());
-            let inbox=rect("test-factory-navigation",Page::Questions).unwrap();
-            let overview=rect("test-factory-navigation",Page::Overview).unwrap();
-            assert_eq!(inbox.width(),overview.width());
-            assert!(inbox.top()>overview.bottom());
+            assert!(rect("test-factory-navigation",Page::Questions).is_none());
+            let inbox=ctx.data(|data|data.get_temp::<egui::Rect>(
+                egui::Id::new("test-header-inbox"))).unwrap();
+            let settings=ctx.data(|data|data.get_temp::<egui::Rect>(
+                egui::Id::new("test-header-settings"))).unwrap();
+            assert!(inbox.right()<settings.left(),"Mail icon sits immediately left of Factory settings");
+            assert!((settings.left()-inbox.right()-ctx.style().spacing.item_spacing.x).abs()<0.1);
+            assert!((inbox.center().y-settings.center().y).abs()<0.1);
+            let (badge,count)=ctx.data(|data|data.get_temp::<(egui::Rect,u64)>(
+                egui::Id::new("test-header-inbox-badge"))).unwrap();
+            assert_eq!(count,27);
+            assert!(inbox.contains_rect(badge));
+            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(inbox));
             assert_eq!(app.inbox.query.as_ref().unwrap().project,None);
             let query=app.inbox.query.clone().unwrap();
             let serial=app.inbox.loading.as_ref().unwrap().0;
@@ -245,7 +277,7 @@ mod tests {
             assert!(app.settings.project.is_none());
             app.set_page(Page::Overview);
             let _=draw(&mut app,crate::tests::click_events(inbox.center()));
-            assert_eq!(app.page(),Page::Questions,"Inbox opens from global navigation");
+            assert_eq!(app.page(),Page::Questions,"Inbox opens from the header mail icon");
         }
     }
 
