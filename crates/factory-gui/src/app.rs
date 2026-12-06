@@ -26,6 +26,81 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn pending_discussion_continuation_opens_existing_history_without_runner_progress() {
+        let mut app=crate::tests::fixture();
+        let mut context=app.snapshot.as_ref().unwrap().as_ref().clone();
+        context.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        context.questions.clear();
+        let root=context.commands[0].id;
+        context.commands[0].state=CommandState::Succeeded;
+        let mut pending=context.commands[0].clone();
+        pending.id=CommandId::new();
+        pending.state=CommandState::Pending;
+        pending.created_unix_ms+=1;
+        pending.agent_progress=None;
+        pending.result=None;
+        let spec=pending.agent_spec.as_mut().unwrap();
+        spec.read_only=true;
+        spec.discussion=true;
+        spec.manual_turn=true;
+        spec.continuation=Some(SessionContinuation {root_command_id:root,previous_command_id:root});
+        spec.prompt="Kann das jetzt umgesetzt werden?".into();
+        let pending_id=pending.id;
+        context.commands.push(pending);
+        let intent=&mut context.tickets[0];
+        intent.status=TicketState::DiscussionPreparing;
+        intent.execution_command=Some(pending_id);
+        let id=intent.id;
+        let mut list=context.clone();
+        list.commands.retain(|c|c.id==pending_id);
+        app.snapshot=Some(std::sync::Arc::new(list));
+        app.view_intent(id);
+        app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands,
+            streams:context.streams,questions:vec![],next_before:None,
+        })));
+        app.receive();
+        assert_eq!(app.tabs.len(),1);
+        let tab=&app.tabs[0];
+        assert_eq!(tab.root,root,"A queued continuation must not open an empty Intent placeholder");
+        assert!(!tab.awaiting_session);
+        assert_eq!(tab.selected_execution,Some(pending_id));
+        assert_eq!(tab.archive_sources(app.snapshot.as_ref().unwrap()),vec![root]);
+        app.poll_tabs();
+        let (request,mode)=app.tabs[0].loading[&root];
+        assert_eq!(mode,ArchiveRead::Latest);
+        app.backend.emit_for_test(Event::Archive(root,request,mode,Ok(Box::new(ArchiveWindow {
+            status:None,
+            entries:vec![ArchivedMessage {sequence:40,sample_revision:1,captured_unix_ms:1,
+                message:serde_json::json!({"id":"previous-answer","type":"assistant","text":"Bisherige Diskussion"})}],
+            positions:BTreeMap::from([(40,40)]),next_after:40,next_before:Some(40),
+            latest_sequence:40,more_newer:false,
+        }))));
+        app.receive();
+        assert_eq!(app.tabs[0].archives[&root].len(),1);
+        assert_eq!(app.tabs[0].older_archive(app.snapshot.as_ref().unwrap()),Some((root,Some(40))));
+        let ctx=app.backend.context().clone();
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+            let mut text=Vec::new();
+            for _ in 0..3 {
+                let output=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                    ..Default::default()
+                },|ctx|app.draw_shell(ctx));
+                text.clear();
+                for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            }
+            assert!(text.iter().any(|line|line.contains("Bisherige Diskussion")),
+                "The existing discussion must actually be visible at {size:?}");
+        }
+        assert!(app.settings.pending.is_empty(),"Reading history must not replay or approve the prompt");
+        let snapshot=app.snapshot.as_ref().unwrap();
+        let queued=snapshot.commands.iter().find(|c|c.id==pending_id).unwrap();
+        assert_eq!(queued.state,CommandState::Pending);
+        assert!(queued.agent_spec.as_ref().is_some_and(|s|s.discussion&&s.read_only));
+    }
+
+    #[test]
     fn indexed_intent_opens_only_after_targeted_context_and_survives_small_state_updates() {
         let mut app=crate::tests::fixture();
         let original=app.snapshot.as_ref().unwrap().as_ref().clone();
