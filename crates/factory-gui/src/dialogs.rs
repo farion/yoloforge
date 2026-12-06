@@ -2285,6 +2285,8 @@ impl QuestionAnswer {
 #[derive(Default)]
 pub(crate) struct SessionPromptFooter {
     pub(crate) details: String,
+    pub(crate) discussion: Option<(CommandId, Option<&'static str>)>,
+    pub(crate) discussion_action: Option<DiscussionAction>,
     indicator: Option<crate::conversation::WorkingIndicator>,
 }
 
@@ -2296,6 +2298,20 @@ impl SessionPromptFooter {
             egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let response = submit.map(|blocked| design::accent_button(ui, egui::Button::new(crate::tr!("Senden")),
                 blocked, BLUE.gamma_multiply(0.7)));
+            if submit.is_some() {
+                if let Some((_root, blocked)) = self.discussion {
+                    for (label, action) in [
+                        (crate::tr!("Abschließen"), DiscussionAction::Close),
+                        (crate::tr!("Umsetzen"), DiscussionAction::Implement),
+                    ] {
+                        let button=design::button(ui,egui::Button::new(label),blocked);
+                        #[cfg(test)]
+                        ui.data_mut(|d|d.insert_temp(egui::Id::new(("test-discussion-footer-action",_root,
+                            matches!(action,DiscussionAction::Implement))),(button.rect,button.enabled())));
+                        if button.clicked() {self.discussion_action=Some(action);}
+                    }
+                }
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 self.indicator = Some(crate::conversation::WorkingIndicator::reserve(ui));
                 if !self.details.is_empty() {

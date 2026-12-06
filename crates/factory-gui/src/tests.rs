@@ -1228,7 +1228,7 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
-    assert_status(s, input);
+    assert_status(s, crate::tr!("Diskussion: Entscheidung benötigt"));
     assert!(!command_waits_for_answer(s, &s.commands[0]));
     assert!(inbox_discussions(s, s.tickets[0].project_id).iter().any(|entry| entry.open));
 
@@ -1236,7 +1236,7 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     let mut previous_question = s.questions.pop().unwrap();
     previous_question.state = QuestionState::Answered;
     s.questions.push(previous_question.clone());
-    assert_status(s, input);
+    assert_status(s, crate::tr!("Diskussion: Entscheidung benötigt"));
     s.questions.clear();
 
     previous_question.state = QuestionState::Pending;
@@ -1560,7 +1560,155 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
 }
 
 #[test]
-fn completed_discussion_waits_for_a_reply_and_keeps_explicit_menu_actions() {
+fn discussion_decision_footer_has_secondary_exits_without_replacing_send() {
+    use crate::i18n::{set_language,Language};
+    for language in [Language::German,Language::English] {
+        set_language(language);
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
+            for implement in [true,false] {
+                let mut app=fixture();
+                let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                s.server_capabilities.extend([DISCUSSION_CAPABILITY.into(),MANUAL_SESSION_CAPABILITY.into()]);
+                s.questions.clear();
+                let root=s.commands[0].id;
+                let command=&mut s.commands[0];
+                command.state=CommandState::Succeeded;
+                command.agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
+                command.agent_progress.as_mut().unwrap().summary="The agreed requirements are complete.".into();
+                command.agent_spec.as_mut().unwrap().discussion=true;
+                s.manual_sessions.push(root);
+                s.tickets[0].execution_command=Some(root);
+                s.tickets[0].status=TicketState::InProgress;
+                s.tickets[0].routing_note=DISCUSSION_OPEN_NOTE.into();
+                let ticket=s.tickets[0].id;
+                app.view_intent(ticket);
+                let ctx=app.backend.context().clone();
+                let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+                    events,screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                    ..Default::default()
+                },|ctx|app.draw_shell(ctx));
+                for _ in 0..3 {let _=draw(&mut app,vec![]);}
+                let output=draw(&mut app,vec![]);
+                let control=|action|ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(
+                    egui::Id::new(("test-discussion-footer-action",root,action)))).unwrap();
+                let submit=ctx.data(|d|d.get_temp::<egui::Rect>(
+                    egui::Id::new(("test-session-prompt-submit",root)))).unwrap();
+                let panel=ctx.data(|d|d.get_temp::<egui::Rect>(
+                    egui::Id::new(("test-session-prompt-panel",root)))).unwrap();
+                let (apply,close)=(control(true),control(false));
+                assert!(apply.1 && close.1);
+                for rect in [apply.0,close.0,submit] {assert!(panel.contains_rect(rect));}
+                assert!(apply.0.right()<close.0.left() && close.0.right()<submit.left());
+                assert!(apply.0.y_range().intersects(submit.y_range()) && close.0.y_range().intersects(submit.y_range()));
+                for (rect,primary) in [(apply.0,false),(close.0,false),(submit,true)] {
+                    let accented=output.shapes.iter().any(|shape|matches!(&shape.shape,
+                        egui::Shape::Rect(r) if r.fill==crate::app::BLUE.gamma_multiply(0.7)
+                            && r.rect.expand(1.0).contains_rect(rect)));
+                    assert_eq!(accented,primary,"Only Send is the primary action");
+                }
+                assert!(app.settings.pending.is_empty(),"A completed discussion never approves itself");
+                let _=draw(&mut app,click_events(control(implement).0.center()));
+                let [request]=app.settings.pending.as_slice() else {panic!("Expected one explicit decision")};
+                assert_eq!(request.path,format!("/v1/tasks/{ticket}/discussion"));
+                assert_eq!(request.body["action"],if implement {"implement"} else {"close"});
+                let _=draw(&mut app,vec![]);
+                assert!(!control(true).1 && !control(false).1);
+                assert!(!ctx.data(|d|d.get_temp::<bool>(
+                    egui::Id::new(("test-session-prompt-enabled",root)))).unwrap());
+                let _=draw(&mut app,click_events(control(implement).0.center()));
+                assert_eq!(app.settings.pending.len(),1,"No duplicate decision while pending");
+            }
+        }
+    }
+    set_language(Language::German);
+}
+
+#[test]
+fn discussion_footer_exits_require_a_finished_turn_without_questions_and_preserve_drafts() {
+    for case in ["running","native-question","plain-question","unknown","empty-summary","draft"] {
+        let mut app=fixture();
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.server_capabilities.extend([DISCUSSION_CAPABILITY.into(),MANUAL_SESSION_CAPABILITY.into()]);
+        if case!="native-question" {s.questions.clear();}
+        let root=s.commands[0].id;
+        let c=&mut s.commands[0];
+        c.state=CommandState::Succeeded;
+        c.agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
+        c.agent_progress.as_mut().unwrap().summary="Requirements agreed.".into();
+        c.agent_spec.as_mut().unwrap().discussion=true;
+        match case {
+            "running"=>{c.state=CommandState::Accepted;c.agent_progress.as_mut().unwrap().phase=AgentPhase::Running;},
+            "unknown"=>{c.state=CommandState::Accepted;c.agent_progress.as_mut().unwrap().phase=AgentPhase::Unknown;},
+            "plain-question"=>c.agent_progress.as_mut().unwrap().summary="Welche Variante möchtest du?".into(),
+            "empty-summary"=>c.agent_progress.as_mut().unwrap().summary.clear(),
+            _=>{},
+        }
+        s.manual_sessions.push(root);
+        s.tickets[0].execution_command=Some(root);
+        s.tickets[0].routing_note=DISCUSSION_OPEN_NOTE.into();
+        let ticket=s.tickets[0].id;
+        app.view_intent(ticket);
+        let ctx=app.backend.context().clone();
+        let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+            events,screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(820.0,560.0))),
+            ..Default::default()
+        },|ctx|app.draw_shell(ctx));
+        for _ in 0..3 {let _=draw(&mut app,vec![]);}
+        if case=="draft" {app.session_prompts.get_mut(&root).unwrap().draft.prompt="Noch nicht gesendeter Entwurf".into();}
+        let output=draw(&mut app,vec![]);
+        if case=="draft" {
+            for implement in [true,false] {
+                let (rect,enabled)=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(
+                    egui::Id::new(("test-discussion-footer-action",root,implement)))).unwrap();
+                assert!(!enabled);
+                let reason=crate::tr!("Sende deinen Entwurf zuerst oder leere das Eingabefeld.");
+                assert_hover_tooltip(&ctx,rect.center(),reason,|events|draw(&mut app,events));
+                let _=draw(&mut app,click_events(rect.center()));
+                assert!(app.settings.pending.is_empty());
+            }
+            if case=="draft" {
+                assert_eq!(app.session_prompts[&root].draft.prompt,"Noch nicht gesendeter Entwurf");
+            }
+        } else {
+            let mut labels=vec![];
+            for shape in output.shapes {shape_text(&shape.shape,&mut labels);}
+            assert!(!labels.iter().any(|label|label==crate::tr!("Umsetzen") || label==crate::tr!("Abschließen")),"{case}");
+            assert!(app.settings.pending.is_empty());
+        }
+    }
+}
+
+#[test]
+fn discussion_footer_offline_actions_explain_the_disabled_state() {
+    let app=fixture();
+    let ctx=app.backend.context().clone();
+    let root=app.snapshot.as_ref().unwrap().commands[0].id;
+    let blocked=crate::design::offline(false);
+    let draw=|events|ctx.run(egui::RawInput {events,
+        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(820.0,560.0))),
+        ..Default::default()
+    },|ctx| {
+        egui::CentralPanel::default().show(ctx,|ui| {
+            let mut footer=crate::dialogs::SessionPromptFooter::default();
+            footer.discussion=Some((root,blocked));
+            let (_,submit)=crate::dialogs::session_prompt_bar(ui,root,&mut footer,blocked,|ui|ui.label("Draft"));
+            assert!(!submit.enabled());
+            assert!(footer.discussion_action.is_none());
+            footer.paint(false);
+        });
+    });
+    for _ in 0..3 {let _=draw(vec![]);}
+    for implement in [true,false] {
+        let (rect,enabled)=ctx.data(|d|d.get_temp::<(egui::Rect,bool)>(
+            egui::Id::new(("test-discussion-footer-action",root,implement)))).unwrap();
+        assert!(!enabled);
+        assert_hover_tooltip(&ctx,rect.center(),blocked.unwrap(),draw);
+        let _=draw(click_events(rect.center()));
+    }
+}
+
+#[test]
+fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
     for (main, action, size) in [
         (true, "implement", egui::vec2(1360.0, 900.0)),
         (false, "close", egui::vec2(820.0, 560.0)),
@@ -1609,7 +1757,7 @@ fn completed_discussion_waits_for_a_reply_and_keeps_explicit_menu_actions() {
         let text = texts(&completed_turn);
         assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")));
         assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+        assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Entscheidung benötigt")));
         let panel = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-session-prompt-panel", root)))).unwrap();
         let title = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title"))).unwrap();
         let pill = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-intent-title-pill"))).unwrap();
@@ -1670,6 +1818,8 @@ fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() 
         let command = &mut snapshot.commands[0];
         command.state = CommandState::Succeeded;
         command.agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+        command.agent_progress.as_mut().unwrap().summary =
+            "Drei Möglichkeiten. Welche Variante möchtest du?".into();
         let spec = command.agent_spec.as_mut().unwrap();
         spec.discussion = true;
         spec.read_only = true;
@@ -1697,7 +1847,8 @@ fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() 
         for shape in output.shapes { shape_text(&shape.shape, &mut text); }
         assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
         assert!(!text.iter().any(|label| label == crate::tr!("Umsetzung starten")
-            || label == crate::tr!("Diskussion: Umsetzung einreihen")));
+            || label == crate::tr!("Diskussion: Umsetzung einreihen")
+            || label == crate::tr!("Umsetzen") || label == crate::tr!("Abschließen")));
         assert!(app.settings.pending.is_empty(), "A proposal must not trigger implementation");
         let reply = "Bitte die Vor- und Nachteile der drei Varianten zuerst erklären.";
         app.session_prompts.get_mut(&root).unwrap().draft.prompt = reply.into();
@@ -3188,7 +3339,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     }
     assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
-    // A finished proposal still awaits the user's reply, even without a native Form.
+    // A finished proposal still awaits the user's explicit decision.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
@@ -3205,7 +3356,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
         shape_text(&shape.shape, &mut labels);
     }
     assert!(!labels.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
+    assert!(labels.iter().any(|label| label == crate::tr!("Diskussion: Entscheidung benötigt")));
     assert_eq!(status_icons(output), [(QUESTION.to_owned(), AMBER)]);
     let row = overview_row();
     assert_hover_tooltip(&ctx, egui::pos2(row.right() - 26.0, row.center().y),
@@ -3770,7 +3921,7 @@ fn implementation_label_requires_running_evidence_and_manual_idle_is_discussion(
     s.commands[0].state=CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
     s.manual_sessions.push(s.commands[0].session_root());
-    assert_eq!(task_display_status(&s,&s.tickets[0]),"Diskussion: Antwort benötigt");
+    assert_eq!(task_display_status(&s,&s.tickets[0]),"Diskussion: Entscheidung benötigt");
 }
 
 #[test]
@@ -7289,8 +7440,8 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     let mut text = Vec::new();
     for shape in &output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(!text.iter().any(|label| label == crate::tr!("Diskussion: Umsetzung einreihen")));
-    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Antwort benötigt")));
-    assert!(text.iter().any(|label| label == crate::tr!("Antworte in der Session, um die Diskussion fortzusetzen. Eine Umsetzung braucht deine ausdrückliche Freigabe.")));
+    assert!(text.iter().any(|label| label == crate::tr!("Diskussion: Entscheidung benötigt")));
+    assert!(text.iter().any(|label| label == crate::tr!("Wähle in der Session „Umsetzen“ oder „Abschließen“, oder setze die Diskussion mit „Senden“ fort.")));
     let button: egui::Rect = ctx.data(|d| d.get_temp(egui::Id::new(("test-discussion-inbox-open", root)))).unwrap();
     let _ = draw(&mut app, click_events(button.center()));
     assert!(app.dialog.is_none());

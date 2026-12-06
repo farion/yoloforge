@@ -345,7 +345,7 @@ fn card<'a>(s: &'a Snapshot, ticket: &'a Ticket) -> Card<'a> {
         || is_implementer(c) && matches!(c.state, CommandState::Pending | CommandState::Accepted));
     let waiting = current.is_some_and(|c| crate::model::command_waits_for_answer(s, c))
         || (ticket.routing_note == factory_protocol::DISCUSSION_OPEN_NOTE
-            && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Umsetzung einreihen")]
+            && [crate::tr!("Diskussion: Antwort benötigt"), crate::tr!("Diskussion: Entscheidung benötigt")]
                 .contains(&task_display_status(s, ticket)));
     let retry_wait = command.is_none() && task_status(s, ticket) == crate::tr!("Wartet auf Wiederholung");
     let delivery_retry = delivery_retry_pending(ticket);
