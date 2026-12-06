@@ -54,6 +54,14 @@ Container eingerichtet. Datenbanktests werden nur nach ausdrücklicher
 Freigabe gestartet; Compile- und zustandslose Git-Tests ersetzen keinen
 vollständig geprüften Datenbank-Rollout.
 
+Ein laufender automatischer Ziel-main-Abgleich ist kein Aufmerksamkeitsfall.
+Eine gelbe Intent-Meldung entsteht erst bei einem konkreten Blocker, etwa
+fehlendem Ziel oder lokalen Änderungen. Nach bestätigtem Abschluss wechselt
+die Overview sofort nach „Erledigt“ und zeigt die Karte dort zwei Minuten;
+historische Merger-Ausgaben dürfen diese Einordnung nicht überstimmen.
+Auch die paginierte Overview liefert diese jüngsten Abschlüsse innerhalb ihrer
+normalen Seitengrenze. Dafür müssen Server und Desktop-GUI aktualisiert werden.
+
 ### Projekt-Merger in der Factory
 
 Der Merger läuft als Aufgabe in `factoryd` und nutzt dieselbe bereits vorhandene

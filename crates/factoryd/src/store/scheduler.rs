@@ -16,6 +16,9 @@ const DEPENDENCY_CHECK_SQL: &str = "WITH RECURSIVE reachable(id) AS (
 
 // Capacity is a property of the current assignment and outstanding commands,
 // not the amount of historical intent data. Count a stream at most once.
+// Controller mappings only identify the current Orchestrator. Replaced
+// controllers may still have uncertain commands: their role must also fence
+// them out, without retiring, replaying or changing those executions.
 const CAPACITY_SQL: &str = "WITH eligible AS (
     SELECT s.id,s.runner_id FROM streams s WHERE s.project_id=$1
         AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=s.id)
@@ -25,10 +28,11 @@ const CAPACITY_SQL: &str = "WITH eligible AS (
     ), active AS (
     SELECT s.runner_id FROM eligible s WHERE
         EXISTS(SELECT 1 FROM commands c LEFT JOIN command_agents a ON a.command_id=c.id
-            WHERE c.stream_id=s.id AND c.state IN ('pending','accepted') AND COALESCE(a.role,'')<>$2)
+            WHERE c.stream_id=s.id AND c.state IN ('pending','accepted')
+                AND COALESCE(a.role,'') NOT IN ($2,'orchestrator'))
         OR (
             NOT EXISTS(SELECT 1 FROM commands c JOIN command_agents a ON a.command_id=c.id
-                WHERE c.stream_id=s.id AND c.state IN ('pending','accepted') AND a.role=$2)
+                WHERE c.stream_id=s.id AND c.state IN ('pending','accepted') AND a.role IN ($2,'orchestrator'))
             AND NOT EXISTS(SELECT 1 FROM scheduler_runs r
                 JOIN commands c ON c.id=COALESCE(r.agent_id,r.prepare_id)
                 WHERE r.stream_id=s.id AND (c.state IN ('failed','cancelled')
@@ -114,10 +118,55 @@ mod relational_scheduler_query_tests {
         for excluded in ["directs","orchestrators","supervisor_policies","validation_controllers"] {
             assert!(CAPACITY_SQL.contains(excluded));
         }
+        assert!(CAPACITY_SQL.contains("COALESCE(a.role,'') NOT IN ($2,'orchestrator')"));
+        assert!(CAPACITY_SQL.contains("a.role IN ($2,'orchestrator')"));
     }
 
     // Database-backed regression: compile-checked, not run without permission
     // to start test databases. Fixtures are query-local, not persisted JSON.
+    #[test]
+    #[ignore = "Requires explicit permission to start a test database"]
+    fn replaced_orchestrators_do_not_consume_implementer_capacity_but_uncertain_implementers_do() {
+        let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();
+        let fixtures="WITH streams(id,project_id,runner_id) AS (VALUES
+                ('old-a','p','server'),('old-b','p','server'),('discussion','p','local'),
+                ('uncertain-worker','p','local'),('mixed','p','local'),('current','p','server'),
+                ('foreign','other','server'),('merging','p','local')),
+            directs(stream_id) AS (SELECT NULL::text WHERE false),
+            orchestrators(stream_id) AS (VALUES ('current')),
+            supervisor_policies(stream_id) AS (SELECT NULL::text WHERE false),
+            validation_controllers(stream_id) AS (SELECT NULL::text WHERE false),
+            commands(id,stream_id,state) AS (VALUES
+                ('old-a','old-a','accepted'),('old-b','old-b','accepted'),
+                ('discussion','discussion','accepted'),('uncertain-worker','uncertain-worker','accepted'),
+                ('mixed-control','mixed','accepted'),('mixed-worker','mixed','pending'),
+                ('current','current','accepted'),('foreign','foreign','accepted'),
+                ('merger','merging','accepted')),
+            command_agents(command_id,role) AS (VALUES
+                ('old-a','orchestrator'),('old-b','orchestrator'),('discussion',''),
+                ('uncertain-worker',''),('mixed-control','orchestrator'),('mixed-worker',''),
+                ('current','orchestrator'),('foreign',''),('merger',$2::text)),
+            tickets(id,project_id,status) AS (VALUES ('linked','p','in_progress')),
+            stream_tickets(stream_id,ticket_id) AS (VALUES ('old-b','linked'),('merging','linked')),
+            scheduler_runs(stream_id,agent_id,prepare_id) AS
+                (SELECT NULL::text,NULL::text,NULL::text WHERE false), eligible AS (";
+        let sql=CAPACITY_SQL.replacen("WITH eligible AS (",fixtures,1);
+        let counts=db.prepare(&sql).unwrap().query_map(params!["p",MERGER_ROLE],|row| {
+            Ok((row.get::<_,String>("runner_id")?,row.get::<_,usize>("active")?))
+        }).unwrap().collect::<pg::Result<BTreeMap<_,_>>>().unwrap();
+        assert_eq!(counts,BTreeMap::from([("local".into(),3)]));
+        // The live incident has only the discussion; old controller commands
+        // remain present and accepted, but two implementation slots are free.
+        let incident=sql.replace("('uncertain-worker','uncertain-worker','accepted')",
+                "('uncertain-worker','uncertain-worker','succeeded')")
+            .replace("('mixed-worker','mixed','pending')","('mixed-worker','mixed','succeeded')");
+        let count=db.prepare(&incident).unwrap().query_map(params!["p",MERGER_ROLE],|row| {
+            row.get::<_,usize>("active")
+        }).unwrap().collect::<pg::Result<Vec<_>>>().unwrap().into_iter().sum::<usize>();
+        assert_eq!(count,1);
+        assert_eq!(3-count,2);
+    }
+
     #[test]
     fn relational_scheduler_capacity_preserves_previous_decision_matrix() {
         let db=Connection::open_test(std::path::Path::new(":memory:")).unwrap();

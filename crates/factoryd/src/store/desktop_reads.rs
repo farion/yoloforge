@@ -137,7 +137,7 @@ impl Store {
             {
                 let page = self.intent_list_selected(project,IntentQuery { bucket:query.bucket,q:query.q.clone(),
                     before_time:query.before_key,before_id:query.before_id.as_ref()
-                        .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse)?;
+                        .map(|id|id.parse().map_err(|_|StoreError::Invalid("Invalid intent cursor"))).transpose()? },limit,query.reverse,query.view=="overview")?;
                 let edge = page.next.map(|c|PageCursor {sort_key:c.created_unix_ms,id:c.id.to_string()});
                 let anchor = |row: &IntentRow| PageCursor {sort_key:row.created_unix_ms,id:row.id.to_string()};
                 if query.reverse {
@@ -373,10 +373,10 @@ impl Store {
     }
 
     pub fn intent_list(&self, project: ProjectId, query: IntentQuery) -> Result<IntentPage> {
-        self.intent_list_selected(Some(project),query,PAGE_SIZE,false)
+        self.intent_list_selected(Some(project),query,PAGE_SIZE,false,false)
     }
 
-    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool) -> Result<IntentPage> {
+    fn intent_list_selected(&self, project: Option<ProjectId>, query: IntentQuery,limit: usize,reverse: bool,recent: bool) -> Result<IntentPage> {
         validate_query(&query)?;
         let mut db = self.0.read().map_err(|_| StoreError::Internal)?;
         let tx = db.read_transaction()?;
@@ -389,18 +389,23 @@ impl Store {
         // no-search case; there is no OFFSET and no optional-filter OR.
         let mut sql = format!("SELECT t.id
             FROM tickets t JOIN active_projects p ON p.id=t.project_id
-            WHERE {} AND {}=$2
+            WHERE {} AND {}
             AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
-            if project.is_some() {"t.project_id=$1"} else {"$1::text IS NULL"}, BUCKET_SQL);
+            if project.is_some() {"t.project_id=$1"} else {"$1::text IS NULL"},
+            if recent {format!("({BUCKET_SQL}=$2 OR (t.status='done' AND t.updated_ms>$3::bigint AND {BUCKET_SQL}='archive'))")}
+            else {format!("{BUCKET_SQL}=$2")});
         use crate::database::ToValue;
         let mut values = vec![project.map(|id|id.to_string()).to_value(),query.bucket.as_str().to_value()];
+        if recent {values.push(crate::unix_ms().saturating_sub(120_000).to_value());}
         if query.bucket==Bucket::Draft {
             sql.push_str(" AND t.draft");
         }
         if let (Some(time), Some(id)) = (query.before_time, query.before_id) {
+            let first=values.len()+1;
             values.push(time.to_value());
             values.push(id.to_string().to_value());
-            sql.push_str(if reverse {" AND (t.created_ms,t.id)>($3::bigint,$4)"} else {" AND (t.created_ms,t.id)<($3::bigint,$4)"});
+            let op=if reverse {">"} else {"<"};
+            sql.push_str(&format!(" AND (t.created_ms,t.id){op}(${first}::bigint,${})",first+1));
         }
         if !query.q.trim().is_empty() {
             values.push(query.q.to_value());
@@ -732,6 +737,48 @@ fn session_page(tx: &Transaction<'_>,query: &ViewQuery,project: Option<ProjectId
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Requires explicit permission to start a test database"]
+    fn overview_retains_recent_completions_in_a_bounded_page_without_changing_active_tasks() {
+        let directory=tempfile::tempdir().unwrap();
+        let store=Store::open_test(&directory.path().join("overview.db")).unwrap();
+        let project=store.create_project(CreateProject {request_id:RequestId::new(),
+            name:"Completed flow".into(),key:None,logo:None,repository:"factory:managed".into(),
+            base_branch:"main".into(),runner_mapping:None}).unwrap();
+        let create=|title:&str|store.create_ticket(CreateTicket {request_id:RequestId::new(),
+            project_id:project.id,title:title.into(),description:String::new(),
+            acceptance_criteria:String::new(),priority:1}).unwrap();
+        let active=create("Active");
+        let expired=create("Expired");
+        let recent=create("Completed");
+        let now=crate::unix_ms();
+        let db=store.0.get().unwrap();
+        for (ticket,time) in [(&active,1),(&expired,2),(&recent,3)] {
+            db.execute("UPDATE tickets SET created_ms=$1 WHERE id=$2",
+                params![time,ticket.id.to_string()]).unwrap();
+        }
+        for (ticket,time) in [(&expired,now-120_001),(&recent,now)] {
+            db.execute("UPDATE tickets SET status='done',routing_note=$1,updated_ms=$2 WHERE id=$3",
+                params![INTEGRATION_CONFIRMED_NOTE,time,ticket.id.to_string()]).unwrap();
+        }
+        drop(db);
+        let query=ViewQuery {view:"overview".into(),project:Some(project.id),
+            page_size:Some(1),..Default::default()};
+        let first=store.desktop_view(&query).unwrap();
+        assert_eq!(first.rows.len(),1);
+        assert_eq!(first.rows[0].id,recent.id);
+        assert_eq!(first.rows[0].status,TicketState::Done);
+        let cursor=first.next.unwrap();
+        let next=store.desktop_view(&ViewQuery {before_key:Some(cursor.sort_key),before_id:Some(cursor.id),
+            ..query.clone()}).unwrap();
+        assert_eq!(next.rows.len(),1);
+        assert_eq!(next.rows[0].id,active.id);
+        assert!(next.next.is_none());
+        let tasks=store.desktop_view(&ViewQuery {view:"tasks".into(),..query}).unwrap();
+        assert_eq!(tasks.rows.iter().map(|t|t.id).collect::<Vec<_>>(),vec![active.id]);
+        assert!(serde_json::to_vec(&first.rows).unwrap().len()<200_000);
+    }
+
     #[test]
     fn stateless_inbox_uses_the_same_actionable_states_as_the_desktop() {
         let sql=inbox_candidates_sql();

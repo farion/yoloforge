@@ -56,7 +56,7 @@ mod tests {
     fn stateless_missing_target_and_delivery_failures_always_explain_a_recovery_action() {
         assert!(blocker(None).contains("festlegen"));
         assert!(blocker(Some(("runner".into(),"/main".into(),false,None))).contains("erneut speichern"));
-        assert!(blocker(Some(("runner".into(),"/main".into(),true,None))).contains("starten oder aktualisieren"));
+        assert!(blocker(Some(("runner".into(),"/main".into(),true,None))).contains("automatisch"));
         assert!(blocker(Some(("runner".into(),"/main".into(),true,Some("Lokale Änderungen sichern".into()))))
             .contains("Lokale Änderungen sichern"));
     }
@@ -72,7 +72,7 @@ pub(super) fn blocker(row: Option<(String,String,bool,Option<String>)>) -> Strin
         None=>"Ziel-main ist nicht eindeutig festgelegt. Den Ziel-Runner und seine registrierte Arbeitskopie über die Projekt-main-target-Einstellung festlegen; der Factory-Merge bleibt erhalten.".into(),
         Some((_,_,false,_))=>"Der konfigurierte Zielbranch passt nicht mehr zum Projekt. Die main-target-Einstellung für den aktuellen Basisbranch erneut speichern.".into(),
         Some((runner,path,_,Some(reason)))=>format!("Integration in Ziel-main ({path}, Runner {runner}) blockiert: {reason}"),
-        Some((runner,path,_,None))=>format!("Factory-Merge gespeichert; Bestätigung aus Ziel-main ({path}) fehlt. Ziel-Runner {runner} mit Unterstützung für verified-target-main-v1 starten oder aktualisieren; die Übernahme wird automatisch ausgeführt."),
+        Some((runner,path,_,None))=>format!("Factory-Merge gespeichert; die Übernahme und Prüfung von Ziel-main ({path}) durch Runner {runner} folgt automatisch."),
     }
 }
 
@@ -380,6 +380,16 @@ mod database_tests {
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
     fn postgres_intent_stays_open_until_target_main_receipt_and_repairs_legacy_false_done() {
+        check_intent_completion(true);
+    }
+
+    #[test]
+    #[ignore = "Requires explicit permission to start a test database"]
+    fn postgres_automatic_main_delivery_does_not_raise_attention() {
+        check_intent_completion(false);
+    }
+
+    fn check_intent_completion(repair_legacy: bool) {
         let directory=tempfile::tempdir().unwrap();
         let store=Store::open_test(&directory.path().join("intent-main.db")).unwrap();
         let project=store.create_project(CreateProject {request_id:RequestId::new(),name:"Done gate".into(),
@@ -429,15 +439,27 @@ mod database_tests {
             super::super::tasks::set_publication_state(&db,&owner,approval_id,TicketState::Done,
                 "A successful Factory result alone must not finish this").unwrap();
             assert_eq!(super::super::relational::load_visible_ticket(&db,ticket.id).unwrap().status,TicketState::InProgress);
+            assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM events
+                WHERE aggregate_id=$1 AND kind='intent.attention_required')",
+                [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),
+                "Automatic target-main delivery is progress, not an actionable problem");
             // Reproduce the exact status written by the old faulty implementation.
-            db.execute("UPDATE tickets SET status='done',routing_note='Ergebnis im Factory-Stand bestätigt.' WHERE id=$1",
-                [ticket.id.to_string()]).unwrap();
+            if repair_legacy {
+                db.execute("UPDATE tickets SET status='done',routing_note='Ergebnis im Factory-Stand bestätigt.' WHERE id=$1",
+                    [ticket.id.to_string()]).unwrap();
+            }
             assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
                 [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
             db.commit().unwrap();
         }
         store.main_delivery_tick().unwrap();
         store.merger_tick().unwrap();
+        if !repair_legacy {
+            let db=store.0.read().unwrap();
+            assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM events
+                WHERE aggregate_id=$1 AND kind='intent.attention_required')",
+                [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap());
+        }
         let read=|| {
             let db=store.0.read().unwrap();
             super::super::relational::load_visible_ticket(&db,ticket.id).unwrap()
