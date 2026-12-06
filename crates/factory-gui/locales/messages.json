@@ -26,7 +26,7 @@
   "Sende deinen Entwurf zuerst oder leere das Eingabefeld.": ["Sende deinen Entwurf zuerst oder leere das Eingabefeld.", "Send your draft first or clear the input field."],
   "Wähle in der Session „Umsetzen“ oder „Abschließen“, oder setze die Diskussion mit „Senden“ fort.": ["Wähle in der Session „Umsetzen“ oder „Abschließen“, oder setze die Diskussion mit „Senden“ fort.", "Choose “Implement” or “Close” in the session, or continue the discussion with “Send”."],
   "Factory und Runner für bestätigtes Ziel-main gemeinsam aktualisieren.": ["Factory und Runner für bestätigtes Ziel-main gemeinsam aktualisieren.", "Update Factory and Runner together for verified target-main delivery."],
-  "Wartet auf Ziel-main": ["Wartet auf Ziel-main", "Waiting for target main"],
+  "Zielbranch wird abgeglichen": ["Zielbranch wird abgeglichen", "Reconciling target branch"],
   "Der Prompt fehlt bisher in Verlauf und Inbox. Erneut prüfen und nur bei inaktiver Session nochmals senden; laufende Turns bleiben unangetastet.": ["Der Prompt fehlt bisher in Verlauf und Inbox. Erneut prüfen und nur bei inaktiver Session nochmals senden; laufende Turns bleiben unangetastet.", "The prompt is not yet in the transcript or inbox. Check again and resend only when the session is idle; active turns remain untouched."],
   "Prüfen und bei fehlender Zustellung erneut senden": ["Prüfen und bei fehlender Zustellung erneut senden", "Check and resend if not delivered"],
   "Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.": ["Factory und GUI für den Factory-internen Merger gemeinsam aktualisieren.", "Update Factory and GUI together for the Factory-owned Merger."],

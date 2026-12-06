@@ -48,7 +48,7 @@ integration_queued	IntegrationQueued	InProgress	Validation	Reintegrieren	Reinteg
 integration_retry	IntegrationRetry	InProgress	Validation	Integration wird erneut versucht	Retrying integration	retry,cancel
 integration_checkout_blocked	IntegrationCheckoutBlocked	InProgress	Validation	Merge blockiert: lokale Änderungen	Merge blocked: local changes	retry,cancel
 integration_checkout_resume	IntegrationCheckoutResume	InProgress	Validation	Git-Übernahme wird fortgesetzt	Resuming Git delivery	cancel
-target_main_pending	TargetMainPending	InProgress	Validation	Wartet auf Ziel-main	Waiting for target main	cancel
+target_main_pending	TargetMainPending	InProgress	Validation	Zielbranch wird abgeglichen	Reconciling target branch	cancel
 target_main_blocked	TargetMainBlocked	InProgress	Validation	Ziel-main-Übernahme blockiert	Target-main delivery blocked	retry,cancel
 target_main_confirmed	TargetMainConfirmed	Done	Completed	Abgeschlossen	Completed	reopen
 legacy_factory_confirmed	LegacyFactoryConfirmed	InProgress	Validation	Ziel-main wird nachgeprüft	Rechecking target main	reconcile,cancel

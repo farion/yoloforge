@@ -112,7 +112,7 @@ fn show_integrations(ui: &mut egui::Ui, app: &mut App, snapshot: &Snapshot, proj
         else if state.integration.waiting>0 {crate::tr!("Wartet auf Integration")}
         else if state.head.is_some() {crate::tr!("Im Factory-Stand bestätigt")} else {crate::tr!("Warte auf Sync")}
     },|row| {
-        if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {crate::tr!("Wartet auf Ziel-main")}
+        if row.status==wire::IntegrationStatus::Integrated && !row.target_confirmed {crate::tr!("Zielbranch wird abgeglichen")}
         else if row.blocker.is_some() || row.merger_retry_available {crate::tr!("Blockiert")}
         else if row.working {crate::tr!("Projekt-Merger synchronisiert.")}
         else if row.status==wire::IntegrationStatus::Conflict {crate::tr!("Git-Konflikt · Commit bleibt gespeichert")}
@@ -621,7 +621,7 @@ mod tests {
             let (tile,color)=ctx.data(|d|d.get_temp::<(egui::Rect,Color32)>(egui::Id::new(("test-sync-tile","Factory")))).unwrap();
             assert!(action.bottom()<tile.top());
             assert_eq!(color,if target_confirmed {GREEN} else {crate::app::AMBER});
-            assert_eq!(occurrences(&output,crate::tr!("Wartet auf Ziel-main"))>0,!target_confirmed);
+            assert_eq!(occurrences(&output,crate::tr!("Zielbranch wird abgeglichen"))>0,!target_confirmed);
             let width=ctx.data(|d|d.get_temp::<f32>(egui::Id::new(("test-sync-tile-width","Factory")))).unwrap();
             assert!((tile.width()-width).abs()<1.0,"Tile must occupy the content width: {tile:?}, {width}");
             assert_eq!(occurrences(&output,&"d".repeat(8)),0,"Local-copy commit history must not be rendered");

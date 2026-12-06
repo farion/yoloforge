@@ -66,7 +66,7 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `integration_retry` | Integration wird erneut versucht | Retrying integration | Validierung |
 | `integration_checkout_blocked` | Merge blockiert: lokale Änderungen | Merge blocked: local changes | Validierung |
 | `integration_checkout_resume` | Git-Übernahme wird fortgesetzt | Resuming Git delivery | Validierung |
-| `target_main_pending` | Wartet auf Ziel-main | Waiting for target main | Validierung |
+| `target_main_pending` | Zielbranch wird abgeglichen | Reconciling target branch | Validierung |
 | `target_main_blocked` | Ziel-main-Übernahme blockiert | Target-main delivery blocked | Validierung |
 | `target_main_confirmed` | Abgeschlossen | Completed | Erledigt (2 Minuten) |
 | `legacy_factory_confirmed` | Ziel-main wird nachgeprüft | Rechecking target main | Validierung |
