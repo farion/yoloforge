@@ -30,13 +30,13 @@ discussion_preparing	DiscussionPreparing	InProgress	Implementer	Diskussion wird 
 discussion_running	DiscussionRunning	InProgress	Implementer	Diskussion läuft	Discussion running	prompt,cancel
 discussion_needs_reply	DiscussionNeedsReply	InProgress	Implementer	Diskussion: Antwort benötigt	Discussion: reply needed	answer,cancel
 discussion_needs_decision	DiscussionNeedsDecision	InProgress	Implementer	Diskussion: Entscheidung benötigt	Discussion: decision needed	prompt,implement,close,cancel
-discussion_uncertain	DiscussionUncertain	InProgress	Implementer	Diskussion: Ausgang ungeklärt	Discussion: outcome uncertain	reconcile,cancel
+discussion_uncertain	DiscussionUncertain	InProgress	Implementer	Diskussion: Ausführungsnachweis fehlt	Discussion: execution proof missing	reconcile,cancel
 discussion_closed	DiscussionClosed	Done	Completed	Diskussion abgeschlossen	Discussion closed	reopen
 implementation_queued	ImplementationQueued	Backlog	Orchestrator	Umsetzung eingereiht	Implementation queued	cancel
 implementation_preparing	ImplementationPreparing	InProgress	Implementer	Wird vorbereitet	Preparing	manual,cancel
 implementation_starting	ImplementationStarting	InProgress	Implementer	Wird gestartet	Starting	manual,cancel
 implementation_needs_reply	ImplementationNeedsReply	InProgress	Implementer	Antwort benötigt	Reply needed	answer,cancel
-implementation_uncertain	ImplementationUncertain	InProgress	Implementer	Ausgang ungeklärt	Outcome uncertain	reconcile,cancel
+implementation_uncertain	ImplementationUncertain	InProgress	Implementer	Ausführungsnachweis fehlt	Execution proof missing	reconcile,cancel
 manual_held	ManualHeld	InProgress	Implementer	Session wird manuell geführt	Session under manual control	prompt,manual,handoff,cancel
 handoff_pending	HandoffPending	InProgress	Implementer	Übergabe an Factory läuft	Handing over to Factory	cancel
 handoff_blocked	HandoffBlocked	Blocked	Implementer	Übergabe blockiert	Handoff blocked	prompt,manual,retry,cancel
@@ -55,4 +55,4 @@ legacy_factory_confirmed	LegacyFactoryConfirmed	InProgress	Validation	Ziel-main 
 merger_exhausted	MergerExhausted	Blocked	Validation	Merger benötigt Entscheidung	Merger needs a decision	validate,approve,cancel
 recovery_queued	RecoveryQueued	Backlog	Orchestrator	Recovery eingereiht	Recovery queued	cancel
 recovery_needs_reply	RecoveryNeedsReply	Blocked	Orchestrator	Recovery: Antwort benötigt	Recovery: reply needed	answer,cancel
-state_unresolved	StateUnresolved	Blocked	Orchestrator	Zustand muss geklärt werden	State requires reconciliation	reconcile,enqueue,cancel
+state_unresolved	StateUnresolved	Blocked	Orchestrator	Altabschluss prüfen	Check legacy completion	reconcile,enqueue,cancel

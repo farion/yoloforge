@@ -48,13 +48,13 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `discussion_running` | Diskussion läuft | Discussion running | Implementer |
 | `discussion_needs_reply` | Diskussion: Antwort benötigt | Discussion: reply needed | Implementer |
 | `discussion_needs_decision` | Diskussion: Entscheidung benötigt | Discussion: decision needed | Implementer |
-| `discussion_uncertain` | Diskussion: Ausgang ungeklärt | Discussion: outcome uncertain | Implementer |
+| `discussion_uncertain` | Diskussion: Ausführungsnachweis fehlt | Discussion: execution proof missing | Implementer |
 | `discussion_closed` | Diskussion abgeschlossen | Discussion closed | Erledigt (2 Minuten) |
 | `implementation_queued` | Umsetzung eingereiht | Implementation queued | Orchestrator |
 | `implementation_preparing` | Wird vorbereitet | Preparing | Implementer |
 | `implementation_starting` | Wird gestartet | Starting | Implementer |
 | `implementation_needs_reply` | Antwort benötigt | Reply needed | Implementer |
-| `implementation_uncertain` | Ausgang ungeklärt | Outcome uncertain | Implementer |
+| `implementation_uncertain` | Ausführungsnachweis fehlt | Execution proof missing | Implementer |
 | `manual_held` | Session wird manuell geführt | Session under manual control | Implementer |
 | `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer |
 | `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer |
@@ -73,4 +73,4 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `merger_exhausted` | Merger benötigt Entscheidung | Merger needs a decision | Validierung |
 | `recovery_queued` | Recovery eingereiht | Recovery queued | Orchestrator |
 | `recovery_needs_reply` | Recovery: Antwort benötigt | Recovery: reply needed | Orchestrator |
-| `state_unresolved` | Zustand muss geklärt werden | State requires reconciliation | Orchestrator |
+| `state_unresolved` | Altabschluss prüfen | Check legacy completion | Orchestrator |
