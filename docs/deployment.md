@@ -7,6 +7,20 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Kurzzeitige OpenCode-Verbindungsfehler
+
+Ein fehlgeschlagener Erreichbarkeitstest oder nativer Lesezugriff ist kein
+Ausführungsergebnis. Der Runner schreibt den Fehler ausschließlich ins Log,
+behält den letzten bestätigten Intent-/Turn-Zustand und versucht die Beobachtung
+im normalen Round-robin erneut. Dabei läuft der Runner weiter; er startet weder
+OpenCode neu noch sendet er den Prompt ein zweites Mal. Sobald die API wieder
+antwortet, übernimmt er den tatsächlich beobachteten Zustand derselben Session.
+
+Der Fix erfordert ein Runner-Update. Factory/API, Desktop und Android müssen
+für die aktuellen gemeinsamen Zustandsbezeichnungen ebenfalls aktualisiert
+werden. Echte fehlende native Ausführungsbelege bleiben getrennt von
+Verbindungsfehlern; sie erlauben keine automatische Wiederholung.
+
 ### Gemeinsamer typisierter Intent-Zustand
 
 Der Zustandsvertrag steht in `shared/intent-states.tsv`. Rust-Typen und der

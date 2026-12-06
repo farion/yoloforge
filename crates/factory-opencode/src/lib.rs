@@ -417,6 +417,7 @@ impl OpenCodeClient {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<Option<serde_json::Value>> {
+        let observing = method == Method::GET;
         let mut request = self
             .client
             .request(
@@ -430,9 +431,18 @@ impl OpenCodeClient {
         let response = request
             .send()
             .await
-            .map_err(|_| anyhow::anyhow!("OpenCode transport unavailable"))?;
+            .map_err(|_| {
+                if observing {
+                    anyhow::Error::new(ObservationReadFailed("OpenCode read transport unavailable".into()))
+                } else {
+                    anyhow::anyhow!("OpenCode transport unavailable")
+                }
+            })?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(None);
+        }
+        if observing && !response.status().is_success() {
+            return Err(ObservationReadFailed(format!("OpenCode read HTTP {}", response.status().as_u16())).into());
         }
         ensure!(
             response.status().is_success(),
@@ -443,7 +453,11 @@ impl OpenCodeClient {
             return Ok(Some(serde_json::Value::Null));
         }
         Ok(Some(response.json().await.map_err(|_| {
-            anyhow::anyhow!("Invalid OpenCode response")
+            if observing {
+                anyhow::Error::new(ObservationReadFailed("Invalid OpenCode read response".into()))
+            } else {
+                anyhow::anyhow!("Invalid OpenCode response")
+            }
         })?))
     }
     pub async fn session(&self, id: &str) -> Result<Option<serde_json::Value>> {
@@ -905,3 +919,12 @@ fn safe_id(id: &str) -> Result<()> {
     );
     Ok(())
 }
+/// Failed native read, not an execution outcome or authorization to replay.
+#[derive(Debug)]
+pub struct ObservationReadFailed(pub String);
+impl std::fmt::Display for ObservationReadFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for ObservationReadFailed {}

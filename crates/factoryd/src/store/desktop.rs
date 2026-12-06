@@ -130,7 +130,7 @@ pub(super) fn intent_problems(tx: &Transaction<'_>) -> Result<Vec<IntentProblem>
         }
         problems.push(IntentProblem {
             ticket_id, command_id, solution: None, mcp: None,
-            reason: "Der native Ausgang ist ungeklärt. Original-Runner verbinden und dessen ursprüngliches Ausführungsjournal prüfen bzw. wiederherstellen; anschließend den nativen Endzustand abgleichen. Der Prompt wird nicht erneut gesendet.".into(),
+            reason: "Ein bestätigter nativer Ausführungszustand fehlt. Original-Runner verbinden und dessen ursprüngliches Ausführungsjournal prüfen bzw. wiederherstellen; anschließend den nativen Endzustand abgleichen. Der Prompt wird nicht erneut gesendet.".into(),
         });
     }
     Ok(problems)
