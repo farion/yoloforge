@@ -30,7 +30,11 @@ WITH classified AS (
           AND split_part(convert_from(source_proof.agent_summary_utf8,'UTF8'),E'\n',2)='[yoloforge:no-git-changes]'))
       AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=t.id
         AND e.kind='discussion.implement')) THEN 'done'
-  WHEN t.status='done' THEN 'state_unresolved'
+   -- A historical publication receipt is real evidence, but not a receipt for
+   -- today's registered destination. Keep it on the explicit recheck path.
+   WHEN t.status='done' AND c.state='succeeded' AND result.publication_confirmed
+     THEN 'legacy_factory_confirmed'
+   WHEN t.status='done' THEN 'state_unresolved'
   WHEN a.discussion OR COALESCE(r.discussion,0)<>0 OR t.routing_note='Diskussion offen' THEN
     CASE WHEN c.id IS NULL THEN 'discussion_queued'
        WHEN EXISTS(SELECT 1 FROM questions q WHERE q.command_id=c.id

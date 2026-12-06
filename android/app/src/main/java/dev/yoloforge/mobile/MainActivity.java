@@ -3254,6 +3254,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             TextView count=label(this,"",13,MUTED);truncate(count);count.setPadding(0,0,0,dp(6));editor.addView(count);
             LinearLayout row=new LinearLayout(this);row.setGravity(Gravity.BOTTOM);row.setBaselineAligned(false);editor.addView(row);
             EditText input=openCodePrompt(this,"OpenCode-Prompt",IntentFlow.field(saved,"prompt"),1,5);
+            input.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
             input.setMinimumHeight(dp(46));
             row.addView(input,new LinearLayout.LayoutParams(0,-2,1));
             Runnable persist=()->saveSessionDraft(key,input,attachments,files);
