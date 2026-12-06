@@ -339,6 +339,28 @@ public final class ContractTest {
         });
         if(failure[0]!=null)throw new AssertionError(failure[0]);
     }
+    @Test public void encryptedReasoningRendersOnlyANonExpandableLabel()throws Exception {
+        var message=new JSONObject("""
+            {"type":"assistant","content":[{"type":"reasoning","text":"",
+              "native":{"itemId":"native-reasoning-item","reasoningEncryptedContent":"synthetic-ciphertext"}}]}
+            """);
+        String original=message.toString();
+        Throwable[] failure={null};
+        getInstrumentation().runOnMainSync(()->{try{
+            var context=getInstrumentation().getTargetContext();
+            var rows=new android.widget.LinearLayout(context);
+            var renderer=new OpenCodeTranscript(rows);
+            renderer.append(message);renderer.finish();
+            assertEquals(1,rows.getChildCount());
+            var status=(android.widget.TextView)rows.getChildAt(0);
+            assertEquals(context.getString(R.string.open_code_thinking),status.getText().toString());
+            assertFalse(status.isClickable());
+            assertFalse(status.performClick());
+            assertEquals(1,rows.getChildCount());
+            assertEquals(original,message.toString());
+        }catch(Throwable error){failure[0]=error;}});
+        if(failure[0]!=null)throw new AssertionError(failure[0]);
+    }
     @Test public void intentDetailsPreserveOriginalPromptAndFormatModel()throws Exception {
         JSONObject intent=new JSONObject().put("title","Kurztitel").put("description","Alter Prompt")
             .put("prompt","Erste Zeile\n\n  Zweite Zeile");
