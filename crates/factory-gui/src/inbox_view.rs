@@ -1,5 +1,5 @@
 //! One server-paged Inbox. Seen is not resolved; badge counts are server totals.
-use crate::{app::{App,AMBER,BLUE,MUTED,RED},backend::Event,design,model::{Page,server_supports,timestamp}};
+use crate::{app::{App,AMBER,BLUE,MUTED,RED},backend::Event,design,dialogs::Dialog,model::{Page,server_supports,timestamp}};
 use factory_protocol::inbox::{self,Badge,Entry,Kind,Query};
 use std::time::{Duration,Instant};
 
@@ -7,6 +7,8 @@ use std::time::{Duration,Instant};
 pub(crate) struct State {
     pub badge: Option<u64>,
     pub project_only: bool,
+    search: String,
+    archive: bool,
     query: Option<Query>,
     page: inbox::Page,
     serial: u64,
@@ -172,8 +174,11 @@ mod tests {
         let mut app=crate::tests::fixture();
         app.online=false;
         app.inbox.badge=Some(3);
+        app.dialog=Some(Dialog::Inbox);
         app.inbox.query=Some(Query::default());
         let mut row=entry(&app,10);
+        let project=app.settings.project;
+        row.project_id=factory_core::ProjectId::new();
         app.inbox.page.entries=vec![row.clone()];
         app.inbox.opening=Some((1,10));
         row.seen=true;
@@ -181,6 +186,8 @@ mod tests {
         assert_eq!(app.inbox.badge,Some(3));
         assert!(app.inbox.page.entries[0].seen&&app.inbox.page.entries[0].open);
         assert!(app.inbox.detail.is_some(),"Orphaned entries retain readable content");
+        assert!(matches!(app.dialog,Some(Dialog::Inbox)));
+        assert_eq!(app.settings.project,project,"Reading details in the dialog does not navigate");
         app.inbox.opening=Some((2,10));
         row.open=false;
         receive(&mut app,Event::InboxOpened(2,10,Ok(row)));
@@ -215,7 +222,7 @@ mod tests {
             let ctx=app.backend.context().clone();
             let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
                 ..Default::default()},|ctx| {
-                egui::CentralPanel::default().show(ctx,|ui|show(&mut app,ui));
+                egui::CentralPanel::default().show(ctx,|ui|{ show(&mut app,ui); });
             });
             let mut text=Vec::new();
             for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
@@ -230,7 +237,7 @@ mod tests {
     #[test]
     fn inbox_is_global_via_header_mail_icon_not_a_menu_entry_and_works_without_project() {
         assert!(Page::Questions.global());
-        for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
             let mut app=crate::tests::fixture();
             Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(inbox::CAPABILITY.into());
             app.online=true;
@@ -238,12 +245,13 @@ mod tests {
             app.settings.page=Page::Notifications;
             app.inbox.badge=Some(27);
             let ctx=app.backend.context().clone();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO,size);
             let draw=|app:&mut App,events|ctx.run(egui::RawInput {
-                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                screen_rect:Some(screen),
                 events,..Default::default()
-            },|ctx|app.draw_shell(ctx));
+            },|ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
             for _ in 0..3 {let _=draw(&mut app,vec![]);}
-            assert_eq!(app.settings.page,Page::Questions,"Saved notification destination migrates");
+            assert_eq!(app.settings.page,Page::Tasks,"Saved notification destination migrates");
             let rect=|group,page|ctx.data(|data|data.get_temp::<egui::Rect>(
                 egui::Id::new((group,page))));
             assert!(rect("test-project-navigation",Page::Questions).is_none());
@@ -260,25 +268,79 @@ mod tests {
                 egui::Id::new("test-header-inbox-badge"))).unwrap();
             assert_eq!(count,27);
             assert!(inbox.contains_rect(badge));
-            assert!(egui::Rect::from_min_size(egui::Pos2::ZERO,size).contains_rect(inbox));
+            assert!(screen.contains_rect(inbox));
+            assert!(app.inbox.query.is_none(), "The closed dialog does not load a list page");
+            let _=draw(&mut app,crate::tests::click_events(inbox.center()));
+            assert!(matches!(app.dialog,Some(Dialog::Inbox)));
+            assert_eq!(app.page(),Page::Tasks);
+            let modal_id=egui::Id::new("factory-inbox-dialog");
+            let area = ctx.memory(|m| m.area_rect(modal_id)).unwrap();
+            let expected = screen.shrink(design::DIALOG_OUTER_GAP);
+            assert!(expected.expand(1.0).contains_rect(area) && area.expand(1.0).contains_rect(expected),
+                "First frame must already have the intended size: {area:?}, expected {expected:?}");
             assert_eq!(app.inbox.query.as_ref().unwrap().project,None);
             let query=app.inbox.query.clone().unwrap();
             let serial=app.inbox.loading.as_ref().unwrap().0;
             let mut row=entry(&app,20);
             row.project_name="Another project".into();
             row.project_id=factory_core::ProjectId::new();
+            let mut rows = vec![row];
+            rows.extend((1..20).rev().map(|id|entry(&app,id)));
             receive(&mut app,Event::InboxPage(serial,query,Ok(inbox::Page {
-                entries:vec![row],next_before:None})));
+                entries:rows,next_before:Some(1)})));
             let output=draw(&mut app,vec![]);
             let mut text=Vec::new();
             for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
             assert!(text.iter().any(|text|text=="Another project"));
             assert!(text.iter().any(|text|text=="27"),"Badge is the global server aggregate");
             assert!(app.settings.project.is_none());
-            app.set_page(Page::Overview);
-            let _=draw(&mut app,crate::tests::click_events(inbox.center()));
-            assert_eq!(app.page(),Page::Questions,"Inbox opens from the header mail icon");
+            assert_eq!(ctx.memory(|m| m.area_rect(modal_id)).unwrap(),area);
+            let (content, close) = ctx.data(|d| d.get_temp::<(egui::Rect,egui::Rect)>(modal_id)).unwrap();
+            assert!(area.contains_rect(close) && content.contains(close.center()) && close.top() < content.top());
+            let footer = ctx.data(|d|d.get_temp::<egui::Rect>(modal_id.with("pagination"))).unwrap();
+            assert!(content.contains_rect(footer),"Pagination stays reachable with a scrolling list");
+            let _=draw(&mut app,crate::tests::click_events(close.center()));
+            assert!(app.dialog.is_none());
+            assert_eq!(app.page(),Page::Tasks);
         }
+    }
+
+    #[test]
+    fn escape_returns_to_the_same_session_and_a_late_read_does_not_navigate() {
+        let mut app=crate::tests::fixture();
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(inbox::CAPABILITY.into());
+        app.online=true;
+        let project=app.settings.project.unwrap();
+        let root=app.snapshot.as_ref().unwrap().commands[0].session_root();
+        app.open_session(project,root);
+        let active_tab=app.active_tab;
+        assert!(active_tab > 0);
+        app.query="underlying-search".into();
+        app.inbox.search="inbox-search".into();
+        let page=app.page();
+        let ctx=app.backend.context().clone();
+        let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+            screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1024.0,720.0))),
+            events,..Default::default()
+        },|ctx| { app.draw_shell(ctx); app.draw_dialog(ctx); });
+        for _ in 0..3 { let _=draw(&mut app,vec![]); }
+        let inbox=ctx.data(|d|d.get_temp::<egui::Rect>(egui::Id::new("test-header-inbox"))).unwrap();
+        let _=draw(&mut app,crate::tests::click_events(inbox.center()));
+        let _=draw(&mut app,vec![]);
+        assert!(matches!(app.dialog,Some(Dialog::Inbox)));
+        assert_eq!(app.inbox.query.as_ref().unwrap().q,"inbox-search");
+        app.inbox.opening=Some((10,20));
+        let _=draw(&mut app,vec![egui::Event::Key { key:egui::Key::Escape,physical_key:None,
+            pressed:true,repeat:false,modifiers:egui::Modifiers::NONE }]);
+        assert!(app.dialog.is_none());
+        let mut row=entry(&app,20);
+        row.kind=Kind::Sync;
+        row.seen=true;
+        receive(&mut app,Event::InboxOpened(10,20,Ok(row)));
+        assert_eq!(app.active_tab,active_tab);
+        assert_eq!(app.settings.project,Some(project));
+        assert_eq!(app.page(),page);
+        assert_eq!(app.query,"underlying-search");
     }
 
     #[test]
@@ -287,7 +349,7 @@ mod tests {
         let project=app.settings.project.unwrap();
         let ctx=app.backend.context().clone();
         let draw=|app:&mut App|ctx.run(egui::RawInput::default(),|ctx|{
-            egui::CentralPanel::default().show(ctx,|ui|show(app,ui));
+            egui::CentralPanel::default().show(ctx,|ui|{ show(app,ui); });
         });
         let _=draw(&mut app);
         assert_eq!(app.inbox.query.as_ref().unwrap().project,None);
@@ -314,7 +376,11 @@ mod tests {
         let mut row=entry(&app,20);
         row.ticket_id=Some(ticket);
         row.root_id=Some(root);
-        navigate(&mut app,row);
+        row.seen=true;
+        app.dialog=Some(Dialog::Inbox);
+        app.inbox.opening=Some((1,20));
+        receive(&mut app,Event::InboxOpened(1,20,Ok(row)));
+        assert!(app.dialog.is_none());
         let tab=&app.tabs[app.active_tab-1];
         assert_eq!(tab.intent,Some(ticket));
         assert_eq!(tab.root,root);
@@ -384,7 +450,9 @@ pub(crate) fn receive(app: &mut App,event: Event) {
                     let mut state=std::mem::take(&mut app.inbox);
                     state.request_badge(app,true);
                     app.inbox=state;
-                    navigate(app,entry);
+                    if matches!(app.dialog, Some(Dialog::Inbox)) {
+                        navigate(app,entry);
+                    }
                 }
                 other=>{
                     let detail=match other {Err(error)=>error,Ok(_)=>"Invalid read receipt".into()};
@@ -397,6 +465,13 @@ pub(crate) fn receive(app: &mut App,event: Event) {
 }
 
 fn navigate(app: &mut App,entry: Entry) {
+    if entry.release_id.is_none() && entry.kind != Kind::Sync && entry.ticket_id.is_none() && entry.root_id.is_none() {
+        // A cleanup error may outlive its deleted Intent. Keep the actual case
+        // readable instead of guessing an unrelated session or silently failing.
+        app.inbox.detail=Some(entry);
+        return;
+    }
+    app.dialog = None;
     app.set_project(Some(entry.project_id));
     if let Some(release)=entry.release_id {crate::releases::open(app,entry.project_id,release);return;}
     if entry.kind==Kind::Sync {app.set_page(Page::Synchronization);return;}
@@ -404,10 +479,6 @@ fn navigate(app: &mut App,entry: Entry) {
         app.view_intent_run(ticket,entry.root_id);
     } else if let Some(root)=entry.root_id {
         app.open_question_session(entry.project_id,root);
-    } else {
-        // A cleanup error may outlive its deleted Intent. Keep the actual case
-        // readable instead of guessing an unrelated session or silently failing.
-        app.inbox.detail=Some(entry);
     }
 }
 
@@ -422,22 +493,68 @@ fn kind(kind:Kind) -> (&'static str,egui::Color32) {
     }
 }
 
-pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
-    let mut state=std::mem::take(&mut app.inbox);
-    if let Some(entry)=state.detail.clone() {
-        if ui.button(crate::tr!("Zurück")).clicked() {state.detail=None;}
-        ui.label(egui::RichText::new(&entry.project_name).strong());
-        ui.label(&entry.summary);
-        ui.horizontal(|ui|{
-            if ui.button(crate::tr!("Intents")).clicked() {app.set_page(Page::Tasks);}
-            if ui.button("Log").clicked() {app.set_page(Page::Diagnostics);}
-        });
-        app.inbox=state;
-        return;
+pub(crate) fn show_dialog(ctx: &egui::Context, app: &mut App) -> bool {
+    if !supported(app) {
+        return true;
     }
-    let mut archive=app.show_answered;
+    let id = egui::Id::new("factory-inbox-dialog");
+    let viewport = ctx.content_rect();
+    let outer = viewport.shrink(design::DIALOG_OUTER_GAP);
+    let frame = egui::Frame::window(&ctx.style()).inner_margin(design::DIALOG_PADDING);
+    let size = (outer.size() - frame.total_margin().sum()).max(egui::Vec2::ZERO);
+    let modal = egui::Modal::new(id)
+        .area(egui::Modal::default_area(id)
+            .anchor(egui::Align2::LEFT_TOP, egui::Vec2::ZERO)
+            .constrain_to(outer).default_size(outer.size()).fade_in(false))
+        .frame(frame)
+        .show(ctx, |ui| {
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let mut content = ui.new_child(egui::UiBuilder::new().id_salt("inbox").max_rect(rect));
+            let close = design::dialog_header(&mut content, crate::tr!("Inbox"));
+            #[cfg(test)]
+            ctx.data_mut(|data| data.insert_temp(id, (rect, close.rect)));
+            content.separator();
+            let navigated = show(app, &mut content);
+            close.clicked() || navigated
+        });
+    let close = modal.inner || modal.should_close();
+    if close && app.inbox.opening.take().is_some() {
+        // A read already submitted can still finish, but closing must not
+        // let its delayed response open a destination (even after reopening).
+        app.inbox.next_page = None;
+        app.inbox.next_badge = None;
+    }
+    close
+}
+
+fn show(app: &mut App,ui: &mut egui::Ui) -> bool {
+    let mut state=std::mem::take(&mut app.inbox);
+    if let Some(entry)=&state.detail {
+        let mut destination = None;
+        let back = ui.horizontal(|ui| {
+            let back = ui.button(crate::tr!("Zurück")).clicked();
+            let blocked = design::offline(app.online);
+            if design::button(ui, egui::Button::new(crate::tr!("Intents")), blocked).clicked() {
+                destination = Some(Page::Tasks);
+            }
+            if ui.button("Log").clicked() { destination = Some(Page::Diagnostics); }
+            back
+        }).inner;
+        egui::ScrollArea::vertical().id_salt("inbox-detail").show(ui, |ui| {
+            ui.label(egui::RichText::new(&entry.project_name).strong());
+            ui.label(&entry.summary);
+        });
+        if let Some(page) = destination {
+            if app.online { app.set_project(Some(entry.project_id)); }
+            app.set_page(page);
+        }
+        if back || destination.is_some() { state.detail = None; }
+        app.inbox=state;
+        return destination.is_some();
+    }
+    let mut archive=state.archive;
     ui.horizontal_wrapped(|ui|{
-        ui.add(design::singleline(&mut app.query).hint_text(design::input_hint(crate::tr!("Inbox durchsuchen …"))))
+        ui.add(design::singleline(&mut state.search).hint_text(design::input_hint(crate::tr!("Inbox durchsuchen …"))))
             .on_hover_text(crate::tr!("Inbox durchsuchen …"));
         for (closed,label) in [(false,crate::tr!("Offen")),(true,crate::tr!("Archiv"))] {
             if design::tab(ui,label,archive==closed,design::SECTION_TAB_WIDTH,false).0.clicked() {archive=closed;}
@@ -448,15 +565,15 @@ pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
             egui::Checkbox::new(&mut state.project_only,crate::tr!("Nur dieses Projekt")));
         design::disabled_tooltip(checkbox,blocked);
     });
-    app.show_answered=archive;
-    if app.query.len()>512 {
+    state.archive=archive;
+    if state.search.len()>512 {
         ui.label(crate::tr!("Die Suche darf höchstens 512 Bytes enthalten."));
-        app.inbox=state;return;
+        app.inbox=state;return false;
     }
     let same=state.query.as_ref().is_some_and(|query|query.archive==archive
-        &&query.project==state.project_only.then_some(app.settings.project).flatten()&&query.q==app.query);
+        &&query.project==state.project_only.then_some(app.settings.project).flatten()&&query.q==state.search);
     let query=Query {archive,project:state.project_only.then_some(app.settings.project).flatten(),
-        q:app.query.clone(),before:if same {state.query.as_ref().and_then(|query|query.before)} else {None}};
+        q:state.search.clone(),before:if same {state.query.as_ref().and_then(|query|query.before)} else {None}};
     state.request_page(app,query.clone(),false);
     ui.add_space(12.0);
     if state.page_failed||state.badge_failed {
@@ -466,7 +583,12 @@ pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
         }
     }
     let mut open=None;
-    egui::ScrollArea::vertical().id_salt("durable-inbox-page").show(ui,|ui|{
+    let footer = if query.before.is_some() || state.page.next_before.is_some() {
+        ui.spacing().interact_size.y + ui.spacing().item_spacing.y
+    } else { 0.0 };
+    egui::ScrollArea::vertical().id_salt("durable-inbox-page")
+        .max_height((ui.available_height() - footer).max(0.0))
+        .auto_shrink([false, false]).show(ui,|ui|{
         if state.page.entries.is_empty() {
             if state.loading.is_some() {ui.spinner();}
             else {design::list_empty_state(ui,egui_phosphor::regular::TRAY,
@@ -493,7 +615,7 @@ pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
             if row.clicked() {open=Some(entry.id);}
         }
     });
-    ui.horizontal_wrapped(|ui|{
+    let _pagination=ui.horizontal_wrapped(|ui|{
         if query.before.is_some()&&ui.button(crate::tr!("Erste Seite")).clicked() {
             let mut query=query.clone();query.before=None;state.request_page(app,query,true);
         }
@@ -504,6 +626,9 @@ pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
             }
         }
     });
+    #[cfg(test)]
+    ui.data_mut(|d|d.insert_temp(egui::Id::new("factory-inbox-dialog").with("pagination"),_pagination.response.rect));
     if let Some(id)=open {state.open(app,id);}
     app.inbox=state;
+    false
 }

@@ -151,9 +151,11 @@ impl App {
             self.settings_dirty = true;
             self.dialog = Some(Dialog::FactorySettings);
         }
-        if self.settings.page==Page::Notifications&&crate::inbox_view::supported(self) {
-            self.settings.page=Page::Questions;
-            self.settings_dirty=true;
+        if matches!(self.page(), Page::Questions | Page::Notifications) && crate::inbox_view::supported(self) {
+            // These saved destinations predate the Inbox dialog.
+            let active_tab = self.active_tab;
+            self.set_page(Page::Tasks);
+            self.active_tab = active_tab;
         }
         let snapshot = self.snapshot.clone();
         let projects = self.available_projects().to_vec();
@@ -475,7 +477,6 @@ impl App {
                     Page::Tasks=>"tasks",
                     Page::Overview=>"overview",
                     Page::Infrastructure=>"infrastructure",
-                    Page::Questions if crate::inbox_view::supported(self)=>"metadata",
                     Page::Questions=>"questions",
                     Page::Sessions|Page::ProjectActivity|Page::Orchestrator|Page::Reviewer|
                         Page::Supervisor|Page::Memorizer|Page::Merger=>"sessions",
@@ -653,7 +654,7 @@ impl App {
         );
         if show_inbox {
             let inbox=crate::inbox_view::header(self,&mut actions);
-            if inbox.clicked() {self.set_page(Page::Questions);}
+            if inbox.clicked() {self.dialog = Some(Dialog::Inbox);}
         }
         let local = actions.push_id("local-copy", |ui| personal.show(ui)).inner;
         let mut runner_clicked = None;
@@ -1588,10 +1589,6 @@ impl App {
             });
     }
     fn questions(&mut self, ui: &mut egui::Ui) {
-        if crate::inbox_view::supported(self) {
-            crate::inbox_view::show(self,ui);
-            return;
-        }
         let Some(s) = self.snapshot.clone() else {
             return;
         };
@@ -2507,10 +2504,6 @@ impl App {
         });
     }
     fn notifications_view(&mut self, ui: &mut egui::Ui) {
-        if crate::inbox_view::supported(self) {
-            crate::inbox_view::show(self,ui);
-            return;
-        }
         let changed = ui.horizontal(|ui| {
             ui.selectable_value(&mut self.show_unread_notifications, false, crate::tr!("Alle"));
             ui.selectable_value(&mut self.show_unread_notifications, true,

@@ -202,6 +202,7 @@ fn show_about(ctx: &egui::Context) -> bool {
 
 pub enum Dialog {
     About,
+    Inbox,
     ConnectionInfo,
     Connection {
         server: String,
@@ -423,6 +424,9 @@ impl Dialog {
         if matches!(self, Self::About) {
             return show_about(ctx);
         }
+        if matches!(self, Self::Inbox) {
+            return crate::inbox_view::show_dialog(ctx, app);
+        }
         if let Self::TaskQueue(task) = self {
             if task.queue_from_list(app) {
                 return true;
@@ -489,6 +493,7 @@ impl Dialog {
         let height = (body_height - 160.0).max(80.0);
         let title = match &*self {
             Self::About => unreachable!("About uses its own full-bleed layout"),
+            Self::Inbox => unreachable!("Inbox uses its own large layout"),
             Self::Connection { .. } => crate::tr!("Mit Factory verbinden").into(),
             Self::LocalFactory { .. } => crate::tr!("Lokale Factory").into(),
             Self::RemoveLocalRunner { .. } => crate::tr!("Lokalen Runner entfernen").into(),
@@ -725,7 +730,8 @@ impl Dialog {
              }
              let _body = egui::ScrollArea::vertical().id_salt((modal_id, "body")).max_height(body_height).auto_shrink([false, true]).show(ui, |ui| {
              match self {
-                 Self::About => unreachable!("About uses its own full-bleed layout"),
+                  Self::About => unreachable!("About uses its own full-bleed layout"),
+                  Self::Inbox => unreachable!("Inbox uses its own large layout"),
                   Self::RestartLocalRunner { .. } => unreachable!("Restart uses a fixed footer"),
                    Self::RunnerDetails(_) => unreachable!("Runner details use a fixed footer"),
                    Self::LocalCopy { .. } => unreachable!("Local copy uses a fixed footer"),

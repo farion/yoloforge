@@ -885,6 +885,10 @@ impl App {
                     self.notice(crate::tr!("Session ist im aktuellen Serverstand nicht verfügbar. Projekt und Verbindung prüfen."));
                 }
             }
+            Target::IntentProblem(..) if crate::inbox_view::supported(self) => {
+                self.dialog = Some(Dialog::Inbox);
+                return;
+            }
             Target::IntentProblem(project, ticket) => {
                 self.set_project(Some(project));
                 self.set_page(Page::Questions);
