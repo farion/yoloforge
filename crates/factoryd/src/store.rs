@@ -296,7 +296,8 @@ impl Store {
         }
         if version == 90 {
             tx.execute_batch(include_str!("../postgres/091_factory_authoritative_integration.sql"))?;
-            intent_state::install_contract(&tx)?;
+            intent_state::install_contract(&tx)
+                .map_err(|error|anyhow::anyhow!("Factory integration state contract migration failed: {error:?}"))?;
             tx.execute_batch("UPDATE factory_schema SET version=91")?;
             version=91;
         }
