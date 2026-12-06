@@ -203,6 +203,91 @@ mod tests {
             assert!(app.inbox.loading.is_none(),"Offline rendering performs no requests");
         }
     }
+
+    #[test]
+    fn inbox_is_global_replaces_notifications_and_works_without_selected_project() {
+        assert!(Page::Questions.global());
+        for size in [egui::vec2(820.0,720.0),egui::vec2(1440.0,1000.0)] {
+            let mut app=crate::tests::fixture();
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(inbox::CAPABILITY.into());
+            app.online=true;
+            app.settings.project=None;
+            app.settings.page=Page::Notifications;
+            app.inbox.badge=Some(27);
+            let ctx=app.backend.context().clone();
+            let draw=|app:&mut App,events|ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                events,..Default::default()
+            },|ctx|app.draw_shell(ctx));
+            for _ in 0..3 {let _=draw(&mut app,vec![]);}
+            assert_eq!(app.settings.page,Page::Questions,"Saved notification destination migrates");
+            let rect=|group,page|ctx.data(|data|data.get_temp::<egui::Rect>(
+                egui::Id::new((group,page))));
+            assert!(rect("test-project-navigation",Page::Questions).is_none());
+            assert!(rect("test-factory-navigation",Page::Notifications).is_none());
+            let inbox=rect("test-factory-navigation",Page::Questions).unwrap();
+            let overview=rect("test-factory-navigation",Page::Overview).unwrap();
+            assert_eq!(inbox.width(),overview.width());
+            assert!(inbox.top()>overview.bottom());
+            assert_eq!(app.inbox.query.as_ref().unwrap().project,None);
+            let query=app.inbox.query.clone().unwrap();
+            let serial=app.inbox.loading.as_ref().unwrap().0;
+            let mut row=entry(&app,20);
+            row.project_name="Another project".into();
+            row.project_id=factory_core::ProjectId::new();
+            receive(&mut app,Event::InboxPage(serial,query,Ok(inbox::Page {
+                entries:vec![row],next_before:None})));
+            let output=draw(&mut app,vec![]);
+            let mut text=Vec::new();
+            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            assert!(text.iter().any(|text|text=="Another project"));
+            assert!(text.iter().any(|text|text=="27"),"Badge is the global server aggregate");
+            assert!(app.settings.project.is_none());
+            app.set_page(Page::Overview);
+            let _=draw(&mut app,crate::tests::click_events(inbox.center()));
+            assert_eq!(app.page(),Page::Questions,"Inbox opens from global navigation");
+        }
+    }
+
+    #[test]
+    fn project_filter_is_explicit_and_never_implicitly_selected_by_navigation() {
+        let mut app=crate::tests::fixture();
+        let project=app.settings.project.unwrap();
+        let ctx=app.backend.context().clone();
+        let draw=|app:&mut App|ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|show(app,ui));
+        });
+        let _=draw(&mut app);
+        assert_eq!(app.inbox.query.as_ref().unwrap().project,None);
+        app.inbox.project_only=true;
+        let _=draw(&mut app);
+        assert_eq!(app.inbox.query.as_ref().unwrap().project,Some(project));
+        app.inbox.project_only=false;
+        let _=draw(&mut app);
+        assert_eq!(app.inbox.query.as_ref().unwrap().project,None);
+    }
+
+    #[test]
+    fn inbox_link_selects_its_native_phase_instead_of_the_latest_intent_phase() {
+        let mut app=crate::tests::fixture();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let discussion=snapshot.commands[0].clone();
+        let mut implementation=discussion.clone();
+        implementation.id=factory_core::CommandId::new();
+        implementation.agent_spec.as_mut().unwrap().continuation=None;
+        snapshot.tickets[0].execution_command=Some(implementation.id);
+        let ticket=snapshot.tickets[0].id;
+        snapshot.commands.push(implementation);
+        let root=discussion.session_root();
+        let mut row=entry(&app,20);
+        row.ticket_id=Some(ticket);
+        row.root_id=Some(root);
+        navigate(&mut app,row);
+        let tab=&app.tabs[app.active_tab-1];
+        assert_eq!(tab.intent,Some(ticket));
+        assert_eq!(tab.root,root);
+        assert_eq!(tab.selected_execution,Some(root));
+    }
 }
 
 fn valid_page(query: &Query,page: &inbox::Page) -> bool {
@@ -284,7 +369,7 @@ fn navigate(app: &mut App,entry: Entry) {
     if let Some(release)=entry.release_id {crate::releases::open(app,entry.project_id,release);return;}
     if entry.kind==Kind::Sync {app.set_page(Page::Synchronization);return;}
     if let Some(ticket)=entry.ticket_id {
-        app.view_intent(ticket);
+        app.view_intent_run(ticket,entry.root_id);
     } else if let Some(root)=entry.root_id {
         app.open_question_session(entry.project_id,root);
     } else {
@@ -325,7 +410,11 @@ pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
         for (closed,label) in [(false,crate::tr!("Offen")),(true,crate::tr!("Archiv"))] {
             if design::tab(ui,label,archive==closed,design::SECTION_TAB_WIDTH,false).0.clicked() {archive=closed;}
         }
-        ui.checkbox(&mut state.project_only,crate::tr!("Nur dieses Projekt"));
+        let blocked=app.settings.project.is_none().then_some(crate::tr!("Wähle zuerst ein Projekt aus."));
+        if blocked.is_some() {state.project_only=false;}
+        let checkbox=ui.add_enabled(blocked.is_none(),
+            egui::Checkbox::new(&mut state.project_only,crate::tr!("Nur dieses Projekt")));
+        design::disabled_tooltip(checkbox,blocked);
     });
     app.show_answered=archive;
     if app.query.len()>512 {
