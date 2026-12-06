@@ -2,15 +2,26 @@
 use crate::{
     app::{App, AMBER, BLUE, GREEN, MUTED, RED},
     design,
-    dialogs::{json_read, read_text},
     model::timestamp,
     patch_view,
 };
+
 use egui::{self, Color32, FontFamily, FontId, RichText};
 use factory_core::*;
 use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 use std::ops::Range;
+
+// A transcript has one scrollable document. Dialog text sections must not
+// silently turn each long native message into a separate 16-KiB paged view.
+fn read_text(ui: &mut egui::Ui,text: &str,monospace: bool) {
+    let text=if monospace {RichText::new(text).monospace()} else {RichText::new(text)};
+    ui.add(egui::Label::new(text).wrap().selectable(true));
+}
+
+fn json_read(ui: &mut egui::Ui,value: &Value) {
+    read_text(ui,&serde_json::to_string_pretty(value).unwrap_or_default(),true);
+}
 
 pub const TEXT: Color32 = Color32::from_rgb(223, 225, 229);
 pub const EMPHASIS: Color32 = Color32::from_rgb(245, 173, 70);
@@ -131,18 +142,23 @@ pub(crate) enum DisplayRow<'a> {
     Activity(Vec<Activity<'a>>),
 }
 
+fn message_identity(entry: &ArchivedMessage) -> (Option<&str>,u64) {
+    let id=entry.message["id"].as_str().filter(|id|!id.is_empty());
+    (id,if id.is_none(){entry.sequence}else{0})
+}
+
 impl DisplayRow<'_> {
     pub fn anchor_key(&self, versions: bool) -> egui::Id {
         match self {
             Self::Original(TranscriptRow::Message(_, entry)) if versions => egui::Id::new(("revision", entry.sequence)),
-            Self::Original(TranscriptRow::Message(_, entry)) => egui::Id::new(("message", entry.message["id"].as_str())),
+            Self::Original(TranscriptRow::Message(_, entry)) => egui::Id::new(("message", message_identity(entry))),
             Self::Original(TranscriptRow::Question(q)) => egui::Id::new(("question", q.id)),
             Self::Original(TranscriptRow::Factory(step)) => egui::Id::new(("factory", step.key())),
-            Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", entry.message["id"].as_str(), range.start)),
+            Self::MessageSlice(_, entry, range, _) => egui::Id::new(("slice", message_identity(entry), range.start)),
             Self::Activity(items) => {
                 // Prepending can extend a group at its beginning, not its end.
                 let last = items.last().unwrap();
-                egui::Id::new(("activity", last.entry.message["id"].as_str(), last.part))
+                egui::Id::new(("activity", message_identity(last.entry), last.part))
             }
         }
     }
@@ -168,22 +184,21 @@ pub fn ordered_messages(
     let mut latest = BTreeMap::new();
     let mut first_seen = BTreeMap::new();
     for (command, entry) in entries {
-        let key = entry.message["id"].as_str().unwrap_or("").to_owned();
+        let id=entry.message["id"].as_str().filter(|id|!id.is_empty());
+        // Unknown native shapes without an ID are not revisions of one shared
+        // empty ID. Keep every source row and provide the plain-text fallback.
+        let key=(id.map(str::to_owned),if id.is_none(){entry.sequence}else{0});
         first_seen.entry(key.clone()).or_insert_with(|| {
-            message_positions.and_then(|positions| positions.get(&key)).copied().unwrap_or(entry.sequence)
+            id.and_then(|id|message_positions.and_then(|positions|positions.get(id)))
+                .copied().unwrap_or(entry.sequence)
         });
         latest.insert(key, (command, entry));
     }
     let mut ordered: Vec<_> = latest.into_iter().map(|(key, entry)| (first_seen[&key], entry)).collect();
     ordered.sort_by_key(|(sequence, _)| *sequence);
-    let mut entries: Vec<_> = ordered.into_iter().map(|(_, entry)| entry).collect();
-    let assistant_errors: BTreeSet<_> = entries.iter()
-        .filter(|(_, e)| e.message["type"] == "assistant" && !e.message["error"].is_null())
-        .map(|(id, _)| *id).collect();
-    entries.retain(|(id, e)| !empty_assistant(&e.message) && !empty_user(&e.message) && (e.message["type"] != "idle"
-        || (!assistant_errors.contains(id) && matches!(e.message["outcome"].as_str(), Some("error" | "failed")))));
-    entries.sort_by_key(|(_, e)| (e.message["time"]["created"].as_u64().unwrap_or(e.captured_unix_ms), e.sequence));
-    entries
+    // The archive position is the source order. Native clocks can be absent,
+    // revised, or from a different host; never use them to reshuffle the log.
+    ordered.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// A durable manual request must not disappear when its turn settles before
@@ -206,7 +221,7 @@ pub(crate) fn restore_manual_prompt_history(
         let attachments: Vec<_> = spec.images.iter().map(|file| file.name.as_str())
             .chain(spec.files.iter().map(|file| file.name.as_str()))
             .map(|name| serde_json::json!({"type":"file","name":name})).collect();
-        entries.push((command.id, Arc::new(ArchivedMessage {
+        let fallback=(command.id, Arc::new(ArchivedMessage {
             sequence: 0, sample_revision: 0, captured_unix_ms: command.created_unix_ms,
             message: serde_json::json!({
                 "id":id, "type":"user",
@@ -216,11 +231,13 @@ pub(crate) fn restore_manual_prompt_history(
                 "factory_prompt_state":command.state,
                 "time":{"created":command.created_unix_ms},
             }),
-        })));
+        }));
+        // Insert only the missing request; do not sort native rows by clocks.
+        let position=entries.iter().position(|(_,entry)|
+            entry.message["time"]["created"].as_u64().unwrap_or(entry.captured_unix_ms)>command.created_unix_ms)
+            .unwrap_or(entries.len());
+        entries.insert(position,fallback);
     }
-    entries.sort_by_key(|(_, entry)| (
-        entry.message["time"]["created"].as_u64().unwrap_or(entry.captured_unix_ms), entry.sequence,
-    ));
 }
 
 #[derive(Clone, Copy)]
@@ -307,10 +324,17 @@ pub fn display_rows(rows: &[TranscriptRow], versions: bool) -> Vec<DisplayRow<'_
                                     flush(&mut display, &mut pending);
                                     display.push(DisplayRow::MessageSlice(*command, entry, start..index, false));
                                 }
-                                pending.push(Activity {
-                                    command: *command, entry, part: Some(index), value: tool,
-                                    kind: ActivityKind::tool(tool),
-                                });
+                                if matches!(tool_name(tool),"question" | "form" | "permission") {
+                                    // A native question and its result belong in the
+                                    // transcript, not inside a collapsed generic tool group.
+                                    flush(&mut display,&mut pending);
+                                    display.push(DisplayRow::MessageSlice(*command,entry,index..index+1,false));
+                                } else {
+                                    pending.push(Activity {
+                                        command: *command, entry, part: Some(index), value: tool,
+                                        kind: ActivityKind::tool(tool),
+                                    });
+                                }
                                 start = index + 1;
                             }
                         }
@@ -409,7 +433,7 @@ pub fn activity_group(ui: &mut egui::Ui, items: &[Activity<'_>]) -> egui::Respon
 impl TranscriptRow {
     pub fn key(&self) -> String {
         match self {
-            Self::Message(_, entry) => format!("message/{}/{}", entry.message["id"].as_str().unwrap_or(""), entry.sequence),
+            Self::Message(_, entry) => format!("message/{:?}/{}", message_identity(entry), entry.sequence),
             Self::Question(q) => format!("question/{}/{}", q.id, q.update_seq.0),
             Self::Factory(step) => format!("factory/{:?}", step.key()),
         }
@@ -442,7 +466,28 @@ pub fn transcript_rows(
     root: CommandId,
     selected: Option<CommandId>,
 ) -> Vec<TranscriptRow> {
-    let mut questions = snapshot.map(|s| s.questions.iter().filter(|q|
+    transcript_rows_with_history(entries,snapshot,root,selected,&BTreeMap::new())
+}
+
+pub(crate) fn transcript_rows_with_history(
+    entries: Vec<(CommandId, Arc<ArchivedMessage>)>,
+    snapshot: Option<&factory_protocol::Snapshot>,
+    root: CommandId,
+    selected: Option<CommandId>,
+    history: &BTreeMap<QuestionId,Question>,
+) -> Vec<TranscriptRow> {
+    // A compact live snapshot intentionally omits answered questions. It is not
+    // a replacement for the selected session's already loaded history.
+    let mut retained=history.clone();
+    if let Some(snapshot)=snapshot {
+        for question in &snapshot.questions {
+            if retained.get(&question.id).is_some_and(|old|old.update_seq.0>question.update_seq.0
+                || old.update_seq==question.update_seq && !crate::model::question_metadata_only(old)
+                    && crate::model::question_metadata_only(question)) {continue;}
+            retained.insert(question.id,question.clone());
+        }
+    }
+    let mut questions = snapshot.map(|s| retained.values().filter(|q|
         q.session_id == agent_session_id(root)
             && selected.is_none_or(|id| q.command_id == id)
             && s.commands.iter().any(|c| c.id == q.command_id && c.session_root() == root)
@@ -488,6 +533,12 @@ pub fn transcript_rows(
         }
         exact.or(if ambiguous { None } else { by_header }).map(|index| (q.id, index))
     }).collect();
+    questions.retain(|question| !(question.state==QuestionState::Answered
+        && anchors.get(&question.id).is_some_and(|index|parts(&entries[*index].1.message).iter().any(|part|
+            matches!(part,Part::Tool(tool) if matches!(tool_name(tool),"question"|"form"|"permission")
+                && matches!(tool_status(tool),"completed"|"success")&&!tool_output(tool).is_empty())))));
+    // The complete native question/result is already rendered at its source
+    // position. Factory details only fill a gap, never duplicate that exchange.
     let mut rows = Vec::new();
     for (index, (command, entry)) in entries.iter().enumerate() {
         rows.push(TranscriptRow::Message(*command, entry.clone()));
@@ -863,16 +914,6 @@ pub(crate) fn execution_outcome(
     Some(ExecutionOutcome { label, color, factory_failure: failure && fallback.is_some(), fallback, hide_label })
 }
 
-pub fn empty_assistant(message: &Value) -> bool {
-    message["type"].as_str().or(message["role"].as_str()) == Some("assistant")
-        && message["error"].is_null()
-        && message[ARCHIVE_FILES_KEY]
-            .as_array()
-            .is_none_or(Vec::is_empty)
-        && parts(message).is_empty()
-        && archive_inline_files(message).is_empty()
-}
-
 fn empty_user(message: &Value) -> bool {
     message["type"].as_str().or(message["role"].as_str()) == Some("user")
         && message["error"].is_null()
@@ -917,23 +958,22 @@ pub fn parts(message: &Value) -> Vec<Part<'_>> {
             out.push(Part::Text(content));
         }
     }
-    if let Some(content) = message["content"]
-        .as_array()
-        .or_else(|| message["parts"].as_array())
-    {
+    let content=message["content"].as_array();
+    let legacy=message["parts"].as_array().filter(|parts|Some(*parts)!=content);
+    for content in content.into_iter().chain(legacy) {
         for part in content {
             match part["type"].as_str() {
                 Some("text") => {
-                    if let Some(text) = part["text"].as_str().filter(|t| !t.is_empty()) {
-                        if message["text"].as_str() != Some(text) {
+                    if let Some(text) = part["text"].as_str() {
+                        if !text.is_empty() && message["text"].as_str() != Some(text) {
                             out.push(Part::Text(text));
                         }
-                    }
+                    } else {out.push(Part::Other(part));}
                 }
                 Some("reasoning") => {
-                    if let Some(text) = part["text"].as_str().filter(|t| !t.is_empty()) {
-                        out.push(Part::Reasoning(text));
-                    }
+                    if let Some(text) = part["text"].as_str() {
+                        if !text.is_empty() {out.push(Part::Reasoning(text));}
+                    } else {out.push(Part::Other(part));}
                 }
                 Some("tool" | "tool-call" | "tool_call" | "tool-result" | "tool_result") => {
                     out.push(Part::Tool(part))
@@ -964,12 +1004,14 @@ pub fn tool_input(part: &Value) -> &Value {
         .unwrap_or(&Value::Null)
 }
 pub fn tool_output(part: &Value) -> String {
-    let content = part["state"].get("content").or_else(|| part.get("output"));
+    let content = part["state"].get("content").or_else(|| part["state"].get("output"))
+        .or_else(|| part.get("output"));
     match content {
         Some(Value::String(text)) => text.clone(),
         Some(Value::Array(values)) => values
             .iter()
-            .filter_map(|v| v["text"].as_str())
+            .map(|v| v["text"].as_str().map(str::to_owned)
+                .unwrap_or_else(||serde_json::to_string_pretty(v).unwrap_or_default()))
             .collect::<Vec<_>>()
             .join("\n"),
         Some(value) => serde_json::to_string_pretty(value).unwrap_or_default(),
@@ -1198,7 +1240,7 @@ pub fn transcript_style(ui: &mut egui::Ui) {
 
 pub(crate) fn markdown(ui: &mut egui::Ui, app: &mut App, text: &str) {
     if text.len() > 64 * 1024 {
-        // Explicit, lossless sections keep pathological tool/assistant payloads bounded.
+        // Expensive Markdown can fall back to plain text, never to hidden sections.
         let block = ui.scope(|ui| read_text(ui, text, true));
         copy_block(ui, &block.response, || text.to_owned());
     } else {
@@ -1471,128 +1513,6 @@ fn markdown_without_images(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(safe)
 }
 
-fn user_prompt_text(ui: &mut egui::Ui, text: &str, spec: Option<&AgentSpec>, native: bool) {
-    let (factory, user) = spec.map_or_else(|| (vec![], Some(text)),
-        |spec| archived_prompt_layers(text, spec, native));
-    if !factory.is_empty() {
-        egui::CollapsingHeader::new(RichText::new(crate::tr!("Factory Prompt")).color(MUTED))
-            .default_open(false)
-            .icon(|ui, openness, response| {
-                let glyph = if openness > 0.5 { egui_phosphor::regular::MINUS } else { egui_phosphor::regular::PLUS };
-                ui.painter().text(response.rect.center(), egui::Align2::CENTER_CENTER,
-                    glyph, egui::FontId::proportional(14.0), MUTED);
-            })
-            .show(ui, |ui| {
-                for text in factory { read_text(ui, text, true); }
-            });
-    }
-    if let Some(text) = user.filter(|text| !text.trim().is_empty()) {
-        read_text(ui, text, true);
-    }
-}
-
-fn archived_prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec, native_prompt: bool) -> (Vec<&'a str>, Option<&'a str>) {
-    // Paged command metadata deliberately omits execution text. Do not treat
-    // its empty placeholder as a real prompt or expose harness instructions.
-    if spec.prompt.is_empty() && native_prompt && spec.factory_handoff {
-        if spec.manual_turn {
-            if let Some((user, _)) = text.split_once("\n\nFactory workflow handoff:\n") {
-                return (vec![&text[user.len()..]], (!user.trim().is_empty()).then_some(user));
-            }
-        }
-        return (vec![text], None);
-    }
-    let Some(mut suffix) = text.strip_prefix(&spec.prompt) else { return (vec![], Some(text)); };
-    if suffix.is_empty() {
-        return prompt_layers(text, spec);
-    }
-    // The Runner adds these instructions after the Factory has stored the AgentSpec.
-    // Only the command's native prompt can carry them, not later messages in the session.
-    if !native_prompt { return (vec![], Some(text)); }
-    let mut runner_layers = Vec::new();
-    if spec.factory_handoff && !spec.discussion {
-        if let Some(rest) = suffix.strip_prefix('\n').and_then(|rest|
-            rest.strip_prefix(embedded_prompt!("implementer/factory-handoff.md")))
-        {
-            runner_layers.push(suffix[..suffix.len() - rest.len()].trim());
-            suffix = rest;
-        }
-        // Archived runner instructions may predate the current template.
-        // The native command identity and stored prompt establish provenance.
-        if suffix.trim_start().starts_with("Factory workflow handoff:\n") {
-            runner_layers.push(suffix.trim());
-            suffix = "";
-        }
-    }
-    let file_heading = embedded_prompt!("shared/runner-input-files.md")
-        .strip_prefix("{prompt}").and_then(|template| template.split_once("{files}"))
-        .map(|(heading, _)| heading);
-    if !spec.files.is_empty() && file_heading.is_some_and(|heading| suffix.starts_with(heading)) {
-        runner_layers.push(suffix.trim());
-        suffix = "";
-    }
-    if !suffix.is_empty() { return (vec![], Some(text)); }
-    let (mut factory, user) = prompt_layers(&spec.prompt, spec);
-    factory.extend(runner_layers);
-    (factory, user)
-}
-
-fn prompt_layers<'a>(text: &'a str, spec: &'a AgentSpec) -> (Vec<&'a str>, Option<&'a str>) {
-    let release_intro = (spec.role == factory_protocol::releases::AGENT_ROLE && spec.continuation.is_none()
-        && spec.user_prompt.as_deref() != Some(text)).then(|| {
-        text.strip_prefix(factory_protocol::releases::AGENT_INSTRUCTIONS)?.strip_prefix("\n\n")
-    }).flatten();
-    let (intro, user) = if let Some(rest) = release_intro {
-        (Some(text[..text.len() - rest.len()].trim_end()), rest)
-    } else if spec.discussion {
-        let input = embedded_prompt!("discussion/input.md");
-        let body = if spec.continuation.is_some() {
-            text.strip_prefix(input).and_then(|rest| rest.strip_prefix("\n\n"))
-        } else {
-            text.strip_prefix(DISCUSSION_INSTRUCTIONS).and_then(|rest| {
-                let rest = rest.strip_prefix('\n')?;
-                let rest = rest.strip_prefix(DISCUSSION_REPOSITORY_INSTRUCTIONS)
-                    .and_then(|rest| rest.strip_prefix('\n')).unwrap_or(rest);
-                let rest = rest.strip_prefix(input)
-                    .and_then(|rest| rest.strip_prefix('\n')).unwrap_or(rest);
-                rest.strip_prefix('\n')
-            })
-        };
-        body.map_or((None, text), |rest| (Some(text[..text.len() - rest.len()].trim_end()), rest))
-    } else { (None, text) };
-    if let Some(original) = &spec.user_prompt {
-        if original.is_empty() {
-            return (intro.into_iter().chain(Some(user.trim())).filter(|part| !part.is_empty()).collect(), None);
-        }
-        if let Some(offset) = if user.starts_with(original) { Some(0) }
-            else if user.ends_with(original) { Some(user.len() - original.len()) }
-            else { user.find(original) }
-        {
-            let (before, rest) = user.split_at(offset);
-            let (original, after) = rest.split_at(original.len());
-            return (intro.into_iter().chain([before.trim(), after.trim()]).filter(|part| !part.is_empty()).collect(), Some(original));
-        }
-        // A routed prompt may be rewritten rather than wrapping the original.
-        return (vec![text], Some(original));
-    }
-    if release_intro.is_some() { return (intro.into_iter().collect(), Some(user)); }
-    if spec.role.is_empty() {
-        let (user, suffix) = if spec.manual_turn && !spec.discussion {
-            (user, None)
-        } else {
-            user.find("\n\nProject execution profile:\nToolchain: ")
-                .map_or((user, None), |start| (&user[..start], Some(user[start..].trim())))
-        };
-        return (intro.into_iter().chain(suffix).collect(), Some(user));
-    }
-    if matches!(spec.role.as_str(), "orchestrator" | "orchestrator-question" | "orchestrator-memory"
-        | "supervisor" | "memorizer" | "reviewer" | "merger" | "approved-publication")
-    {
-        return (vec![text], None);
-    }
-    (vec![], Some(text))
-}
-
 #[cfg(test)]
 fn message(
     ui: &mut egui::Ui,
@@ -1659,8 +1579,7 @@ pub fn show_display_row(
 ) -> bool {
     match row {
         DisplayRow::Original(TranscriptRow::Message(command, entry)) => {
-            let row_id = if versions { format!("revision/{}", entry.sequence) }
-                else { format!("message/{}", entry.message["id"].as_str().unwrap_or("")) };
+            let row_id = row.anchor_key(versions);
             ui.push_id(row_id, |ui| {
                 message_content(ui, app, *command, entry, versions, None, true, preview);
             });
@@ -1670,7 +1589,7 @@ pub fn show_display_row(
         }
         DisplayRow::Original(TranscriptRow::Factory(step)) => return step.show(ui),
         DisplayRow::MessageSlice(command, entry, range, tail) => {
-            ui.push_id(("slice", entry.message["id"].as_str(), range.start), |ui| {
+            ui.push_id(("slice", message_identity(entry), range.start), |ui| {
                 message_content(ui, app, *command, entry, false, Some(range.clone()), *tail, preview);
             });
         }
@@ -1809,7 +1728,8 @@ fn message_content(
     preview: bool,
 ) -> egui::Response {
     let value = &entry.message;
-    if empty_user(value) {
+    if empty_user(value) && value.as_object().is_some_and(|object|object.keys().all(|key|
+        matches!(key.as_str(),"id"|"type"|"role"|"time"|"text"|"content"|"parts"|"error"))) {
         return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
     }
     let role = value["type"]
@@ -1819,7 +1739,7 @@ fn message_content(
     let user = role == "user";
     let can_show_decision = !versions && role == "assistant" && value["error"].is_null()
         && value["finish"].as_str().is_none_or(|finish| finish == "stop");
-    let mut snapshot = if user || can_show_decision { app.snapshot.clone() } else { None };
+    let mut snapshot = if can_show_decision { app.snapshot.clone() } else { None };
     if let Some(snapshot) = &mut snapshot {
         let snapshot = std::sync::Arc::make_mut(snapshot);
         for detail in app.tabs.iter().flat_map(|tab| tab.execution_details.values()) {
@@ -1828,40 +1748,15 @@ fn message_content(
             }
         }
     }
-    let (agent_spec, native_prompt) = snapshot.as_ref().map_or((None, false), |s| {
-        let archive_command = s.commands.iter().find(|c| c.id == command);
-        // A continuation can archive the opening prompt again. The native message
-        // ID identifies its original command even when deduplication keeps that copy.
-        let owner = archive_command.filter(|_| user).and_then(|archive_command| {
-            let id = value["id"].as_str()?;
-            s.commands.iter().find(|c| c.session_root() == archive_command.session_root()
-                && id == agent_message_id(c.id))
-        });
-        (owner.or(archive_command).and_then(|c| c.agent_spec.as_ref()), owner.is_some())
-    });
+    let agent_spec = snapshot.as_ref().and_then(|s|
+        s.commands.iter().find(|c| c.id == command).and_then(|c|c.agent_spec.as_ref()));
     let review_reply = can_show_decision && agent_spec.is_some_and(|spec| spec.role == "reviewer");
     let width = ui.available_width();
     if role == PUBLICATION_ARCHIVE_TYPE {
         return publication_notice(ui, app, command, value);
     }
     if role == "idle" {
-        let failure = matches!(value["outcome"].as_str(), Some("error" | "failed"));
-        let message = if failure && !value["error"].is_null() {
-            design_error_line(&value["error"])
-        } else if failure {
-            crate::tr!("Ausführung mit Fehler beendet").into()
-        } else {
-            crate::tr!("Ausführung beendet").into()
-        };
-        return ui.add_sized(
-            [width, 22.0],
-            egui::Label::new(RichText::new(message).monospace().color(if failure {
-                RED
-            } else {
-                MUTED
-            }))
-            .wrap(),
-        );
+        return ui.scope(|ui|json_read(ui,value)).response;
     }
     // Reserve the background layer before text; paint background and marker
     // from the very same rect afterwards, with no differing frame margins.
@@ -1878,26 +1773,30 @@ fn message_content(
             }
             if user {
                 if let Some(text) = value["text"].as_str() {
-                    user_prompt_text(ui, text, agent_spec, native_prompt);
+                    read_text(ui, text, true);
                 }
             }
             let content = parts(value);
+            if content.is_empty() && value["error"].is_null()
+                && archive_inline_files(value).is_empty()
+                && value[ARCHIVE_FILES_KEY].as_array().is_none_or(Vec::is_empty) {
+                json_read(ui,value);
+            }
             let decision = review_reply.then(|| reviewer_decision(&content)).flatten();
             for index in range.unwrap_or(0..content.len()) {
                 let part = &content[index];
                 ui.push_id(("content", index), |ui| match part {
                     Part::Text(text) if !user || value["text"].as_str() != Some(text) => {
                         if user {
-                            user_prompt_text(ui, text, agent_spec, native_prompt);
+                            read_text(ui, text, true);
                         } else {
                             egui::Frame::new()
                                 .inner_margin(egui::Margin::symmetric(REPLY_INSET, 0))
                                 .show(ui, |ui| {
-                                    match &decision {
-                                        Some((first, decision)) if index == *first => show_reviewer_decision(ui, decision),
-                                        Some(_) => {},
-                                        None => markdown(ui, app, text),
+                                    if let Some((first,decision))=&decision {
+                                        if index==*first {show_reviewer_decision(ui,decision);}
                                     }
+                                    markdown(ui, app, text);
                                 });
                         }
                     }
@@ -1914,10 +1813,9 @@ fn message_content(
                                 crate::tr!("Anhang: {}", other["name"].as_str().unwrap_or(crate::tr!("Datei"))),
                             );
                         } else {
-                            ui.collapsing(
-                                crate::tr!("Weiterer Inhalt: {}", other["type"].as_str().unwrap_or(crate::tr!("unbekannt"))),
-                                |ui| json_read(ui, other),
-                            );
+                            // Unknown native content is still content. Render it
+                            // literally instead of hiding it behind a disclosure.
+                            json_read(ui, other);
                         }
                     }
                 });
@@ -1928,6 +1826,7 @@ fn message_content(
                     transcript_block(ui, FACTORY_FAILURE_BACKGROUND, |ui| {
                         ui.label(RichText::new(crate::tr!("Modellanfrage fehlgeschlagen")).monospace().color(RED));
                         ui.add(egui::Label::new(RichText::new(message).monospace()).wrap());
+                        json_read(ui,error);
                     });
                 }
                 attachments(ui, app, command, entry, preview);
@@ -1966,9 +1865,7 @@ fn message_content(
         .response;
     if let Some(background) = background {
         paint_marked_background(ui, background, response.rect, USER_BACKGROUND, BLUE, USER_MARKER_WIDTH);
-        if let Some(text) = value["text"].as_str().and_then(|text| {
-            agent_spec.map_or(Some(text), |spec| archived_prompt_layers(text, spec, native_prompt).1)
-        }).filter(|text| !text.is_empty()) {
+        if let Some(text) = value["text"].as_str().filter(|text| !text.is_empty()) {
             copy_block(ui, &response, || text.to_owned());
         }
     }
@@ -2205,10 +2102,16 @@ fn tool_row(ui: &mut egui::Ui, part: &Value) {
         Some(format!("{key}: {text}"))
     });
     let output = tool_output(part);
-    let error = part["state"].get("error").or_else(|| part.get("error"));
+    let error = part["state"].get("error").or_else(|| part.get("error")).filter(|value|!value.is_null());
     let truncated = (part["state"]["metadata"]["truncated"] == true)
         .then(|| crate::tr!("Die erfasste Toolausgabe ist gekürzt; nicht als vollständigen Stand behandeln."));
     let block = activity_block(ui, &title(&short), |ui| {
+        if input.is_null() && output.is_empty() && error.is_none() {
+            json_read(ui,part);
+        }
+        if !input.is_object() && !input.is_string() && !input.is_null() {
+            json_read(ui,input);
+        }
         if short != summary {
             read_text(ui, summary, true);
         }
@@ -2310,6 +2213,215 @@ fn attachments(ui: &mut egui::Ui, app: &mut App, command: CommandId, entry: &Arc
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn mixed_native_shapes_keep_legacy_parts_and_malformed_known_parts() {
+        use super::*;
+        let value=json!({"type":"assistant","content":[
+            {"type":"text","text":"Native text"},
+            {"type":"text","payload":"Unrecognized text shape"},
+            {"type":"reasoning","payload":"Unrecognized reasoning shape"}],
+            "parts":[{"type":"future-part","payload":"Legacy extension"}]});
+        let parts=parts(&value);
+        assert_eq!(parts.len(),4);
+        assert!(matches!(parts[0],Part::Text("Native text")));
+        assert!(parts[1..].iter().all(|part|matches!(part,Part::Other(_))));
+        let legacy=json!({"content":[],"parts":[{"type":"text","text":"Not hidden by empty content"}]});
+        assert_eq!(super::parts(&legacy),vec![Part::Text("Not hidden by empty content")]);
+    }
+
+    #[test]
+    fn completed_native_question_is_not_duplicated_as_a_factory_exchange() {
+        use super::*;
+        let app=crate::tests::fixture();
+        let mut snapshot=app.snapshot.as_ref().unwrap().as_ref().clone();
+        snapshot.questions.truncate(1);
+        let question=&mut snapshot.questions[0];
+        question.state=QuestionState::Answered;
+        question.answer=Some(json!({"color":"blue"}));
+        let root=snapshot.commands[0].session_root();
+        let entry=Arc::new(ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":"native-question","type":"assistant","content":[
+                {"type":"tool","id":question.external.external_id,"name":"question","state":{
+                    "status":"completed","input":{"questions":[{"header":"Farbe wählen","question":"Welche Farbe?"}]},
+                    "content":[{"type":"text","text":"User answered: blue"}]}}
+            ]})});
+        let rows=transcript_rows(vec![(question.command_id,entry)],Some(&snapshot),root,None);
+        assert_eq!(rows.len(),1,"The native question/result is the historical exchange, not a second Factory copy");
+        assert!(matches!(rows[0],TranscriptRow::Message(..)));
+    }
+
+    #[test]
+    fn answered_question_history_survives_compact_polls_and_keeps_the_latest_answer() {
+        use super::*;
+        let app=crate::tests::fixture();
+        let mut snapshot=app.snapshot.as_ref().unwrap().as_ref().clone();
+        let root=snapshot.commands[0].session_root();
+        for question in &mut snapshot.questions {
+            question.state=QuestionState::Answered;
+            question.answer=Some(json!({"color":"blue"}));
+        }
+        let retained=snapshot.questions.iter().map(|question|(question.id,question.clone())).collect();
+        let mut newer=snapshot.questions[0].clone();
+        newer.update_seq.0+=1;
+        newer.answer=Some(json!({"color":"new answer"}));
+        snapshot.questions.clear();
+        let rows=transcript_rows_with_history(vec![],Some(&snapshot),root,None,&retained);
+        assert_eq!(rows.len(),2,"An absent answered question in a live poll is not a deletion");
+        snapshot.questions.push(newer.clone());
+        let rows=transcript_rows_with_history(vec![],Some(&snapshot),root,None,&retained);
+        assert_eq!(rows.len(),2);
+        assert!(rows.iter().any(|row|matches!(row,TranscriptRow::Question(q)
+            if q.id==newer.id && q.answer==newer.answer && q.update_seq==newer.update_seq)));
+    }
+
+    #[test]
+    fn long_native_messages_have_no_hidden_text_sections() {
+        use super::*;
+        for role in ["user","assistant"] {
+            let mut app=crate::tests::fixture();
+            let id=app.snapshot.as_ref().unwrap().commands[0].id;
+            let ctx=app.backend.context().clone();
+            let text=format!("NATIVE-BEGIN\n{}NATIVE-END","Original native content.\n".repeat(3000));
+            let entry=ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
+                message:json!({"id":"long-native","type":role,"text":text})};
+            let output=ctx.run(egui::RawInput::default(),|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{message(ui,&mut app,id,&entry,false);});
+            });
+            let mut painted=Vec::new();
+            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut painted);}
+            assert!(painted.iter().any(|value|value.contains("NATIVE-BEGIN")&&value.contains("NATIVE-END")));
+            assert!(!painted.iter().any(|value|value.contains("Textabschnitt")||value.contains("Abschnitt 1 /")));
+        }
+    }
+
+    fn assert_native_prompt_visible(text: &str,spec: &factory_core::AgentSpec) {
+        use super::*;
+        let mut app=crate::tests::fixture();
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        let command=&mut snapshot.commands[0];
+        command.agent_spec=Some(spec.clone());
+        let id=command.id;
+        let entry=ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":agent_message_id(id),"type":"user","text":text})};
+        let ctx=app.backend.context().clone();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{message(ui,&mut app,id,&entry,false);});
+        });
+        let mut painted=Vec::new();
+        for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut painted);}
+        assert!(painted.iter().any(|value|value==text),"{painted:?}");
+    }
+
+    #[test]
+    fn native_messages_keep_source_order_even_with_missing_or_conflicting_clocks() {
+        use super::*;
+        let command=CommandId::new();
+        let entries=[(10,9000),(11,1),(12,500)].into_iter().map(|(sequence,time)|
+            (command,Arc::new(ArchivedMessage {sequence,sample_revision:1,captured_unix_ms:time,
+                message:json!({"id":format!("native-{sequence}"),"type":"user",
+                    "text":format!("input-{sequence}"),"time":{"created":time}})})));
+        let rows=ordered_messages(entries,false,None);
+        assert_eq!(rows.iter().map(|(_,entry)|entry.sequence).collect::<Vec<_>>(),vec![10,11,12]);
+    }
+
+    #[test]
+    fn unknown_messages_without_native_ids_are_not_deduplicated_away() {
+        use super::*;
+        let command=CommandId::new();
+        let entries=(1..=3).map(|sequence|(command,Arc::new(ArchivedMessage {
+            sequence,sample_revision:1,captured_unix_ms:sequence,
+            message:json!({"type":"future-native-message","payload":format!("data-{sequence}")}),
+        })));
+        let rows=ordered_messages(entries,false,None);
+        assert_eq!(rows.len(),3);
+        let mut app=crate::tests::fixture();
+        let ctx=app.backend.context().clone();
+        let output=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                for (command,entry) in &rows {
+                    ui.push_id(entry.sequence,|ui|{message(ui,&mut app,*command,entry,false);});
+                }
+            });
+        });
+        let mut text=Vec::new();
+        for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+        for sequence in 1..=3 {
+            assert!(text.iter().any(|text|text.contains(&format!("data-{sequence}"))));
+        }
+    }
+
+    #[test]
+    fn native_prompt_and_unknown_parts_are_visible_without_metadata_or_disclosure_clicks() {
+        use super::*;
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+            for deferred in [false,true] {
+                let mut app=crate::tests::fixture();
+                let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+                let command=&mut snapshot.commands[0];
+                let id=command.id;
+                let spec=command.agent_spec.as_mut().unwrap();
+                spec.factory_handoff=true;
+                spec.discussion=true;
+                spec.manual_turn=true;
+                spec.prompt=if deferred {String::new()} else {"Stored but different wrapper".into()};
+                spec.user_prompt=if deferred {None} else {Some("Stored but different user input".into())};
+                let entry=ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
+                    message:json!({"id":agent_message_id(id),"type":"user",
+                        "text":"Native user prompt\n\nFactory workflow handoff:\nNative suffix",
+                        "content":[{"type":"future-opencode-part","payload":"Unknown native payload"}]})};
+                let ctx=app.backend.context().clone();
+                let output=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                    ..Default::default()
+                },|ctx| {egui::CentralPanel::default().show(ctx,|ui|{
+                    message(ui,&mut app,id,&entry,false);
+                });});
+                let mut text=Vec::new();
+                for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+                let text=text.join("\n");
+                for expected in ["Native user prompt","Native suffix","Unknown native payload"] {
+                    assert!(text.contains(expected),"Missing {expected} at {size:?}, deferred={deferred}: {text}");
+                }
+                assert!(!text.contains("Stored but different"),"Metadata must not rewrite native output");
+            }
+        }
+    }
+
+    #[test]
+    fn native_question_tools_are_not_hidden_in_collapsed_activity() {
+        use super::*;
+        let command=CommandId::new();
+        let entry=Arc::new(ArchivedMessage {sequence:1,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":"native-question","type":"assistant","content":[
+                {"type":"tool","id":"question-call","name":"question","state":{"status":"completed",
+                    "input":{"questions":[{"header":"Native question","question":"Which option?"}]},
+                    "content":[{"type":"text","text":"Native answer"},{"type":"future-answer","value":"Other answer data"}]}}
+            ]})});
+        let rows=vec![TranscriptRow::Message(command,entry)];
+        assert!(!display_rows(&rows,false).iter().any(|row|matches!(row,DisplayRow::Activity(_))));
+        let output=tool_output(match &rows[0] {
+            TranscriptRow::Message(_,entry)=>&entry.message["content"][0],_=>unreachable!()
+        });
+        assert!(output.contains("Native answer"));
+        assert!(output.contains("Other answer data"),"Unknown native output must have a plain fallback");
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+            let mut app=crate::tests::fixture();
+            let ctx=app.backend.context().clone();
+            let output=ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                ..Default::default()
+            },|ctx| {egui::CentralPanel::default().show(ctx,|ui|{
+                for row in display_rows(&rows,false) {show_display_row(ui,&mut app,&row,false,false);}
+            });});
+            let mut text=Vec::new();
+            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            let text=text.join("\n");
+            for expected in ["Native question","Which option?","Native answer","Other answer data"] {
+                assert!(text.contains(expected),"Missing {expected} at {size:?}: {text}");
+            }
+        }
+    }
+
     #[test]
     fn opencode_tool_copy_on_hover_copies_full_call_and_output() {
         use super::*;
@@ -2847,7 +2959,8 @@ mod tests {
                     last_y = y;
                 }
                 assert!(find("test-model · 1.0s").pos.y > last_y);
-                assert!(!painted.iter().any(|t| t.galley.job.text.contains("\"action\"")));
+                assert!(painted.iter().any(|t| t.galley.job.text.contains("\"action\"")),
+                    "The review status must not replace the original native reply");
             }
         }
     }
@@ -2875,7 +2988,7 @@ mod tests {
     }
 
     #[test]
-    fn factory_prompt_in_rearchived_discussion_can_toggle_without_hiding_user_content() {
+    fn factory_prompt_in_rearchived_discussion_is_visible_without_toggling() {
         let mut app = crate::tests::fixture();
         let commands = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).commands;
         let command = &mut commands[0];
@@ -2907,37 +3020,30 @@ mod tests {
                 egui::Shape::Text(text) => Some(text),
                 _ => None,
             }).collect();
-            let header = painted.iter().find(|text| text.galley.job.text == "Factory Prompt").unwrap();
-            assert!(painted.iter().any(|text| text.galley.job.text == "Discuss"));
+            assert!(painted.iter().any(|text| text.galley.job.text.contains("Discuss")));
             assert!(painted.iter().any(|text| text.galley.job.text == "Anhang: Anhang.txt"));
             let has = |needle| painted.iter().any(|text| text.galley.job.text.contains(needle));
-            (header.pos + header.galley.size() * 0.5, has("collaboratively"), has("Factory input files"))
+            (has("collaboratively"), has("Factory input files"))
         };
-        let (header, opening, files) = render(vec![]);
-        assert!(!opening && !files);
-        render(crate::tests::click_events(header));
-        let (_, opening, files) = render(vec![]);
+        let (opening, files) = render(vec![]);
         assert!(opening && files);
-        render(crate::tests::click_events(header));
-        let (_, opening, files) = render(vec![]);
-        assert!(!opening && !files);
     }
 
     #[test]
-    fn factory_prompt_separates_explicit_user_input_independent_of_role() {
+    fn factory_metadata_never_rewrites_the_native_prompt() {
         let app = crate::tests::fixture();
         let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
         spec.role = "custom-agent".into();
         spec.user_prompt = Some("Bitte prüfen".into());
         spec.prompt = "Factory-Vorspann\n\nBitte prüfen\n\nFactory-Kontext".into();
-        assert_eq!(prompt_layers(&spec.prompt, &spec), (vec!["Factory-Vorspann", "Factory-Kontext"], Some("Bitte prüfen")));
+        assert_native_prompt_visible(&spec.prompt,&spec);
 
         spec.prompt = "Factory hat den Auftrag neu formuliert.".into();
-        assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], Some("Bitte prüfen")));
+        assert_native_prompt_visible(&spec.prompt,&spec);
 
         spec.user_prompt = Some(String::new());
-        assert_eq!(prompt_layers(&spec.prompt, &spec), (vec![spec.prompt.as_str()], None));
-        assert_eq!(archived_prompt_layers("Unveränderte weitere Nachricht", &spec, false), (vec![], Some("Unveränderte weitere Nachricht")));
+        assert_native_prompt_visible(&spec.prompt,&spec);
+        assert_native_prompt_visible("Unveränderte weitere Nachricht",&spec);
     }
 
     #[test]
@@ -2966,21 +3072,20 @@ mod tests {
     }
 
     #[test]
-    fn metadata_prompt_placeholders_do_not_expose_internal_handoff_instructions() {
+    fn metadata_prompt_placeholders_cannot_hide_native_messages() {
         let app = crate::tests::fixture();
         let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
         spec.prompt.clear();
         spec.user_prompt = None;
         spec.factory_handoff = true;
         let text = "continue\n\nFactory workflow handoff:\nInternal workflow instructions.";
-        assert_eq!(archived_prompt_layers(text,&spec,true),(vec![text],None));
+        assert_native_prompt_visible(text,&spec);
         spec.manual_turn = true;
-        assert_eq!(archived_prompt_layers(text,&spec,true).1,Some("continue"));
-        assert_eq!(archived_prompt_layers(text,&spec,false),(vec![],Some(text)));
+        assert_native_prompt_visible(text,&spec);
     }
 
     #[test]
-    fn archived_handoff_parts_render_as_folded_factory_context_at_both_window_sizes() {
+    fn archived_handoff_parts_render_completely_at_both_window_sizes() {
         for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
             let mut app = crate::tests::fixture();
             let snapshot = std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3004,21 +3109,19 @@ mod tests {
                 egui::Shape::Text(text) => Some(text.galley.job.text.as_str()), _ => None,
             }).collect::<Vec<_>>().join("\n");
             assert!(text.contains("Bitte prüfen"), "{text}");
-            assert!(text.contains(crate::tr!("Factory Prompt")), "{text}");
-            assert!(!text.contains("Historical internal instructions"), "{text}");
+            assert!(text.contains("Historical internal instructions"), "{text}");
         }
     }
 
     #[test]
-    fn historical_runner_handoff_is_folded_but_user_quotation_is_preserved() {
+    fn historical_runner_handoff_and_user_quotation_are_preserved() {
         let app = crate::tests::fixture();
         let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
         spec.factory_handoff = true;
         spec.prompt = "Bitte prüfen".into();
         let historic = "Factory workflow handoff:\nInstructions from an older runner.";
         let text = format!("{}\n{historic}", spec.prompt);
-        assert_eq!(archived_prompt_layers(&text, &spec, true), (vec![historic], Some("Bitte prüfen")));
-        assert_eq!(archived_prompt_layers(&text, &spec, false), (vec![], Some(text.as_str())));
+        assert_native_prompt_visible(&text,&spec);
         spec.user_prompt = Some(String::new());
         assert_eq!(SubmittedPrompt::from_agent(&spec).text, "Bitte prüfen");
     }
@@ -3032,17 +3135,16 @@ mod tests {
     }
 
     #[test]
-    fn factory_handoff_suffix_is_only_folded_on_its_native_prompt() {
+    fn factory_handoff_suffix_is_never_removed_from_native_output() {
         let app = crate::tests::fixture();
         let mut spec = app.snapshot.as_ref().unwrap().commands[0].agent_spec.clone().unwrap();
         spec.factory_handoff = true;
         spec.prompt = "Bitte prüfen".into();
         let handoff = embedded_prompt!("implementer/factory-handoff.md");
         let text = format!("{}\n{handoff}", spec.prompt);
-        assert_eq!(archived_prompt_layers(&text, &spec, true), (vec![handoff.trim()], Some("Bitte prüfen")));
-        assert_eq!(archived_prompt_layers(&text, &spec, false), (vec![], Some(text.as_str())));
+        assert_native_prompt_visible(&text,&spec);
         let other = format!("{}\nEin anderer Zusatz", spec.prompt);
-        assert_eq!(archived_prompt_layers(&other, &spec, true), (vec![], Some(other.as_str())));
+        assert_native_prompt_visible(&other,&spec);
     }
 
     #[test]

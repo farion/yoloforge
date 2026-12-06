@@ -26,6 +26,107 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn compact_poll_preserves_answer_receipts_and_rejects_stale_question_details() {
+        let mut app=crate::tests::fixture();
+        let mut compact=app.snapshot.as_ref().unwrap().as_ref().clone();
+        let root=compact.commands[0].session_root();
+        app.open_session(compact.projects[0].id,root);
+        let old=compact.questions[0].clone();
+        app.tabs[0].remember_question(&old);
+        let mut answered=old.clone();
+        answered.state=QuestionState::Answered;
+        answered.update_seq.0+=1;
+        answered.answer=Some(serde_json::json!({"color":"blue"}));
+        // This is the state after a successful answer receipt, before a poll.
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).questions[0]=answered.clone();
+        compact.questions.clear();
+        app.backend.emit_for_test(Event::Snapshot(Ok(compact)));
+        app.receive();
+        assert_eq!(app.tabs[0].question_details[&old.id],answered);
+        app.tabs[0].remember_question(&old);
+        assert_eq!(app.tabs[0].question_details[&old.id],answered);
+        let rows=crate::conversation::transcript_rows_with_history(vec![],app.snapshot.as_deref(),
+            root,None,&app.tabs[0].question_details);
+        assert!(rows.iter().any(|row|matches!(row,crate::conversation::TranscriptRow::Question(q)
+            if q.id==answered.id && q.answer==answered.answer && q.state==QuestionState::Answered)));
+    }
+
+    #[test]
+    fn pending_discussion_continuation_opens_existing_history_without_runner_progress() {
+        let mut app=crate::tests::fixture();
+        let mut context=app.snapshot.as_ref().unwrap().as_ref().clone();
+        context.server_capabilities.push(desktop_reads::CAPABILITY.into());
+        context.questions.clear();
+        let root=context.commands[0].id;
+        context.commands[0].state=CommandState::Succeeded;
+        let mut pending=context.commands[0].clone();
+        pending.id=CommandId::new();
+        pending.state=CommandState::Pending;
+        pending.created_unix_ms+=1;
+        pending.agent_progress=None;
+        pending.result=None;
+        let spec=pending.agent_spec.as_mut().unwrap();
+        spec.read_only=true;
+        spec.discussion=true;
+        spec.manual_turn=true;
+        spec.continuation=Some(SessionContinuation {root_command_id:root,previous_command_id:root});
+        spec.prompt="Kann das jetzt umgesetzt werden?".into();
+        let pending_id=pending.id;
+        context.commands.push(pending);
+        let intent=&mut context.tickets[0];
+        intent.status=TicketState::DiscussionPreparing;
+        intent.execution_command=Some(pending_id);
+        let id=intent.id;
+        let mut list=context.clone();
+        list.commands.retain(|c|c.id==pending_id);
+        app.snapshot=Some(std::sync::Arc::new(list));
+        app.view_intent(id);
+        app.backend.emit_for_test(Event::IntentContext(id,Ok(desktop_reads::IntentContext {
+            intent:desktop_reads::IntentRow::from_ticket(&context.tickets[0]),commands:context.commands,
+            streams:context.streams,questions:vec![],next_before:None,
+        })));
+        app.receive();
+        assert_eq!(app.tabs.len(),1);
+        let tab=&app.tabs[0];
+        assert_eq!(tab.root,root,"A queued continuation must not open an empty Intent placeholder");
+        assert!(!tab.awaiting_session);
+        assert_eq!(tab.selected_execution,Some(pending_id));
+        assert_eq!(tab.archive_sources(app.snapshot.as_ref().unwrap()),vec![root]);
+        app.poll_tabs();
+        let (request,mode)=app.tabs[0].loading[&root];
+        assert_eq!(mode,ArchiveRead::Latest);
+        app.backend.emit_for_test(Event::Archive(root,request,mode,Ok(Box::new(ArchiveWindow {
+            status:None,
+            entries:vec![ArchivedMessage {sequence:40,sample_revision:1,captured_unix_ms:1,
+                message:serde_json::json!({"id":"previous-answer","type":"assistant","text":"Bisherige Diskussion"})}],
+            positions:BTreeMap::from([(40,40)]),next_after:40,next_before:Some(40),
+            latest_sequence:40,more_newer:false,
+        }))));
+        app.receive();
+        assert_eq!(app.tabs[0].archives[&root].len(),1);
+        assert_eq!(app.tabs[0].older_archive(app.snapshot.as_ref().unwrap()),Some((root,Some(40))));
+        let ctx=app.backend.context().clone();
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+            let mut text=Vec::new();
+            for _ in 0..3 {
+                let output=ctx.run(egui::RawInput {
+                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                    ..Default::default()
+                },|ctx|app.draw_shell(ctx));
+                text.clear();
+                for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            }
+            assert!(text.iter().any(|line|line.contains("Bisherige Diskussion")),
+                "The existing discussion must actually be visible at {size:?}");
+        }
+        assert!(app.settings.pending.is_empty(),"Reading history must not replay or approve the prompt");
+        let snapshot=app.snapshot.as_ref().unwrap();
+        let queued=snapshot.commands.iter().find(|c|c.id==pending_id).unwrap();
+        assert_eq!(queued.state,CommandState::Pending);
+        assert!(queued.agent_spec.as_ref().is_some_and(|s|s.discussion&&s.read_only));
+    }
+
+    #[test]
     fn indexed_intent_opens_only_after_targeted_context_and_survives_small_state_updates() {
         let mut app=crate::tests::fixture();
         let original=app.snapshot.as_ref().unwrap().as_ref().clone();
@@ -166,6 +267,17 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
+    fn remember_question(&mut self,question: &Question) {
+        if question_metadata_only(question) || self.question_details.get(&question.id)
+            .is_some_and(|old|old.update_seq.0>question.update_seq.0) {return;}
+        self.question_details.insert(question.id,question.clone());
+        if self.question_details.len()>64 {
+            let oldest=self.question_details.values().filter(|q|q.id!=question.id&&!question_blocks_prompt(q))
+                .min_by_key(|q|(q.update_seq.0,q.id)).map(|q|q.id);
+            if let Some(id)=oldest {self.question_details.remove(&id);}
+        }
+    }
+
     pub(crate) fn title_intent<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a Ticket> {
         let tickets = || snapshot.tickets.iter().filter(|ticket| ticket.project_id == self.project);
         // A tab opened from an Intent keeps that context even when several
@@ -2061,6 +2173,17 @@ impl App {
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    // Question receipts can update the current snapshot before
+                    // the next compact poll drops all answered-question rows.
+                    // Preserve that full revision in the selected session, not
+                    // the older version from its initial context read.
+                    for tab in &mut self.tabs {
+                        for source in self.snapshot.iter().map(|s|s.as_ref()).chain(std::iter::once(&s)) {
+                            let questions=source.questions.iter().filter(|q|tab.has_question(source,q))
+                                .cloned().collect::<Vec<_>>();
+                            for question in questions {tab.remember_question(&question);}
+                        }
+                    }
                     if s.server_capabilities.iter().any(|c| c==factory_protocol::desktop_reads::CAPABILITY) {
                         if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                             if let Some(old)=&self.snapshot {
@@ -2186,6 +2309,9 @@ impl App {
                         self.factory_flow.clear_activity();
                         for tab in &mut self.tabs {
                             tab.archives.clear();
+                            tab.question_details.clear();
+                            tab.question_details_loading.clear();
+                            tab.question_details_failed=false;
                             tab.initialized.clear();
                             tab.message_positions.clear();
                             tab.cursors.clear();
@@ -3249,7 +3375,7 @@ impl App {
                                         if current.update_seq!=question.update_seq || current.state!=question.state {continue;}
                                         *current=question.clone();
                                     }
-                                    tab.question_details.insert(question.id,question);
+                                    tab.remember_question(&question);
                                 }
                                 if tab.question_details.len()>64 {
                                     let visible=self.snapshot.as_ref().map(|s|s.questions.iter().map(|q|q.id).collect::<BTreeSet<_>>()).unwrap_or_default();
@@ -3559,7 +3685,7 @@ impl App {
                                 tab.question_details_failed=false;
                                 for question in &context.questions {
                                     if !question_metadata_only(question) {
-                                        tab.question_details.insert(question.id,question.clone());
+                                        tab.remember_question(question);
                                     }
                                 }
                                 if tab.question_details.len()>64 {

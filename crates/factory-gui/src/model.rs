@@ -228,6 +228,14 @@ pub(crate) fn current_intent_run<'a>(s: &'a Snapshot, t: &Ticket) -> Option<&'a 
     intent_routing_command(s, t).or_else(|| task_command(s, t).filter(|c|
         c.kind == CommandKind::RunAgent && is_merger(c) && c.agent_spec.as_ref()
             .is_some_and(|spec| !spec.prompt.starts_with(DIRECT_MERGE_PREFIX))))
+        // A pinned continuation already identifies its existing session, even
+        // before the Runner accepts it or reports its first native progress.
+        // Do not replace that session's history with an empty Intent placeholder.
+        .or_else(|| t.execution_command.and_then(|id| s.commands.iter().find(|c|
+            c.id == id && t.status != TicketState::Draft && c.kind == CommandKind::RunAgent
+                && command_project(s, c) == Some(t.project_id)
+                && matches!(c.state, CommandState::Pending | CommandState::Accepted)
+                && c.agent_spec.as_ref().is_some_and(|spec| spec.continuation.is_some()))))
         .or_else(|| task_session_command(s, t))
 }
 
