@@ -16,7 +16,10 @@ final class FactoryInbox {
             return PATH+"?archive="+archive+"&q="+encode(search)
                 +(project==null?"":"&project="+encode(project))+(before==0?"":"&before="+before);
         }
-        private static String encode(String text){return URLEncoder.encode(text,StandardCharsets.UTF_8);}
+        private static String encode(String text){
+            try{return URLEncoder.encode(text,StandardCharsets.UTF_8.name());}
+            catch(java.io.UnsupportedEncodingException impossible){throw new AssertionError(impossible);}
+        }
     }
     enum Kind {
         QUESTION("Frage"), ANSWER_DELIVERY("Antwortzustellung"), BLOCKER("Blockiert"),
