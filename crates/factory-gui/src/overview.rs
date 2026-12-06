@@ -830,7 +830,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                                 run.state==CommandState::Pending||indexed&&run.state==CommandState::Accepted)
                                 .then(|| crate::tr!("Noch keine Ausgabe")))
                     } else { None };
-                    let response = draw_card(ui, &s, c, accesses, rect, inline_activity, activity, animate, clock);
+                    let response = draw_card(ui, &s, c, accesses, rect, card_width, inline_activity, activity, animate, clock);
                     if response.hovered() {
                         activity_roots.extend(root);
                     }
@@ -1022,14 +1022,20 @@ fn edge(ui: &egui::Ui, from: Pos2, to: Pos2, color: Color32, active: bool, clock
     }
 }
 
-fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
-    let galley = ui.painter().layout_job(design::elided_text_job(
-        task_intent_text(card.ticket),
+const CARD_INSET:f32=12.0;
+
+fn card_title(ui:&egui::Ui,title:String,width:f32)->std::sync::Arc<egui::Galley> {
+    ui.painter().layout_job(design::elided_text_job(
+        title,
         FontId::proportional(12.0),
         ui.visuals().text_color(),
         (width - 24.0).max(1.0),
         3,
-    ));
+    ))
+}
+
+fn card_height(ui: &egui::Ui, card: &Card<'_>, width: f32) -> f32 {
+    let galley=card_title(ui,task_intent_text(card.ticket),width);
     let rows = galley.rows.len().clamp(1, 3);
     design::FLOW_CARD_SIZE.y - (3 - rows) as f32 * 16.0
 }
@@ -1092,6 +1098,7 @@ fn draw_card(
     c: &Card<'_>,
     accesses: &[ModelAccess],
     layout_rect: Rect,
+    card_width:f32,
     activity: Option<&str>,
     tooltip_activity: Option<&str>,
     animate: bool,
@@ -1110,7 +1117,9 @@ fn draw_card(
     } else {
         layout_rect
     };
-    let at = |x, y| rect.min + egui::vec2(x, y * rect.height() / layout_rect.height());
+    let at = |x, y| rect.min + egui::vec2(x, y);
+    // Measure against the stable lane width, never rounded animated edges.
+    let content_width=card_width-2.0*CARD_INSET;
     let status_pill_color = c.color(s);
     let status = c.status_label(s);
     ui.painter().rect_filled(
@@ -1145,21 +1154,15 @@ fn draw_card(
     draw_card_pills(
         ui,
         rect,
+        card_width,
         &reference,
         &status,
         status_pill_color.gamma_multiply(0.45),
         c.status_gear_angle(animate, clock),
     );
     let title = task_intent_text(c.ticket);
-    text_rows(
-        ui,
-        rect.left_top() + egui::vec2(12.0, 48.0),
-        &title,
-        12.0,
-        ui.visuals().text_color(),
-        rect.width() - 24.0,
-        3,
-    );
+    ui.painter().galley(at(CARD_INSET,48.0),card_title(ui,title.clone(),card_width),
+        ui.visuals().text_color());
     let actor = c.merge_activity().map_or_else(|| card_actor(s, c), str::to_owned);
     let profile = c.command
         .or_else(|| c.ticket.requested_session.and_then(|id|
@@ -1177,18 +1180,18 @@ fn draw_card(
         &metadata,
         10.5,
         MUTED,
-        rect.width() - 24.0,
+        content_width,
     );
     if let Some(activity) = activity {
-        let panel = Rect::from_min_max(at(12.0, body_height),
-            at(rect.width() - 12.0, layout_rect.height() - ACTIVITY_BOTTOM_MARGIN));
+        let panel = Rect::from_min_size(at(CARD_INSET,body_height),
+            egui::vec2(content_width,activity_height-ACTIVITY_BOTTOM_MARGIN));
         ui.painter().rect_filled(panel, 5, Color32::BLACK);
         let inner = panel.shrink(ACTIVITY_PADDING);
         let painter = ui.painter().with_clip_rect(inner);
         let row_height = ui.fonts_mut(|fonts| fonts.row_height(&activity_font()));
         for (row, line) in activity.lines().take(ACTIVITY_ROWS).enumerate() {
             let galley = painter.layout_job(design::elided_text_job(
-                line.to_owned(), activity_font(), Color32::LIGHT_GRAY, inner.width(), 1,
+                line.to_owned(), activity_font(), Color32::LIGHT_GRAY, content_width-2.0*ACTIVITY_PADDING, 1,
             ));
             painter.galley(inner.min + egui::vec2(0.0, row as f32 * row_height), galley, Color32::LIGHT_GRAY);
         }
@@ -1284,6 +1287,7 @@ fn card_actor(s: &Snapshot, card: &Card<'_>) -> String {
 fn draw_card_pills(
     ui: &egui::Ui,
     card: Rect,
+    card_width:f32,
     reference: &str,
     status: &str,
     status_fill: Color32,
@@ -1298,7 +1302,7 @@ fn draw_card_pills(
     } else {
         status
     };
-    let available = card.width() - 2.0 * INSET;
+    let available = card_width - 2.0 * INSET;
     let icon_space = if gear_angle.is_some() { 15.0 } else { 0.0 };
     let layout = |value: &str, color, space: f32| {
         let mut size = FONT_SIZE;
@@ -1341,6 +1345,53 @@ mod tests {
     use std::sync::Arc;
 
     #[test]
+    fn yolo_151_animated_card_keeps_title_wrap_at_the_width_boundary() {
+        let app=crate::tests::fixture();
+        let ctx=app.backend.context().clone();
+        let mut snapshot=(**app.snapshot.as_ref().unwrap()).clone();
+        snapshot.questions.clear();
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Running;
+        let title="W".repeat(24);
+        snapshot.tickets[0].title=title.clone();
+        let card=card(&snapshot,&snapshot.tickets[0]);
+        let mut boundary=0.0;
+        let _=ctx.run(egui::RawInput::default(),|ctx|{
+            egui::CentralPanel::default().show(ctx,|ui|{
+                let unwrapped=card_title(ui,title.clone(),f32::INFINITY);
+                let edge=unwrapped.rows[0].glyphs.last().unwrap().max_x();
+                boundary=(edge-0.5).ceil()-0.5+2.0*CARD_INSET;
+            });
+        });
+        let render=|width,clock|{
+            let output=ctx.run(egui::RawInput {
+                screen_rect:Some(Rect::from_min_size(Pos2::ZERO,egui::vec2(1600.0,900.0))),
+                ..Default::default()
+            },|ctx|{
+                egui::CentralPanel::default().show(ctx,|ui|{
+                    let rect=Rect::from_min_size(egui::pos2(950.0,100.0),
+                        egui::vec2(width,card_height(ui,&card,width)));
+                    draw_card(ui,&snapshot,&card,&[],rect,width,None,None,true,clock);
+                });
+            });
+            output.shapes.iter().find_map(|entry|match &entry.shape {
+                egui::Shape::Text(text) if text.galley.job.text==title=>Some((
+                    text.pos.x,text.galley.rows.iter().map(|row|row.text()).collect::<Vec<_>>())),
+                _=>None,
+            }).unwrap()
+        };
+        assert_eq!(render(boundary-1.0,0).1.len(),2);
+        assert_eq!(render(boundary+1.0,0).1.len(),1);
+        let (initial,expected)=render(boundary,0);
+        let mut moved=false;
+        for clock in (100..2800).step_by(100) {
+            let (x,rows)=render(boundary,clock);
+            moved|=x!=initial;
+            assert_eq!(rows,expected,"wrap changed at animation time {clock}");
+        }
+        assert!(moved);
+    }
+
+    #[test]
     fn task_tile_uses_the_ticket_reference_without_repeating_the_project_name() {
         let app = crate::tests::fixture();
         let ctx = app.backend.context().clone();
@@ -1361,7 +1412,7 @@ mod tests {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let rect = Rect::from_min_size(ui.cursor().min, design::FLOW_CARD_SIZE);
-                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, None, None, false, 0);
+                draw_card(ui, &snapshot, &card(&snapshot, ticket), &accesses, rect, design::FLOW_CARD_SIZE.x, None, None, false, 0);
             });
         });
         let mut text = vec![];
@@ -1396,7 +1447,7 @@ mod tests {
                     let output = ctx.run(egui::RawInput::default(), |ctx| {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             tile = Rect::from_min_size(ui.cursor().min, egui::vec2(width, 92.0));
-                            draw_card_pills(ui, tile, reference, status, status_fill, gear);
+                            draw_card_pills(ui, tile, width, reference, status, status_fill, gear);
                         });
                     });
                     let pill = |fill| output.shapes.iter().find_map(|shape| match &shape.shape {
@@ -1519,7 +1570,7 @@ mod tests {
                         egui::CentralPanel::default().show(ctx, |ui| {
                             let rect = Rect::from_min_size(ui.cursor().min, egui::vec2(360.0, design::FLOW_CARD_SIZE.y));
                             assert!(screen.contains_rect(rect));
-                            draw_card(ui, &s, &card(&s, &s.tickets[0]), &[], rect, None, None, false, 0);
+                            draw_card(ui, &s, &card(&s, &s.tickets[0]), &[], rect, rect.width(), None, None, false, 0);
                         });
                     });
                     let expected = task_display_status(&s, &s.tickets[0]);

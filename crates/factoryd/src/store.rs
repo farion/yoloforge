@@ -975,6 +975,8 @@ mod supervisor_policy;
 mod tasks;
 mod intent_actions;
 mod intent_state;
+mod legacy_completion;
+pub use legacy_completion::LegacyCompletionProof;
 mod task_history;
 mod numbering;
 mod termination;

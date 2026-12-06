@@ -1596,6 +1596,14 @@ public final class AppFlowTest {
         return Integer.MIN_VALUE;
     }
 
+    private static void assertSingleLinePromptCentered(EditText prompt){
+        android.text.Layout layout=prompt.getLayout();
+        assertEquals(1,layout.getLineCount());
+        int top=prompt.getBaseline()-layout.getLineBaseline(0);
+        int bottom=prompt.getHeight()-top-layout.getHeight();
+        assertTrue("Uneven prompt insets: top="+top+", bottom="+bottom,Math.abs(top-bottom)<=1);
+    }
+
     @Test public void openCodeKeepsDraftDuringLiveUpdatesAndDiscussionActionsInMenu() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject active=new JSONObject(snapshot(false));
@@ -1616,8 +1624,13 @@ public final class AppFlowTest {
             var scroll=ancestor(waitLabel("Erste Antwort"),android.widget.ScrollView.class);
             View viewport=(View)scroll.getParent();
             int[] heights=new int[2];
+            instrument.runOnMainSync(()->{
+                assertEquals(0,draft.length());
+                assertSingleLinePromptCentered(draft);
+            });
             fill("OpenCode-Prompt","Zeile 1");instrument.waitForIdleSync();
             instrument.runOnMainSync(()->{
+                assertSingleLinePromptCentered(draft);
                 assertTrue(send instanceof android.widget.ImageButton);
                 assertSame(row,send.getParent());assertEquals(2,row.getChildCount());
                 assertEquals(row.getBottom()+composer.getPaddingBottom(),composer.getHeight());
