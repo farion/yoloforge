@@ -2801,14 +2801,18 @@ impl App {
         }
         let tab = &self.tabs[index];
         if let Some((s, ticket)) = intent {
-            let runs = intent_runs(s, ticket);
+            let mut runs = intent_runs(s, ticket);
+            for command in tab.phase_commands.values() {
+                if !runs.iter().any(|c|c.id==command.id) {runs.push(command);}
+            }
+            runs.sort_by_key(|c|(c.created_unix_ms,c.id));
             let only_current_discussion = runs.iter().all(|run|
                 intent_run_stage(run) == "Discussion" && run.session_root() == tab.root);
             let shows_phases = runs.len() > 1 || runs.iter().any(|run|
                 matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger"));
             if shows_phases && !only_current_discussion {
-                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, index) {
-                    self.switch_intent_run(index, s, ticket.id, run);
+                if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, index).cloned() {
+                    self.switch_intent_run(index, s, ticket.id, &run);
                 }
                 return;
             }
@@ -3191,10 +3195,17 @@ impl App {
             .min_by_key(|(q, _)| (!needs_answer(q), q.id));
         let prompt_blocked = !active_questions.is_empty();
         let awaiting_session = self.tabs[index].awaiting_session;
-        let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session).and_then(|id| {
+        let implementation_wait=self.tabs[index].implementation_after.is_some();
+        let waiting_intent = self.tabs[index].intent.filter(|_| awaiting_session||implementation_wait).and_then(|id| {
             let s = self.snapshot.as_deref()?;
             Some((s, self.ticket_for_view(s, id)?))
         });
+        let target_started=implementation_wait&&waiting_intent.is_some_and(|(s,ticket)|
+            ticket.execution_command.and_then(|id|s.commands.iter().find(|c|c.id==id))
+                .is_some_and(|c|c.kind==CommandKind::RunAgent&&c.state==CommandState::Accepted));
+        let transition_note=if target_started {
+            crate::tr!("Der Implementierungsverlauf wird geladen. Die Diskussion bleibt sichtbar.")
+        } else {crate::tr!("Die Umsetzung wird vorbereitet. Der Diskussionsverlauf bleibt sichtbar.")};
         let starting = self.online && waiting_intent.is_some_and(|(s, ticket)| {
             // After a discussion handoff, task_status can still see the completed
             // discussion as the most recent command until a new one is assigned.
@@ -3205,17 +3216,18 @@ impl App {
             matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready | TicketState::InProgress | TicketState::ReworkQueued)
                 && ticket.status != TicketState::Draft && !s.projects.iter().any(|p| p.id == project && p.paused)
                 && task_command(s, ticket).is_none_or(|c| !runner_offline_for_command(s, c))
-                && (implementation_queued || [crate::tr!("Eingereiht"), crate::tr!("Wird vorbereitet"), crate::tr!("Wartet auf Start"),
+                && (implementation_queued || target_started || [crate::tr!("Eingereiht"), crate::tr!("Wird vorbereitet"), crate::tr!("Wartet auf Start"),
                         crate::tr!("Orchestrator prüft"), crate::tr!("Wird gestartet")].contains(&task_status(s, ticket)))
         });
-        let initial_prompt = waiting_intent.map(|(_, ticket)| conversation::SubmittedPrompt::new(
+        let initial_prompt = waiting_intent.filter(|_|awaiting_session).map(|(_, ticket)| conversation::SubmittedPrompt::new(
             task_intent_source(ticket), ticket.images.iter().map(|i| i.name.as_str())
                 .chain(ticket.files.iter().map(|f| f.name.as_str()))));
         let SessionPromptState { show_composer, send_blocked, finishing_factory_turn } =
             self.session_prompt_state(project, root, prompt_blocked);
         // Visibility is not authorization: keep drafts accessible even when
         // takeover is currently disallowed. Only the send action is blocked.
-        let send_blocked = send_blocked.or_else(|| (!show_composer).then_some(
+        let send_blocked = send_blocked.or(implementation_wait.then_some(transition_note))
+            .or_else(|| (!show_composer).then_some(
             crate::tr!("Diese Session kann nicht fortgesetzt werden. Starte den Intent über „Jetzt implementieren“ neu.")))
             .or_else(||self.discussion_ticket(root).and_then(|ticket|design::pending(
                 self.settings.pending.iter().any(|r|r.server==self.server
@@ -3242,7 +3254,9 @@ impl App {
             // arrive, the native archive alone is authoritative.
             if indexed && detail.is_none() { return None; }
             let shown = detail.unwrap_or(shown);
-            let archived = self.tabs[index].archives.values().flatten().cloned().collect::<Vec<_>>();
+            let tab=&self.tabs[index];
+            let archived = tab.archives.iter().filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
+                .flat_map(|(_,entries)|entries).cloned().collect::<Vec<_>>();
             conversation::execution_outcome(shown, &archived, published)
         });
         let mut footer = crate::dialogs::SessionPromptFooter::default();
@@ -3315,10 +3329,15 @@ impl App {
         let jump_to_end = std::mem::take(&mut self.tabs[index].scroll_to_end);
         let history_prepended = std::mem::take(&mut self.tabs[index].history_prepended);
         let tab = &self.tabs[index];
+        if implementation_wait {
+            ui.colored_label(MUTED,transition_note);
+        }
         let mut entries = conversation::ordered_messages(tab.archives.iter()
+            .filter(|(id,_)|tab.archive_in_phase(self.snapshot.as_deref(),**id))
             .flat_map(|(id, values)| values.iter().map(move |entry| (*id, entry.clone()))),
             tab.show_versions, Some(&tab.message_positions));
         if !tab.show_versions {
+            conversation::fold_turn_outcomes(&mut entries);
             conversation::fold_publication_into_footer(&mut entries, self.snapshot.as_deref());
             if let Some(snapshot) = self.snapshot.as_deref() {
                 conversation::restore_manual_prompt_history(&mut entries, snapshot, root);

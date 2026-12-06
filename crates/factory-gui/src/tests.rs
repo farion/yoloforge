@@ -1903,7 +1903,7 @@ fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() 
 fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its_history() {
     use crate::backend::{ArchiveRead, Event};
 
-    for (size, wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1360.0, 900.0), false)] {
+    for (size, _wraps) in [(egui::vec2(640.0, 560.0), true), (egui::vec2(1360.0, 900.0), false)] {
         let mut app = fixture();
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
         snapshot.server_capabilities.push(DISCUSSION_CAPABILITY.into());
@@ -1922,6 +1922,14 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         let ticket = receipt.id;
 
         app.view_intent(ticket);
+        let discussion_history="Bisherige Diskussion mit allen Fragen und Antworten.";
+        app.tabs[0].archives.insert(discussion_root,vec![Arc::new(ArchivedMessage {
+            sequence:10,sample_revision:1,captured_unix_ms:1,
+            message:json!({"id":"discussion-answer","type":"assistant","text":discussion_history}),
+        })]);
+        app.tabs[0].initialized.insert(discussion_root);
+        app.tabs[0].statuses.insert(discussion_root,ArchiveStatus {session_id:agent_session_id(discussion_root),
+            revision:1,captured_unix_ms:1,final_scan_complete:true});
         let ctx = app.backend.context().clone();
         let render = |app: &mut App, events| {
             ctx.run(egui::RawInput {
@@ -1957,26 +1965,18 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         app.backend.emit_for_test(Event::Request(request, Ok(json!(receipt))));
         let _ = draw(&mut app, vec![]);
         let waiting_root = displayed_root(&app);
-        assert_ne!(waiting_root, discussion_root);
+        assert_eq!(waiting_root, discussion_root,"Keep the native discussion while implementation is prepared");
         app.set_page(Page::Overview);
         app.view_intent(ticket);
         assert_eq!(app.tabs.len(), 1);
         assert_eq!(displayed_root(&app), waiting_root);
         let waiting = render(&mut app, vec![]);
-        let (prompt, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.job.text == intent_prompt => Some((text, shape.clip_rect)),
+        let (_prompt, viewport) = waiting.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.job.text == discussion_history => Some((text, shape.clip_rect)),
             _ => None,
-        }).expect("The original prompt must be visible while waiting");
-        let inset = crate::conversation::SURFACE_INSET;
-        assert!(prompt.pos.x >= viewport.left() + f32::from(inset.left));
-        assert!(prompt.pos.y >= viewport.top() + f32::from(inset.top));
-        assert!(prompt.galley.job.sections.iter().all(|section|
-            section.format.font_id == egui::FontId::monospace(crate::conversation::CLI_FONT_SIZE)));
-        assert!(prompt.pos.x + prompt.galley.size().x <= viewport.right() - f32::from(inset.right) + 1.0);
-        assert_eq!(prompt.galley.rows.len() > 1, wraps, "Unexpected wrapping in the waiting transcript");
-        assert!(waiting.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Vec(shapes)
-            if matches!(shapes.as_slice(), [egui::Shape::Rect(_), egui::Shape::Rect(marker)]
-                if marker.fill == crate::conversation::PENDING_PROMPT_MARKER && marker.rect.width() == 6.0))));
+        }).expect("The existing discussion must remain visible while waiting");
+        assert!(!waiting.shapes.iter().any(|shape|matches!(&shape.shape,egui::Shape::Text(text)
+            if text.galley.job.text==intent_prompt)),"Do not replace the conversation with the original prompt");
         let (indicator, active) = opencode_indicator(&ctx);
         assert!(active && indicator.top() >= viewport.bottom());
         let submit_id = egui::Id::new(("test-session-prompt-submit", waiting_root));
@@ -1984,7 +1984,6 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert_eq!(ctx.data(|d| d.get_temp::<bool>(egui::Id::new(("test-session-prompt-enabled", waiting_root)))), Some(false));
         let _ = draw(&mut app, click_events(submit.center()));
         assert!(app.settings.pending.is_empty());
-        assert!(!app.session_prompts.contains_key(&waiting_root));
 
         app.backend.emit_for_test(Event::Snapshot(Ok(stale.clone())));
         let _ = draw(&mut app, vec![]);
@@ -2027,14 +2026,25 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert_eq!(displayed_root(&app), waiting_root);
 
         updated.commands.last_mut().unwrap().state = CommandState::Accepted;
+        app.tabs[0].next_poll=std::time::Instant::now();
         app.backend.emit_for_test(Event::Snapshot(Ok(updated)));
         let _ = draw(&mut app, vec![]);
-        assert_eq!(displayed_root(&app), implementation_root);
+        assert_eq!(displayed_root(&app), discussion_root,"Acceptance alone is not native output");
         assert_eq!(app.tabs.len(), 1);
-        let tab = app.tabs.iter().find(|tab| tab.root == implementation_root).unwrap();
-        assert_eq!(tab.selected_execution, Some(implementation_root));
+        let tab = &app.tabs[0];
         let (archive_request, mode) = tab.loading[&implementation_root];
         assert_eq!(mode, ArchiveRead::Latest);
+        app.backend.emit_for_test(Event::Archive(implementation_root,archive_request,mode,Ok(Box::new(ArchiveWindow {
+            status:None,entries:vec![],next_after:0,next_before:None,latest_sequence:0,
+            more_newer:false,positions:Default::default(),
+        }))));
+        let text=draw(&mut app,vec![]);
+        assert_eq!(displayed_root(&app),discussion_root,"An empty initial archive is not a reason to clear history");
+        assert!(text.iter().any(|text|text==discussion_history));
+        app.tabs[0].next_poll=std::time::Instant::now();
+        let _=draw(&mut app,vec![]);
+        let (archive_request,mode)=app.tabs[0].loading[&implementation_root];
+        assert_eq!(mode,ArchiveRead::Newer(0));
         let history = "Implementer prüft die vorhandene Projektstruktur.";
         app.backend.emit_for_test(Event::Archive(implementation_root, archive_request, mode, Ok(Box::new(ArchiveWindow {
             status: None,
@@ -2048,8 +2058,17 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         }))));
         let _ = draw(&mut app, vec![]);
         let text = draw(&mut app, vec![]);
+        assert_eq!(displayed_root(&app),implementation_root);
+        assert_eq!(app.tabs[0].selected_execution,Some(implementation_root));
         assert!(text.iter().any(|text| text == history), "{text:?}");
+        assert!(!text.iter().any(|text|text==discussion_history),"Different native phases are not silently mixed");
         assert_eq!(text.iter().filter(|text| *text == &intent_prompt).count(), 1, "Show only the archived prompt after assignment");
+        let phase=ctx.data(|data|data.get_temp::<egui::Rect>(
+            egui::Id::new(("test-session-role","Discussion")))).expect("Discussion remains a reachable phase");
+        let _=draw(&mut app,click_events(phase.center()));
+        assert_eq!(displayed_root(&app),discussion_root);
+        let text=draw(&mut app,vec![]);
+        assert!(text.iter().any(|text|text==discussion_history),"Returning to discussion preserves loaded messages");
         assert!(app.settings.pending.is_empty(), "Switching views must not submit another write");
     }
 }
@@ -2563,7 +2582,10 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     app.receive();
     let text = render(&mut app, vec![]);
     assert_eq!(text.iter().filter(|line| line.contains(prompt)).count(), 1, "{text:?}");
-    assert!(text.iter().any(|line| line.contains("You are the project Release Agent")), "{text:?}");
+    assert!(text.iter().any(|line| line==crate::tr!("Factory Prompt")), "{text:?}");
+    assert!(!text.iter().any(|line| line.contains("You are the project Release Agent")), "{text:?}");
+    assert!(app.tabs[0].archives[&command.id][0].message["text"].as_str().unwrap()
+        .contains("You are the project Release Agent"),"The raw native prompt remains unchanged");
     assert!(app.queued_session_prompts.is_empty());
 }
 

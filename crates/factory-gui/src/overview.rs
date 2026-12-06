@@ -129,6 +129,12 @@ impl FlowState {
         self.activity.get(&root?).map(|preview| preview.text.as_str()).filter(|text| !text.is_empty())
     }
 
+    fn card_activity<'a>(&'a self,snapshot: &'a Snapshot,ticket: TicketId,root: Option<CommandId>) -> Option<&'a str> {
+        if snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
+            snapshot.intent_session_activity.get(&ticket).map(String::as_str).filter(|text|!text.is_empty())
+        } else {self.activity_text(root)}
+    }
+
     /// Called on every shell frame, not just while Overview is selected.
     #[cfg(test)]
     pub fn observe(&mut self, server: &str, s: &Snapshot, online: bool, wall: u64) {
@@ -661,6 +667,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
         ui.label(crate::tr!("Noch kein Factory-Stand empfangen. Nach dem Verbinden erscheint hier der Aufgabenfluss."));
         return;
     };
+    let indexed=s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY);
     let project = app.factory_flow.project_filter(app.settings.project);
     if let Some(project) = project.and_then(|id| s.projects.iter().find(|p| p.id == id)) {
         ui.label(crate::tr!("Projekt: {}", project.name));
@@ -698,8 +705,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
             let card_heights: BTreeMap<_, _> = lanes.iter()
                 .flat_map(|lane| lane.cards.iter())
                 .map(|card| (card.ticket.id, card_height(ui, card, card_width)
-                     + if show_activity && (app.factory_flow.activity_text(activity_root(card.ticket.id)).is_some()
-                         || current_intent_run(&s, card.ticket).is_some_and(|run| run.state == CommandState::Pending))
+                     + if show_activity && (app.factory_flow.card_activity(&s,card.ticket.id,activity_root(card.ticket.id)).is_some()
+                          || current_intent_run(&s, card.ticket).is_some_and(|run|
+                              run.state==CommandState::Pending||indexed&&run.state==CommandState::Accepted))
                     { preview_height } else { 0.0 }))
                 .collect();
             let layout = (project, width.round() as u32);
@@ -815,10 +823,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut App) {
                     );
                     let accesses = app.models.factory.value.as_ref().map_or(&[][..], |settings| settings.accesses.as_slice());
                     let root = activity_root(c.ticket.id);
-                    let activity = app.factory_flow.activity_text(root);
+                    let activity = app.factory_flow.card_activity(&s,c.ticket.id,root);
                     let inline_activity = if show_activity {
                         activity.map(|text| last_lines(text, ACTIVITY_ROWS)).or_else(||
-                            current_intent_run(&s, c.ticket).is_some_and(|run| run.state == CommandState::Pending)
+                            current_intent_run(&s, c.ticket).is_some_and(|run|
+                                run.state==CommandState::Pending||indexed&&run.state==CommandState::Accepted)
                                 .then(|| crate::tr!("Noch keine Ausgabe")))
                     } else { None };
                     let response = draw_card(ui, &s, c, accesses, rect, inline_activity, activity, animate, clock);
@@ -2574,7 +2583,9 @@ mod tests {
         reopen(&mut app);
         assert_eq!(app.tabs[0].root, second);
         assert!(app.tabs[0].sidebar_visible);
-        assert!(app.tabs[0].initialized.is_empty());
+        assert!(app.tabs[0].initialized.contains(&first),"Changing phase must preserve already opened history");
+        assert!(!app.tabs[0].archive_in_phase(app.snapshot.as_deref(),first),
+            "Preserved history must not leak into a different native session");
 
         // A question can send the card back to an earlier session of the same Intent.
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -3075,6 +3086,40 @@ mod tests {
             archive(&mut app, 4, vec![]);
             assert!(read(&frame(&mut app, size, vec![])).is_none());
         }
+    }
+
+    #[test]
+    fn indexed_overview_shows_current_native_activity_caption_without_fetching_archive_pages() {
+        let mut app=crate::tests::fixture();
+        app.settings.page=Page::Overview;
+        app.settings.hide_overview_session_activity=false;
+        app.factory_flow.motion=false;
+        let snapshot=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+        snapshot.questions.clear();
+        snapshot.commands[0].state=CommandState::Accepted;
+        snapshot.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Running;
+        let ticket=snapshot.tickets[0].id;
+        let root=snapshot.commands[0].session_root();
+        let caption="$ read crates/factory-gui/src/app.rs";
+        snapshot.intent_session_activity.insert(ticket,caption.into());
+        let request=app.next_request;
+        for size in [egui::vec2(1100.0,720.0),egui::vec2(1800.0,1000.0)] {
+            frame(&mut app,size,vec![]);
+            app.factory_flow.activity.entry(root).or_default().text="Stale discussion activity".into();
+            let output=frame(&mut app,size,vec![]);
+            let mut text=Vec::new();
+            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            assert!(text.iter().any(|text|text==caption),"{text:?}");
+            assert!(!text.iter().any(|text|text=="Stale discussion activity"));
+            assert_eq!(app.next_request,request,"Overview must not read complete native archive pages");
+        }
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).intent_session_activity.clear();
+        let output=frame(&mut app,egui::vec2(1100.0,720.0),vec![]);
+        let mut text=Vec::new();
+        for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+        assert!(text.iter().any(|text|text==crate::tr!("Noch keine Ausgabe")),
+            "An accepted run keeps its OpenCode panel while the first caption is pending");
     }
 
     #[test]
