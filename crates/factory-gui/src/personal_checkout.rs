@@ -59,13 +59,21 @@ impl Drop for CheckoutLock {
 }
 
 pub(crate) fn lock(path: &str) -> Result<CheckoutLock> {
+    try_lock(path)?.context("Eine andere Aktion bearbeitet diese lokale Kopie")
+}
+
+/// A held lock is normal while another operation uses this checkout.
+pub(crate) fn try_lock(path: &str) -> Result<Option<CheckoutLock>> {
     let root=Path::new(path);
     let raw=git(root,&["rev-parse","--git-path","factory-local-sync.lock"])?;
     let raw=Path::new(&raw);
     let path=if raw.is_absolute() {raw.to_path_buf()} else {root.join(raw)};
     let file=std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
-    file.try_lock().context("Eine andere GUI bearbeitet diese lokale Kopie")?;
-    Ok(CheckoutLock(file))
+    match file.try_lock() {
+        Ok(()) => Ok(Some(CheckoutLock(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error).context("Git-Sperre konnte nicht gesetzt werden"),
+    }
 }
 
 pub(crate) fn local_phase(path: &str, head: &str) -> Result<(Option<String>,TargetPhase)> {

@@ -1721,17 +1721,24 @@ async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::Loca
             return Ok(false);
         },
     };
-    let state:project_sync::CheckoutState=serde_json::from_value(response)?;
+    sync_checkout(client, copy, report, sender, serde_json::from_value(response)?).await
+}
+
+async fn sync_checkout(client: &FactoryClient, copy: &crate::persistence::LocalCopy,
+    report: &mut project_sync::TargetReport, sender: &Sender, state: project_sync::CheckoutState) -> anyhow::Result<bool> {
     let head=state.head.ok_or_else(||anyhow::anyhow!("Bestätigter Factory-Stand fehlt; Synchronisation prüfen"))?;
     anyhow::ensure!(!state.conflicted,"Factory-Stand widersprüchlich; Synchronisation prüfen");
     let path=copy.path.clone();let branch=state.branch;let target=head.clone();
-    let (lock,commit,phase,present)=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    let checkout=tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         crate::personal_checkout::prepare(&path,&branch)?;
-        let lock=crate::personal_checkout::lock(&path)?;
+        let Some(lock)=crate::personal_checkout::try_lock(&path)? else {return Ok(None);};
         let (commit,phase)=crate::personal_checkout::local_phase(&path,&target)?;
         let present=crate::personal_checkout::contains(&path,&target);
-        Ok((lock,commit,phase,present))
+        Ok(Some((lock,commit,phase,present)))
     }).await??;
+    // A personal submission holds the same lock. Keep the last published
+    // status and let the next background pass retry instead of reporting failure.
+    let Some((lock,commit,phase,present))=checkout else {return Ok(false);};
     report.commit=commit;
     report.phase=phase;
     if phase==project_sync::TargetPhase::Current || phase==project_sync::TargetPhase::LocalChanges && present {return Ok(true);}
@@ -1749,6 +1756,56 @@ async fn sync_local_copy(client: &FactoryClient, copy: &crate::persistence::Loca
     }).await??;
     report.commit=commit;report.phase=phase;
     Ok(true)
+}
+
+#[cfg(test)]
+mod local_sync_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_sync_defers_while_submission_holds_the_checkout_lock() {
+        use crate::personal_checkout;
+        use project_sync::TargetPhase;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        personal_checkout::prepare(path, "main").unwrap();
+        assert!(std::process::Command::new("git")
+            .current_dir(path)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-m", "test"])
+            .output().unwrap().status.success());
+        let head = personal_checkout::current(path).unwrap().unwrap();
+        let state = || project_sync::CheckoutState {
+            head: Some(head.clone()), branch: "main".into(), conflicted: false,
+        };
+        let copy = crate::persistence::LocalCopy {
+            server: "http://127.0.0.1:1".into(), project: ProjectId::new(), path: path.into(),
+        };
+        let client = FactoryClient::new(&copy.server, "desktop-sync-test-token-at-least-32-bytes").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let sender = Sender { tx, ctx: egui::Context::default(), generation: 0 };
+        let mut report = project_sync::TargetReport {
+            name: "Desktop".into(), path: copy.path.clone(), commit: None, phase: TargetPhase::Waiting,
+        };
+
+        let submission = personal_checkout::lock(path).unwrap();
+        assert!(!sync_checkout(&client, &copy, &mut report, &sender, state()).await.unwrap());
+        assert_eq!(report.phase, TargetPhase::Waiting);
+        assert!(report.commit.is_none());
+        assert!(rx.try_recv().is_err());
+
+        drop(submission);
+        assert!(sync_checkout(&client, &copy, &mut report, &sender, state()).await.unwrap());
+        assert_eq!(report.phase, TargetPhase::Current);
+        assert_eq!(report.commit, Some(head.clone()));
+
+        let lock_path = dir.path().join(".git/factory-local-sync.lock");
+        std::fs::remove_file(&lock_path).unwrap();
+        std::fs::create_dir(&lock_path).unwrap();
+        assert!(sync_checkout(&client, &copy, &mut report, &sender, state()).await.is_err(),
+            "A lock file that cannot be opened is a real error, not contention");
+    }
 }
 
 struct AbortTask(tokio::task::JoinHandle<()>);
