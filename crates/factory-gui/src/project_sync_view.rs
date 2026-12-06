@@ -608,7 +608,8 @@ mod tests {
             app.sync_details=Details {project:Some(project),generation:app.backend.generation,
                 head:Some("a".repeat(40)),page:Some(wire::IntegrationPage {
                     entries:vec![wire::Integration {
-                        target_confirmed,delivery_reason:None,
+                        target_confirmed,delivery_reason:(!target_confirmed).then(||
+                            "Die Arbeitskopie wird gerade abgeglichen. Der Zielbranch-Abgleich wird automatisch fortgesetzt.".into()),
                         sequence:1,source:"desktop/previous".into(),command:None,oid:"d".repeat(40),
                         status:wire::IntegrationStatus::Integrated,base:None,resolution:None,result:Some("d".repeat(40)),
                         merger_retry_available:false,working:false,blocker:None,

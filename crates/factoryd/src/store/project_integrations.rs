@@ -29,7 +29,7 @@ pub(super) fn intent_entry(db: &Connection, source: CommandId) -> Result<Option<
     Ok(db.query_row(&format!("SELECT {fields},EXISTS(SELECT 1 FROM commands c
             WHERE c.id IN (i.merger_prepare,i.merger_command) AND c.state IN ('pending','accepted')),
             ({PERSONAL_RETRYABLE}),i.processing_failed,({confirmed}),
-            mt.runner_id,mt.path,mt.branch=mp.base_branch,md.blocker
+            mt.runner_id,mt.path,mt.branch=mp.base_branch,CASE WHEN md.state='blocked' THEN md.blocker END
         FROM project_integrations i
         JOIN projects mp ON mp.id=i.project_id
         LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id
@@ -50,7 +50,7 @@ pub(super) fn merger_progress(db: &Connection, project: ProjectId, paused: bool,
     let confirmed=super::main_delivery::CONFIRMED_SQL;
     let fields=FIELDS.split(',').map(|field|format!("i.{field}")).collect::<Vec<_>>().join(",");
     let item=db.query_row(&format!("SELECT {fields},({confirmed}),mt.runner_id,mt.path,
-        mt.branch=p.base_branch,md.blocker,i.processing_until_ms>$2,i.processing_failed,
+        mt.branch=p.base_branch,CASE WHEN md.state='blocked' THEN md.blocker END,i.processing_until_ms>$2,i.processing_failed,
         EXISTS(SELECT 1 FROM project_sync s WHERE s.project_id=i.project_id AND s.head IS NOT NULL)
             AND NOT EXISTS(SELECT 1 FROM project_sync_conflicts c WHERE c.project_id=i.project_id),
         COALESCE(md.lease_until_ms>$2,false),({PERSONAL_RETRYABLE}),p.base_branch
@@ -142,7 +142,7 @@ impl Store {
                     OR EXISTS(SELECT 1 FROM live_automatic_runners w WHERE w.runner_id=c.runner_id AND w.seen_ms>=$3-30000)))),
             i.processing_failed,({confirmed}),CASE WHEN $4::boolean THEN mt.runner_id END,
             CASE WHEN $4::boolean THEN mt.path END,CASE WHEN $4::boolean THEN mt.branch=mp.base_branch END,
-            CASE WHEN $4::boolean THEN md.blocker END
+            CASE WHEN $4::boolean AND md.state='blocked' THEN md.blocker END
             FROM project_integrations i
             JOIN projects mp ON mp.id=i.project_id
             LEFT JOIN project_main_targets mt ON mt.project_id=i.project_id

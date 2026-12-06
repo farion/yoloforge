@@ -49,3 +49,17 @@ Ein neu eingebundener historischer Snapshot muss vor der Zuordnung ebenfalls in
 der bestätigten Factory-Historie liegen. Nicht mehr passende Altänderungen werden
 nicht blind auf den aktuellen Stand kopiert: ihre Anforderungen werden am heutigen
 Code geprüft und gegebenenfalls als eigenständige, getestete Korrektur integriert.
+
+## Vorübergehend belegte Arbeitskopie
+
+Eine Git-Sperre kann vom lokalen GUI-Abgleich oder vom Zielbranch-Abgleich
+derselben Factory stammen. Das bedeutet nicht, dass eine zweite Factory läuft.
+Der Runner meldet erwartete Sperrkonkurrenz typisiert als `checkout_busy`;
+einen erfolgreich eingereihten Abgleich zusätzlicher Commits als
+`factory_reconciliation`. Beides bleibt `pending`, also gelb und automatisch
+weiterverarbeitet. Eine fehlgeschlagene Übernahme ohne solches Warteergebnis bleibt
+`blocked` und rot. Fehlertexte werden dafür nicht ausgewertet.
+
+Diese Unterscheidung erfordert ein gemeinsames Server-/Runner-Update. Mit einem
+alten Runner bleiben dessen bisherigen Fehlermeldungen konservativ Fehler;
+die GUI darf sie nicht anhand von Freitext gelb umfärben.

@@ -8,6 +8,15 @@ use std::{fs::{self,OpenOptions},path::Path};
 
 enum Outcome { Confirmed(String), Offer(String) }
 
+#[derive(Debug)]
+struct CheckoutBusy;
+impl std::fmt::Display for CheckoutBusy {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.write_str("Die Arbeitskopie wird gerade abgeglichen. Der Zielbranch-Abgleich wird automatisch fortgesetzt.")
+    }
+}
+impl std::error::Error for CheckoutBusy {}
+
 fn failure(work: &wire::MainDelivery,error: anyhow::Error) -> String {
     eprintln!("Target main {} {}: {error:#}",work.project,work.target.path);
     let rendered=format!("{error:#}");
@@ -30,7 +39,13 @@ fn target(work: &wire::MainDelivery, cache: &Path, workspace_root: &Path) -> Res
     let raw=Path::new(&raw);
     let lock=OpenOptions::new().create(true).truncate(false).read(true).write(true)
         .open(if raw.is_absolute() {raw.to_path_buf()} else {path.join(raw)})?;
-    fs2::FileExt::try_lock_exclusive(&lock).context("Eine andere Factory-Übernahme bearbeitet diesen Checkout")?;
+    if let Err(error)=fs2::FileExt::try_lock_exclusive(&lock) {
+        if error.kind()==std::io::ErrorKind::WouldBlock
+            || fs2::lock_contended_error().raw_os_error().is_some_and(|code|error.raw_os_error()==Some(code)) {
+            return Err(CheckoutBusy.into());
+        }
+        return Err(error).context("Die Sperre für den Zielbranch-Abgleich konnte nicht geöffnet werden");
+    }
     crate::publication::safe_checkout_filters(&path)?;
     ensure!(git(&path,&["status","--porcelain=v1","--untracked-files=all"])?.is_empty(),
         "Lokale Änderungen zuerst sichern oder committen; Ziel-main wird danach automatisch erneut übernommen");
@@ -91,7 +106,7 @@ pub(crate) async fn run(client: &FactoryClient,args: &Args,reg: RegistrationId) 
         lease:work.lease,
         target_revision:work.target.revision,path:work.target.path.clone(),branch:work.target.branch.clone(),
         required:work.required.clone(),factory_head:work.factory_head.clone(),head:None,
-        clean:false,checked_out:false,error:None,
+        clean:false,checked_out:false,error:None,wait:None,
     };
     let _lock=match attempt {
         Ok((lock,Outcome::Confirmed(head)))=>{
@@ -107,13 +122,21 @@ pub(crate) async fn run(client: &FactoryClient,args: &Args,reg: RegistrationId) 
             }.await;
             receipt.head=Some(head);
             receipt.error=Some(match offer {
-                Ok(())=>"Ziel-main enthält zusätzliche Commits. Der Factory-Merger gleicht sie automatisch ab; danach wird die Übernahme erneut geprüft.".into(),
+                Ok(())=>{
+                    receipt.wait=Some(wire::MainDeliveryWait::FactoryReconciliation);
+                    "Der Zielbranch enthält zusätzliche Commits. Der automatische Abgleich läuft; anschließend wird die Übernahme erneut geprüft.".into()
+                },
                 Err(error)=>failure(&work,error.context("Ziel-main konnte nicht zur Factory-Integration eingereicht werden")),
             });
             Some(lock)
         },
         Err(error)=>{
-            receipt.error=Some(failure(&work,error));
+            if error.downcast_ref::<CheckoutBusy>().is_some() {
+                receipt.wait=Some(wire::MainDeliveryWait::CheckoutBusy);
+                receipt.error=Some(error.to_string());
+            } else {
+                receipt.error=Some(failure(&work,error));
+            }
             None
         },
     };
@@ -154,6 +177,22 @@ mod tests {
     }
 
     #[test]
+    fn busy_checkout_is_an_automatic_wait_and_never_changes_git() {
+        let (_temp,source,checkout,private,job)=fixture();
+        let head=git(&checkout,&["rev-parse","HEAD"]).unwrap();
+        let raw=git(&checkout,&["rev-parse","--git-path","factory-local-sync.lock"]).unwrap();
+        let raw=Path::new(&raw);
+        let lock=OpenOptions::new().create(true).truncate(false).read(true).write(true)
+            .open(if raw.is_absolute() {raw.to_path_buf()} else {checkout.join(raw)}).unwrap();
+        fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+        let error=match target(&job,&source,&private) {Err(error)=>error,Ok(_)=>panic!("Lock must be respected")};
+        assert!(error.downcast_ref::<CheckoutBusy>().is_some());
+        assert_eq!(git(&checkout,&["rev-parse","HEAD"]).unwrap(),head);
+        drop(lock);
+        assert!(matches!(target(&job,&source,&private).unwrap().1,Outcome::Confirmed(_)));
+    }
+
+    #[test]
     fn main_delivery_switches_a_clean_feature_checkout_without_losing_its_commits() {
         let (_temp,source,checkout,private,job)=fixture();
         git(&checkout,&["switch","-c","feature"]).unwrap();
@@ -186,7 +225,7 @@ mod tests {
         job.factory_head=git(&source,&["rev-parse","HEAD"]).unwrap();
         let (_,outcome)=target(&job,&source,&private).unwrap();
         let Outcome::Confirmed(head)=outcome else {panic!("Factory merge must now apply");};
-        let receipt=wire::MainDeliveryReceipt {lease:job.lease,target_revision:job.target.revision,path:job.target.path.clone(),
+        let receipt=wire::MainDeliveryReceipt {wait:None,lease:job.lease,target_revision:job.target.revision,path:job.target.path.clone(),
             branch:job.target.branch.clone(),required:job.required.clone(),factory_head:job.factory_head.clone(),
             head:Some(head),clean:true,checked_out:true,error:None};
         assert!(job.accepts(job.target.runner,&receipt));
