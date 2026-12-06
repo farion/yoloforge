@@ -83,7 +83,8 @@ mod tests {
             name: "Desktop".into(), path: "/checkout".into(), commit, phase,
         };
         let summary = || state(&store.0.read().unwrap(), project).unwrap().unwrap().local_targets;
-        store.report_local_target(project, RequestId::new(),
+        let changed = RequestId::new();
+        store.report_local_target(project, changed,
             report(wire::TargetPhase::LocalChanges, Some("b".repeat(40)))).unwrap();
         assert_eq!(summary(), wire::LocalTargetActivity {
             waiting: 1, local_changes: true, ..Default::default()
@@ -92,6 +93,27 @@ mod tests {
         assert_eq!(summary(), wire::LocalTargetActivity {
             waiting: 2, local_changes: true, blocked: true, ..Default::default()
         });
+        store.report_local_target(project, RequestId::new(),
+            report(wire::TargetPhase::Syncing, None)).unwrap();
+        assert!(summary().working);
+
+        store.0.get().unwrap().execute("UPDATE project_local_targets SET seen_ms=0 WHERE project_id=$1",
+            [project.to_string()]).unwrap();
+        store.report_local_target(project, RequestId::new(),
+            report(wire::TargetPhase::Current, Some("a".repeat(40)))).unwrap();
+        assert_eq!(summary(), wire::LocalTargetActivity::default());
+        assert_eq!(store.local_targets(project, Default::default()).unwrap().entries.len(), 4,
+            "Offline checkouts stay visible in the detail list");
+
+        let revision = || state(&store.0.read().unwrap(), project).unwrap().unwrap().revision;
+        let offline_revision = revision();
+        store.report_local_target(project, changed,
+            report(wire::TargetPhase::LocalChanges, Some("b".repeat(40)))).unwrap();
+        assert_eq!(summary(), wire::LocalTargetActivity { waiting: 1, local_changes: true, ..Default::default() });
+        assert_eq!(revision(), offline_revision + 1, "Reconnection must publish a sync update even for an identical report");
+        store.report_local_target(project, changed,
+            report(wire::TargetPhase::Current, Some("a".repeat(40)))).unwrap();
+        assert_eq!(summary(), wire::LocalTargetActivity::default());
     }
 
     fn history() -> (tempfile::TempDir, String, String, String) {

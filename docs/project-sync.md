@@ -8,6 +8,9 @@ voraus; ein beobachteter Commit allein genügt nicht. Rot kennzeichnet Fehler
 oder widersprüchliche Stände und hat Vorrang vor Aktivität. Das Zahnrad dreht
 sich nur bei tatsächlich gemeldeter Sync-Aktivität. Offline-/unbekannte Runner
 werden nicht als synchron dargestellt; Cache-Daten bleiben lesbar.
+Lokale Desktop-Kopien ohne Statusmeldung in den letzten 30 Sekunden bleiben
+als offline sichtbar, lösen aber keine gelbe Uhr im Projektmenü aus. Sobald
+ein Desktop wieder meldet, zählt sein neuer Status zum Projektstatus.
 
 „Factory-Stand übernehmen“ und „Alle Syncprobleme beheben“ erteilen ausdrücklich
 den Auftrag, den Factory-Stand durchzusetzen. Der Server behält andere Commit-Tips

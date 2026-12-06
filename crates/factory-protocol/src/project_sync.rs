@@ -134,6 +134,8 @@ mod main_delivery_tests {
 }
 pub const MERGER_WORKER_CAPABILITY: &str = "factory-merger-worker-v1";
 pub const TARGET_PAGE_SIZE: usize = 16;
+/// A desktop checkout without a recent report is only shown as offline history.
+pub const LOCAL_TARGET_FRESHNESS_MS: u64 = 30_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrationActivity {
@@ -146,6 +148,7 @@ impl IntegrationActivity {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Activity of local checkouts with a recent desktop report.
 pub struct LocalTargetActivity {
     pub waiting: u64,
     pub working: bool,

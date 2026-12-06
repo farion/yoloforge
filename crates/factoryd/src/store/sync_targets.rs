@@ -50,14 +50,17 @@ impl Store {
             wire::TargetPhase::Current=>"current", wire::TargetPhase::LocalChanges=>"local_changes",
             wire::TargetPhase::Unavailable=>"unavailable",
         };
+        let now=super::super::unix_ms();
+        // An identical report still changes the project summary after the desktop was offline.
         let changed:bool=db.query_row("SELECT NOT EXISTS(SELECT 1 FROM project_local_targets
-            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6)",
-            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase],|r|r.get(0))?;
+            WHERE project_id=$1 AND desktop_id=$2 AND name=$3 AND path=$4 AND commit_oid IS NOT DISTINCT FROM $5 AND phase=$6 AND seen_ms >= $7)",
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,
+                now.saturating_sub(wire::LOCAL_TARGET_FRESHNESS_MS)],|r|r.get(0))?;
         db.execute("INSERT INTO project_local_targets(project_id,desktop_id,name,path,commit_oid,phase,seen_ms)
             VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(project_id,desktop_id) DO UPDATE SET
             name=excluded.name,path=excluded.path,commit_oid=excluded.commit_oid,
             phase=excluded.phase,seen_ms=excluded.seen_ms",
-            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,super::super::unix_ms()])?;
+            params![project.to_string(),desktop.to_string(),input.name,input.path,input.commit,phase,now])?;
         if changed {super::sync_targets::changed(&db,project)?;}
         db.commit()?;
         Ok(())

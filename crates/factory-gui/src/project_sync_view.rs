@@ -183,7 +183,7 @@ fn show_local_targets(ui: &mut egui::Ui, app: &mut App, project: ProjectId, stat
     for target in targets {
         ui.push_id(target.desktop,|ui| {
             let current=target.commit.is_some() && target.commit==state.head;
-            let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<30_000;
+            let connected=app.online && crate::overview::now_ms().saturating_sub(target.seen_ms)<=wire::LOCAL_TARGET_FRESHNESS_MS;
             let color=if !connected {MUTED} else {match target.phase {
                 wire::TargetPhase::Syncing=>BLUE,wire::TargetPhase::LocalChanges=>crate::app::AMBER,
                 wire::TargetPhase::Unavailable=>AMBER,_ if current=>GREEN,_=>MUTED,
@@ -969,6 +969,12 @@ mod tests {
         app.local_copy_status.get_mut(&project).unwrap().phase = wire::TargetPhase::Unavailable;
         assert!(contains(&draw(&app, 0.0), warning, AMBER));
         app.local_copy_status.remove(&project);
+
+        let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
+        *targets = wire::LocalTargetActivity {waiting: 1, ..Default::default()};
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CLOCK, AMBER));
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets = Default::default();
+        assert!(contains(&draw(&app, 0.0), egui_phosphor::regular::CHECK, GREEN));
 
         let targets = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).project_sync.get_mut(&project).unwrap().local_targets;
         *targets = wire::LocalTargetActivity {waiting: 1, local_changes: true, ..Default::default()};

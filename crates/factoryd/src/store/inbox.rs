@@ -8,15 +8,15 @@ mod schema_tests {
     use super::*;
 
     #[test]
-    fn target_main_blocker_routes_to_sync_but_checkout_recovery_stays_with_intent() {
-        assert_eq!(ticket_kind(TicketState::TargetMainBlocked), Some(Kind::Sync));
-        assert_eq!(ticket_kind(TicketState::IntegrationCheckoutBlocked), Some(Kind::Blocker));
+    fn automatic_integration_waits_do_not_open_generic_intent_blockers() {
+        assert_eq!(ticket_kind(TicketState::IntegrationCheckoutBlocked), None);
         assert_eq!(ticket_kind(TicketState::TargetMainPending), None);
+        assert_eq!(ticket_kind(TicketState::Blocked), Some(Kind::Blocker));
     }
 
     #[test]
     #[ignore = "Requires explicit permission to start a test database"]
-    fn opening_an_existing_target_main_blocker_returns_a_sync_receipt() {
+    fn opening_an_existing_sync_entry_preserves_its_kind() {
         let store = Store::open_test(Path::new(":memory:")).unwrap();
         let project = store.create_project(CreateProject {
             request_id: RequestId::new(), name: "Sync project".into(), key: None,
@@ -28,14 +28,12 @@ mod schema_tests {
         }).unwrap();
         {
             let db = store.0.get().unwrap();
-            db.execute("UPDATE tickets SET status=$1,draft=false WHERE id=$2",
-                params![TicketState::TargetMainBlocked.code(), intent.id.to_string()]).unwrap();
-            open_case(&db, &format!("intent/{}", intent.id), Kind::Blocker, project.id,
+            open_case(&db, &format!("sync/{}", project.id), Kind::Sync, project.id,
                 Some(intent.id), None, None, "Original reason").unwrap();
         }
         let read = || store.inbox_page(Query::default()).unwrap().entries.remove(0);
         let row = read();
-        assert_eq!(row.kind, Kind::Blocker);
+        assert_eq!(row.kind, Kind::Sync);
         let receipt = store.open_inbox_entry(row.id).unwrap();
         assert_eq!(receipt.kind, Kind::Sync);
         assert_eq!(receipt.project_id, project.id);
@@ -158,8 +156,7 @@ pub(super) fn previous_ticket(tx: &Connection, ticket: TicketId) -> Result<Optio
 }
 
 fn ticket_kind(state: TicketState) -> Option<Kind> {
-    if state == TicketState::TargetMainBlocked { Some(Kind::Sync) }
-    else if state == TicketState::DiscussionNeedsDecision { Some(Kind::Discussion) }
+    if state == TicketState::DiscussionNeedsDecision { Some(Kind::Discussion) }
     else if state.requires_attention() && !state.permits("answer") { Some(Kind::Blocker) }
     else { None }
 }
@@ -186,8 +183,8 @@ fn root_for(tx: &Connection, command: Option<CommandId>) -> Result<Option<Comman
 
 pub(super) fn problem(tx: &Transaction<'_>, p: &IntentProblem) -> Result<()> {
     let t = super::relational::load_ticket(tx,p.ticket_id)?;
-    let Some(kind @ (Kind::Blocker | Kind::Sync)) = ticket_kind(t.status) else { return Ok(()); };
-    open_case(tx,&format!("intent/{}",t.id),kind,t.project_id,Some(t.id),None,
+    if ticket_kind(t.status) != Some(Kind::Blocker) { return Ok(()); }
+    open_case(tx,&format!("intent/{}",t.id),Kind::Blocker,t.project_id,Some(t.id),None,
         root_for(tx,Some(p.command_id))?,&format!("{} {}\n{}",t.key,t.title,p.reason))
 }
 
@@ -269,14 +266,9 @@ impl Store {
     pub fn open_inbox_entry(&self, id: u64) -> Result<Entry> {
         if id>i64::MAX as u64 { return Err(StoreError::NotFound); }
         let db=self.0.get().map_err(|_|StoreError::Internal)?;
-        // Existing open cases created before the routing change may still be
-        // stored as blockers. Correct just the opened row using its live state.
-        Ok(db.query_row(&format!("UPDATE inbox_entries i SET seen=true, kind=CASE
-            WHEN i.is_open AND i.kind=$2 AND EXISTS (
-                SELECT 1 FROM tickets t WHERE t.id=i.ticket_id AND t.status=$3
-            ) THEN $4 ELSE i.kind END FROM projects p
+        Ok(db.query_row(&format!("UPDATE inbox_entries i SET seen=true FROM projects p
             WHERE i.id=$1 AND p.id=i.project_id RETURNING {COLUMNS}"),
-            params![id,Kind::Blocker.code(),TicketState::TargetMainBlocked.code(),Kind::Sync.code()],row)
+            [id],row)
             .optional()?.ok_or(StoreError::NotFound)?)
     }
 }
