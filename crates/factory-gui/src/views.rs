@@ -265,8 +265,14 @@ impl App {
                                   } else {
                                      snapshot.as_deref().zip(self.settings.project).map_or_else(
                                          || (Vec::new(), String::new()),
-                                          |(s, project)| {
-                                              if server_supports(s, factory_protocol::desktop_reads::CAPABILITY) {
+                                           |(s, project)| {
+                                               if page==Page::Questions&&crate::inbox_view::supported(self) {
+                                                   let badges=if self.inbox.project_only {vec![]} else {
+                                                       self.inbox.badge.filter(|count|*count>0).map(|count|
+                                                           vec![(usize::try_from(count).unwrap_or(usize::MAX),AMBER)]).unwrap_or_default()
+                                                   };
+                                                   (badges,crate::tr!("Inbox").to_string())
+                                               } else if server_supports(s, factory_protocol::desktop_reads::CAPABILITY) {
                                                   // A paged snapshot cannot supply navigation totals.
                                                   self.navigation_counts.as_ref().filter(|n| n.project_id==project)
                                                       .map_or_else(|| (Vec::new(),if self.desktop_window.as_ref()
@@ -370,7 +376,9 @@ impl App {
                                           }
                                       } else {
                                          let unread = (page == Page::Notifications).then(|| (
-                                              usize::try_from(self.visible_unread_notifications(&self.notification_reads_pending())).unwrap_or(usize::MAX),
+                                              usize::try_from(if crate::inbox_view::supported(self) {
+                                                  self.inbox.badge.unwrap_or(0)
+                                              } else {self.visible_unread_notifications(&self.notification_reads_pending())}).unwrap_or(usize::MAX),
                                               BLUE,
                                          ));
                                          design::navigation_row_with_icon(ui, Some(page.icon()), page.title(), selected, unread)
@@ -467,6 +475,7 @@ impl App {
                     Page::Tasks=>"tasks",
                     Page::Overview=>"overview",
                     Page::Infrastructure=>"infrastructure",
+                    Page::Questions if crate::inbox_view::supported(self)=>"metadata",
                     Page::Questions=>"questions",
                     Page::Sessions|Page::ProjectActivity|Page::Orchestrator|Page::Reviewer|
                         Page::Supervisor|Page::Memorizer|Page::Merger=>"sessions",
@@ -1573,6 +1582,10 @@ impl App {
             });
     }
     fn questions(&mut self, ui: &mut egui::Ui) {
+        if crate::inbox_view::supported(self) {
+            crate::inbox_view::show(self,ui);
+            return;
+        }
         let Some(s) = self.snapshot.clone() else {
             return;
         };
@@ -2488,6 +2501,10 @@ impl App {
         });
     }
     fn notifications_view(&mut self, ui: &mut egui::Ui) {
+        if crate::inbox_view::supported(self) {
+            crate::inbox_view::show(self,ui);
+            return;
+        }
         let changed = ui.horizontal(|ui| {
             ui.selectable_value(&mut self.show_unread_notifications, false, crate::tr!("Alle"));
             ui.selectable_value(&mut self.show_unread_notifications, true,

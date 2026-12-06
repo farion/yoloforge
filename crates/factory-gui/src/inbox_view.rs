@@ -1,0 +1,388 @@
+//! One server-paged Inbox. Seen is not resolved; badge counts are server totals.
+use crate::{app::{App,AMBER,BLUE,MUTED,RED},backend::Event,design,model::{Page,server_supports,timestamp}};
+use factory_protocol::inbox::{self,Badge,Entry,Kind,Query};
+use std::time::{Duration,Instant};
+
+#[derive(Default)]
+pub(crate) struct State {
+    pub badge: Option<u64>,
+    pub project_only: bool,
+    query: Option<Query>,
+    page: inbox::Page,
+    serial: u64,
+    loading: Option<(u64,Query)>,
+    badge_loading: Option<u64>,
+    opening: Option<(u64,u64)>,
+    page_failed: bool,
+    badge_failed: bool,
+    next_page: Option<Instant>,
+    next_badge: Option<Instant>,
+    was_online: bool,
+    detail: Option<Entry>,
+}
+
+pub(crate) fn supported(app: &App) -> bool {
+    app.snapshot.as_deref().is_some_and(|s|server_supports(s,inbox::CAPABILITY))
+}
+
+impl State {
+    fn serial(&mut self) -> u64 {self.serial=self.serial.wrapping_add(1);self.serial}
+
+    fn request_page(&mut self,app: &App,query: Query,force: bool) {
+        if self.query.as_ref()!=Some(&query) {
+            self.query=Some(query.clone());
+            self.page=Default::default();
+            self.loading=None;
+            self.page_failed=false;
+            self.next_page=None;
+            self.detail=None;
+            self.opening=None;
+        }
+        if !app.online||self.loading.is_some()||self.page_failed&&!force {return;}
+        if !force&&self.next_page.is_some_and(|next|next>Instant::now()) {return;}
+        let serial=self.serial();
+        self.loading=Some((serial,query.clone()));
+        self.next_page=Some(Instant::now()+Duration::from_secs(3));
+        app.backend.inbox(serial,query);
+    }
+
+    fn request_badge(&mut self,app: &App,force: bool) {
+        if !app.online||self.badge_loading.is_some()||self.badge_failed&&!force {return;}
+        if !force&&self.next_badge.is_some_and(|next|next>Instant::now()) {return;}
+        let serial=self.serial();
+        self.badge_loading=Some(serial);
+        self.next_badge=Some(Instant::now()+Duration::from_secs(3));
+        app.backend.inbox_badge(serial);
+    }
+
+    fn open(&mut self,app: &App,id:u64) {
+        if !app.online||self.opening.is_some() {return;}
+        let serial=self.serial();
+        self.opening=Some((serial,id));
+        app.backend.open_inbox_entry(serial,id);
+    }
+}
+
+pub(crate) fn tick(app: &mut App) {
+    if !supported(app) {return;}
+    let mut state=std::mem::take(&mut app.inbox);
+    if state.was_online!=app.online {
+        state.loading=None;
+        state.badge_loading=None;
+        state.opening=None;
+        state.next_badge=None;
+        state.next_page=None;
+        state.page_failed=false;
+        state.badge_failed=false;
+        state.was_online=app.online;
+    }
+    state.request_badge(app,false);
+    app.inbox=state;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn entry(app:&App,id:u64)->Entry {
+        Entry {id,project_id:app.snapshot.as_ref().unwrap().projects[0].id,
+            project_name:"Project A".into(),ticket_id:None,question_id:None,root_id:None,
+            kind:Kind::Question,summary:format!("Question {id}"),created_unix_ms:1,
+            seen:false,open:true,release_id:None}
+    }
+
+    #[test]
+    fn page_validation_enforces_cursor_order_scope_archive_and_size() {
+        let app=crate::tests::fixture();
+        let mut query=Query::default();
+        let mut page=inbox::Page {entries:vec![entry(&app,20),entry(&app,19)],next_before:Some(19)};
+        assert!(valid_page(&query,&page));
+        query.before=Some(20);
+        assert!(!valid_page(&query,&page));
+        query.before=Some(21);
+        assert!(valid_page(&query,&page));
+        query.project=Some(factory_core::ProjectId::new());
+        assert!(!valid_page(&query,&page));
+        query.project=None;
+        query.archive=true;
+        assert!(!valid_page(&query,&page));
+        for row in &mut page.entries {row.seen=true;row.open=false;}
+        assert!(valid_page(&query,&page));
+        page.next_before=Some(18);
+        assert!(!valid_page(&query,&page));
+        page.next_before=None;
+        page.entries.swap(0,1);
+        assert!(!valid_page(&query,&page));
+        page.entries=vec![entry(&app,1);25];
+        assert!(!valid_page(&Query::default(),&page));
+        page.entries=vec![entry(&app,1)];
+        page.entries[0].summary="x".repeat(200_001);
+        assert!(!valid_page(&Query::default(),&page));
+    }
+
+    #[test]
+    fn late_pages_and_badges_cannot_replace_the_current_request() {
+        let mut app=crate::tests::fixture();
+        let query=Query::default();
+        app.inbox.query=Some(query.clone());
+        app.inbox.loading=Some((2,query.clone()));
+        receive(&mut app,Event::InboxPage(1,query.clone(),Ok(inbox::Page {
+            entries:vec![],next_before:None})));
+        assert_eq!(app.inbox.loading,Some((2,query.clone())));
+        let row=entry(&app,20);
+        receive(&mut app,Event::InboxPage(2,query.clone(),Ok(inbox::Page {
+            entries:vec![row],next_before:Some(20)})));
+        assert_eq!(app.inbox.page.entries[0].id,20);
+        assert!(app.inbox.loading.is_none());
+        assert_eq!(app.inbox.page.next_before,Some(20),"No automatic following page request");
+        app.inbox.badge_loading=Some(4);
+        app.inbox.badge=Some(7);
+        receive(&mut app,Event::InboxBadge(3,Ok(Badge {count:0})));
+        assert_eq!(app.inbox.badge,Some(7));
+        receive(&mut app,Event::InboxBadge(4,Ok(Badge {count:6})));
+        assert_eq!(app.inbox.badge,Some(6));
+    }
+
+    #[test]
+    fn seen_open_cases_stay_visible_and_do_not_optimistically_decrement_badge() {
+        let mut app=crate::tests::fixture();
+        app.online=false;
+        app.inbox.badge=Some(3);
+        app.inbox.query=Some(Query::default());
+        let mut row=entry(&app,10);
+        app.inbox.page.entries=vec![row.clone()];
+        app.inbox.opening=Some((1,10));
+        row.seen=true;
+        receive(&mut app,Event::InboxOpened(1,10,Ok(row.clone())));
+        assert_eq!(app.inbox.badge,Some(3));
+        assert!(app.inbox.page.entries[0].seen&&app.inbox.page.entries[0].open);
+        assert!(app.inbox.detail.is_some(),"Orphaned entries retain readable content");
+        app.inbox.opening=Some((2,10));
+        row.open=false;
+        receive(&mut app,Event::InboxOpened(2,10,Ok(row)));
+        assert!(app.inbox.page.entries.is_empty(),"Only seen and closed cases leave active Inbox");
+    }
+
+    #[test]
+    fn errors_preserve_cached_page_and_offer_explicit_retry() {
+        let mut app=crate::tests::fixture();
+        let query=Query::default();
+        app.inbox.query=Some(query.clone());
+        app.inbox.loading=Some((1,query.clone()));
+        app.inbox.page.entries=vec![entry(&app,10)];
+        receive(&mut app,Event::InboxPage(1,query,Err("HTTP technical detail".into())));
+        assert!(app.inbox.page_failed);
+        assert_eq!(app.inbox.page.entries.len(),1);
+        assert!(app.inbox.loading.is_none());
+    }
+
+    #[test]
+    fn inbox_renders_equal_width_rows_and_keeps_failures_out_of_content_at_both_sizes() {
+        for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+            let mut app=crate::tests::fixture();
+            Arc::make_mut(app.snapshot.as_mut().unwrap()).server_capabilities.push(inbox::CAPABILITY.into());
+            app.online=false;
+            app.inbox.query=Some(Query::default());
+            app.query.clear();
+            app.show_answered=false;
+            app.inbox.page.entries=vec![entry(&app,20),entry(&app,19)];
+            app.inbox.page.entries[1].summary="A much longer question title that still occupies exactly the same row width".into();
+            app.inbox.page_failed=true;
+            let ctx=app.backend.context().clone();
+            let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,size)),
+                ..Default::default()},|ctx| {
+                egui::CentralPanel::default().show(ctx,|ui|show(&mut app,ui));
+            });
+            let mut text=Vec::new();
+            for shape in output.shapes {crate::tests::shape_text(&shape.shape,&mut text);}
+            assert!(text.iter().any(|text|text==crate::tr!("Erneut versuchen")));
+            assert!(!text.iter().any(|text|text.contains("HTTP technical detail")));
+            let rect=|id|ctx.data(|data|data.get_temp::<egui::Rect>(egui::Id::new(("test-durable-inbox-row",id)))).unwrap();
+            assert!((rect(20u64).width()-rect(19u64).width()).abs()<0.1);
+            assert!(app.inbox.loading.is_none(),"Offline rendering performs no requests");
+        }
+    }
+}
+
+fn valid_page(query: &Query,page: &inbox::Page) -> bool {
+    page.entries.len()<=24
+        && page.entries.iter().all(|entry|entry.id>0
+            &&query.before.is_none_or(|before|entry.id<before)
+            &&query.project.is_none_or(|id|entry.project_id==id)
+            &&(entry.seen&&!entry.open)==query.archive)
+        &&page.entries.windows(2).all(|pair|pair[0].id>pair[1].id)
+        &&page.next_before.is_none_or(|next|page.entries.last().is_some_and(|entry|entry.id==next))
+        &&serde_json::to_vec(page).is_ok_and(|bytes|bytes.len()<=200_000)
+}
+
+fn failure(app: &mut App,detail: String,message: &'static str) {
+    app.record_connection_log(crate::diagnostics::Severity::Error,format!("Inbox: {detail}"));
+    app.notice_error(message);
+}
+
+pub(crate) fn receive(app: &mut App,event: Event) {
+    match event {
+        Event::InboxPage(serial,query,result)=>{
+            if app.inbox.loading.as_ref()!=Some(&(serial,query.clone()))
+                ||app.inbox.query.as_ref()!=Some(&query) {return;}
+            app.inbox.loading=None;
+            match result {
+                Ok(page) if valid_page(&query,&page)=>{
+                    app.inbox.page=page;
+                    app.inbox.page_failed=false;
+                }
+                other=>{
+                    app.inbox.page_failed=true;
+                    let detail=match other {Err(error)=>error,Ok(_)=>"Invalid page boundary or size".into()};
+                    failure(app,detail,crate::tr!("Inbox konnte nicht geladen werden. Bitte erneut versuchen."));
+                }
+            }
+        }
+        Event::InboxBadge(serial,result)=>{
+            if app.inbox.badge_loading!=Some(serial) {return;}
+            app.inbox.badge_loading=None;
+            match result {
+                Ok(Badge {count})=>{app.inbox.badge=Some(count);app.inbox.badge_failed=false;}
+                Err(error)=>{
+                    app.inbox.badge_failed=true;
+                    failure(app,error,crate::tr!("Inbox-Zähler konnte nicht geladen werden. Bitte erneut versuchen."));
+                }
+            }
+        }
+        Event::InboxOpened(serial,id,result)=>{
+            if app.inbox.opening!=Some((serial,id)) {return;}
+            app.inbox.opening=None;
+            match result {
+                Ok(entry) if entry.id==id&&entry.seen=>{
+                    if let Some(row)=app.inbox.page.entries.iter_mut().find(|row|row.id==id) {*row=entry.clone();}
+                    if let Some(query)=&app.inbox.query {
+                        app.inbox.page.entries.retain(|row|(row.seen&&!row.open)==query.archive);
+                    }
+                    // A read receipt does not resolve an open case. Refresh the
+                    // aggregate, rather than decrementing the badge optimistically.
+                    app.inbox.badge_loading=None;
+                    app.inbox.next_badge=None;
+                    app.inbox.next_page=None;
+                    let mut state=std::mem::take(&mut app.inbox);
+                    state.request_badge(app,true);
+                    app.inbox=state;
+                    navigate(app,entry);
+                }
+                other=>{
+                    let detail=match other {Err(error)=>error,Ok(_)=>"Invalid read receipt".into()};
+                    failure(app,detail,crate::tr!("Inbox-Eintrag konnte nicht geöffnet werden. Bitte erneut versuchen."));
+                }
+            }
+        }
+        _=>unreachable!("Only Inbox events are dispatched to the Inbox controller"),
+    }
+}
+
+fn navigate(app: &mut App,entry: Entry) {
+    app.set_project(Some(entry.project_id));
+    if let Some(release)=entry.release_id {crate::releases::open(app,entry.project_id,release);return;}
+    if entry.kind==Kind::Sync {app.set_page(Page::Synchronization);return;}
+    if let Some(ticket)=entry.ticket_id {
+        app.view_intent(ticket);
+    } else if let Some(root)=entry.root_id {
+        app.open_question_session(entry.project_id,root);
+    } else {
+        // A cleanup error may outlive its deleted Intent. Keep the actual case
+        // readable instead of guessing an unrelated session or silently failing.
+        app.inbox.detail=Some(entry);
+    }
+}
+
+fn kind(kind:Kind) -> (&'static str,egui::Color32) {
+    match kind {
+        Kind::Question=>(crate::tr!("Frage"),AMBER),
+        Kind::AnswerDelivery=>(crate::tr!("Antwortzustellung"),AMBER),
+        Kind::Discussion=>(crate::tr!("Diskussion"),AMBER),
+        Kind::Blocker=>(crate::tr!("Blockiert"),RED),
+        Kind::Sync=>(crate::tr!("Synchronisierung"),BLUE),
+        Kind::Error=>(crate::tr!("Fehler"),RED),
+    }
+}
+
+pub(crate) fn show(app: &mut App,ui: &mut egui::Ui) {
+    let mut state=std::mem::take(&mut app.inbox);
+    if let Some(entry)=state.detail.clone() {
+        if ui.button(crate::tr!("Zurück")).clicked() {state.detail=None;}
+        ui.label(egui::RichText::new(&entry.project_name).strong());
+        ui.label(&entry.summary);
+        ui.horizontal(|ui|{
+            if ui.button(crate::tr!("Intents")).clicked() {app.set_page(Page::Tasks);}
+            if ui.button("Log").clicked() {app.set_page(Page::Diagnostics);}
+        });
+        app.inbox=state;
+        return;
+    }
+    let mut archive=app.show_answered;
+    ui.horizontal_wrapped(|ui|{
+        ui.add(design::singleline(&mut app.query).hint_text(design::input_hint(crate::tr!("Inbox durchsuchen …"))))
+            .on_hover_text(crate::tr!("Inbox durchsuchen …"));
+        for (closed,label) in [(false,crate::tr!("Offen")),(true,crate::tr!("Archiv"))] {
+            if design::tab(ui,label,archive==closed,design::SECTION_TAB_WIDTH,false).0.clicked() {archive=closed;}
+        }
+        ui.checkbox(&mut state.project_only,crate::tr!("Nur dieses Projekt"));
+    });
+    app.show_answered=archive;
+    if app.query.len()>512 {
+        ui.label(crate::tr!("Die Suche darf höchstens 512 Bytes enthalten."));
+        app.inbox=state;return;
+    }
+    let same=state.query.as_ref().is_some_and(|query|query.archive==archive
+        &&query.project==state.project_only.then_some(app.settings.project).flatten()&&query.q==app.query);
+    let query=Query {archive,project:state.project_only.then_some(app.settings.project).flatten(),
+        q:app.query.clone(),before:if same {state.query.as_ref().and_then(|query|query.before)} else {None}};
+    state.request_page(app,query.clone(),false);
+    ui.add_space(12.0);
+    if state.page_failed||state.badge_failed {
+        if design::button(ui,egui::Button::new(crate::tr!("Erneut versuchen")),design::offline(app.online)).clicked() {
+            state.page_failed=false;state.badge_failed=false;
+            state.request_page(app,query.clone(),true);state.request_badge(app,true);
+        }
+    }
+    let mut open=None;
+    egui::ScrollArea::vertical().id_salt("durable-inbox-page").show(ui,|ui|{
+        if state.page.entries.is_empty() {
+            if state.loading.is_some() {ui.spinner();}
+            else {design::list_empty_state(ui,egui_phosphor::regular::TRAY,
+                if archive {crate::tr!("Keine archivierten Inbox-Einträge")} else {crate::tr!("Keine Inbox-Einträge")});}
+        }
+        for entry in &state.page.entries {
+            let blocked=design::offline(app.online).or(design::pending(state.opening.is_some()));
+            let row=ui.add_enabled_ui(blocked.is_none(),|ui|design::selectable_list_row(ui,false,|ui|{
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui|{
+                    let (label,color)=kind(entry.kind);
+                    ui.colored_label(color,label);
+                    ui.label(&entry.project_name);
+                    ui.colored_label(MUTED,timestamp(entry.created_unix_ms));
+                    if !entry.seen {ui.colored_label(AMBER,crate::tr!("Neu"));}
+                    if entry.open {ui.colored_label(AMBER,crate::tr!("Offen"));}
+                });
+                ui.add(egui::Label::new(egui::RichText::new(design::single_line_title(&entry.summary)).strong())
+                    .truncate()).on_hover_text(&entry.summary);
+            })).inner.response;
+            let row=design::disabled_tooltip(row,blocked);
+            #[cfg(test)]
+            ui.data_mut(|data|data.insert_temp(egui::Id::new(("test-durable-inbox-row",entry.id)),row.rect));
+            if row.clicked() {open=Some(entry.id);}
+        }
+    });
+    ui.horizontal_wrapped(|ui|{
+        if query.before.is_some()&&ui.button(crate::tr!("Erste Seite")).clicked() {
+            let mut query=query.clone();query.before=None;state.request_page(app,query,true);
+        }
+        if let Some(before)=state.page.next_before {
+            let blocked=design::offline(app.online).or(design::pending(state.loading.is_some()));
+            if design::button(ui,egui::Button::new(crate::tr!("Nächste Seite")),blocked).clicked() {
+                let mut query=query.clone();query.before=Some(before);state.request_page(app,query,true);
+            }
+        }
+    });
+    if let Some(id)=open {state.open(app,id);}
+    app.inbox=state;
+}

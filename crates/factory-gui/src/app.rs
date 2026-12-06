@@ -370,6 +370,7 @@ impl SessionTab {
 }
 
 pub struct App {
+    pub(crate) inbox: crate::inbox_view::State,
     pub(crate) releases: crate::releases::State,
     pub session_prompts: BTreeMap<CommandId, Box<crate::dialogs::TaskDialog>>,
     pub(crate) queued_session_prompts: BTreeMap<(CommandId, u64), (Option<TicketId>, Option<CommandId>, crate::conversation::SubmittedPrompt)>,
@@ -574,6 +575,7 @@ impl App {
             desktop_pages: Vec::new(),
             desktop_attachments: BTreeMap::new(),
             desktop_question_counts: BTreeMap::new(),
+            inbox: Default::default(),
             navigation_counts: None,
             indexed_contexts: BTreeSet::new(),
             intent_context_next: BTreeMap::new(),
@@ -760,6 +762,7 @@ impl App {
         self.desktop_pages.clear();
         self.desktop_attachments.clear();
         self.desktop_question_counts.clear();
+        self.inbox=Default::default();
         self.navigation_counts=None;
         self.indexed_contexts.clear();
         self.intent_context_next.clear();
@@ -1434,7 +1437,7 @@ impl App {
         self.error = Some(error);
         self.enter_offline_mode();
     }
-    fn record_connection_log(&mut self, severity: crate::diagnostics::Severity, message: String) {
+    pub(crate) fn record_connection_log(&mut self, severity: crate::diagnostics::Severity, message: String) {
         if self.connection_log.len() >= 200 {
             self.connection_log.pop_front();
         }
@@ -2220,6 +2223,8 @@ impl App {
                 event=>event,
             };
             match event {
+                event @ (Event::InboxPage(..)|Event::InboxBadge(..)|Event::InboxOpened(..))=>
+                    crate::inbox_view::receive(self,event),
                 Event::DesktopView(..)=>continue, // normalized above
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
@@ -4071,6 +4076,7 @@ impl App {
         // write may produce no event at all, especially on a quiet Factory.
         self.reconcile_deliveries(Instant::now(), false);
         crate::model_settings::tick(self);
+        crate::inbox_view::tick(self);
         if let Some(snapshot) = &self.snapshot {
             for tab in &mut self.tabs {
                 if tab.merger {continue;}
