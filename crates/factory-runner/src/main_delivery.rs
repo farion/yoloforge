@@ -147,6 +147,7 @@ pub(crate) async fn run(client: &FactoryClient,args: &Args,reg: RegistrationId) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::workspace::git_path;
     use std::path::PathBuf;
 
     fn commit(path: &Path,name: &str) -> String {
@@ -167,7 +168,7 @@ mod tests {
         fs::create_dir(&private).unwrap();
         git(&source,&["init","-b","main"]).unwrap();
         commit(&source,"base");
-        git(temp.path(),&["clone","--",source.to_str().unwrap(),checkout.to_str().unwrap()]).unwrap();
+        git(temp.path(),&["clone","--",&git_path(&source).unwrap(),&git_path(&checkout).unwrap()]).unwrap();
         let head=commit(&source,"incoming");
         let job=wire::MainDelivery {
             request:RequestId::new(),lease:Some(RequestId::new()),project:ProjectId::new(),integration:1,
@@ -253,7 +254,7 @@ mod tests {
         let (temp,source,checkout,private,job)=fixture();
         git(&checkout,&["switch","-c","feature"]).unwrap();
         let other=temp.path().join("occupied-main");
-        git(&checkout,&["worktree","add",other.to_str().unwrap(),"main"]).unwrap();
+        git(&checkout,&["worktree","add",&git_path(&other).unwrap(),"main"]).unwrap();
         let before=git(&other,&["rev-parse","HEAD"]).unwrap();
         assert!(target(&job,&source,&private).is_err());
         assert_eq!(git(&other,&["rev-parse","HEAD"]).unwrap(),before);
@@ -277,7 +278,7 @@ mod tests {
         git(&foreign,&["init","-b","feature"]).unwrap();
         let original=commit(&foreign,"different-root");
         git(&foreign,&["branch","main"]).unwrap();
-        job.target.path=foreign.to_str().unwrap().into();
+        job.target.path=foreign.canonicalize().unwrap().to_str().unwrap().into();
         assert!(target(&job,&source,&private).is_err());
         assert_eq!(git(&foreign,&["symbolic-ref","HEAD"]).unwrap(),"refs/heads/feature");
         assert_eq!(git(&foreign,&["rev-parse","main"]).unwrap(),original);
