@@ -16,6 +16,12 @@ Statusmeldungen nennen das tatsächliche Ergebnis, den nächsten laufenden
 Schritt oder den konkreten Blocker. Keine leeren Formulierungen wie
 „Merge nicht bestätigt“; wenn ein Ereignis keinen dieser Zustände belegt,
 keinen Merge-Status daraus ableiten.
+„Ungeklärt“ ist in sämtlichen selbst formulierten Texten verboten — immer,
+ohne Ausnahme: in Antworten, Erklärungen, Statusbezeichnungen und
+Zustandsmeldungen, einschließlich Kombinationen wie „Ausgang ungeklärt“, „Zustellung
+ungeklärt“ und „Beendigung ungeklärt“. Auch keine pauschale Übersetzungsfloskel
+als Ersatz. Immer den tatsächlich belegten Zustand und den konkreten nächsten
+Schritt nennen. Native Originaltexte im Verlauf bleiben unverändert sichtbar.
 
 Die vom Nutzer festgelegten Regeln gelten für alle neuen und überarbeiteten
 Oberflächen dieser Crate. Bestehendes Dark Theme erhalten. Die gesamte GUI
