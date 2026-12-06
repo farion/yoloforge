@@ -8,9 +8,8 @@ mod schema_tests {
     use super::*;
 
     #[test]
-    fn target_main_blocker_routes_to_sync_but_checkout_recovery_stays_with_intent() {
-        assert_eq!(ticket_kind(TicketState::TargetMainBlocked), Some(Kind::Sync));
-        assert_eq!(ticket_kind(TicketState::IntegrationCheckoutBlocked), Some(Kind::Blocker));
+    fn automatic_integration_waits_do_not_create_intent_blockers() {
+        assert_eq!(ticket_kind(TicketState::IntegrationCheckoutBlocked), None);
         assert_eq!(ticket_kind(TicketState::TargetMainPending), None);
     }
 
@@ -29,7 +28,7 @@ mod schema_tests {
         {
             let db = store.0.get().unwrap();
             db.execute("UPDATE tickets SET status=$1,draft=false WHERE id=$2",
-                params![TicketState::TargetMainBlocked.code(), intent.id.to_string()]).unwrap();
+                params![TicketState::TargetMainPending.code(), intent.id.to_string()]).unwrap();
             open_case(&db, &format!("intent/{}", intent.id), Kind::Blocker, project.id,
                 Some(intent.id), None, None, "Original reason").unwrap();
         }
@@ -158,8 +157,7 @@ pub(super) fn previous_ticket(tx: &Connection, ticket: TicketId) -> Result<Optio
 }
 
 fn ticket_kind(state: TicketState) -> Option<Kind> {
-    if state == TicketState::TargetMainBlocked { Some(Kind::Sync) }
-    else if state == TicketState::DiscussionNeedsDecision { Some(Kind::Discussion) }
+    if state == TicketState::DiscussionNeedsDecision { Some(Kind::Discussion) }
     else if state.requires_attention() && !state.permits("answer") { Some(Kind::Blocker) }
     else { None }
 }
@@ -269,14 +267,14 @@ impl Store {
     pub fn open_inbox_entry(&self, id: u64) -> Result<Entry> {
         if id>i64::MAX as u64 { return Err(StoreError::NotFound); }
         let db=self.0.get().map_err(|_|StoreError::Internal)?;
-        // Existing open cases created before the routing change may still be
-        // stored as blockers. Correct just the opened row using its live state.
+        // The old blocked status now maps to TargetMainPending. Retarget
+        // existing intent blocker receipts without creating new blockers for waits.
         Ok(db.query_row(&format!("UPDATE inbox_entries i SET seen=true, kind=CASE
-            WHEN i.is_open AND i.kind=$2 AND EXISTS (
+            WHEN i.is_open AND i.kind=$2 AND i.case_key='intent/'||i.ticket_id AND EXISTS (
                 SELECT 1 FROM tickets t WHERE t.id=i.ticket_id AND t.status=$3
             ) THEN $4 ELSE i.kind END FROM projects p
             WHERE i.id=$1 AND p.id=i.project_id RETURNING {COLUMNS}"),
-            params![id,Kind::Blocker.code(),TicketState::TargetMainBlocked.code(),Kind::Sync.code()],row)
+            params![id,Kind::Blocker.code(),TicketState::TargetMainPending.code(),Kind::Sync.code()],row)
             .optional()?.ok_or(StoreError::NotFound)?)
     }
 }

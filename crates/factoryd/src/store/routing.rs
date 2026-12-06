@@ -108,35 +108,46 @@ fn streamed_title(text: &str) -> Option<String> {
     intent_title(&title)
 }
 
+#[test]
+fn streamed_intent_title_requires_a_complete_nonempty_value() {
+    for text in [r#"{"action":"new"}"#, r#"{"intent_title":"  "}"#,
+        r#"{"intent_title":"Partial"#, r#"{"intent_title":"Missing delimiter""#] {
+        assert_eq!(streamed_title(text), None, "{text}");
+    }
+    assert_eq!(streamed_title("```json\n{\"intent_title\":\"  Suche   schneller  machen \",").as_deref(),
+        Some("Suche schneller machen"));
+}
+
 pub(super) fn save_streamed_title(
     tx: &Transaction<'_>, command: &RunnerCommand, messages: &[serde_json::Value],
-) -> Result<()> {
+) -> Result<bool> {
     if command.state != CommandState::Accepted || !command.agent_spec.as_ref()
         .is_some_and(|spec| spec.read_only && spec.role == "orchestrator" && spec.continuation.is_none())
     {
-        return Ok(());
+        return Ok(false);
     }
     let Some(title) = messages.iter().filter(|message| message["type"] == "assistant")
         .filter_map(|message| message["content"].as_array())
         .filter_map(|parts| parts.iter().find(|part| part["type"] == "text"))
         .filter_map(|part| part["text"].as_str())
         .find_map(streamed_title)
-    else { return Ok(()); };
+    else { return Ok(false); };
     // Both legacy routing and independent title requests can stream a title.
-    // Only the current attempt may write it; neither changes the execution.
+    // Only the current attempt may write it. The scheduler owns the handoff.
     let ticket=super::relational::select_tickets(tx,
         "SELECT t.id FROM intent_input_commands i
          JOIN tickets t ON t.id=i.ticket_id JOIN active_projects p ON p.id=t.project_id
           WHERE i.command_id=$1 AND (
               EXISTS(SELECT 1 FROM task_routing r WHERE r.ticket_id=t.id AND r.command_id=$1)
               OR EXISTS(SELECT 1 FROM task_title_runs r WHERE r.ticket_id=t.id AND r.command_id=$1))
-            AND t.intent_title IS NULL
+            AND t.intent_title IS NULL AND NOT t.draft
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
         [command.id.to_string()])?.pop();
     if let Some(mut ticket) = ticket {
         save_title(tx, &mut ticket, title)?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn project_path_access_denied(error: &str) -> bool {
@@ -345,8 +356,30 @@ pub(super) fn route(
     if super::intent_knowledge::prepare(tx, p, t)? { Ok(Route::New) } else { Ok(Route::Pending) }
 }
 
-/// Let ordinary routing supply the title first. If it is skipped, delayed or
-/// returns no title, ask separately without changing the execution decision.
+/// Submitted prompts use the generated title, not the raw input preview.
+/// Explicitly named tickets (without a submitted prompt) are already named.
+pub(super) fn prepare_title(
+    tx: &Transaction<'_>, p: &SchedulerPolicy, t: &mut Ticket, seed: Option<&CheckpointImport>,
+) -> Result<bool> {
+    if t.prompt.is_none() || t.intent_title.is_some() {
+        return Ok(true);
+    }
+    evaluate(tx, p, t, seed, Vec::new(), true)?;
+    if t.intent_title.is_some() {
+        return Ok(true);
+    }
+    const WAITING_FOR_TITLE: &str = "Orchestrator erstellt den Intent-Titel";
+    if matches!(t.status, TicketState::Backlog | TicketState::Ready | TicketState::DispatchWaiting)
+        && t.routing_note != WAITING_FOR_TITLE
+    {
+        t.routing_note = WAITING_FOR_TITLE.into();
+        super::scheduler::save_ticket(tx, t)?;
+    }
+    Ok(false)
+}
+
+/// Also name older intents and queued intents that are not ready to dispatch.
+/// Backfill does not change their execution decision or status.
 pub(super) fn backfill_titles(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let now = super::super::unix_ms();
     let candidates=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t WHERE t.project_id=$1

@@ -550,6 +550,9 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
             images: vec![],
         })
         .unwrap();
+    let db=factoryd::database::Connection::open_test(path).unwrap();
+    db.execute("UPDATE tickets SET intent_title='Git-Auftrag' WHERE id=$1",
+        [t.id.to_string()]).unwrap();
     let runner = RunnerId::new();
     s.autostart_runner(runner).unwrap();
     s.scheduler_tick().unwrap();
@@ -559,7 +562,6 @@ fn failed_git(path: &std::path::Path) -> (Store, Ticket, RunnerCommand) {
     // Retained pre-cutover TargetGit command. Fresh intents no longer ask a
     // routing model to authorize Git operations; recovery must still preserve
     // the already stored plan and owner of historical executions.
-    let db=factoryd::database::Connection::open_test(path).unwrap();
     db.execute("DELETE FROM command_agents WHERE command_id=$1",[work.id.to_string()]).unwrap();
     db.execute("UPDATE commands SET kind='target_git' WHERE id=$1",[work.id.to_string()]).unwrap();
     db.execute("UPDATE command_workspaces SET git_present=true,git_resume=false,git_commit=true,
