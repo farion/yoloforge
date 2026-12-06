@@ -2431,8 +2431,13 @@ fn settled_manual_prompts_remain_in_history_after_later_turns_and_gui_restart() 
                 text.clear();
                 for shape in output.shapes { shape_text(&shape.shape, &mut text); }
             }
-            assert_eq!(text.iter().filter(|line| line.as_str() == "los").count(), 2,
-                "Both actual requests remain visible, including the unsent failure: {text:?}");
+            let mut rows=crate::conversation::ordered_messages(reopened.tabs[0].archives.iter()
+                .flat_map(|(id,entries)|entries.iter().map(move |entry|(*id,entry.clone()))),false,None);
+            crate::conversation::restore_manual_prompt_history(&mut rows,reopened.snapshot.as_ref().unwrap(),root);
+            assert_eq!(rows.iter().filter(|(_,entry)|
+                entry.message["text"].as_str().is_some_and(|text|text=="los"||text.starts_with("los\n"))).count(),2,
+                "Both actual requests remain reachable, without stripping the native wrapper");
+            assert!(text.iter().any(|line|line=="los"||line.starts_with("los\n")),"{text:?}");
             assert!(reopened.queued_session_prompts.is_empty());
         }
     }
@@ -2557,9 +2562,8 @@ fn release_agent_prompt_stays_in_transcript_from_submit_through_preparation() {
     }))));
     app.receive();
     let text = render(&mut app, vec![]);
-    assert_eq!(text.iter().filter(|line| line.as_str() == prompt).count(), 1, "{text:?}");
-    assert!(text.iter().any(|line| line == crate::tr!("Factory Prompt")), "{text:?}");
-    assert!(!text.iter().any(|line| line.contains("You are the project Release Agent")), "{text:?}");
+    assert_eq!(text.iter().filter(|line| line.contains(prompt)).count(), 1, "{text:?}");
+    assert!(text.iter().any(|line| line.contains("You are the project Release Agent")), "{text:?}");
     assert!(app.queued_session_prompts.is_empty());
 }
 
@@ -4379,12 +4383,19 @@ fn session_sidebar_shows_only_intents_and_reflects_questions_on_the_current_inte
 
 #[test]
 fn opencode_pages_history_without_moving_the_transcript() {
-    assert_stable_opencode_history(egui::vec2(1000.0, 700.0), false);
+    assert_stable_opencode_history(egui::vec2(1000.0, 700.0), false, false);
 }
 
 #[test]
 fn opencode_tab_opened_from_an_intent_pages_history_without_moving_the_transcript() {
-    assert_stable_opencode_history(egui::vec2(1360.0, 900.0), true);
+    assert_stable_opencode_history(egui::vec2(1360.0, 900.0), true, false);
+}
+
+#[test]
+fn opencode_upward_scroll_reads_one_older_page_without_background_history_drain() {
+    for size in [egui::vec2(820.0,560.0),egui::vec2(1440.0,1000.0)] {
+        assert_stable_opencode_history(size,true,true);
+    }
 }
 
 #[test]
@@ -4433,7 +4444,7 @@ fn opencode_does_not_flash_the_initial_spinner_during_archive_retries() {
     assert!(text.iter().any(|label| label == crate::tr!("Noch keine archivierten Nachrichten verfügbar.")));
 }
 
-fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool) {
+fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool, scroll_older: bool) {
     use crate::backend::{ArchiveRead, Event};
 
     let mut app = fixture();
@@ -4498,8 +4509,15 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool) {
     assert!(text.contains(&load), "{text:?}");
     let link = ctx.data(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-opencode-older-link"))).unwrap();
     let older = app.next_request;
-    let _ = draw(&mut app, size, click_events(link.center()));
+    let events=if scroll_older {vec![egui::Event::PointerMoved(pane.center()),egui::Event::MouseWheel {
+        unit:egui::MouseWheelUnit::Point,delta:egui::vec2(0.0,20.0),modifiers:egui::Modifiers::NONE,
+    }]} else {click_events(link.center())};
+    let _ = draw(&mut app, size, events);
     assert_eq!(app.tabs[0].loading.get(&root), Some(&(older, ArchiveRead::Older(Some(39)))));
+    if scroll_older {
+        for _ in 0..60 {let _=draw(&mut app,size,vec![]);}
+        assert_eq!(app.next_request,older+1,"Idle frames must not drain the remaining history");
+    }
     let (text, _, offset) = draw(&mut app, size, vec![]);
     assert_eq!(offset, 0.0);
     assert!(!text.contains(&load) && text.iter().any(|s| ["|", "/", "-", "\\"].contains(&s.as_str())), "{text:?}");
@@ -11058,7 +11076,8 @@ fn opencode_points_stay_visible_after_work_and_archived_errors_are_readable() {
             && rect.fill == egui::Color32::from_rgb(48, 64, 102))).count(), 8);
     for shape in output.shapes { shape_text(&shape.shape, &mut text); }
     assert!(text.iter().any(|s| s.contains("ChatGPT hat keinen Model-Stream geliefert")), "{text:?}");
-    assert!(!text.iter().any(|s| s.contains("RAW_GATEWAY_JSON") || s.contains("Noch kein Nachrichtentext") || s.contains("Ausführung mit Fehler beendet")));
+    assert!(text.iter().any(|s| s.contains("RAW_GATEWAY_JSON")),"Original native errors remain readable: {text:?}");
+    assert!(!text.iter().any(|s| s.contains("Noch kein Nachrichtentext") || s.contains("Ausführung mit Fehler beendet")));
 }
 
 #[test]

@@ -26,6 +26,32 @@ mod indexed_context_tests {
     use super::*;
 
     #[test]
+    fn compact_poll_preserves_answer_receipts_and_rejects_stale_question_details() {
+        let mut app=crate::tests::fixture();
+        let mut compact=app.snapshot.as_ref().unwrap().as_ref().clone();
+        let root=compact.commands[0].session_root();
+        app.open_session(compact.projects[0].id,root);
+        let old=compact.questions[0].clone();
+        app.tabs[0].remember_question(&old);
+        let mut answered=old.clone();
+        answered.state=QuestionState::Answered;
+        answered.update_seq.0+=1;
+        answered.answer=Some(serde_json::json!({"color":"blue"}));
+        // This is the state after a successful answer receipt, before a poll.
+        std::sync::Arc::make_mut(app.snapshot.as_mut().unwrap()).questions[0]=answered.clone();
+        compact.questions.clear();
+        app.backend.emit_for_test(Event::Snapshot(Ok(compact)));
+        app.receive();
+        assert_eq!(app.tabs[0].question_details[&old.id],answered);
+        app.tabs[0].remember_question(&old);
+        assert_eq!(app.tabs[0].question_details[&old.id],answered);
+        let rows=crate::conversation::transcript_rows_with_history(vec![],app.snapshot.as_deref(),
+            root,None,&app.tabs[0].question_details);
+        assert!(rows.iter().any(|row|matches!(row,crate::conversation::TranscriptRow::Question(q)
+            if q.id==answered.id && q.answer==answered.answer && q.state==QuestionState::Answered)));
+    }
+
+    #[test]
     fn pending_discussion_continuation_opens_existing_history_without_runner_progress() {
         let mut app=crate::tests::fixture();
         let mut context=app.snapshot.as_ref().unwrap().as_ref().clone();
@@ -241,6 +267,17 @@ pub struct SessionTab {
 }
 
 impl SessionTab {
+    fn remember_question(&mut self,question: &Question) {
+        if question_metadata_only(question) || self.question_details.get(&question.id)
+            .is_some_and(|old|old.update_seq.0>question.update_seq.0) {return;}
+        self.question_details.insert(question.id,question.clone());
+        if self.question_details.len()>64 {
+            let oldest=self.question_details.values().filter(|q|q.id!=question.id&&!question_blocks_prompt(q))
+                .min_by_key(|q|(q.update_seq.0,q.id)).map(|q|q.id);
+            if let Some(id)=oldest {self.question_details.remove(&id);}
+        }
+    }
+
     pub(crate) fn title_intent<'a>(&self, snapshot: &'a Snapshot) -> Option<&'a Ticket> {
         let tickets = || snapshot.tickets.iter().filter(|ticket| ticket.project_id == self.project);
         // A tab opened from an Intent keeps that context even when several
@@ -2136,6 +2173,17 @@ impl App {
                 Event::ConnectionAttemptStarted => self.connecting = !self.online,
                 Event::SnapshotPeer(peer) => self.server_peer = peer,
                 Event::Snapshot(Ok(mut s)) => {
+                    // Question receipts can update the current snapshot before
+                    // the next compact poll drops all answered-question rows.
+                    // Preserve that full revision in the selected session, not
+                    // the older version from its initial context read.
+                    for tab in &mut self.tabs {
+                        for source in self.snapshot.iter().map(|s|s.as_ref()).chain(std::iter::once(&s)) {
+                            let questions=source.questions.iter().filter(|q|tab.has_question(source,q))
+                                .cloned().collect::<Vec<_>>();
+                            for question in questions {tab.remember_question(&question);}
+                        }
+                    }
                     if s.server_capabilities.iter().any(|c| c==factory_protocol::desktop_reads::CAPABILITY) {
                         if let Some(tab)=self.active_tab.checked_sub(1).and_then(|i|self.tabs.get(i)) {
                             if let Some(old)=&self.snapshot {
@@ -2261,6 +2309,9 @@ impl App {
                         self.factory_flow.clear_activity();
                         for tab in &mut self.tabs {
                             tab.archives.clear();
+                            tab.question_details.clear();
+                            tab.question_details_loading.clear();
+                            tab.question_details_failed=false;
                             tab.initialized.clear();
                             tab.message_positions.clear();
                             tab.cursors.clear();
@@ -3324,7 +3375,7 @@ impl App {
                                         if current.update_seq!=question.update_seq || current.state!=question.state {continue;}
                                         *current=question.clone();
                                     }
-                                    tab.question_details.insert(question.id,question);
+                                    tab.remember_question(&question);
                                 }
                                 if tab.question_details.len()>64 {
                                     let visible=self.snapshot.as_ref().map(|s|s.questions.iter().map(|q|q.id).collect::<BTreeSet<_>>()).unwrap_or_default();
@@ -3634,7 +3685,7 @@ impl App {
                                 tab.question_details_failed=false;
                                 for question in &context.questions {
                                     if !question_metadata_only(question) {
-                                        tab.question_details.insert(question.id,question.clone());
+                                        tab.remember_question(question);
                                     }
                                 }
                                 if tab.question_details.len()>64 {
