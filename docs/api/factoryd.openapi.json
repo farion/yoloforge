@@ -28107,8 +28107,8 @@
             "code": "target_main_pending",
             "overview": "Validation",
             "labels": {
-              "de": "Wartet auf Ziel-main",
-              "en": "Waiting for target main"
+              "de": "Zielbranch wird abgeglichen",
+              "en": "Reconciling target branch"
             },
             "actions": [
               "cancel"

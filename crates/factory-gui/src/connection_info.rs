@@ -177,7 +177,7 @@ pub(crate) fn header_factory(ui: &egui::Ui, app: &App, status: &str, color: Colo
         SyncBar::Current => crate::tr!("Factory-Stand bestätigt"),
         SyncBar::Failed => crate::tr!("Sync fehlgeschlagen"),
         SyncBar::Syncing => crate::tr!("Sync läuft"),
-        SyncBar::Action => crate::tr!("Wartet auf Ziel-main"),
+        SyncBar::Action => crate::tr!("Zielbranch wird abgeglichen"),
         _ => crate::tr!("Sync-Status unbekannt"),
     };
     let title = crate::tr!("Verbindungsübersicht");

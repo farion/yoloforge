@@ -43,7 +43,7 @@ enum IntentState {
     IntegrationRetry("integration_retry","in_progress","Validation","Integration wird erneut versucht","Retrying integration","retry,cancel",false,"info"),
     IntegrationCheckoutBlocked("integration_checkout_blocked","in_progress","Validation","Merge blockiert: lokale Änderungen","Merge blocked: local changes","retry,cancel",true,"error"),
     IntegrationCheckoutResume("integration_checkout_resume","in_progress","Validation","Git-Übernahme wird fortgesetzt","Resuming Git delivery","cancel",false,"info"),
-    TargetMainPending("target_main_pending","in_progress","Validation","Wartet auf Ziel-main","Waiting for target main","cancel",false,"info"),
+    TargetMainPending("target_main_pending","in_progress","Validation","Zielbranch wird abgeglichen","Reconciling target branch","cancel",false,"info"),
     TargetMainBlocked("target_main_blocked","in_progress","Validation","Ziel-main-Übernahme blockiert","Target-main delivery blocked","retry,cancel",true,"error"),
     TargetMainConfirmed("target_main_confirmed","done","Completed","Abgeschlossen","Completed","reopen",false,"neutral"),
     LegacyFactoryConfirmed("legacy_factory_confirmed","in_progress","Validation","Ziel-main wird nachgeprüft","Rechecking target main","reconcile,cancel",true,"warning"),
