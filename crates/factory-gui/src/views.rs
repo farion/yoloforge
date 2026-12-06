@@ -2964,7 +2964,7 @@ impl App {
             let only_current_discussion = runs.iter().all(|run|
                 intent_run_stage(run) == "Discussion" && run.session_root() == tab.root);
             let shows_phases = runs.len() > 1 || runs.iter().any(|run|
-                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Git Merge" | "Merger"));
+                matches!(intent_run_stage(run), "Discussion" | "Implementer" | "Reviewer" | "Git Merge" | "Merger"));
             if shows_phases && !only_current_discussion {
                 if let Some(run) = self.session_run_controls(ui, s, ticket, &runs, index).cloned() {
                     self.switch_intent_run(index, s, ticket.id, &run);

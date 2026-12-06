@@ -222,6 +222,17 @@ impl Store {
                 let ids=rows.into_iter().rev().map(|(_,id)|id.parse().map_err(|_|StoreError::Internal))
                     .collect::<Result<Vec<_>>>()?;
                 snapshot.commands=super::command_storage::list_for_ids(&tx,&ids)?;
+            } else if let Some(intent) = query.intent.filter(|_| query.view == "intent") {
+                // Reviews run on a separate controller even while the selected
+                // transcript is still the Implementer's. Poll only the latest
+                // review of the open Intent; older rounds come from its context.
+                snapshot.commands=super::command_storage::list_select(&tx,"SELECT id FROM (
+                    SELECT c.id,c.rowid FROM commands c WHERE c.id=ANY($1::text[])
+                    UNION
+                    (SELECT c.id,c.rowid FROM command_agents a JOIN commands c ON c.id=a.command_id
+                     WHERE a.review_of=$2 AND a.role='reviewer' AND c.kind='run_agent'
+                     ORDER BY c.rowid DESC LIMIT 1)
+                    ) runs ORDER BY rowid",params![ids,intent.to_string()])?;
             } else {
                 snapshot.commands=super::command_storage::list_select(&tx,"SELECT c.id FROM commands c
                     WHERE c.id=ANY($1::text[]) ORDER BY c.rowid",[ids])?;
@@ -352,10 +363,14 @@ impl Store {
             JOIN active_projects p ON p.id=t.project_id
             WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
             [ticket.to_string()])?.pop().ok_or(StoreError::NotFound)?;
-        // Ownership links, not a project-wide command/history scan.
+        // Controller runs belong to the reviewed Intent, not to the controller
+        // stream's input ownership. UNION also deduplicates any owned review.
         let mut statement = tx.prepare("SELECT c.rowid,c.id FROM intent_input_commands own
             JOIN commands c ON c.id=own.command_id WHERE own.ticket_id=$1 AND c.rowid<$2
-            ORDER BY c.rowid DESC LIMIT 26")?;
+            UNION
+            SELECT c.rowid,c.id FROM command_agents a JOIN commands c ON c.id=a.command_id
+            WHERE a.review_of=$1 AND a.role='reviewer' AND c.kind='run_agent' AND c.rowid<$2
+            ORDER BY rowid DESC LIMIT 26")?;
         let mut records = statement.query_map(params![ticket.id.to_string(),before.unwrap_or(i64::MAX as u64)],
             |row| Ok((row.get::<_,u64>(0)?,row.get::<_,String>(1)?)))?
             .collect::<pg::Result<Vec<_>>>()?;
