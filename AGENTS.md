@@ -24,6 +24,9 @@
 
 ### Verbindliche Release-Prüfschranken
 
+- Vor dem Release den gesamten beauftragten Arbeitsstand nach `main`
+  integrieren und `main` auschecken. Release-Commit und Tag müssen auf diesem
+  integrierten Stand liegen; nicht aus einem isolierten Arbeitsbranch ausrollen.
 - Maßgeblich ist der exakte Commit, nicht ein früher geprüfter Arbeitsstand.
   Jede nachträgliche Änderung benötigt eine neue Prüfung.
 - Vor einem Release-Tag `python3 scripts/release-check.py` für den finalen
