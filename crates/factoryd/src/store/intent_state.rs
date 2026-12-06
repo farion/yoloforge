@@ -114,17 +114,25 @@ pub(super) fn integration_transition(tx: &Transaction<'_>,project: ProjectId,seq
         AND t.status IN ('integration_queued','integration_retry','integration_checkout_blocked',
           'integration_checkout_resume','target_main_pending','target_main_blocked',
           'target_main_confirmed','legacy_factory_confirmed')
-        AND t.status<>$3 AND NOT t.draft
+        AND NOT t.draft
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)")?
-        .query_map(params![project.to_string(),source.to_string(),state.code()],|r|r.get::<_,String>(0))?
+        .query_map(params![project.to_string(),source.to_string()],|r|r.get::<_,String>(0))?
         .collect::<pg::Result<Vec<_>>>()?;
     for raw in ids {
         let mut ticket=relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
-        ticket.status=state;
-        ticket.routing_note=row.delivery_reason.clone().unwrap_or_else(||
+        let note=row.delivery_reason.clone().unwrap_or_else(||
             if state==TicketState::TargetMainConfirmed {INTEGRATION_CONFIRMED_NOTE.into()}
             else {"Gespeicherter Stand wird integriert. Bei einem Blocker Synchronisation öffnen und Ziel-Runner oder Merger-Konfiguration prüfen.".into()});
-        scheduler::save_ticket(tx,&mut ticket)?;
+        if ticket.status!=state || ticket.routing_note!=note {
+            ticket.status=state;
+            ticket.routing_note=note;
+            scheduler::save_ticket(tx,&mut ticket)?;
+        }
+        // States requiring user action already own an intent Inbox case.
+        // Automatic integration retries need visibility too, not a duplicate
+        // case for the same target-main/user-action blocker.
+        super::inbox::integration(tx,&ticket,row.sequence,
+            row.blocker.as_deref().filter(|_|state==TicketState::IntegrationRetry),&ticket.routing_note)?;
         if row.blocker.is_some() {desktop::require_intent_attention(tx,&ticket,&ticket.routing_note)?;}
     }
     Ok(())
@@ -320,8 +328,34 @@ mod tests {
         original.status=TicketState::IntegrationQueued;
         scheduler::save_ticket(&tx,&mut original).unwrap();
         let sequence:u64=tx.query_row("INSERT INTO project_integrations(project_id,source,command_id,
-            oid,status,result_oid) VALUES($1,'intent',$2,$3,'integrated',$3) RETURNING sequence",
+            oid,status,merger_command) VALUES($1,'intent',$2,$3,'conflict',$2) RETURNING sequence",
             params![project.id.to_string(),command.id.to_string(),"a".repeat(40)],|r|r.get(0)).unwrap();
+        tx.execute("INSERT INTO factory_merger_executions(command_id,project_id,workspace_path)
+            VALUES($1,$2,'/retained/merger')",params![command.id.to_string(),project.id.to_string()]).unwrap();
+        let key=format!("integration/{sequence}/{}",ticket.id);
+        for blocker in ["opencode_unavailable","prompt_unconfirmed"] {
+            tx.execute("UPDATE factory_merger_executions SET blocker=$1 WHERE command_id=$2",
+                params![blocker,command.id.to_string()]).unwrap();
+            integration_transition(&tx,project.id,sequence).unwrap();
+            let blocked=relational::load_ticket(&tx,ticket.id).unwrap();
+            assert_eq!(blocked.status,TicketState::IntegrationRetry);
+            assert_eq!(blocked.routing_note,super::factory_merger::blocker_reason(blocker));
+            let (count,text):(u64,String)=tx.query_row("SELECT count(*),max(summary) FROM inbox_entries
+                WHERE case_key=$1 AND is_open",[&key],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(count,1,"A changed retry cause updates the same visible case");
+            assert!(text.contains(&blocked.routing_note));
+            let revision=blocked.revision;
+            integration_transition(&tx,project.id,sequence).unwrap();
+            assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().revision,revision);
+        }
+        tx.execute("UPDATE factory_merger_executions SET blocker=NULL WHERE command_id=$1",
+            [command.id.to_string()]).unwrap();
+        integration_transition(&tx,project.id,sequence).unwrap();
+        assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::IntegrationQueued);
+        assert!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM inbox_entries WHERE case_key=$1 AND is_open)",
+            [&key],|r|r.get::<_,bool>(0)).unwrap());
+        tx.execute("UPDATE project_integrations SET status='integrated',result_oid=oid WHERE sequence=$1",
+            [sequence]).unwrap();
         integration_transition(&tx,project.id,sequence).unwrap();
         assert_eq!(relational::load_ticket(&tx,ticket.id).unwrap().status,TicketState::TargetMainBlocked);
         assert!(desktop::intent_problems(&tx).unwrap().iter().any(|problem|problem.ticket_id==ticket.id));
