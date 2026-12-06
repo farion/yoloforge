@@ -111,8 +111,9 @@ final class OpenCodeTranscript {
             StringBuilder body=new StringBuilder(text);
             if(parts!=null)for(int i=0;i<parts.length();i++){
                 JSONObject part=parts.optJSONObject(i);
-                if(part!=null&&"text".equals(part.optString("type"))&&!text.equals(string(part,"text")))
-                    appendLine(body,string(part,"text"));
+                if(part!=null&&"text".equals(part.optString("type"))){
+                    if(!text.equals(string(part,"text")))appendLine(body,string(part,"text"));
+                }else if(parts.opt(i)!=null)appendLine(body,String.valueOf(parts.opt(i)));
             }
             String content=string(message,"content");
             if(!content.equals(text))appendLine(body,content);
@@ -127,7 +128,7 @@ final class OpenCodeTranscript {
         if(!content.trim().isEmpty()&&!content.equals(text)){flushTools();markdown(content);answered=true;}
         if(parts!=null)for(int i=0;i<parts.length();i++){
             JSONObject part=parts.optJSONObject(i);
-            if(part==null)continue;
+            if(part==null){flushTools();addBlock(mono(String.valueOf(parts.opt(i)),MUTED));continue;}
             switch(part.optString("type")){
                 case "tool","tool-call","tool_call","tool-result","tool_result" -> {
                     activities.add(new Activity(java.util.Arrays.asList("bash","shell").contains(part.optString("tool",part.optString("name")))
@@ -139,8 +140,11 @@ final class OpenCodeTranscript {
                     String body=string(part,"text");
                     if(!body.trim().isEmpty()&&!body.equals(text)){flushTools();markdown(body);answered=true;}
                 }
-                default -> {}
+                default -> {flushTools();addBlock(mono(part.toString(),MUTED));}
             }
+        }
+        if(!answered&&(parts==null||parts.length()==0)&&message.isNull("error")){
+            flushTools();addBlock(mono(message.toString(),MUTED));
         }
         if(answered&&"assistant".equals(role)&&message.isNull("error")){
             String footer=footer(message);
@@ -187,30 +191,18 @@ final class OpenCodeTranscript {
 
     private void userPrompt(String text){
         if(spec==null||!text.equals(string(spec,"prompt"))){user(text);return;}
-        String role=string(spec,"role"), original=spec.optString("user_prompt",null);
-        String intro="", body=text;
-        // First turns archived before user_prompt was stored used a one-paragraph preamble.
-        if("release-agent".equals(role)&&spec.isNull("continuation")
-                &&text.startsWith("You are the project Release Agent,")){
-            int end=text.indexOf("\n\n");
-            if(end>=0){intro=text.substring(0,end);body=text.substring(end+2);}
-        }
-        if(original!=null){
-            if(original.isEmpty()){user("",(intro+"\n\n"+body).trim());return;}
-            int offset=body.startsWith(original)?0:body.endsWith(original)?body.length()-original.length():body.indexOf(original);
-            if(offset>=0){
-                String instructions=(intro+"\n\n"+body.substring(0,offset).trim()+"\n\n"+body.substring(offset+original.length()).trim()).trim();
-                user(original,instructions);return;
+        String role=string(spec,"role"), original=string(spec,"user_prompt");
+        if(!original.isEmpty()){
+            int offset=text.indexOf(original);
+            if(offset>=0&&text.indexOf(original,offset+1)<0){
+                String before=text.substring(0,offset),after=text.substring(offset+original.length());
+                user(original,before+after);return;
             }
-            user(original,text);return;
+            user(text);return;
         }
-        if(!intro.isEmpty()){user(body,intro);return;}
-        if(java.util.Arrays.asList("orchestrator","orchestrator-question","orchestrator-memory","reviewer","merger","supervisor","memorizer","approved-publication").contains(role)){
+        if(!spec.optBoolean("manual_turn")&&java.util.List.of("orchestrator","orchestrator-question","orchestrator-memory",
+                "reviewer","merger","supervisor","memorizer","approved-publication").contains(role)){
             user("",text);return;
-        }
-        int profile=text.indexOf("\n\nProject execution profile:\nToolchain: ");
-        if(role.isEmpty()&&profile>0&&(!spec.optBoolean("manual_turn")||spec.optBoolean("discussion"))){
-            user(text.substring(0,profile),text.substring(profile).trim());return;
         }
         user(text);
     }

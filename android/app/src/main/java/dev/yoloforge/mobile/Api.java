@@ -149,7 +149,9 @@ final class Api {
             }
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) throw new HttpFailure(status);
-            try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in, path.equals(VIEW_PATH)?200_000:16 * 1024 * 1024), StandardCharsets.UTF_8)).nextValue(); }
+            int limit=path.equals(VIEW_PATH)||path.equals(FactoryInbox.PATH)||path.startsWith(FactoryInbox.PATH+"?")
+                ||path.startsWith(FactoryInbox.PATH+"/")?200_000:16 * 1024 * 1024;
+            try (InputStream in = connection.getInputStream()) { return new JSONTokener(new String(read(in,limit), StandardCharsets.UTF_8)).nextValue(); }
         } finally { connection.disconnect(); }
     }
     static byte[] read(InputStream input, int maximum) throws Exception {
