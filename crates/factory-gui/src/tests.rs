@@ -3665,6 +3665,52 @@ fn project_activity_filter_only_shows_the_selected_background_role() {
 }
 
 #[test]
+fn indexed_project_activity_does_not_show_page_lengths_as_tab_totals() {
+    let mut app = fixture();
+    app.set_page(Page::ProjectActivity);
+    let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    snapshot.server_capabilities.push(factory_protocol::desktop_reads::CAPABILITY.into());
+    let mut run = snapshot.commands[0].clone();
+    run.state = CommandState::Pending;
+    let spec = run.agent_spec.as_mut().unwrap();
+    spec.role = "supervisor".into();
+    spec.read_only = true;
+    snapshot.commands = vec![run.clone()];
+
+    let ctx = app.backend.context().clone();
+    let draw = |app: &mut App, events| ctx.run(egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1360.0, 900.0))),
+        events,
+        ..Default::default()
+    }, |ctx| app.draw_shell(ctx));
+    let tab = |index: usize| ctx.data(|d| d.get_temp::<(egui::Rect, bool, Option<usize>)>(
+        egui::Id::new(("test-project-activity-bucket-tab", index)),
+    )).unwrap();
+    let assert_labels = |output: &egui::FullOutput| {
+        let mut text = vec![];
+        for shape in &output.shapes {
+            shape_text(&shape.shape, &mut text);
+        }
+        for label in ["Offen", "Archiv"] {
+            assert!(text.iter().any(|t| t == label), "missing tab label: {label}");
+            assert!(!text.iter().any(|t| t.starts_with(&format!("{label} ("))));
+        }
+    };
+
+    let _ = draw(&mut app, vec![]);
+    assert_labels(&draw(&mut app, vec![]));
+    assert_eq!((tab(0).1, tab(1).1), (true, false));
+    let _ = draw(&mut app, click_events(tab(1).0.center()));
+    assert!(app.sessions_closed);
+
+    // The next scoped response contains only the archive page, not the open runs.
+    run.state = CommandState::Succeeded;
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).commands = vec![run];
+    assert_labels(&draw(&mut app, vec![]));
+    assert_eq!((tab(0).1, tab(1).1), (false, true));
+}
+
+#[test]
 fn inbox_filter_is_to_the_right_of_search_and_switches_to_problems() {
     let mut app = fixture();
     app.set_page(Page::Questions);
@@ -4091,14 +4137,14 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
     }, |ctx| app.draw_shell(ctx));
     let rect = |name| ctx.data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new(name))).unwrap();
     let count = |index| ctx.data_mut(|d| {
-        d.get_temp::<(egui::Rect, bool, usize)>(egui::Id::new(("test-controller-bucket-tab", index)))
+        d.get_temp::<(egui::Rect, bool, Option<usize>)>(egui::Id::new(("test-controller-bucket-tab", index)))
     }).unwrap().2;
     for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
         for _ in 0..4 { let _ = draw(&mut app, size, vec![]); }
         let action = rect("test-controller-action");
         let search = rect("test-controller-search");
         assert!(action.right() <= search.left() || action.bottom() <= search.top());
-        assert_eq!([count(0_usize), count(1_usize)], [3, 0]);
+        assert_eq!([count(0_usize), count(1_usize)], [Some(3), Some(0)]);
     }
     let size = egui::vec2(1360.0, 900.0);
     let _ = draw(&mut app, size, click_events(rect("test-controller-action").center()));
@@ -4106,7 +4152,7 @@ fn orchestrator_archive_button_moves_only_project_failures_independent_of_search
     assert!(app.settings_dirty);
     assert!(app.settings.pending.is_empty());
     let _ = draw(&mut app, size, vec![]);
-    assert_eq!([count(0_usize), count(1_usize)], [1, 2]);
+    assert_eq!([count(0_usize), count(1_usize)], [Some(1), Some(2)]);
     let restored: crate::persistence::Settings = serde_json::from_value(serde_json::to_value(&app.settings).unwrap()).unwrap();
     assert_eq!(restored.archived_orchestrator_failures, expected);
 }
@@ -7060,7 +7106,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     };
     let tab = |index: usize| {
         ctx.data_mut(|d| {
-            d.get_temp::<(egui::Rect, bool, usize)>(egui::Id::new(("test-task-bucket-tab", index)))
+            d.get_temp::<(egui::Rect, bool, Option<usize>)>(egui::Id::new(("test-task-bucket-tab", index)))
         })
         .unwrap()
     };
@@ -7068,7 +7114,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
         let _ = draw(&mut app, vec![]);
     }
     assert_eq!(app.task_filter, TaskBucket::Current.index());
-    assert_eq!([tab(0).2, tab(1).2, tab(2).2], [2, 1, 1]);
+    assert_eq!([tab(0).2, tab(1).2, tab(2).2], [Some(2), Some(1), Some(1)]);
     let controls = ctx
         .data_mut(|d| d.get_temp::<egui::Rect>(egui::Id::new("test-task-controls-row")))
         .unwrap();
@@ -7123,7 +7169,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     let _ = draw(&mut app, vec![]);
     assert_eq!(
         [tab(0).2, tab(1).2, tab(2).2],
-        [2, 1, 1],
+        [Some(2), Some(1), Some(1)],
         "Tab counts must not shrink with the search query"
     );
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
@@ -7141,7 +7187,7 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     let _ = draw(&mut app, vec![]);
     assert_eq!(
         [tab(0).2, tab(1).2, tab(2).2],
-        [3, 1, 0],
+        [Some(3), Some(1), Some(0)],
         "A canonical NeedsReply server event must move the task back to current without a write"
     );
     assert!(
@@ -7169,7 +7215,7 @@ fn task_search_and_tabs_share_one_row_at_small_and_large_sizes() {
             .unwrap();
         let first = ctx
             .data_mut(|d| {
-                d.get_temp::<(egui::Rect, bool, usize)>(egui::Id::new((
+                d.get_temp::<(egui::Rect, bool, Option<usize>)>(egui::Id::new((
                     "test-task-bucket-tab",
                     0_usize,
                 )))
@@ -7178,7 +7224,7 @@ fn task_search_and_tabs_share_one_row_at_small_and_large_sizes() {
             .0;
         let last = ctx
             .data_mut(|d| {
-                d.get_temp::<(egui::Rect, bool, usize)>(egui::Id::new((
+                d.get_temp::<(egui::Rect, bool, Option<usize>)>(egui::Id::new((
                     "test-task-bucket-tab",
                     2_usize,
                 )))
@@ -7535,7 +7581,7 @@ fn questions_directs_and_agent_activity_share_search_tab_layout_and_filtering() 
             };
             let tab = |index: usize| {
                 ctx.data_mut(|d| {
-                    d.get_temp::<(egui::Rect, bool, usize)>(egui::Id::new((
+                    d.get_temp::<(egui::Rect, bool, Option<usize>)>(egui::Id::new((
                         format!("test-{id}-bucket-tab"),
                         index,
                     )))
@@ -7605,7 +7651,7 @@ fn questions_directs_and_agent_activity_share_search_tab_layout_and_filtering() 
             assert!(!text.iter().any(|t| t == content[0] || t == content[1]));
             assert_eq!(
                 [tab(0).2, tab(1).2],
-                [1, 1],
+                [Some(1), Some(1)],
                 "Search must not change the category totals"
             );
         }

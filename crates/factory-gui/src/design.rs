@@ -359,19 +359,23 @@ pub(crate) fn section_toolbar_extras(
     section_toolbar_action(ui, id, query, hint, tabs, selected, leading, filter_width, filter, None);
 }
 
-pub fn section_toolbar_action(
+pub fn section_toolbar_action<C: Copy + Into<Option<usize>>>(
     ui: &mut egui::Ui, id: &str, query: &mut String, hint: &str,
-    tabs: &[(&str, usize)], selected: &mut usize, leading: impl FnOnce(&mut egui::Ui),
+    tabs: &[(&str, C)], selected: &mut usize, leading: impl FnOnce(&mut egui::Ui),
     filter_width: f32, filter: impl FnOnce(&mut egui::Ui),
     action: Option<(&str, Option<&str>)>,
 ) -> bool {
+    let labels: Vec<_> = tabs.iter().map(|&(title, count)| {
+        let count = count.into();
+        (count.map_or_else(|| title.to_owned(), |count| format!("{title} ({count})")), count)
+    }).collect();
     ui.push_id(id, |ui| {
-        let tab_width = tabs
+        let tab_width = labels
             .iter()
-            .map(|(title, count)| {
+            .map(|(label, _)| {
                 ui.painter()
                     .layout_no_wrap(
-                        format!("{title} ({count})"),
+                        label.clone(),
                         egui::FontId::proportional(16.0),
                         Color32::WHITE,
                     )
@@ -419,14 +423,14 @@ pub fn section_toolbar_action(
             });
             filter(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (index, (title, count)) in tabs.iter().enumerate().rev() {
+                for (index, (label, _count)) in labels.iter().enumerate().rev() {
                     let active = *selected == index;
-                    let tab = section_tab(ui, title, *count, active, tab_width);
+                    let tab = tab(ui, label, active, tab_width, false).0;
                     #[cfg(test)]
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(
                             egui::Id::new((format!("test-{id}-bucket-tab"), index)),
-                            (tab.rect, active, *count),
+                            (tab.rect, active, *_count),
                         )
                     });
                     if tab.clicked() {
@@ -446,18 +450,6 @@ pub fn section_toolbar_action(
         clicked_above || _row.inner
     })
     .inner
-}
-
-/// Equal-sized section tabs with an explicit selected background and underline.
-fn section_tab(
-    ui: &mut egui::Ui,
-    title: &str,
-    count: usize,
-    selected: bool,
-    width: f32,
-) -> egui::Response {
-    let text = format!("{title} ({count})");
-    tab(ui, &text, selected, width, false).0
 }
 
 /// Shared tab appearance for list sections and the global session header.

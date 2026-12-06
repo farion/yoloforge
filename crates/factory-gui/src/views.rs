@@ -2187,6 +2187,10 @@ impl App {
             ui.ctx().data(|data| data.get_temp::<Page>(filter_id)).unwrap_or(page)
         } else { page };
         let previous_filter = filter;
+        let indexed = s.server_capabilities.iter().any(|c| c == factory_protocol::desktop_reads::CAPABILITY);
+        // The indexed project activity response only contains one page of one bucket.
+        // Neither the current page length nor the absence of the other bucket is a total.
+        let show_counts = !(indexed && page == Page::ProjectActivity);
         let mut sessions = sessions_for_page(&s, project, filter);
         let mut manual: Vec<_> = s.directs.iter()
              .filter(|d| page == Page::Sessions && d.project_id == project && !d.release_agent)
@@ -2241,8 +2245,8 @@ impl App {
                 &mut self.query,
                 crate::tr!("Sessions durchsuchen …"),
                 &[
-                     (crate::tr!("Offen"), sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed),
-                     (if page == Page::Sessions { crate::tr!("Archiviert") } else if controllers { crate::tr!("Archiv") } else { crate::tr!("Geschlossen") }, closed + manual_closed),
+                      (crate::tr!("Offen"), show_counts.then(|| sessions.len() - closed + awaiting_review.len() + manual.len() - manual_closed)),
+                      (if page == Page::Sessions { crate::tr!("Archiviert") } else if controllers { crate::tr!("Archiv") } else { crate::tr!("Geschlossen") }, show_counts.then(|| closed + manual_closed)),
                 ],
                 &mut selected,
                 |ui| {
@@ -2287,7 +2291,7 @@ impl App {
                 ui.ctx().request_repaint();
             }
             self.sessions_closed = selected == 1;
-            let needle = if s.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::CAPABILITY) {
+             let needle = if indexed {
                 String::new()
             } else { self.query.to_lowercase() };
             awaiting_review.retain(|t| !self.sessions_closed && task_summary(&s, t).to_lowercase().contains(&needle));
