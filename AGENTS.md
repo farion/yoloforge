@@ -8,6 +8,25 @@
 - Bei einem beauftragten Rollout den geprüften Stand immer zuerst als Merger
   nach `main` zurückintegrieren, danach regulär taggen und erst dann ausrollen.
 
+## Verbindlicher Intent-Zustand und Client-Parität
+
+- **Eine fachliche Wahrheit.** Intents haben einen eindeutigen, typisierten
+  fachlichen Zustand. Statusanzeige, erlaubte Aktionen, Filter, Archivierung
+  und Overview-Zuordnung werden daraus abgeleitet. Ablaufnotizen und andere
+  Freitexte dürfen den Zustand nur erläutern, niemals steuern oder ersetzen.
+- **Android und Desktop-GUI verwenden vollständig identische Intent-Status.**
+  Für denselben Zustand gelten dieselbe Bedeutung, dieselbe Bezeichnung je
+  Sprache und dieselben Aktionsregeln. Keine plattformspezifischen Status,
+  abweichenden Freitext-Auswertungen oder stillen Ersatzinterpretationen.
+- Zustandsdefinitionen, Bezeichnungen und Overview-Zuordnungen als gemeinsamen
+  Vertrag pflegen und die Parität durch Regressionstests absichern.
+  Änderungen müssen Server/API, Desktop-GUI und Android gemeinsam abdecken;
+  erforderliche Client-Updates ausdrücklich benennen.
+- Nach der Zustandsumstellung eine vollständige Liste aller Zustände mit
+  sichtbarer Bezeichnung und Mapping auf die Overview-Spalten liefern.
+  Nicht angezeigte Zustände sowie die zweiminütige Anzeige unter „Erledigt“
+  ausdrücklich kennzeichnen.
+
 ## Datenzugriff und Performance
 
 Diese Regeln gelten für Server, API, Desktop und Hintergrundverarbeitung:
