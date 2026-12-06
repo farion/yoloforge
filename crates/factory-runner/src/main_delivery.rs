@@ -159,9 +159,10 @@ mod tests {
 
     fn fixture() -> (tempfile::TempDir,PathBuf,PathBuf,PathBuf,wire::MainDelivery) {
         let temp=tempfile::tempdir().unwrap();
-        let source=temp.path().join("factory");
-        let checkout=temp.path().join("checkout");
-        let private=temp.path().join("runner-private");
+        let root=temp.path().canonicalize().unwrap();
+        let source=root.join("factory");
+        let checkout=root.join("checkout");
+        let private=root.join("runner-private");
         fs::create_dir(&source).unwrap();
         fs::create_dir(&private).unwrap();
         git(&source,&["init","-b","main"]).unwrap();

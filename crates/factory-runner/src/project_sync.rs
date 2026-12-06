@@ -430,10 +430,11 @@ fn update_personal_tracking(raw: &str, cache: &Path, branch: &str, head: &str) -
     let reference = format!("refs/remotes/factory/{branch}");
     if tip(&path, &reference).as_deref() == Some(head) { return Ok(()); }
     let probe = tempfile::tempdir()?;
-    init(probe.path(), head)?;
-    fetch(probe.path(), &path, "HEAD:refs/factory/personal-probe")?;
-    fetch(probe.path(), cache, head)?;
-    git(probe.path(), &["merge-base", head, "refs/factory/personal-probe"])
+    let probe_path=fs::canonicalize(probe.path())?;
+    init(&probe_path, head)?;
+    fetch(&probe_path, &path, "HEAD:refs/factory/personal-probe")?;
+    fetch(&probe_path, cache, head)?;
+    git(&probe_path, &["merge-base", head, "refs/factory/personal-probe"])
         .context("Arbeitskopie gehört nicht zum bestätigten Factory-Stand")?;
     fetch(&path, cache, &format!("+{head}:{reference}"))
 }
