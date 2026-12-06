@@ -9,7 +9,7 @@ CREATE TABLE inbox_entries (
     ticket_id TEXT REFERENCES tickets(id),
     question_id TEXT REFERENCES questions(id),
     root_id TEXT REFERENCES commands(id),
-    release_id TEXT REFERENCES releases(id),
+    release_id TEXT REFERENCES project_releases(id),
     created_ms BIGINT NOT NULL,
     seen BOOLEAN NOT NULL DEFAULT false,
     is_open BOOLEAN NOT NULL,
