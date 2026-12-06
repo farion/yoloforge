@@ -248,6 +248,15 @@ impl Store {
             snapshot.streams=super::relational::streams_for_ids(&tx,
                 &snapshot.commands.iter().map(|c|c.stream_id).collect::<Vec<_>>())?;
             let command_ids = snapshot.commands.iter().map(|c| c.id.to_string()).collect::<Vec<_>>();
+            if query.view=="intent" && query.intent.is_none() && selected_root.is_some() {
+                // A session opened directly still needs its owning Intent's action rules.
+                list_rows=intent_rows(&tx,"SELECT t.id FROM tickets t
+                    JOIN active_projects p ON p.id=t.project_id
+                    WHERE t.execution_command=ANY($1::text[])
+                    AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
+                    ORDER BY t.rowid DESC,t.id DESC LIMIT 1",[command_ids.clone()])?;
+                snapshot.tickets.extend(list_rows.iter().map(IntentRow::list_ticket));
+            }
             snapshot.compactions=super::compaction::latest_for_commands(&tx,
                 &snapshot.commands.iter().map(|command|command.id).collect::<Vec<_>>())?;
             if query.view!="questions" {
