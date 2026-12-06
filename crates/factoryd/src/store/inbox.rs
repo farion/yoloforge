@@ -2,6 +2,21 @@ use super::*;
 use factory_protocol::inbox::{Badge, Entry, Kind, Page, Query};
 
 const PAGE_SIZE: usize = 24;
+
+#[cfg(test)]
+mod schema_tests {
+    #[test]
+    fn inbox_foreign_keys_reference_existing_catalog_tables_without_database() {
+        let initial=include_str!("../../postgres/001_initial.sql");
+        let inbox=include_str!("../../postgres/087_inbox.sql");
+        for reference in inbox.split("REFERENCES ").skip(1) {
+            let table=reference.split('(').next().unwrap();
+            assert!(initial.contains(&format!("CREATE TABLE {table} (")),
+                "Inbox foreign key points to missing catalog table {table}");
+        }
+        assert!(inbox.contains("release_id TEXT REFERENCES project_releases(id)"));
+    }
+}
 const COLUMNS: &str = "i.id,i.project_id,p.name,i.ticket_id,i.question_id,i.root_id,
     i.kind,i.summary,i.created_ms,i.seen,i.is_open,i.release_id";
 
