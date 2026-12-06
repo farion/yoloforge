@@ -218,6 +218,28 @@ mod tests {
     }
 
     #[test]
+    fn writer_locks_are_shared_by_durable_schema_not_by_runtime_or_database() {
+        let first=pool();
+        let connection={
+            let reader=first.read().unwrap();
+            let durable:String=reader.query_row(
+                "SELECT (current_schemas(false))[array_length(current_schemas(false),1)]",
+                [],|r|r.get(0)).unwrap();
+            let connection=Connection::connect(reader.url.clone()).unwrap();
+            connection.execute_batch(&format!("SET search_path TO \"{}\"",durable.replace('"',"\"\""))).unwrap();
+            connection
+        };
+        let reopened=Pool::new(connection).unwrap();
+        let independent=pool();
+        let held=first.get().unwrap();
+        assert!(reopened.try_write().unwrap().is_none(),"Same durable data must serialize across instances");
+        let other=independent.try_write().unwrap().expect("Unrelated schemas must not block each other");
+        drop(other);
+        drop(held);
+        assert!(reopened.try_write().unwrap().is_some(),"Returning a lease must release its scoped lock");
+    }
+
+    #[test]
     fn background_writer_yields_instead_of_waiting_for_a_foreground_writer() {
         let pool = pool();
         let foreground = pool.get().unwrap();

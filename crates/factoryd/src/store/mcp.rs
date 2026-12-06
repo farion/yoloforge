@@ -533,36 +533,7 @@ mod tests {
                 },
             );
         };
-        // A prompt task is routed by a read-only agent before its worker starts.
-        let controller = store
-            .snapshot()
-            .unwrap()
-            .commands
-            .into_iter()
-            .find(|c| c.kind == CommandKind::PrepareWorkspace)
-            .unwrap();
-        prepare(&controller);
-        store.scheduler_tick().unwrap();
-        let routing = store
-            .pending(controller.runner_id)
-            .unwrap()
-            .into_iter()
-            .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "orchestrator"))
-            .unwrap();
-        assert!(routing.agent_spec.as_ref().unwrap().local_mcps.is_empty());
-        complete(
-            &store,
-            &routing,
-            CommandOutput::Agent {
-                agent: AgentProgress {
-                    session_id: routing.session_id(),
-                    message_id: agent_message_id(routing.id),
-                    phase: AgentPhase::Succeeded,
-                    summary: r#"{"action":"new","reason":"Start a fresh session"}"#.into(),
-                },
-            },
-        );
-        store.scheduler_tick().unwrap();
+        // The MCP-compatible runner receives the intent's own workspace directly.
         let prep = store
             .pending(runner)
             .unwrap()

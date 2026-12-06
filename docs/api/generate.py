@@ -151,6 +151,15 @@ def resolve(name, path):
     local = module(path) + name
     if local in DEFS or local in SCHEMAS or local in ALIASES:
         return local
+    # crate::Type can refer to a public re-export from a child module. Keep
+    # qualified child-module paths strict so a misspelled module cannot match.
+    if name.count(".") == 1 and name.split(".")[0] in ("protocol", "core", "http"):
+        root, short = name.split(".")
+        exported = [key for key in (*DEFS, *SCHEMAS, *ALIASES)
+                    if key.startswith(root + ".") and key.endswith("." + short)]
+        exported = list(dict.fromkeys(exported))
+        if len(exported) == 1:
+            return exported[0]
     # Common public re-exports from the protocol/core crate.
     candidates = [k for k in (*DEFS, *SCHEMAS, *ALIASES) if k.endswith("." + name)]
     candidates = list(dict.fromkeys(candidates))

@@ -107,8 +107,10 @@ def outputs():
 
 
 def verify_java():
+    preferred = Path(os.environ.get("RUNNER_TEMP") or os.environ.get("TMPDIR") or "/tmp/opencode")
+    directory_parent = preferred if preferred.is_dir() else None
     with tempfile.TemporaryDirectory(prefix="intent-state-contract-",
-            dir=os.environ.get("TMPDIR", "/tmp/opencode")) as directory:
+            dir=directory_parent) as directory:
         root = Path(directory)
         harness = root / "CheckIntentStates.java"
         harness.write_text("""package dev.yoloforge.mobile;

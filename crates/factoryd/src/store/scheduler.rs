@@ -973,13 +973,11 @@ mod automatic_runner_tests {
                     path: "/target/orchestrator".into(), branch: controller_spec.branch.clone(), base_commit: "b".repeat(40),
                 }});
                 store.scheduler_tick().unwrap();
-                let routing = store.pending(target).unwrap().into_iter()
+                let baseline = store.pending(target).unwrap().into_iter()
                     .find(|c| c.stream_id == controller.stream_id).unwrap();
-                store.acknowledge(target, routing.id, ack(&routing)).unwrap();
-                complete(&routing, CommandOutput::Agent { agent: AgentProgress {
-                    session_id: routing.session_id(), message_id: agent_message_id(routing.id),
-                    phase: AgentPhase::Succeeded, summary: r#"{"action":"new","reason":"Independent work"}"#.into(),
-                }});
+                assert_eq!(baseline.kind,CommandKind::Checkpoint);
+                store.acknowledge(target, baseline.id, ack(&baseline)).unwrap();
+                complete(&baseline, CommandOutput::CheckpointError {checkpoint_error:"Optional backup unavailable".into()});
                 store.scheduler_tick().unwrap();
                 let snapshot = store.snapshot().unwrap();
                 let work = snapshot.tickets.iter().find(|t| t.id == offline_ticket.id).unwrap().execution_command.unwrap();
@@ -999,6 +997,14 @@ mod automatic_runner_tests {
                 assert!(blocked.execution_command.is_none());
                 assert_eq!(blocked.status,TicketState::WaitingSource);
                 assert!(blocked.routing_note.contains("Checkpoint"),"{}",blocked.routing_note);
+                for prep in store.pending(target).unwrap().iter().filter(|c|c.kind==CommandKind::PrepareWorkspace) {
+                    store.acknowledge(target,prep.id,ack(prep)).unwrap();
+                    complete(prep,CommandOutput::Workspace {workspace:Workspace {
+                        path:"/target/reviewer".into(),branch:prep.workspace_spec.as_ref().unwrap().branch.clone(),
+                        base_commit:"b".repeat(40),
+                    }});
+                }
+                store.scheduler_tick().unwrap();
                 let reviewer = store.pending(target).unwrap().into_iter()
                     .find(|c| c.agent_spec.as_ref().is_some_and(|a| a.role == "reviewer")).unwrap();
                 assert!(!store.pending(target).unwrap().iter().any(|c|

@@ -215,16 +215,22 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
         phase: AgentPhase::Succeeded, summary: r#"{"action":"approve"}"#.into(),
     }});
     s.scheduler_tick().unwrap();
+    assert!(s.task_payload(tickets[2].id).unwrap().execution_command.is_none(),
+        "Reviewer approval is not a target-main receipt for the dependency");
+    let independent=s.create_ticket(CreateTicket {request_id:RequestId::new(),project_id:p.id,
+        title:"Next independent intent".into(),description:"Continue scheduling".into(),
+        acceptance_criteria:String::new(),priority:1}).unwrap();
+    s.scheduler_tick().unwrap();
     assert_eq!(s.snapshot().unwrap().streams.iter().filter(|w| !w.ticket_ids.is_empty()).count(), 3);
     assert_eq!(
         s.snapshot()
             .unwrap()
             .tickets
             .iter()
-            .find(|t| t.id == tickets[2].id)
+            .find(|t| t.id == independent.id)
             .unwrap()
             .status,
-        TicketState::InProgress
+        TicketState::ImplementationPreparing
     );
     assert_eq!(s.scheduler_policy(p.id).unwrap().unwrap().revision, Revision(1));
     let db = factoryd::database::Connection::open_test(&path).unwrap();
