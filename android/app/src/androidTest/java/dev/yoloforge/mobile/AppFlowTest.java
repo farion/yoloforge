@@ -32,9 +32,9 @@ public final class AppFlowTest {
         IntentFlow flow=new IntentFlow(null);
         JSONObject ticket=new JSONObject().put("status","backlog");
         assertEquals(IntentFlow.ROUTING,flow.stage(ticket,200_000));
-        ticket.put("draft",true);
+        ticket.put("draft",true).put("status","draft");
         assertEquals(-1,flow.stage(ticket,200_000));
-        ticket.put("draft",false).put("status","done").put("updated_unix_ms",200_000);
+        ticket.put("draft",false).put("status","done").put("state_changed_unix_ms",200_000).put("updated_unix_ms",200_000);
         assertEquals(IntentFlow.RESULT,flow.stage(ticket,319_999));
         assertEquals(-1,flow.stage(ticket,320_000));
         ticket.put("status","cancelled");
@@ -276,6 +276,7 @@ public final class AppFlowTest {
         return new JSONObject("{\"streams\":[{\"id\":\"stream\",\"project_id\":\"demo\",\"goal\":\"Testsession\"}],"
             +"\"commands\":[{\"id\":\"run\",\"stream_id\":\"stream\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}],"
             +"\"tickets\":[{\"id\":\"intent\",\"project_id\":\"demo\",\"status\":\"backlog\",\"prompt\":\"Testintent\",\"intent_title\":\"Testintent\"}]}")
+            .put("server_capabilities",new org.json.JSONArray().put(IntentState.CAPABILITY))
             .put("projects",new org.json.JSONArray().put(demo(paused))).toString();
     }
 
@@ -494,7 +495,7 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             JSONObject sample=new JSONObject(snapshot(false));
             sample.getJSONArray("tickets")
-                .put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Testentwurf\",\"intent_title\":\"Testentwurf\"}"))
+                .put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"status\":\"draft\",\"draft\":true,\"prompt\":\"Testentwurf\",\"intent_title\":\"Testentwurf\"}"))
                 .put(new JSONObject("{\"id\":\"done\",\"project_id\":\"demo\",\"status\":\"cancelled\",\"prompt\":\"Testarchiv\",\"intent_title\":\"Testarchiv\"}"))
                 .put(new JSONObject("{\"id\":\"other\",\"project_id\":\"other\",\"prompt\":\"Anderes Projekt\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
@@ -525,7 +526,7 @@ public final class AppFlowTest {
             JSONObject sample=new JSONObject(snapshot(false));
             var tickets=sample.getJSONArray("tickets");
             tickets.getJSONObject(0).put("key","DEMO-1");
-            tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\"}"));
+            tickets.put(new JSONObject("{\"id\":\"draft\",\"project_id\":\"demo\",\"status\":\"draft\",\"draft\":true,\"prompt\":\"Unnummerierter Entwurf\"}"));
             factory.reply(SNAPSHOT,200,sample.toString());
             selectDemo();click("Intents");
             assertIntentPills("Testintent","DEMO-1","Eingereiht");
@@ -940,7 +941,9 @@ public final class AppFlowTest {
                     assertEquals(choice,picker.getText().toString());
                     assertEquals("Senden",submit.getText().toString());
                 });
-                try(var gate=factory.hold(route,200,"{}")){
+                String admitted=new JSONObject().put("id","admitted").put("project_id","demo")
+                    .put("status",choice.startsWith("Entwurf")?"draft":"backlog").toString();
+                try(var gate=factory.hold(route,200,admitted)){
                     instrument.runOnMainSync(submit::performClick);gate.await();
                     JSONObject submitted=new JSONObject(gate.body);
                     assertEquals(choice.startsWith("Entwurf"),submitted.getBoolean("draft"));
@@ -1351,7 +1354,7 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             var sample=new JSONObject(snapshot(false));
             sample.getJSONArray("tickets").getJSONObject(0).put("status","done").put("execution_command","tail")
-                .put("updated_unix_ms",System.currentTimeMillis());
+                .put("state_changed_unix_ms",System.currentTimeMillis()).put("updated_unix_ms",System.currentTimeMillis());
             sample.getJSONArray("streams").getJSONObject(0).put("ticket_ids",new org.json.JSONArray().put("intent"));
             var commands=sample.getJSONArray("commands");
             var root=commands.getJSONObject(0).put("created_unix_ms",1)
@@ -1452,7 +1455,7 @@ public final class AppFlowTest {
             var sample=new JSONObject(snapshot(false));
             sample.put("manual_sessions",new org.json.JSONArray().put("run"));
             sample.getJSONArray("commands").getJSONObject(0).put("state","accepted");
-            sample.getJSONArray("tickets").getJSONObject(0).put("status","in_progress").put("execution_command","run");
+            sample.getJSONArray("tickets").getJSONObject(0).put("status","manual_held").put("execution_command","run");
             factory.reply(SNAPSHOT,200,sample.toString());
             factory.reply("GET /v1/tasks/intent/history",200,"{\"entries\":[]}");
             String window="GET /v1/commands/run/archive/window?conversation=true",jump="Zum aktuellsten Eintrag";
@@ -1596,13 +1599,13 @@ public final class AppFlowTest {
     @Test public void openCodeKeepsDraftDuringLiveUpdatesAndDiscussionActionsInMenu() throws Exception {
         withDelayedFactory((factory,vault)->{
             JSONObject active=new JSONObject(snapshot(false));
-            active.put("server_capabilities",new org.json.JSONArray(java.util.List.of("session-chat-v1","intent-discussion-v1","session-prompt-queue-v1")));
+            active.put("server_capabilities",new org.json.JSONArray(java.util.List.of(IntentState.CAPABILITY,"session-chat-v1","intent-discussion-v1","session-prompt-queue-v1")));
             active.put("manual_sessions",new org.json.JSONArray().put("run"));
             active.put("runners",new org.json.JSONArray().put(new JSONObject("{\"id\":\"runner\",\"connection\":\"online\",\"capabilities\":[\"session-prompt-queue-v1\"]}")));
             JSONObject run=active.getJSONArray("commands").getJSONObject(0);
             run.put("state","accepted").put("runner_id","runner").put("agent_progress",new JSONObject().put("phase","running"))
                 .put("agent_spec",new JSONObject().put("discussion",true));
-            active.getJSONArray("tickets").getJSONObject(0).put("execution_command","run").put("routing_note","Diskussion offen").put("status","in_progress");
+            active.getJSONArray("tickets").getJSONObject(0).put("execution_command","run").put("routing_note","Diskussion offen").put("status","discussion_running");
             factory.reply(SNAPSHOT,200,active.toString());
             String window="GET /v1/commands/run/archive/window?conversation=true";
             factory.reply(window,200,new JSONObject().put("latest_sequence",1).put("entries",new org.json.JSONArray().put(conversationEntry("answer",1,1,"Erste Antwort"))).toString());
@@ -1654,8 +1657,7 @@ public final class AppFlowTest {
             }
             assertFalse(controlExists("Ohne Umsetzung abschließen"));assertFalse(controlExists("Umsetzung einreihen"));
             click("OpenCode-Aktionen");
-            View implement=windowControl("Umsetzung einreihen",false,true);
-            assertFalse(implement.isEnabled());assertFalse(windowControl("Ohne Umsetzung abschließen",false).isEnabled());
+            assertFalse(controlExists("Umsetzung einreihen"));assertFalse(controlExists("Ohne Umsetzung abschließen"));
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
             assertSame(draft,waitView("OpenCode-Prompt",true));
 
@@ -1668,9 +1670,9 @@ public final class AppFlowTest {
             String latestDelta=window+"&after="+(rows+3);
             String noChanges=new JSONObject().put("next_after",rows+3).put("entries",new org.json.JSONArray()).toString();
             factory.reply(latestDelta,200,noChanges);
-            run.put("state","succeeded");factory.reply(SNAPSHOT,200,active.toString());
+            run.put("state","succeeded");active.getJSONArray("tickets").getJSONObject(0).put("status","discussion_needs_decision");factory.reply(SNAPSHOT,200,active.toString());
             waitLabel("Aktuellster Eintrag");waitLabel("Überarbeitete Antwort");
-            View badge=waitLabel("Diskussion: Übergabe ausstehend");
+            View badge=waitLabel(IntentState.DiscussionNeedsDecision.label(true));
             assertSame(draft,waitView("OpenCode-Prompt",true));
             click("OpenCode-Aktionen");windowControl("Anhang auswählen",false,true);
             instrument.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK);
@@ -1694,7 +1696,7 @@ public final class AppFlowTest {
             }while(!atEnd[0]&&SystemClock.uptimeMillis()<deadline);
             assertTrue("Manually refreshing must scroll to the newest entry",atEnd[0]);
             JSONObject ticket=active.getJSONArray("tickets").getJSONObject(0);
-            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","backlog")
+            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","implementation_queued")
                 .put("execution_command",JSONObject.NULL).put("routing_note","Umsetzung nach Diskussion");
             try(var handoff=factory.hold("POST /v1/tasks/"+ticket.getString("id")+"/discussion",200,receipt.toString())){
                 click("OpenCode-Aktionen");
@@ -1702,7 +1704,7 @@ public final class AppFlowTest {
                 assertTrue(enqueue.isEnabled());
                 instrument.runOnMainSync(enqueue::performClick);
                 handoff.await();
-                waitLabel("Diskussion: Übergabe ausstehend"); // Pending HTTP response: stay in discussion.
+                waitLabel(IntentState.DiscussionNeedsDecision.label(true)); // Pending HTTP response: stay in discussion.
             }
             waitLabel("Umsetzung eingereiht. Warte auf die Implementer-Session …");
             active.getJSONArray("tickets").put(0,receipt.put("execution_command","work"));
@@ -1719,14 +1721,14 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             JSONObject state=new JSONObject(snapshot(false));
             state.put("manual_sessions",new org.json.JSONArray().put("run"));
-            state.put("server_capabilities",new org.json.JSONArray().put("intent-discussion-v1"));
+            state.put("server_capabilities",new org.json.JSONArray().put(IntentState.CAPABILITY).put("intent-discussion-v1"));
             JSONObject root=state.getJSONArray("commands").getJSONObject(0);
             root.put("created_unix_ms",1).put("agent_spec",new JSONObject().put("discussion",true));
             JSONObject turn=new JSONObject(root.toString()).put("id","turn").put("created_unix_ms",2);
             turn.getJSONObject("agent_spec").put("continuation",new JSONObject().put("root_command_id","run"));
             state.getJSONArray("commands").put(turn);
             JSONObject ticket=state.getJSONArray("tickets").getJSONObject(0);
-            ticket.put("execution_command","turn").put("status","in_progress").put("routing_note","Diskussion offen");
+            ticket.put("execution_command","turn").put("status","discussion_needs_decision").put("routing_note","Diskussion offen");
             state.put("questions",new org.json.JSONArray()
                 .put(new JSONObject().put("id","old-question").put("command_id","run").put("state","unknown"))
                 .put(new JSONObject().put("id","last-question").put("command_id","turn").put("state","unknown")));
@@ -1740,7 +1742,7 @@ public final class AppFlowTest {
             factory.reply(turnArchive,200,new JSONObject().put("latest_sequence",1).put("status",complete)
                 .put("entries",new org.json.JSONArray().put(conversationEntry("first",1,1,"Diskussion beendet"))).toString());
             openDemoSessions(factory,vault);click("Testsession");waitLabel("Diskussion beendet");
-            waitLabel(IntentFlow.DISCUSSION_HANDOFF);
+            waitLabel(IntentState.DiscussionNeedsDecision.label(true));
 
             JSONObject next=new JSONObject(turn.toString()).put("id","next").put("created_unix_ms",3);
             fill("OpenCode-Prompt","Bitte noch ein Detail klären.");
@@ -1759,7 +1761,7 @@ public final class AppFlowTest {
             assertTrue(enqueue.isEnabled());
             var scroll=ancestor(answer,ConversationViewport.TranscriptScroll.class);
             instrument.runOnMainSync(scroll::jumpToEnd);
-            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","backlog")
+            JSONObject receipt=new JSONObject(ticket.toString()).put("revision",10).put("status","implementation_queued")
                 .put("execution_command",JSONObject.NULL).put("routing_note","Umsetzung nach Diskussion");
             try(var handoff=factory.hold("POST /v1/tasks/intent/discussion",200,receipt.toString())){
                 tap(center(enqueue));handoff.await();
@@ -1989,9 +1991,9 @@ public final class AppFlowTest {
         withDelayedFactory((factory,vault)->{
             String draftNote="Entwurf — noch nicht freigegeben";
             JSONObject fixture=new JSONObject(snapshot(false));
-            fixture.put("server_capabilities",new org.json.JSONArray().put("delete-intent-v2"));
+            fixture.put("server_capabilities",new org.json.JSONArray().put(IntentState.CAPABILITY).put("delete-intent-v2"));
             JSONObject ticket=fixture.getJSONArray("tickets").getJSONObject(0);
-            ticket.put("draft",true).put("key","DEMO-1").put("revision",7).put("routing_note",draftNote);
+            ticket.put("draft",true).put("status","draft").put("key","DEMO-1").put("revision",7).put("routing_note",draftNote);
             factory.reply(SNAPSHOT,200,fixture.toString());
             vault.put("project-choice:"+factory.endpoint(),new JSONObject().put("id","demo"));
             click("Anmelden");click("Navigation öffnen");click("Intents");click("Entwurf");click("Testintent");

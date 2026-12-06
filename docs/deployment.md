@@ -7,6 +7,45 @@ keine Deployments aus. Ein GitHub Release veröffentlicht lediglich Artefakte.
 
 ## Factory-Release auf rs9tm
 
+### Gemeinsamer typisierter Intent-Zustand
+
+Der Zustandsvertrag steht in `shared/intent-states.tsv`. Rust-Typen und der
+Android-Vertrag werden daraus generiert; `docs/intent-states.md` enthält die
+vollständige Zustandsliste einschließlich Overview-Zuordnung.
+`routing_note` ist ausschließlich eine unverändert erhaltene Erläuterung,
+kein zweiter Status und keine Aktionsfreigabe. Insbesondere dürfen weder
+Desktop noch Android aus einem Textpräfix oder einem Fragezeichen einen
+fachlichen Zustand rekonstruieren.
+
+Die Umstellung erfordert Server, Runner, Desktop-GUI und Android mit
+`typed-intent-state-v1`. Alte und neue Zustandsermittlung dürfen nicht
+unbemerkt gemischt werden; fehlende Unterstützung erfordert ein explizites
+Update. Unbekannte Zustandskennungen werden nicht als „Eingereiht“ oder
+als anderer Ersatzstatus interpretiert. Ein Statuswechsel erlaubt weiterhin
+keinen Eingriff ohne die üblichen Eigentums-, Revisions- und Git-Prüfungen.
+Auch Runner müssen die neuen Zustände in ihren explizit angeforderten
+Ausführungskontexten lesen können; nur den Server zu ersetzen genügt nicht.
+
+Die Zwei-Minuten-Frist unter „Erledigt“ verwendet
+`state_changed_unix_ms`, nicht den Zeitpunkt einer Titel- oder Notizänderung.
+Beide Clients verwenden denselben begrenzten, nach Server/Boot/Intent und
+Zustandswechsel getrennten Ablaufcache: Ein gültiger vergangener Zeitstempel
+läuft nach 120.000 ms ab; ein zukünftiger Zeitstempel wird auf die erste lokale
+Beobachtung begrenzt. Aktualisierungen starten die Frist nicht erneut.
+Ein fehlender oder nullwertiger historischer Zeitstempel erfindet keine neue
+Erledigt-Anzeige.
+
+Der Katalog lässt sich ohne Datenbank, Dienste oder Benutzer-GUIs prüfen:
+
+```sh
+python3 scripts/generate-intent-states.py --check --verify-java
+cargo test --locked -p factory-core intent_state::tests
+cargo test --locked -p factory-protocol --features client intent_state_contract_tests
+```
+
+Diese Vertragsprüfungen ersetzen nicht die gezielten, ausdrücklich
+freizugebenden Datenbanktests für Migration und Zustandsübergänge.
+
 ### Verbindliche Bestätigung aus Ziel-main
 
 Ab Schema 84 beendet ein erfolgreicher Factory-Merge den Intent **nicht**.

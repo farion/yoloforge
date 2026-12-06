@@ -29,7 +29,7 @@ pub(super) fn ensure_automatic(
     Ok(())
 }
 fn waiting_work(tx: &Transaction<'_>, project: ProjectId) -> Result<bool> {
-    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND t.status IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id LEFT JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND q.state='pending' AND NOT COALESCE(a.read_only,false) AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
+    Ok(tx.query_row("SELECT EXISTS(SELECT 1 FROM tickets t WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('backlog','ready') AND NOT EXISTS(SELECT 1 FROM stream_tickets st WHERE st.ticket_id=t.id)) OR EXISTS(SELECT 1 FROM questions q JOIN commands c ON c.id=q.command_id LEFT JOIN command_agents a ON a.command_id=c.id JOIN streams s ON s.id=c.stream_id WHERE s.project_id=$1 AND q.state='pending' AND NOT COALESCE(a.read_only,false) AND NOT EXISTS(SELECT 1 FROM directs d WHERE d.stream_id=c.stream_id))",[project.to_string()],|r|r.get(0))?)
 }
 fn load_command(tx: &Transaction<'_>, id: CommandId) -> Result<RunnerCommand> {
     super::command_storage::load(tx,id)
@@ -537,7 +537,7 @@ fn resolve(
 
 const REALLOCATION_TICKETS: &str = " FROM tickets t JOIN stream_tickets st ON st.ticket_id=t.id
     WHERE st.stream_id=$1 AND t.execution_command=$2
-        AND t.requested_session IS NULL AND t.prompt IS NOT NULL AND t.status IN ('in_progress','blocked')";
+        AND t.requested_session IS NULL AND t.prompt IS NOT NULL AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')";
 fn reallocation_tickets(tx: &Transaction<'_>, target: &RunnerCommand) -> Result<Vec<Ticket>> {
     super::relational::select_tickets(tx,&format!("SELECT t.id{REALLOCATION_TICKETS} ORDER BY t.rowid"),
         params![target.stream_id.to_string(),target.id.to_string()])
@@ -592,7 +592,7 @@ fn reallocate(
         );
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
-        super::relational::save_ticket_header(tx,&ticket)?;
+        super::relational::save_ticket_header(tx,&mut ticket)?;
         tx.execute(
             "DELETE FROM stream_tickets WHERE ticket_id=$1",
             [ticket.id.to_string()],

@@ -911,7 +911,7 @@ impl App {
     }
 
     pub(crate) fn open_intent_session(&mut self, project: ProjectId, root: CommandId, execution: CommandId, status: TicketState) {
-        if status == TicketState::Done {
+        if status.completed() {
             self.open_session(project, root);
         } else {
             self.open_intent_execution(project, root, execution);
@@ -1117,6 +1117,9 @@ impl App {
     }
 
     pub(crate) fn set_discussion_exit(&mut self, root: CommandId, ticket: TicketId, label: &str, action: DiscussionAction) {
+        if self.discussion_blocker(root, ticket).is_some()
+            || self.snapshot.as_ref().is_none_or(|s| !s.tickets.iter().any(|t|
+                t.id == ticket && action.clone().permitted_by(t.status))) { return; }
         let implement = matches!(action, DiscussionAction::Implement);
         let request = self.write(label, "POST", format!("/v1/tasks/{ticket}/discussion"),
             serde_json::json!(SetDiscussion { request_id: RequestId::new(), action }));
@@ -1370,13 +1373,13 @@ impl App {
         }
     }
     pub fn edit_task(&mut self, id: TicketId) {
-        let queued = self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == id && !t.draft));
+        let queued = self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t| t.id == id && t.status != TicketState::Draft));
         self.open_task_for_edit(id, false, queued);
     }
 
     pub(crate) fn take_out_of_queue(&mut self, id: TicketId) {
         if self.snapshot.as_ref().is_some_and(|s| s.editable_tasks.contains_key(&id)
-            && s.tickets.iter().any(|t| t.id == id && !t.draft))
+            && s.tickets.iter().any(|t| t.id == id && t.status != TicketState::Draft))
         {
             self.open_task_for_edit(id, false, false);
         }
@@ -1390,13 +1393,13 @@ impl App {
         let (Some(id), Ok(mut ticket), Some(snapshot)) = (
             submitted.id, serde_json::from_value::<Ticket>(value.clone()), &mut self.snapshot,
         ) else { return; };
-        if ticket.id != id || ticket.project_id != submitted.project_id || ticket.draft
+        if ticket.id != id || ticket.project_id != submitted.project_id || ticket.status == TicketState::Draft
             || ticket.revision.0 <= submitted.expected_revision.0
         {
             return;
         }
         let Some(index) = snapshot.tickets.iter().position(|t|
-            t.id == id && t.draft && t.revision.0 < ticket.revision.0)
+            t.id == id && t.status == TicketState::Draft && t.revision.0 < ticket.revision.0)
         else { return; };
         if snapshot.payloads_deferred {
             for image in &mut ticket.images { image.data.clear(); }
@@ -1417,7 +1420,7 @@ impl App {
                     else { crate::tr!("Zum sicheren Bearbeiten zuerst mit der Factory verbinden.") });
                 return;
             }
-            if enqueue && !ticket.draft { return; }
+            if enqueue && ticket.status != TicketState::Draft { return; }
             if let Some(pending) = self
                 .settings
                 .pending
@@ -1467,7 +1470,7 @@ impl App {
             if self
                 .snapshot
                 .as_ref()
-                .is_none_or(|s| !ticket.draft && !s.editable_tasks.contains_key(&id))
+                .is_none_or(|s| ticket.status != TicketState::Draft && !s.editable_tasks.contains_key(&id))
             {
                 self.notice(crate::tr!("Diese Aufgabe kann nicht mehr bearbeitet werden oder der Server benötigt ein Update."));
                 return;
@@ -1581,7 +1584,7 @@ impl App {
             let session = command.map(|command| {
                 // The default view of a completed Intent is the whole session.
                 // A link from the history still points to a specific execution.
-                let selected = (execution.is_some() || ticket.status != TicketState::Done)
+                let selected = (execution.is_some() || !ticket.status.completed())
                     .then_some(command.id);
                 (command.session_root(), selected, session_title(snapshot, command))
             });
@@ -1746,7 +1749,7 @@ impl App {
                     .find(|t| t.id == ticket.id && t.revision.0 > ticket.revision.0)
             })
             .cloned();
-        if newer.as_ref().is_some_and(|t| !t.draft) {
+        if newer.as_ref().is_some_and(|t| t.status != TicketState::Draft) {
             self.notice(crate::tr!("Aufgabe wurde inzwischen geändert. Bitte den aktuellen Stand prüfen; lokale Entwürfe bleiben erhalten."));
             return;
         }
@@ -1768,8 +1771,8 @@ impl App {
         let mut dialog = Dialog::task(self.server.clone(), ticket.project_id, Some(&ticket));
         if let Dialog::Task(task) = &mut dialog {
             use crate::persistence::{DraftQueueResolution, TaskDraftBase};
-            task.keep_queued = !ticket.draft;
-            task.draft.edit_token = ticket.draft.then_some(edit.edit_token);
+            task.keep_queued = ticket.status != TicketState::Draft;
+            task.draft.edit_token = (ticket.status == TicketState::Draft).then_some(edit.edit_token);
             task.draft.local_mcps = Some(edit.local_mcps.clone());
             task.draft.base = Some(TaskDraftBase {
                 content: task.draft.content_digest(), model_known: false, implementer: None,
@@ -1949,10 +1952,10 @@ impl App {
         match n.kind.as_str() {
             INTENT_ATTENTION_EVENT => n.ticket_id.is_some_and(|id|
                 self.snapshot.as_ref().and_then(|s| s.tickets.iter().find(|t| t.id == id))
-                    .is_none_or(|t| !t.draft && t.execution_command == n.command_id
-                        && matches!(t.status, TicketState::Blocked | TicketState::InProgress)
-                        || !t.draft && t.execution_command.is_none() && t.requested_session == n.command_id
-                            && matches!(t.status, TicketState::Backlog | TicketState::Ready))),
+                    .is_none_or(|t| t.status.requires_attention() && t.execution_command == n.command_id
+                        && matches!(t.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
+                        || t.status.requires_attention() && t.execution_command.is_none() && t.requested_session == n.command_id
+                            && matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready))),
             "scheduler.blocked" => true,
             "question.created" | "question.updated" => n.question_id.is_some_and(|id|
                 self.snapshot.as_ref().and_then(|s| s.questions.iter().find(|q| q.id == id))
@@ -2224,10 +2227,10 @@ impl App {
                         }
                         // A poll in flight must not undo an accepted queue or discussion prompt.
                         let queued: std::collections::HashMap<_, _> = old.tickets.iter()
-                            .filter(|t| !t.draft).map(|t| (t.id, t)).collect();
+                            .filter(|t| t.status != TicketState::Draft).map(|t| (t.id, t)).collect();
                         let reopening: BTreeSet<_> = self.tabs.iter()
                             .filter_map(|tab| tab.discussion_after.and(tab.intent)).collect();
-                        for ticket in s.tickets.iter_mut().filter(|t| t.draft || reopening.contains(&t.id)) {
+                        for ticket in s.tickets.iter_mut().filter(|t| t.status == TicketState::Draft || reopening.contains(&t.id)) {
                             if let Some(newer) = queued.get(&ticket.id)
                                 .filter(|newer| newer.revision.0 > ticket.revision.0)
                             {
@@ -2534,7 +2537,7 @@ impl App {
                                 .or_else(|| request.body.get("request_id"))
                                 .and_then(|v| serde_json::from_value::<RequestId>(v.clone()).ok());
                             match serde_json::from_value::<TaskEdit>(value.clone()) {
-                                Ok(edit) if edit.ticket.draft != request.body["keep_queued"].as_bool().unwrap_or(false) && request.path==format!("/v1/tasks/{}/edit",edit.ticket.id) && token==Some(edit.edit_token)=>self.accept_task_edit(id,edit),
+                                Ok(edit) if (edit.ticket.status == TicketState::Draft) != request.body["keep_queued"].as_bool().unwrap_or(false) && request.path==format!("/v1/tasks/{}/edit",edit.ticket.id) && token==Some(edit.edit_token)=>self.accept_task_edit(id,edit),
                                 _=>result=Err(Failure {message:crate::tr!("Reservierung nicht eindeutig bestätigt. Bitte dieselbe gespeicherte Anfrage abgleichen; keinen neuen Bearbeitungsversuch erzeugen.").into(),uncertain:true}),
                             }
                         }
@@ -2547,7 +2550,7 @@ impl App {
                             if let (Some(ticket), Some(expected)) = (enqueue, request.body["expected_revision"].as_u64()) {
                                 if !error.uncertain && self.online && request.server == self.server
                                     && self.snapshot.as_ref().is_some_and(|s| s.tickets.iter().any(|t|
-                                        t.id == ticket && t.draft && t.revision.0 > expected))
+                                        t.id == ticket && t.status == TicketState::Draft && t.revision.0 > expected))
                                 {
                                     retry_draft_admission = Some(ticket);
                                 }
@@ -2667,11 +2670,10 @@ impl App {
                                 Ok(ticket) if request.path == format!("/v1/tasks/{}/{action}", ticket.id)
                                     && ((ticket.execution_command.is_some()
                                         && serde_json::to_value(ticket.execution_command).ok().as_ref() != Some(&request.body["previous_command"]))
-                                        || (!ticket.draft && ticket.execution_command.is_none()
+                                        || (ticket.status != TicketState::Draft && ticket.execution_command.is_none()
                                             && ticket.requested_session.is_none()
-                                            && matches!(ticket.status, TicketState::Backlog | TicketState::Ready))
-                                        || (accept && ticket.routing_note == INTEGRATION_CHECKOUT_RESUME_NOTE
-                                            && ticket.status == TicketState::InProgress
+                                            && matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready))
+                                         || (accept && ticket.status == TicketState::IntegrationCheckoutResume
                                             && serde_json::to_value(ticket.execution_command).ok().as_ref() == Some(&request.body["previous_command"]))) =>
                                 {
                                     if request.server == self.server {
@@ -2734,7 +2736,7 @@ impl App {
                     let offline_task = self.settings.offline_tasks.iter().find(|t| t.sync_request == Some(id)).cloned();
                     if let (Some(task), Ok(value)) = (&offline_task, &result) {
                         let confirmed = serde_json::from_value::<Ticket>(value.clone()).ok().is_some_and(|ticket|
-                            ticket.draft && ticket.project_id == task.draft.project
+                            ticket.status == TicketState::Draft && ticket.project_id == task.draft.project
                                 && ticket.prompt.as_deref() == Some(task.draft.prompt.as_str())
                                 && ticket.images == task.draft.images && ticket.files == task.draft.files);
                         if !confirmed {
@@ -2746,8 +2748,7 @@ impl App {
                     {
                         if let Ok(value) = &result {
                             if let Some(mut ticket) = serde_json::from_value::<Ticket>(value.clone()).ok()
-                                .filter(|t| t.id == intent && t.routing_note == DISCUSSION_OPEN_NOTE
-                                    && matches!(t.status, TicketState::Backlog | TicketState::InProgress))
+                                 .filter(|t| t.id == intent && t.status.is_discussion() && !t.status.completed())
                             {
                                 let saved_root = self.settings.session_prompts.iter().find(|saved|
                                     saved.draft.server == request.server && serde_json::json!(saved.id) == request.body["request_id"])
@@ -2808,7 +2809,7 @@ impl App {
                                         if let Some(root) = current.execution_command.and_then(|id| s.commands.iter().find(|c| c.id == id))
                                             .map(RunnerCommand::session_root)
                                         {
-                                            if ticket.routing_note == DISCUSSION_OPEN_NOTE && ticket.status == TicketState::InProgress {
+                                             if ticket.status.is_discussion() && !ticket.status.completed() {
                                                 if !s.manual_sessions.contains(&root) { s.manual_sessions.push(root); }
                                             } else {
                                                 s.manual_sessions.retain(|id| *id != root);
@@ -2902,7 +2903,7 @@ impl App {
                                         if let Some(previous) = cmd.agent_spec.as_ref().and_then(|spec| spec.continuation.as_ref()) {
                                             // Don't override a snapshot that already includes a later handoff.
                                             if s.tickets.iter().any(|t| t.execution_command == Some(previous.previous_command_id)
-                                                && !matches!(t.status, TicketState::Done | TicketState::Cancelled))
+                                                && !matches!(t.status.lifecycle(), TicketState::Done | TicketState::Cancelled))
                                                 && !s.manual_sessions.contains(&root) && !s.commands.iter().any(|c| c.id == cmd.id)
                                             {
                                                 s.manual_sessions.push(root);

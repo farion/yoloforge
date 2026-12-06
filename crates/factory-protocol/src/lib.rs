@@ -480,6 +480,7 @@ pub struct IntentArchiveRow {
     pub status: TicketState,
     pub execution_command: Option<CommandId>,
     pub created_unix_ms: u64,
+    pub state_changed_unix_ms: u64,
     pub attachment_count: usize,
 }
 
@@ -507,6 +508,18 @@ pub enum IntentAction {
     Implement,
     Validate,
     Merge,
+}
+impl IntentAction {
+    /// State permission is shared by server and clients. Connection, revision,
+    /// ownership and outstanding native work remain additional safety fences.
+    pub fn permitted_by(self,state:TicketState)->bool {
+        match self {
+            Self::Requeue=>state.permits("enqueue") || state.permits("reopen") || state.permits("retry"),
+            Self::Implement=>state.permits("implement") || state.permits("retry") || state.permits("reopen"),
+            Self::Validate=>state.permits("validate"),
+            Self::Merge=>state.permits("approve"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -652,6 +665,15 @@ pub const DISCUSSION_CLOSED_NOTE: &str = "Diskussion abgeschlossen";
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DiscussionAction { Close, Resume, Implement }
+impl DiscussionAction {
+    pub fn permitted_by(self,state:TicketState)->bool {
+        match self {
+            Self::Close=>state.permits("close"),
+            Self::Implement=>state.permits("implement") && state.permits("close"),
+            Self::Resume=>state==TicketState::DiscussionClosed && state.permits("reopen"),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SetDiscussion {
@@ -1010,6 +1032,8 @@ pub struct UpdateTicket {
     pub description: Option<String>,
     pub acceptance_criteria: Option<String>,
     pub priority: Option<u8>,
+    /// Explicit public lifecycle request, not authority to assign an internal
+    /// workflow state. Server-side transition/receipt checks remain mandatory.
     pub status: Option<TicketState>,
 }
 
@@ -1056,3 +1080,5 @@ pub struct ApiError {
 #[cfg(feature = "client")]
 pub mod client;
 pub mod project_sync;
+#[cfg(test)]
+mod intent_state_contract_tests;

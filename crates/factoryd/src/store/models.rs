@@ -212,7 +212,7 @@ fn pin_legacy_tasks(tx: &Transaction<'_>, default: &ModelSelection) -> Result<()
             implementer_access_id,implementer_model_id,reviewer_access_id,reviewer_model_id,
             supervisor_access_id,supervisor_model_id,memorizer_access_id,memorizer_model_id)
         SELECT t.id,$1,$2,$1,$2,$1,$2,$1,$2,$1,$2 FROM tickets t JOIN active_projects p ON p.id=t.project_id
-        WHERE t.prompt IS NOT NULL AND t.status IN ('backlog','ready')
+        WHERE t.prompt IS NOT NULL AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
         AND NOT t.draft AND t.execution_command IS NULL
         AND NOT EXISTS(SELECT 1 FROM task_routing e WHERE e.ticket_id=t.id) ON CONFLICT DO NOTHING",
         params![default.access_id, default.model_id],
@@ -314,7 +314,7 @@ impl Store {
                 SELECT 1 FROM task_models m
                 JOIN tickets t ON t.id=m.ticket_id
                 JOIN active_projects p ON p.id=t.project_id
-                WHERE t.status NOT IN ('done','cancelled')
+                WHERE factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
                 AND $1 IN (m.override_access_id,m.orchestrator_access_id,m.implementer_access_id,
                     m.reviewer_access_id,m.supervisor_access_id,m.memorizer_access_id)
              )",

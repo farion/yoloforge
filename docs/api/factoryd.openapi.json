@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "YoloForge Factory API",
-    "version": "0.2.21",
+    "version": "0.2.35",
     "description": "Factory control API, runner protocol, SSE and MCP relay. All non-public control requests require Bearer credentials and x-factory-protocol: 1. Admin has full access; operators cannot access /v1/devices or /v1/runners; runner devices are limited to registration and their own runner prefix. Mutations use request_id and expected revisions where specified by their DTO. Dynamic responses are intentionally unconstrained; see x-rust-handler and linked source."
   },
   "servers": [
@@ -353,6 +353,22 @@
                 "1"
               ],
               "default": "1"
+            }
+          },
+          {
+            "name": "navigation_project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "overview_project",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
             }
           },
           {
@@ -1704,6 +1720,384 @@
         }
       }
     },
+    "/v1/desktop/runners/{id}": {
+      "get": {
+        "operationId": "get_v1_desktop_runners_id",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Runner details",
+        "description": "Implemented by `desktop::runner_details` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::runner_details",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.RunnerDetails"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_v1_desktop_runners_id",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Rename runner",
+        "description": "Implemented by `desktop::rename_runner` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::rename_runner",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.RunnerName"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.RunnerName"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_v1_desktop_runners_id",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Remove runner",
+        "description": "Implemented by `desktop::remove_runner` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::remove_runner",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/desktop/runners/{id}/enroll": {
+      "post": {
+        "operationId": "post_v1_desktop_runners_id_enroll",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Enroll runner",
+        "description": "Implemented by `desktop::enroll_runner` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::enroll_runner",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.DeviceCredential"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.RunnerName"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/desktop/projects/{id}/intent-archive": {
       "get": {
         "operationId": "get_v1_desktop_projects_id_intent_archive",
@@ -2701,6 +3095,14 @@
             "schema": {
               "type": "integer",
               "minimum": 0
+            }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -4206,6 +4608,321 @@
         }
       }
     },
+    "/v1/runners/{id}/checkout-verification": {
+      "get": {
+        "operationId": "get_v1_runners_id_checkout_verification",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Checkout verification",
+        "description": "Implemented by `project_sync_routes::checkout_verification` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::checkout_verification",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_v1_runners_id_checkout_verification",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Finish checkout verification",
+        "description": "Implemented by `project_sync_routes::finish_checkout_verification` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::finish_checkout_verification",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.CheckoutVerificationResult"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{id}/sync-storage": {
+      "post": {
+        "operationId": "post_v1_runners_id_sync_storage",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Report sync storage",
+        "description": "Implemented by `project_sync_routes::report_sync_storage` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::report_sync_storage",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.RunnerStorage"
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/runners/{id}/project-sync/{project}": {
       "get": {
         "operationId": "get_v1_runners_id_project_sync_project",
@@ -4811,6 +5528,2046 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/protocol.project_sync.Resolve"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/integrations": {
+      "get": {
+        "operationId": "get_v1_projects_id_integrations",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Integrations",
+        "description": "Implemented by `project_sync_routes::integrations` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::integrations",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "pending_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_v1_projects_id_integrations",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Personal submission",
+        "description": "Implemented by `project_sync_routes::personal_submission` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::personal_submission",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "oid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "runner",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "desktop",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.Integration"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/merger/adopt-empty": {
+      "post": {
+        "operationId": "post_v1_projects_id_merger_adopt_empty",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Adopt empty merger",
+        "description": "Implemented by `project_sync_routes::adopt_empty_merger` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::adopt_empty_merger",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.AdoptEmptyMerger"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/main-target": {
+      "get": {
+        "operationId": "get_v1_projects_id_main_target",
+        "tags": [
+          "main_delivery_routes"
+        ],
+        "summary": "Target",
+        "description": "Implemented by `main_delivery_routes::target` in `crates/factoryd/src/main_delivery_routes.rs`.",
+        "x-rust-handler": "main_delivery_routes::target",
+        "x-rust-source": "crates/factoryd/src/main_delivery_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/protocol.project_sync.MainTarget"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_v1_projects_id_main_target",
+        "tags": [
+          "main_delivery_routes"
+        ],
+        "summary": "Set target",
+        "description": "Implemented by `main_delivery_routes::set_target` in `crates/factoryd/src/main_delivery_routes.rs`.",
+        "x-rust-handler": "main_delivery_routes::set_target",
+        "x-rust-source": "crates/factoryd/src/main_delivery_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.SetMainTarget"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{id}/main-delivery": {
+      "get": {
+        "operationId": "get_v1_runners_id_main_delivery",
+        "tags": [
+          "main_delivery_routes"
+        ],
+        "summary": "Next",
+        "description": "Implemented by `main_delivery_routes::next` in `crates/factoryd/src/main_delivery_routes.rs`.",
+        "x-rust-handler": "main_delivery_routes::next",
+        "x-rust-source": "crates/factoryd/src/main_delivery_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/protocol.project_sync.MainDelivery"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{id}/main-delivery/{request}": {
+      "post": {
+        "operationId": "post_v1_runners_id_main_delivery_request",
+        "tags": [
+          "main_delivery_routes"
+        ],
+        "summary": "Receipt",
+        "description": "Implemented by `main_delivery_routes::receipt` in `crates/factoryd/src/main_delivery_routes.rs`.",
+        "x-rust-handler": "main_delivery_routes::receipt",
+        "x-rust-source": "crates/factoryd/src/main_delivery_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.MainDeliveryReceipt"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{id}/main-delivery/{request}/offer": {
+      "put": {
+        "operationId": "put_v1_runners_id_main_delivery_request_offer",
+        "tags": [
+          "main_delivery_routes"
+        ],
+        "summary": "Offer",
+        "description": "Implemented by `main_delivery_routes::offer` in `crates/factoryd/src/main_delivery_routes.rs`.",
+        "x-rust-handler": "main_delivery_routes::offer",
+        "x-rust-source": "crates/factoryd/src/main_delivery_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "request",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "oid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lease",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.Integration"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/local-targets": {
+      "get": {
+        "operationId": "get_v1_projects_id_local_targets",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Local targets",
+        "description": "Implemented by `project_sync_routes::local_targets` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::local_targets",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.TargetPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "put_v1_projects_id_local_targets",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Report local target",
+        "description": "Implemented by `project_sync_routes::report_local_target` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::report_local_target",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.TargetReport"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_v1_projects_id_local_targets",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Remove local target",
+        "description": "Implemented by `project_sync_routes::remove_local_target` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::remove_local_target",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/local-sync": {
+      "get": {
+        "operationId": "get_v1_projects_id_local_sync",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Local sync state",
+        "description": "Implemented by `project_sync_routes::local_sync_state` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::local_sync_state",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.CheckoutState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/local-sync/bundle": {
+      "get": {
+        "operationId": "get_v1_projects_id_local_sync_bundle",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Local bundle",
+        "description": "Implemented by `project_sync_routes::local_bundle` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::local_bundle",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "oid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/merger/open": {
+      "post": {
+        "operationId": "post_v1_projects_id_merger_open",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Open merger",
+        "description": "Implemented by `project_sync_routes::open_merger` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::open_merger",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.MergerView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.MergerQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/merger/prompt": {
+      "post": {
+        "operationId": "post_v1_projects_id_merger_prompt",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Merger prompt",
+        "description": "Implemented by `project_sync_routes::merger_prompt` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::merger_prompt",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.MergerView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.MergerPrompt"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/merger/retry": {
+      "post": {
+        "operationId": "post_v1_projects_id_merger_retry",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Retry merger workspace",
+        "description": "Implemented by `project_sync_routes::retry_merger_workspace` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::retry_merger_workspace",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/core.RequestId"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/integrations/{sequence}/approve": {
+      "post": {
+        "operationId": "post_v1_projects_id_integrations_sequence_approve",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Approve resolution",
+        "description": "Implemented by `project_sync_routes::approve_resolution` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::approve_resolution",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "sequence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.Integration"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.project_sync.ApproveResolution"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/projects/{id}/integrations/{sequence}/retry": {
+      "post": {
+        "operationId": "post_v1_projects_id_integrations_sequence_retry",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Retry personal merger",
+        "description": "Implemented by `project_sync_routes::retry_personal_merger` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::retry_personal_merger",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "sequence",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.Integration"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/runners/{runner}/sync/{project}/integrate": {
+      "put": {
+        "operationId": "put_v1_runners_runner_sync_project_integrate",
+        "tags": [
+          "project_sync_routes"
+        ],
+        "summary": "Intent submission",
+        "description": "Implemented by `project_sync_routes::intent_submission` in `crates/factoryd/src/project_sync_routes.rs`.",
+        "x-rust-handler": "project_sync_routes::intent_submission",
+        "x-rust-source": "crates/factoryd/src/project_sync_routes.rs",
+        "parameters": [
+          {
+            "name": "runner",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.RunnerId"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.ProjectId"
+            }
+          },
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "x-factory-runner-registration",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Current registration ID from runner registration; invalidated by re-registration."
+          },
+          {
+            "name": "oid",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "command",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/core.CommandId"
+            }
+          },
+          {
+            "name": "epoch",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "base",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.project_sync.Integration"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
               }
             }
           }
@@ -9132,6 +11889,14 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -9544,6 +12309,112 @@
               "type": "integer",
               "minimum": 0
             }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Handler-specific JSON value; consult linked implementation.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications/unread": {
+      "get": {
+        "operationId": "get_v1_notifications_unread",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Unread notifications",
+        "description": "Implemented by `desktop::unread_notifications` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::unread_notifications",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -9688,6 +12559,99 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/protocol.desktop.MarkNotifications"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications/read-all": {
+      "post": {
+        "operationId": "post_v1_notifications_read_all",
+        "tags": [
+          "desktop"
+        ],
+        "summary": "Mark all notifications",
+        "description": "Implemented by `desktop::mark_all_notifications` in `crates/factoryd/src/desktop.rs`.",
+        "x-rust-handler": "desktop::mark_all_notifications",
+        "x-rust-source": "crates/factoryd/src/desktop.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.desktop.NotificationReadReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.desktop.MarkAllNotifications"
               }
             }
           }
@@ -15665,12 +18629,10 @@
         ],
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Handler-specific JSON value; consult linked implementation.",
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/protocol.project_sync.Project"
-                }
+                "schema": {}
               }
             }
           },
@@ -15918,6 +18880,102 @@
                 "schema": {
                   "$ref": "#/components/schemas/protocol.ApiError"
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/questions/details": {
+      "post": {
+        "operationId": "post_v1_questions_details",
+        "tags": [
+          "questions"
+        ],
+        "summary": "Scoped question details",
+        "description": "Implemented by `scoped_question_details` in `crates/factoryd/src/lib.rs`.",
+        "x-rust-handler": "scoped_question_details",
+        "x-rust-source": "crates/factoryd/src/lib.rs",
+        "parameters": [
+          {
+            "name": "x-factory-protocol",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "default": "1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/core.Question"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Factory error; extractor rejections may instead be text/plain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credential",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Device role does not permit route",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "x-factory-protocol: 1 required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/protocol.ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/protocol.desktop_reads.QuestionDetailQuery"
               }
             }
           }
@@ -24455,6 +27513,10 @@
           "status": {
             "$ref": "#/components/schemas/core.TicketState"
           },
+          "state_changed_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
           "created_unix_ms": {
             "type": "integer",
             "minimum": 0
@@ -24484,6 +27546,7 @@
       },
       "core.TicketState": {
         "type": "string",
+        "description": "Canonical Intent business state. routing_note is explanatory only.",
         "enum": [
           "backlog",
           "ready",
@@ -24493,9 +27556,649 @@
           "validating",
           "rework_queued",
           "done",
-          "cancelled"
+          "cancelled",
+          "draft",
+          "dispatch_preparing",
+          "dispatching",
+          "dispatch_waiting",
+          "dispatch_retry",
+          "dispatch_blocked",
+          "waiting_runner",
+          "waiting_source",
+          "waiting_session",
+          "discussion_queued",
+          "discussion_preparing",
+          "discussion_running",
+          "discussion_needs_reply",
+          "discussion_needs_decision",
+          "discussion_uncertain",
+          "discussion_closed",
+          "implementation_queued",
+          "implementation_preparing",
+          "implementation_starting",
+          "implementation_needs_reply",
+          "implementation_uncertain",
+          "manual_held",
+          "handoff_pending",
+          "handoff_blocked",
+          "snapshot_retry",
+          "validation_manual_queued",
+          "validation_blocked",
+          "validation_exhausted",
+          "integration_queued",
+          "integration_retry",
+          "integration_checkout_blocked",
+          "integration_checkout_resume",
+          "target_main_pending",
+          "target_main_blocked",
+          "target_main_confirmed",
+          "legacy_factory_confirmed",
+          "merger_exhausted",
+          "recovery_queued",
+          "recovery_needs_reply",
+          "state_unresolved"
         ],
-        "x-rust-source": "crates/factory-core/src/lib.rs"
+        "x-intent-state-contract": [
+          {
+            "code": "backlog",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Eingereiht",
+              "en": "Queued"
+            },
+            "actions": [
+              "edit",
+              "enqueue",
+              "implement",
+              "cancel"
+            ]
+          },
+          {
+            "code": "ready",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Bereit",
+              "en": "Ready"
+            },
+            "actions": [
+              "edit",
+              "enqueue",
+              "implement",
+              "cancel"
+            ]
+          },
+          {
+            "code": "in_progress",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Implementieren",
+              "en": "Implementing"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "blocked",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Blockiert",
+              "en": "Blocked"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "review",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Review",
+              "en": "Waiting for review"
+            },
+            "actions": [
+              "validate",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validating",
+            "overview": "Validation",
+            "labels": {
+              "de": "In Validierung",
+              "en": "In validation"
+            },
+            "actions": [
+              "validate",
+              "approve",
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "rework_queued",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Nacharbeit hat Vorrang",
+              "en": "Rework takes priority"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "done",
+            "overview": "Completed",
+            "labels": {
+              "de": "Abgeschlossen",
+              "en": "Completed"
+            },
+            "actions": [
+              "reopen"
+            ]
+          },
+          {
+            "code": "cancelled",
+            "overview": "Hidden",
+            "labels": {
+              "de": "Abgebrochen",
+              "en": "Cancelled"
+            },
+            "actions": [
+              "reopen"
+            ]
+          },
+          {
+            "code": "draft",
+            "overview": "Hidden",
+            "labels": {
+              "de": "Entwurf",
+              "en": "Draft"
+            },
+            "actions": [
+              "edit",
+              "enqueue"
+            ]
+          },
+          {
+            "code": "dispatch_preparing",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Orchestrator wird vorbereitet",
+              "en": "Preparing Orchestrator"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "dispatching",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Dispatching",
+              "en": "Dispatching"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "dispatch_waiting",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Orchestrator wartet",
+              "en": "Orchestrator waiting"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "dispatch_retry",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Wiederholung",
+              "en": "Waiting to retry"
+            },
+            "actions": [
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "dispatch_blocked",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Dispatching blockiert",
+              "en": "Dispatching blocked"
+            },
+            "actions": [
+              "edit",
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_runner",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Runner",
+              "en": "Waiting for Runner"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_source",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Projektquelle",
+              "en": "Waiting for project source"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "waiting_session",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Wartet auf Session",
+              "en": "Waiting for session"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_queued",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Diskussion eingereiht",
+              "en": "Discussion queued"
+            },
+            "actions": [
+              "edit",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_preparing",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Diskussion wird vorbereitet",
+              "en": "Preparing discussion"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_running",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Diskussion läuft",
+              "en": "Discussion running"
+            },
+            "actions": [
+              "prompt",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_needs_reply",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Diskussion: Antwort benötigt",
+              "en": "Discussion: reply needed"
+            },
+            "actions": [
+              "answer",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_needs_decision",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Diskussion: Entscheidung benötigt",
+              "en": "Discussion: decision needed"
+            },
+            "actions": [
+              "prompt",
+              "implement",
+              "close",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_uncertain",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Diskussion: Ausgang ungeklärt",
+              "en": "Discussion: outcome uncertain"
+            },
+            "actions": [
+              "reconcile",
+              "cancel"
+            ]
+          },
+          {
+            "code": "discussion_closed",
+            "overview": "Completed",
+            "labels": {
+              "de": "Diskussion abgeschlossen",
+              "en": "Discussion closed"
+            },
+            "actions": [
+              "reopen"
+            ]
+          },
+          {
+            "code": "implementation_queued",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Umsetzung eingereiht",
+              "en": "Implementation queued"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "implementation_preparing",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wird vorbereitet",
+              "en": "Preparing"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "implementation_starting",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Wird gestartet",
+              "en": "Starting"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "implementation_needs_reply",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Antwort benötigt",
+              "en": "Reply needed"
+            },
+            "actions": [
+              "answer",
+              "cancel"
+            ]
+          },
+          {
+            "code": "implementation_uncertain",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Ausgang ungeklärt",
+              "en": "Outcome uncertain"
+            },
+            "actions": [
+              "reconcile",
+              "cancel"
+            ]
+          },
+          {
+            "code": "manual_held",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Session wird manuell geführt",
+              "en": "Session under manual control"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "handoff",
+              "cancel"
+            ]
+          },
+          {
+            "code": "handoff_pending",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Übergabe an Factory läuft",
+              "en": "Handing over to Factory"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "handoff_blocked",
+            "overview": "Implementer",
+            "labels": {
+              "de": "Übergabe blockiert",
+              "en": "Handoff blocked"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "snapshot_retry",
+            "overview": "Validation",
+            "labels": {
+              "de": "Review-Snapshot wird erneut gesichert",
+              "en": "Retrying review snapshot"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_manual_queued",
+            "overview": "Validation",
+            "labels": {
+              "de": "Validierung eingereiht",
+              "en": "Validation queued"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_blocked",
+            "overview": "Validation",
+            "labels": {
+              "de": "Validierung blockiert",
+              "en": "Validation blocked"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "validate",
+              "approve",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_exhausted",
+            "overview": "Validation",
+            "labels": {
+              "de": "Nacharbeit benötigt Entscheidung",
+              "en": "Rework needs a decision"
+            },
+            "actions": [
+              "prompt",
+              "manual",
+              "validate",
+              "approve",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_queued",
+            "overview": "Validation",
+            "labels": {
+              "de": "Reintegrieren",
+              "en": "Reintegrating"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_retry",
+            "overview": "Validation",
+            "labels": {
+              "de": "Integration wird erneut versucht",
+              "en": "Retrying integration"
+            },
+            "actions": [
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_checkout_blocked",
+            "overview": "Validation",
+            "labels": {
+              "de": "Merge blockiert: lokale Änderungen",
+              "en": "Merge blocked: local changes"
+            },
+            "actions": [
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "integration_checkout_resume",
+            "overview": "Validation",
+            "labels": {
+              "de": "Git-Übernahme wird fortgesetzt",
+              "en": "Resuming Git delivery"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "target_main_pending",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Ziel-main",
+              "en": "Waiting for target main"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "target_main_blocked",
+            "overview": "Validation",
+            "labels": {
+              "de": "Ziel-main-Übernahme blockiert",
+              "en": "Target-main delivery blocked"
+            },
+            "actions": [
+              "retry",
+              "cancel"
+            ]
+          },
+          {
+            "code": "target_main_confirmed",
+            "overview": "Completed",
+            "labels": {
+              "de": "Abgeschlossen",
+              "en": "Completed"
+            },
+            "actions": [
+              "reopen"
+            ]
+          },
+          {
+            "code": "legacy_factory_confirmed",
+            "overview": "Validation",
+            "labels": {
+              "de": "Ziel-main wird nachgeprüft",
+              "en": "Rechecking target main"
+            },
+            "actions": [
+              "reconcile",
+              "cancel"
+            ]
+          },
+          {
+            "code": "merger_exhausted",
+            "overview": "Validation",
+            "labels": {
+              "de": "Merger benötigt Entscheidung",
+              "en": "Merger needs a decision"
+            },
+            "actions": [
+              "validate",
+              "approve",
+              "cancel"
+            ]
+          },
+          {
+            "code": "recovery_queued",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Recovery eingereiht",
+              "en": "Recovery queued"
+            },
+            "actions": [
+              "cancel"
+            ]
+          },
+          {
+            "code": "recovery_needs_reply",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Recovery: Antwort benötigt",
+              "en": "Recovery: reply needed"
+            },
+            "actions": [
+              "answer",
+              "cancel"
+            ]
+          },
+          {
+            "code": "state_unresolved",
+            "overview": "Orchestrator",
+            "labels": {
+              "de": "Zustand muss geklärt werden",
+              "en": "State requires reconciliation"
+            },
+            "actions": [
+              "reconcile",
+              "enqueue",
+              "cancel"
+            ]
+          }
+        ]
       },
       "core.Workspace": {
         "type": "object",
@@ -25415,6 +29118,9 @@
           },
           "is_latest_stream_agent": {
             "type": "boolean"
+          },
+          "factory_managed": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -26108,6 +29814,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "state_changed_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
           "attachment_count": {
             "type": "integer",
             "minimum": 0
@@ -26120,6 +29830,7 @@
           "preview",
           "status",
           "created_unix_ms",
+          "state_changed_unix_ms",
           "attachment_count"
         ],
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
@@ -26940,6 +30651,41 @@
           "expected_revision",
           "action"
         ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RunnerDetails": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/lib.rs"
+      },
+      "protocol.RunnerName": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/lib.rs"
       },
       "protocol.RunnerRestartHold": {
@@ -28084,6 +31830,19 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop.rs"
       },
+      "protocol.desktop.MarkAllNotifications": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/desktop.rs"
+      },
       "protocol.desktop.MarkNotifications": {
         "type": "object",
         "properties": {
@@ -28124,6 +31883,19 @@
           "ids"
         ],
         "additionalProperties": false,
+        "x-rust-source": "crates/factory-protocol/src/desktop.rs"
+      },
+      "protocol.desktop.NotificationReadReceipt": {
+        "type": "object",
+        "properties": {
+          "unread": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "unread"
+        ],
         "x-rust-source": "crates/factory-protocol/src/desktop.rs"
       },
       "protocol.desktop.OpenCodeInstance": {
@@ -28426,6 +32198,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "state_changed_unix_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
           "attachment_count": {
             "type": "integer",
             "minimum": 0
@@ -28445,7 +32221,85 @@
           "priority",
           "created_unix_ms",
           "updated_unix_ms",
+          "state_changed_unix_ms",
           "attachment_count"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.NavigationCounts": {
+        "type": "object",
+        "properties": {
+          "overview_attention": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.OverviewAttention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/core.ProjectId"
+          },
+          "intents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "drafts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "questions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "problems": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "discussions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sync_attention": {
+            "type": "boolean"
+          },
+          "working_sessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activity_working": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "activity_open": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "project_id",
+          "intents",
+          "drafts",
+          "questions",
+          "problems",
+          "discussions",
+          "sync_attention",
+          "working_sessions",
+          "activity_working",
+          "activity_open"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.OverviewAttention": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "waiting",
+          "working",
+          "questions",
+          "blocked"
         ],
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
@@ -28492,6 +32346,22 @@
           "queued",
           "needs_answer"
         ],
+        "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
+      },
+      "protocol.desktop_reads.QuestionDetailQuery": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.QuestionId"
+            }
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "additionalProperties": false,
         "x-rust-source": "crates/factory-protocol/src/desktop_reads.rs"
       },
       "protocol.desktop_reads.ResourceListPage": {
@@ -28603,6 +32473,26 @@
       "protocol.desktop_reads.ViewQuery": {
         "type": "object",
         "properties": {
+          "navigation_project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "overview_project": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reverse": {
             "type": "boolean"
           },
@@ -28720,6 +32610,16 @@
       "protocol.desktop_reads.ViewResponse": {
         "type": "object",
         "properties": {
+          "navigation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.desktop_reads.NavigationCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "inbox_order": {
             "type": "array",
             "items": {
@@ -29717,6 +33617,106 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
+      "protocol.project_sync.AdoptEmptyMerger": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "command": {
+            "$ref": "#/components/schemas/core.CommandId"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "head": {
+            "type": "string"
+          },
+          "session": {
+            "type": "string"
+          },
+          "observed_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "request_id",
+          "command",
+          "directory",
+          "head",
+          "session",
+          "observed_ms"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.ApproveResolution": {
+        "type": "object",
+        "properties": {
+          "base": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "base",
+          "resolution"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.CheckoutState": {
+        "type": "object",
+        "properties": {
+          "head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "branch": {
+            "type": "string"
+          },
+          "conflicted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "branch",
+          "conflicted"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.CheckoutVerificationResult": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request",
+          "verified"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.FilesystemScope": {
+        "type": "string",
+        "enum": [
+          "unknown",
+          "host",
+          "container"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
       "protocol.project_sync.Input": {
         "type": "object",
         "properties": {
@@ -29744,6 +33744,675 @@
           "registration",
           "source",
           "oid"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.Integration": {
+        "type": "object",
+        "properties": {
+          "target_confirmed": {
+            "type": "boolean"
+          },
+          "delivery_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oid": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/protocol.project_sync.IntegrationStatus"
+          },
+          "base": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "merger_retry_available": {
+            "type": "boolean"
+          },
+          "working": {
+            "type": "boolean"
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sequence",
+          "source",
+          "oid",
+          "status"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.IntegrationActivity": {
+        "type": "object",
+        "properties": {
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "working": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "waiting",
+          "working",
+          "blocked"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.IntegrationStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "conflict",
+          "proposed",
+          "integrated"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.LocalTarget": {
+        "type": "object",
+        "properties": {
+          "desktop": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/protocol.project_sync.TargetPhase"
+          },
+          "seen_ms": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "desktop",
+          "name",
+          "path",
+          "phase",
+          "seen_ms"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.LocalTargetActivity": {
+        "type": "object",
+        "properties": {
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "working": {
+            "type": "boolean"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "local_changes": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "waiting",
+          "working",
+          "blocked"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MainDelivery": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "lease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project": {
+            "$ref": "#/components/schemas/core.ProjectId"
+          },
+          "integration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "target": {
+            "$ref": "#/components/schemas/protocol.project_sync.MainTarget"
+          },
+          "required": {
+            "type": "string"
+          },
+          "factory_head": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request",
+          "project",
+          "integration",
+          "target",
+          "required",
+          "factory_head"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MainDeliveryReceipt": {
+        "type": "object",
+        "properties": {
+          "lease": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.RequestId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "required": {
+            "type": "string"
+          },
+          "factory_head": {
+            "type": "string"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clean": {
+            "type": "boolean"
+          },
+          "checked_out": {
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "target_revision",
+          "path",
+          "branch",
+          "required",
+          "factory_head",
+          "clean",
+          "checked_out"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MainTarget": {
+        "type": "object",
+        "properties": {
+          "runner": {
+            "$ref": "#/components/schemas/core.RunnerId"
+          },
+          "path": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "runner",
+          "path",
+          "branch",
+          "revision"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerGitOperation": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "integration": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "finished_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "directory": {
+            "type": "string"
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "spawn_failed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sequence",
+          "started_ms",
+          "finished_ms",
+          "directory",
+          "arguments",
+          "spawn_failed"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerIntegrationEvent": {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "integration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "step": {
+            "$ref": "#/components/schemas/protocol.project_sync.MergerIntegrationStep"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "directory": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "sequence",
+          "integration",
+          "at_ms",
+          "step",
+          "commit"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerIntegrationProgress": {
+        "type": "object",
+        "properties": {
+          "integration": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "$ref": "#/components/schemas/protocol.project_sync.IntegrationStatus"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target_confirmed": {
+            "type": "boolean"
+          },
+          "working": {
+            "type": "boolean"
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "delivery_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "integration",
+          "status",
+          "target_confirmed",
+          "working"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerIntegrationStep": {
+        "type": "string",
+        "enum": [
+          "handoff",
+          "factory_merged",
+          "conflict",
+          "target_confirmed",
+          "target_blocked"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerPrompt": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "prompt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "prompt"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerPromptAssignment": {
+        "type": "object",
+        "properties": {
+          "request": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finished": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "request",
+          "finished"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerQuery": {
+        "type": "object",
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/core.RequestId"
+            }
+          },
+          "git_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeline": {
+            "type": "boolean"
+          }
+        },
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.MergerView": {
+        "type": "object",
+        "properties": {
+          "root": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/core.CommandId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preparing": {
+            "type": "boolean"
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "prompts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.project_sync.MergerPromptAssignment"
+            }
+          },
+          "git_operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.project_sync.MergerGitOperation"
+            }
+          },
+          "git_next_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "git_before": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "integration_events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.project_sync.MergerIntegrationEvent"
+            }
+          },
+          "integration_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/protocol.project_sync.MergerIntegrationProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "preparing"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
@@ -29784,6 +34453,15 @@
           },
           "initialize": {
             "type": "boolean"
+          },
+          "authoritative": {
+            "type": "boolean"
+          },
+          "personal": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "state": {
             "$ref": "#/components/schemas/protocol.project_sync.State"
@@ -29843,6 +34521,16 @@
             "items": {
               "$ref": "#/components/schemas/core.RunnerId"
             }
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -29918,6 +34606,47 @@
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },
+      "protocol.project_sync.RunnerStorage": {
+        "type": "object",
+        "properties": {
+          "workspace_root": {
+            "type": "string"
+          },
+          "filesystem": {
+            "$ref": "#/components/schemas/protocol.project_sync.FilesystemScope"
+          }
+        },
+        "required": [
+          "workspace_root",
+          "filesystem"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.SetMainTarget": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/core.RequestId"
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "runner": {
+            "$ref": "#/components/schemas/core.RunnerId"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision",
+          "runner",
+          "path"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
       "protocol.project_sync.State": {
         "type": "object",
         "properties": {
@@ -29968,6 +34697,12 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/core.RequestId"
             }
+          },
+          "integration": {
+            "$ref": "#/components/schemas/protocol.project_sync.IntegrationActivity"
+          },
+          "local_targets": {
+            "$ref": "#/components/schemas/protocol.project_sync.LocalTargetActivity"
           }
         },
         "required": [
@@ -29976,6 +34711,72 @@
           "bootstrap_ms",
           "observed",
           "replace"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.TargetPage": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/protocol.project_sync.LocalTarget"
+            }
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.TargetPhase": {
+        "type": "string",
+        "enum": [
+          "waiting",
+          "syncing",
+          "current",
+          "local_changes",
+          "unavailable"
+        ],
+        "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
+      },
+      "protocol.project_sync.TargetReport": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phase": {
+            "$ref": "#/components/schemas/protocol.project_sync.TargetPhase"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "phase"
         ],
         "x-rust-source": "crates/factory-protocol/src/project_sync.rs"
       },

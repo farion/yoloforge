@@ -28,7 +28,7 @@ const INTENT_ARCHIVE_SQL: &str = "
         t.prompt IS NOT NULL AS has_prompt,
         CASE WHEN char_length(text.preview)>320 THEN left(text.preview,319)||'…'
             ELSE text.preview END AS preview,
-        t.status,t.execution_command,t.created_ms,COALESCE(inputs.attachment_count,0) AS attachment_count
+        t.status,t.state_changed_ms,t.execution_command,t.created_ms,COALESCE(inputs.attachment_count,0) AS attachment_count
     FROM page JOIN tickets t ON t.id=page.id
     LEFT JOIN input_counts inputs ON inputs.ticket_id=t.id
     CROSS JOIN LATERAL (
@@ -41,6 +41,7 @@ fn archive_row(row: &pg::Row) -> pg::Result<IntentArchiveRow> {
         key:row.get("key")?,title:row.get("title")?,intent_title:row.get("intent_title")?,
         has_prompt:row.get("has_prompt")?,preview:row.get("preview")?,
         status:super::relational::read_status(&row.get::<_,String>("status")?).map_err(|_|pg::Error::Conversion)?,
+        state_changed_unix_ms:row.get("state_changed_ms")?,
         execution_command:row.get::<_,Option<String>>("execution_command")?
             .map(|id|id.parse().map_err(|_|pg::Error::Conversion)).transpose()?,
         created_unix_ms:row.get("created_ms")?,attachment_count:row.get("attachment_count")?,
@@ -88,7 +89,7 @@ pub(super) fn paged_intent_tickets(tx: &Transaction<'_>) -> Result<(Vec<Ticket>,
         "WITH archived AS MATERIALIZED (SELECT * FROM archived_intents)
          SELECT t.id, a.id IS NOT NULL
          FROM tickets t LEFT JOIN archived a ON a.id=t.id
-         WHERE (a.id IS NULL OR a.has_context OR (t.status<>'cancelled' AND t.updated_ms >= $1::bigint))
+         WHERE (a.id IS NULL OR a.has_context OR (t.status<>'cancelled' AND t.state_changed_ms >= $1::bigint))
            AND NOT EXISTS (SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          ORDER BY t.rowid NULLS FIRST"
     )?;
@@ -192,7 +193,9 @@ mod tests {
         oldest.prompt = Some(format!("{} Prompt-Only Needle", "original ".repeat(900)));
         oldest.files.push(PromptFile { name: "old.txt".into(), mime: "text/plain".into(), data: "YWFh".repeat(8000) });
         let insert = |ticket: &Ticket| {
-            super::relational::save_ticket(&tx, ticket).unwrap();
+            let mut ticket=ticket.clone();
+            ticket.state_changed_unix_ms=ticket.updated_unix_ms;
+            super::relational::save_ticket(&tx, &mut ticket).unwrap();
         };
         insert(&oldest);
         expected.push((oldest.created_unix_ms, oldest.id));
@@ -319,7 +322,7 @@ mod tests {
                     "setup":{"runner_id":runner,"repository_source":"factory:managed","repository_path":"","service_registration":""}
                 }
             })).unwrap();
-            super::relational::save_ticket(&tx, &ticket).unwrap();
+            super::relational::save_ticket(&tx, &mut ticket.clone()).unwrap();
             super::relational::save_stream(&tx,&Workstream {
                 id:stream,project_id:project,revision:Revision(1),goal:"Archive classification".into(),
                 runner_id:runner,ownership_epoch:1,branch:format!("factory/{stream}"),
@@ -376,8 +379,8 @@ mod tests {
         let mut deleted = visible.clone();
         deleted.id = TicketId::new();
         deleted.key = "PROJ-2".into();
-        super::relational::save_ticket(&tx, &visible).unwrap();
-        super::relational::save_ticket(&tx, &deleted).unwrap();
+        super::relational::save_ticket(&tx, &mut visible.clone()).unwrap();
+        super::relational::save_ticket(&tx, &mut deleted.clone()).unwrap();
         tx.execute("INSERT INTO deleted_intents(ticket_id) VALUES($1)", [deleted.id.to_string()]).unwrap();
         let projected = super::relational::select_tickets_without_blobs(
             &tx,

@@ -8,18 +8,36 @@ import static dev.yoloforge.mobile.FactoryStyle.*;
 final class IntentFlow {
     static final int ROUTING=0, EXECUTION=1, VALIDATION=2, RESULT=3;
     static final int CURRENT=0, DRAFT=1, ARCHIVE=2;
-    static final long COMPLETED_MS=120_000;
+    static final long COMPLETED_MS=IntentState.COMPLETION_VISIBLE_MS;
     private static final String PUBLICATION_PREPARED="[yoloforge:publication-prepared]";
-    private static final String SNAPSHOT_RETRY="Review-Snapshot wird automatisch erneut gesichert.";
-    private static final String INTEGRATION_RETRY="Geprüftes Ergebnis wird automatisch erneut integriert.";
-    private static final String CHECKOUT_BLOCKED="Merge blockiert: Zielbranch ist mit überlappenden lokalen Änderungen ausgecheckt.";
     static final String DISCUSSION_OPEN_NOTE="Diskussion offen";
-    static final String DISCUSSION_INPUT="Diskussion: Antwort benötigt";
-    static final String DISCUSSION_HANDOFF="Diskussion: Übergabe ausstehend";
     private final JSONObject snapshot;
+    private final IntentCompletionVisibility completionVisibility;
     private final Map<String,Map<String,JSONObject>> indexes=new HashMap<>();
 
-    IntentFlow(JSONObject snapshot){this.snapshot=snapshot==null?new JSONObject():snapshot;}
+    IntentFlow(JSONObject snapshot){this(snapshot,new IntentCompletionVisibility());}
+    IntentFlow(JSONObject snapshot,IntentCompletionVisibility completionVisibility){
+        this.snapshot=snapshot==null?new JSONObject():snapshot;this.completionVisibility=completionVisibility;
+    }
+    static IntentState state(JSONObject ticket){
+        try{return IntentState.parse(field(ticket,"status"));}
+        catch(IllegalArgumentException unknown){throw new IncompatibleServer();}
+    }
+    static boolean permits(JSONObject ticket,String action){return ticket!=null&&state(ticket).permits(action);}
+    static boolean discussionIntent(JSONObject ticket){return ticket!=null&&state(ticket).code.startsWith("discussion_")&&state(ticket)!=IntentState.DiscussionClosed;}
+    static String lifecycle(JSONObject ticket){return state(ticket).lifecycle;}
+    static final class IncompatibleServer extends IllegalArgumentException {
+        IncompatibleServer(){super("Factory und Android-App aktualisieren: typisierte Intent-Zustände (typed-intent-state-v1) erforderlich.");}
+    }
+    static void validate(JSONObject snapshot){
+        if(snapshot==null||!contains(snapshot.optJSONArray("server_capabilities"),IntentState.CAPABILITY))throw new IncompatibleServer();
+        JSONArray tickets=snapshot.optJSONArray("tickets");
+        if(tickets!=null)for(int i=0;i<tickets.length();i++){
+            JSONObject ticket=tickets.optJSONObject(i);
+            if(ticket==null)throw new IncompatibleServer();
+            state(ticket);
+        }
+    }
     List<JSONObject> list(String key){return records(snapshot.optJSONArray(key));}
     static List<JSONObject> records(JSONArray array){
         List<JSONObject> result=new ArrayList<>();
@@ -80,12 +98,61 @@ final class IntentFlow {
         return false;
     }
     boolean supports(String capability){return contains(snapshot.optJSONArray("server_capabilities"),capability);}
+    List<JSONObject> inboxStateBlockers(){
+        Set<String> selected=new HashSet<>();
+        for(JSONObject cursor:records(snapshot.optJSONArray("_inbox_order")))selected.add(field(cursor,"id"));
+        List<JSONObject> result=new ArrayList<>();
+        for(JSONObject ticket:list("tickets"))
+            if(state(ticket).requiresAttention()&&selected.contains("unresolved/"+field(ticket,"id")))result.add(ticket);
+        return result;
+    }
     boolean manual(String root){return contains(snapshot.optJSONArray("manual_sessions"),root);}
     JSONObject deferredManualTurn(String root){
         for(JSONObject command:list("deferred_manual_turns"))if(root.equals(root(command)))return command;
         return null;
     }
-    boolean editable(JSONObject ticket){return ticket.optBoolean("draft")||contains(snapshot.optJSONArray("editable_tasks"),field(ticket,"id"));}
+    boolean editable(JSONObject ticket){return permits(ticket,"edit")&&(state(ticket)==IntentState.Draft||contains(snapshot.optJSONArray("editable_tasks"),field(ticket,"id")));}
+    String actionBlocker(JSONObject ticket,IntentAction action){
+        if(!supports(IntentState.CAPABILITY))return new IncompatibleServer().getMessage();
+        if(!action.permittedBy(state(ticket)))return "Diese Aktion ist im aktuellen Intent-Zustand nicht erlaubt.";
+        if(state(ticket)==IntentState.Draft)return "Gib den Entwurf zuerst frei.";
+        JSONObject execution=find("commands",field(ticket,"execution_command"));
+        if(execution!=null){
+            JSONObject deferred=deferredManualTurn(root(execution));
+            if(deferred!=null&&"pending".equals(field(deferred,"state")))return "Ein Chat-Prompt wartet bereits auf den laufenden Turn.";
+        }
+        JSONObject requested=find("commands",field(ticket,"requested_session"));
+        for(JSONObject run:list("commands"))if(live(run)&&(
+            execution!=null&&field(execution,"stream_id").equals(field(run,"stream_id"))
+            ||requested!=null&&field(requested,"stream_id").equals(field(run,"stream_id"))
+            ||run==routing(ticket)||sameStream(run,ticket)||field(ticket,"id").equals(field(spec(run),"review_of"))))
+            return "Für den Intent läuft noch ein Auftrag oder er ist bereits eingeplant.";
+        if(execution==null&&!field(ticket,"execution_command").isEmpty()&&"in_progress".equals(lifecycle(ticket)))
+            return "Für den Intent läuft noch ein Auftrag oder er ist bereits eingeplant.";
+        JSONObject project=find("projects",field(ticket,"project_id"));
+        if(action!=IntentAction.Requeue&&project!=null&&project.optBoolean("paused"))return "Setze zuerst das pausierte Projekt fort.";
+        if(action==IntentAction.Validate||action==IntentAction.Merge){
+            JSONObject source=publicationSource(execution);
+            if(source==null||!"succeeded".equals(field(source,"state"))||readOnly(source)
+                ||child(child(source,"workspace_spec"),"target_git")!=null
+                ||!"succeeded".equals(field(result(source),"phase"))||field(result(source),"summary").trim().isEmpty())
+                return "Kein abgeschlossener Arbeitsstand vorhanden. Starte zuerst die Implementierung.";
+            if(source!=execution&&field(result(execution),"summary").startsWith("[yoloforge:publication-confirmed]"))
+                return "Arbeitsstand bereits übernommen. Reihe den Intent neu ein.";
+            boolean after=false;
+            for(JSONObject run:list("commands")){
+                if(after&&run!=execution&&field(source,"stream_id").equals(field(run,"stream_id"))
+                    &&agent(run)&&!"merger".equals(role(run)))return "Ein neuerer Lauf hat den Arbeitsstand abgelöst. Starte die Implementierung erneut.";
+                if(field(source,"id").equals(field(run,"id")))after=true;
+            }
+            if(questions(source).stream().anyMatch(q->MainActivity.questionOpen(q)||answerQueued(q)))
+                return "Kläre zuerst die offenen Fragen oder reihe den Intent neu ein.";
+            if(action==IntentAction.Merge&&(!hasReviewSnapshot(source)||field(result(source),"summary").contains("\n[yoloforge:no-git-changes]")
+                ||child(child(source,"workspace_spec"),"setup")==null))
+                return "Kein unveröffentlichter Git-Snapshot mit Änderungen vorhanden.";
+        }
+        return null;
+    }
     List<JSONObject> sessionRuns(String root){
         List<JSONObject> runs=list("commands");
         runs.removeIf(c->!agent(c)||!root.equals(root(c)));
@@ -142,8 +209,7 @@ final class IntentFlow {
     boolean canTakeOver(JSONObject ticket,JSONObject command){
         if(ticket==null||!canAssign(command)||!"Implementer".equals(runRole(command))
             ||!field(command,"id").equals(field(ticket,"execution_command"))
-            ||!Arrays.asList("in_progress","validating","rework_queued","blocked").contains(field(ticket,"status"))
-            ||INTEGRATION_RETRY.equals(field(ticket,"routing_note"))||"Diskussion offen".equals(field(ticket,"routing_note")))return false;
+            ||!permits(ticket,"manual")||discussionIntent(ticket))return false;
         List<JSONObject> commands=list("commands");
         for(int i=commands.size()-1;i>=0;i--){
             JSONObject candidate=commands.get(i);
@@ -163,7 +229,7 @@ final class IntentFlow {
     }
     boolean canReturnToDraft(JSONObject ticket,JSONObject problem,JSONObject command){
         String capability="intent-draft-reset-v1", mergerCapability="intent-merger-draft-reset-v1";
-        if(!supports(capability)||!agent(command)||!field(problem,"command_id").equals(field(command,"id"))
+        if(!permits(ticket,"retry")||!supports(capability)||!agent(command)||!field(problem,"command_id").equals(field(command,"id"))
             ||!role(command).isEmpty()||readOnly(command)||child(child(command,"workspace_spec"),"target_git")!=null)return false;
         String phase=field(result(command),"phase");
         if(!"failed".equals(phase)&&!("succeeded".equals(phase)&&publicationBlocked(command)))return false;
@@ -176,10 +242,7 @@ final class IntentFlow {
         return !laterMerger||supports(mergerCapability)&&contains(runner.optJSONArray("capabilities"),mergerCapability);
     }
     static boolean retryable(JSONObject t,JSONObject c){
-        return t!=null&&!t.optBoolean("draft")&&Arrays.asList("in_progress","blocked").contains(field(t,"status"))
-            &&!"merger".equals(role(c))&&("failed".equals(field(c,"state"))
-                &&Arrays.asList("prepare_workspace","run_agent","target_git").contains(field(c,"kind"))
-                ||agent(c)&&"succeeded".equals(field(c,"state"))&&"Reviewer: Validierung blockiert".equals(field(t,"routing_note")));
+        return permits(t,"retry")&&c!=null;
     }
     JSONObject routing(JSONObject ticket){
         JSONObject run=find("commands",field(snapshot.optJSONObject("intent_routing_commands"),field(ticket,"id")));
@@ -202,16 +265,14 @@ final class IntentFlow {
     record DiscussionInboxEntry(JSONObject command,JSONObject ticket,boolean open){}
     List<DiscussionInboxEntry> inboxDiscussions(String projectId){
         Set<String> roots=new HashSet<>();
-        Set<String> waiting=new HashSet<>();
         for(JSONObject question:list("questions")){
             if("automation pending".equals(field(question,"orchestration_note")))continue;
             JSONObject run=find("commands",field(question,"command_id"));
             if(!discussion(run))continue;
             roots.add(root(run));
-            if(MainActivity.questionOpen(question))waiting.add(field(run,"id"));
         }
         for(JSONObject ticket:list("tickets"))
-            if(DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))&&DISCUSSION_HANDOFF.equals(discussionStatus(ticket)))
+            if(discussionIntent(ticket)&&(permits(ticket,"answer")||permits(ticket,"implement")))
                 roots.add(root(command(ticket)));
         List<JSONObject> runs=list("commands");
         List<JSONObject> tickets=list("tickets");
@@ -230,10 +291,8 @@ final class IntentFlow {
                 JSONArray ids=stream==null?null:stream.optJSONArray("ticket_ids");
                 if(ids!=null&&ids.length()==1)ticket=find("tickets",ids.optString(0));
             }
-            boolean open=ticket!=null&&!ticket.optBoolean("draft")&&"in_progress".equals(field(ticket,"status"))
-                &&DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))&&id.equals(field(ticket,"execution_command"))
-                &&("accepted".equals(field(run,"state"))&&!"finalizing".equals(phase(run))&&waiting.contains(id)
-                    ||DISCUSSION_HANDOFF.equals(discussionStatus(ticket)))
+            boolean open=ticket!=null&&state(ticket).requiresAttention()&&discussionIntent(ticket)&&id.equals(field(ticket,"execution_command"))
+                &&(permits(ticket,"answer")||permits(ticket,"implement"))
                 &&closures.stream().noneMatch(c->root.equals(field(c,"root_command_id")))
                 &&terminations.stream().noneMatch(t->id.equals(field(t,"command_id"))&&"stopped".equals(field(t,"state")));
             entries.add(new DiscussionInboxEntry(run,ticket,open));
@@ -290,8 +349,8 @@ final class IntentFlow {
         return null;
     }
     JSONObject currentRun(JSONObject ticket){
-        if(ticket.optBoolean("draft"))return null;
-        String status=field(ticket,"status");
+        if(state(ticket)==IntentState.Draft)return null;
+        String status=lifecycle(ticket);
         if("validating".equals(status)){
             List<JSONObject> runs=runs(ticket);
             for(int i=runs.size()-1;i>=0;i--){JSONObject c=runs.get(i);if("reviewer".equals(role(c))&&live(c))return c;}
@@ -308,6 +367,18 @@ final class IntentFlow {
     }
 
     JSONObject runner(JSONObject command){return find("runners",field(command,"runner_id"));}
+    boolean problemOpen(JSONObject problem){
+        if(problem==null)return false;
+        JSONObject ticket=find("tickets",field(problem,"ticket_id"));
+        if(ticket==null||!state(ticket).requiresAttention()||state(ticket)==IntentState.Draft
+            ||find("projects",field(ticket,"project_id"))==null)return false;
+        String status=lifecycle(ticket),command=field(problem,"command_id");
+        for(JSONObject reset:list("draft_resets"))
+            if(field(problem,"ticket_id").equals(field(reset,"ticket_id"))&&command.equals(field(reset,"command_id")))return false;
+        return command.equals(field(ticket,"execution_command"))&&("blocked".equals(status)||"in_progress".equals(status))
+            ||"reassign_session".equals(field(problem,"solution"))&&("backlog".equals(status)||"ready".equals(status))
+                &&ticket.isNull("execution_command")&&command.equals(field(ticket,"requested_session"));
+    }
     boolean runnerOffline(JSONObject command){return live(command)&&"unreachable".equals(field(runner(command),"connection"));}
     List<JSONObject> questions(JSONObject command){
         List<JSONObject> result=new ArrayList<>();
@@ -321,46 +392,20 @@ final class IntentFlow {
         return summary.startsWith("[yoloforge:publication-conflict]")||summary.startsWith("[yoloforge:publication-blocked]")
             ||summary.contains("Ergebnis im Arbeitsbereich erhalten; automatische Uebernahme in den Projektordner blockiert:");
     }
-    private static boolean publicationUnconfirmed(JSONObject command){
-        if(!"succeeded".equals(field(command,"state"))||readOnly(command)||"direct".equals(role(command))||result(command)==null
-            || child(child(command,"workspace_spec"),"setup")==null) return false;
-        String summary=field(result(command),"summary");
-        return !summary.startsWith("[yoloforge:publication-confirmed]")&&!summary.contains("\n\nErgebnis automatisch im Projektordner bereitgestellt: ");
-    }
     int bucket(JSONObject ticket){
-        String state=field(ticket,"status");
-        if("cancelled".equals(state))return ARCHIVE;
-        if(ticket.optBoolean("draft"))return DRAFT;
-        JSONObject c=command(ticket);
-        if("done".equals(state)&&("Diskussion abgeschlossen".equals(field(ticket,"routing_note"))
-            ||"merger".equals(role(c))&&"failed".equals(field(c,"state"))))return ARCHIVE;
-        if(Arrays.asList("blocked","validating","rework_queued").contains(state))return CURRENT;
-        if(c==null)return "done".equals(state)?ARCHIVE:CURRENT;
-        // A server-completed no-code result may have a review snapshot but needs no Git publication.
-        boolean completedWithoutPublication="done".equals(state)&&field(result(c),"summary").startsWith(PUBLICATION_PREPARED);
-        if(publicationBlocked(c)||!completedWithoutPublication&&publicationUnconfirmed(c))return CURRENT;
-        boolean succeeded="succeeded".equals(field(c,"state"))&&(agent(c)&&!readOnly(c)
-            &&"succeeded".equals(phase(c).isEmpty()?field(result(c),"phase"):phase(c))
-            ||"target_git".equals(field(c,"kind"))&&child(c,"result")!=null&&child(c,"result").optBoolean("git_succeeded"));
-        return succeeded&&questions(c).stream().allMatch(q->"answered".equals(field(q,"state")))?ARCHIVE:CURRENT;
+        IntentState state=state(ticket);
+        if(state==IntentState.Draft)return DRAFT;
+        return "done".equals(state.lifecycle)||"cancelled".equals(state.lifecycle)?ARCHIVE:CURRENT;
     }
     int stage(JSONObject ticket,long now){
-        if("cancelled".equals(field(ticket,"status")))return -1;
-        if(bucket(ticket)==ARCHIVE){long updated=ticket.optLong("updated_unix_ms");return updated>0&&updated<=now&&now-updated<COMPLETED_MS?RESULT:-1;}
-        if(ticket.optBoolean("draft"))return -1;
-        JSONObject c=command(ticket);
-        String state=field(ticket,"status"), note=field(ticket,"routing_note"), kind=field(c,"kind");
-        if(DISCUSSION_OPEN_NOTE.equals(note))return EXECUTION;
-        if(Arrays.asList("merger","approved-publication","reviewer").contains(role(c))||"review_checkpoint".equals(kind)
-            ||"validating".equals(state)||"Reviewer: Validierung blockiert".equals(note)||INTEGRATION_RETRY.equals(note))return VALIDATION;
-        if(SNAPSHOT_RETRY.equals(note))return EXECUTION;
-        if("rework_queued".equals(state)||"prepare_workspace".equals(kind))return ROUTING;
-        if(needsAnswer(c)||failed(ticket,c)&&c!=null)return EXECUTION;
-        if(Arrays.asList("review","done").contains(state)&&!publicationUnconfirmed(c))return -1;
-        return (c!=null&&!"pending".equals(field(c,"state"))||c==null&&"in_progress".equals(state))?EXECUTION:ROUTING;
+        return switch(state(ticket).column){
+            case "Orchestrator" -> ROUTING;
+            case "Implementer" -> EXECUTION;
+            case "Validation" -> VALIDATION;
+            case "Completed" -> completionVisibility.visible(ticket,now)?RESULT:-1;
+            default -> -1;
+        };
     }
-    private static boolean failed(JSONObject t,JSONObject c){return "blocked".equals(field(t,"status"))||"failed".equals(field(c,"state"))
-        ||Arrays.asList("failed","interrupted").contains(phase(c))||publicationBlocked(c);}
     boolean working(JSONObject c){return "accepted".equals(field(c,"state"))&&"online".equals(field(runner(c),"connection"))
         && (phase(c).isEmpty()||Arrays.asList("starting","running","finalizing").contains(phase(c)))
         &&Arrays.asList("In Bearbeitung","Wird gestartet","Wird abgeschlossen").contains(sessionStatus(c));}
@@ -368,14 +413,22 @@ final class IntentFlow {
         return sessionStatus(c,spec(c)!=null&&spec(c).optBoolean("discussion"));
     }
     String conversationStatus(JSONObject run,JSONObject ticket){
+        JSONObject intent=conversationIntent(run,ticket);
+        return intent==null?sessionStatus(run):status(intent);
+    }
+    int conversationColor(JSONObject run,JSONObject ticket){
+        JSONObject intent=conversationIntent(run,ticket);
+        return intent==null?pillColor(sessionStatus(run)):intentColor(intent);
+    }
+    private JSONObject conversationIntent(JSONObject run,JSONObject ticket){
         // Sessions can be opened from the session list without an explicit Intent.
         if(ticket==null&&discussion(run)){
             JSONObject owner=sessionIntent(root(run));
-            if(DISCUSSION_OPEN_NOTE.equals(field(owner,"routing_note")))ticket=owner;
+            if(discussionIntent(owner))ticket=owner;
         }
-        if(run!=null&&DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note"))
-            &&!root(run).equals(root(command(ticket))))return sessionStatus(run);
-        return ticket==null?sessionStatus(run):status(ticket);
+        if(run!=null&&discussionIntent(ticket)
+            &&!root(run).equals(root(command(ticket))))return null;
+        return ticket;
     }
     private String sessionStatus(JSONObject c,boolean discussion){
         for(JSONObject closed:list("session_closures"))if(root(c).equals(field(closed,"root_command_id")))return "Session geschlossen";
@@ -414,74 +467,27 @@ final class IntentFlow {
             default -> "Offen";
         };
     }
-    private String discussionStatus(JSONObject ticket){
-        // A queued restart may still share a stream with older turns. Only the assigned turn counts.
-        JSONObject command=find("commands",field(ticket,"execution_command"));
-        JSONObject project=find("projects",field(ticket,"project_id"));
-        if(command==null)return project!=null&&project.optBoolean("paused")?"Projekt pausiert":"Eingereiht";
-        if(runnerOffline(command))return "Runner offline";
-        String state=field(command,"state");
-        if("failed".equals(state))return "Fehlgeschlagen";
-        if(needsAnswer(command))return DISCUSSION_INPUT;
-        List<JSONObject> questions=questions(command);
-        if(questions.stream().anyMatch(q->unknownActiveAnswer(command,q)))return "Zustellung ungeklärt";
-        if(questions.stream().anyMatch(IntentFlow::answerQueued))return "Antwort gespeichert – wartet auf OpenCode";
-        if("prepare_workspace".equals(field(command,"kind")))return "Wird vorbereitet";
-        if("pending".equals(state)&&project!=null&&project.optBoolean("paused"))return "Projekt pausiert";
-        String status=sessionStatus(command,true);
-        return agent(command)&&"Fertig".equals(status)?DISCUSSION_HANDOFF:status;
-    }
     JSONObject implementationAfter(JSONObject ticket,long revision){
-        if(ticket==null||ticket.optLong("revision",-1)<revision||DISCUSSION_OPEN_NOTE.equals(field(ticket,"routing_note")))return null;
+        if(ticket==null||ticket.optLong("revision",-1)<revision||discussionIntent(ticket))return null;
         JSONObject run=find("commands",field(ticket,"execution_command"));
         return agent(run)&&!discussion(run)&&!"pending".equals(field(run,"state"))&&"Implementer".equals(runRole(run))?run:null;
     }
     String status(JSONObject ticket){
-        String state=field(ticket,"status"),note=field(ticket,"routing_note");
-        JSONObject command=command(ticket), route=routing(ticket), current=currentRun(ticket);
-        if("cancelled".equals(state))return "Abgebrochen";
-        if(CHECKOUT_BLOCKED.equals(note))return "Merge blockiert: lokale Änderungen";
-        if(ticket.optBoolean("draft"))return "Entwurf";
-        if(DISCUSSION_OPEN_NOTE.equals(note))return discussionStatus(ticket);
-        if("done".equals(state)&&bucket(ticket)==ARCHIVE)return "Abgeschlossen";
-        if(live(current)&&Arrays.asList("Orchestrator","Reviewer").contains(runRole(current)))return runRole(current)+" · "+sessionStatus(current);
-        if(runnerOffline(route))return "Orchestrator · Runner offline";
-        if("merger".equals(role(command))&&"pending".equals(field(command,"state"))){
-            JSONObject runner=runner(command);
-            String step=runRole(command);
-            if(!"online".equals(field(runner,"connection")))return step+" wartet auf Runner";
-            JSONArray caps=runner.optJSONArray("capabilities");
-            if(field(spec(command),"prompt").contains("\nfactory_merge_recovery=workspace-preflight")&&!contains(caps,"merger-recovery-v1"))
-                return "Merger-Wiederaufnahme braucht einen neueren Runner";
-            return contains(caps,"merger-v1")?step+" eingereiht":"Runner unterstützt "+step+" nicht";
-        }
-        if(needsAnswer(command))return "Braucht Antwort";
-        if(runnerOffline(command))return "Runner offline";
-        if(SNAPSHOT_RETRY.equals(note))return "Review-Snapshot wird erneut gesichert";
-        if(INTEGRATION_RETRY.equals(note))return "Integration wird erneut versucht";
-        if("Reviewer: Validierung blockiert".equals(note))return "Validierung blockiert";
-        if("rework_queued".equals(state))return "Nacharbeit hat Vorrang";
-        if(publicationBlocked(command)||publicationUnconfirmed(command))return sessionStatus(command);
-        if(failed(ticket,command))return "failed".equals(field(command,"state"))?"Fehlgeschlagen":"Blockiert";
-        if("merger".equals(role(command)))return runRole(command)+": "+sessionStatus(command);
-        if("approved-publication".equals(role(command)))return "Übernahme: "+sessionStatus(command);
-        if("validating".equals(state))return "In Validierung";
-        JSONObject project=find("projects",field(ticket,"project_id"));
-        if((command==null||"pending".equals(field(command,"state")))&&project!=null&&project.optBoolean("paused"))return "Projekt pausiert";
-        if(Arrays.asList("backlog","ready").contains(state)&&ticket.isNull("execution_command")){
-            if(note.startsWith("Wartet auf erfolgreichen Abschluss")||note.startsWith("Session wartet")||note.startsWith("Fortsetzung wartet")
-                ||note.startsWith("Orchestrator: vorhandene Session"))return "Wartet auf Session";
-            if(note.startsWith("Wartet auf verfügbaren Runner"))return "Wartet auf Runner";
-            if(note.startsWith("Orchestrator entscheidet"))return "Orchestrator prüft";
-            if(note.startsWith("Orchestrator-Vorbereitung fehlgeschlagen")||note.startsWith("Orchestrator: Lauf fehlgeschlagen"))return "Wartet auf Wiederholung";
-        }
-        if("prepare_workspace".equals(field(command,"kind")))return "Wird vorbereitet";
-        if(command!=null)return sessionStatus(command);
-        return switch(state){case "review" -> "Fertig";case "in_progress" -> "In Bearbeitung";default -> "Eingereiht";};
+        return state(ticket).label(true);
     }
+    static int intentColor(JSONObject ticket){
+        return switch(state(ticket).tone()){
+            case "neutral" -> MUTED;
+            case "info" -> BLUE;
+            case "warning" -> AMBER;
+            case "error" -> RED;
+            default -> throw new IncompatibleServer();
+        };
+    }
+    // Technical execution/history/question labels are not canonical Intent state labels.
     static int color(String status){
         if(status.contains("blockiert")||status.equals("Blockiert")||status.contains("Fehlgeschlagen")||status.contains("unterstützt")||status.contains("nicht bestätigt"))return RED;
-        if(status.equals(DISCUSSION_HANDOFF)||status.equals(DISCUSSION_INPUT)||status.contains("Antwort")||status.contains("offline")||status.contains("pausiert")||status.contains("ungeklärt"))return AMBER;
+        if(status.contains("Entscheidung")||status.contains("Antwort")||status.contains("offline")||status.contains("pausiert")||status.contains("ungeklärt"))return AMBER;
         if(status.equals("Fertig")||status.equals("Abgeschlossen"))return GREEN;
         if(status.equals("Entwurf")||status.equals("Abgebrochen"))return MUTED;
         return BLUE;
@@ -493,10 +499,9 @@ final class IntentFlow {
         };
     }
     int attention(JSONObject t){
-        JSONObject run=currentRun(t);
-        if(needsAnswer(run)||needsAnswer(command(t))||DISCUSSION_HANDOFF.equals(status(t)))return 0;
-        if(color(status(t))==RED)return 1;
-        if(working(run)||working(command(t)))return 2;
+        IntentState state=state(t);
+        if(state.requiresAttention())return state.permits("answer")||state.permits("implement")?0:1;
+        if("in_progress".equals(state.lifecycle))return 2;
         return 3;
     }
 }

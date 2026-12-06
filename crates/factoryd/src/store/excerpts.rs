@@ -174,10 +174,10 @@ pub(super) fn intent_activity(
          JOIN excerpts e ON e.command_id=COALESCE(
              (SELECT v.reviewer_id FROM validations v WHERE v.ticket_id=t.id AND v.retired=0
                  AND v.source_id=t.execution_command
-                 AND t.status='validating' LIMIT 1),
+                 AND factory_intent_lifecycle(t.status)='validating' LIMIT 1),
              CASE WHEN NOT r.resolved
                 AND r.input NOT LIKE 'title-only:%'
-                  AND t.status IN ('backlog','ready')
+                  AND factory_intent_lifecycle(t.status) IN ('backlog','ready')
                   AND t.execution_command IS NULL
                 THEN r.command_id END,
               t.execution_command)

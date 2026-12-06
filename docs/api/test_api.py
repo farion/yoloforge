@@ -34,6 +34,18 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.docs[name], gen.document(name == "model-gateway"))
         self.assertEqual(self.docs["factory-gui"], gen.gui_document())
 
+    def test_intent_states_are_the_shared_typed_contract_not_prose(self):
+        rows = [line.split("\t") for line in (gen.ROOT / "shared/intent-states.tsv").read_text().splitlines()
+                if line and not line.startswith("#")]
+        schema = self.docs["factoryd"]["components"]["schemas"]["core.TicketState"]
+        self.assertEqual(schema["enum"], [row[0] for row in rows])
+        self.assertEqual([item["code"] for item in schema["x-intent-state-contract"]], schema["enum"])
+        for item, row in zip(schema["x-intent-state-contract"], rows):
+            self.assertEqual(item["labels"], {"de": row[4], "en": row[5]})
+            self.assertEqual(item["overview"], row[3])
+            self.assertEqual(item["actions"], row[6].split(","))
+        self.assertNotIn("default", schema)
+
     def test_all_registered_methods_are_present(self):
         for name, source in (("factoryd", "lib.rs"), ("model-gateway", "model_gateway.rs")):
             file = gen.ROOT / "crates/factoryd/src" / source

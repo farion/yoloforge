@@ -183,6 +183,7 @@ pub(crate) mod tests {
             has_prompt: false,
             preview: format!("Preview {index}"),
             status: TicketState::Done,
+            state_changed_unix_ms: index,
             execution_command: None,
             created_unix_ms: index,
             attachment_count: 0,

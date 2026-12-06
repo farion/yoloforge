@@ -65,6 +65,7 @@ pub(crate) fn fixture() -> App {
     let question = |id| json!({"id":id,"command_id":c,"session_id":agent_session_id(c),"revision":1,"external":{"external_id":format!("form_{id}"),"kind":"form","payload":{"title":"Farbe wählen","fields":[{"key":"color","title":"Farbe","type":"string","required":true,"options":[{"value":"blue","label":"Blau"}]}]}},"state":"pending","answer":null,"answer_request":null});
     let snapshot: Snapshot = serde_json::from_value(json!({
         "protocol_version":1,"server_version":"test","boot_id":BootId::new(),"revision":1,"event_cursor":0,
+        "server_capabilities":[INTENT_STATE_CAPABILITY],
         "runners":[{"id":runner,"name":"Test-Runner","location":"local","version":"test","connection":"online","last_seen_unix_ms":0,"opencode":{"status":"ready","version":"test"}}],
         "projects":[{"id":p,"revision":1,"name":"Projekt 界","repository":"factory:managed","base_branch":"main","created_unix_ms":0}],
         "tickets":[{"id":t,"project_id":p,"revision":1,"title":"Aufgabe Grüße","description":"Vollständiger Prompt\n".repeat(100),"acceptance_criteria":"Alle Informationen erreichbar","priority":1,"status":"in_progress","created_unix_ms":0,"updated_unix_ms":0,"execution_command":c}],
@@ -202,7 +203,7 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
     let ticket = &mut s.tickets[0];
     ticket.execution_command = Some(command.id);
     ticket.key = "YOLO-7".into();
-    ticket.status = TicketState::Done;
+    ticket.status = TicketState::IntegrationCheckoutBlocked;
     let n = Notification {
         id: 1, project_id: Some(ticket.project_id), command_id: Some(command.id),
         ticket_id: Some(ticket.id), question_id: None, title: "Aufgabe abgeschlossen".into(),
@@ -210,8 +211,8 @@ fn legacy_publication_failure_stays_in_queue_and_completion_notice_is_corrected(
     };
     assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     let label = task_status(s, &s.tickets[0]);
-    assert_eq!(label, crate::tr!("Übernahme blockiert"));
-    assert_eq!(crate::views::status_color(label), crate::app::RED);
+    assert_eq!(label, TicketState::IntegrationCheckoutBlocked.label_de());
+    // Historical notifications retain their event wording, never drive state.
     assert_eq!(app.notification_label(&n), "YOLO-7: Übernahme blockiert");
 }
 
@@ -315,7 +316,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
     assert_eq!(inbox_problems_for_tab(snapshot, project, true).count(), 1);
     assert_eq!(snapshot.commands[0].state, CommandState::Failed);
 
-    snapshot.tickets[0].status = TicketState::Blocked;
+    snapshot.tickets[0].status = TicketState::MergerExhausted;
     let ticket = snapshot.tickets[0].id;
     let revision = snapshot.tickets[0].revision;
     app.navigate(Target::IntentProblem(project, ticket));
@@ -344,6 +345,7 @@ fn manually_completed_merger_moves_to_archive_without_changing_run_history() {
 fn inbox_offers_reset_after_merger_only_with_a_compatible_runner() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets[0].status=TicketState::IntegrationCheckoutBlocked;
     let mut merger = s.commands[0].clone();
     merger.id = CommandId::new();
     merger.agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
@@ -900,6 +902,7 @@ fn offline_tasks_sync_only_to_their_factory_as_drafts_and_retry_the_same_request
     let mut ticket = snapshot.tickets[0].clone();
     ticket.id = TicketId::new();
     ticket.draft = true;
+    ticket.status = TicketState::Draft;
     ticket.prompt = Some(task.draft.prompt);
     ticket.images = task.draft.images;
     ticket.files = task.draft.files;
@@ -1020,6 +1023,7 @@ fn inbox_counts_pending_delivery_without_toasting_it_as_a_new_question() {
     let project = app.settings.project.unwrap();
     let (ticket, command, question) = {
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
+        snapshot.tickets[0].status=TicketState::Blocked;
         let ticket = snapshot.tickets[0].id;
         let command = snapshot.commands[0].id;
         snapshot.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
@@ -1138,13 +1142,14 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
     let mut app = fixture();
     let mut original = app.snapshot.as_deref().unwrap().clone();
     original.questions.truncate(1);
+    original.tickets[0].status = TicketState::ImplementationNeedsReply;
     let mut answer = original.questions[0].clone();
     app.snapshot = Some(Arc::new(original.clone()));
     let status = |app: &App| {
         let s = app.snapshot.as_ref().unwrap();
         task_status(s, &s.tickets[0])
     };
-    assert_eq!(status(&app), crate::tr!("Braucht Antwort"));
+    assert_eq!(status(&app), TicketState::ImplementationNeedsReply.label_de());
     let request_id = RequestId::new();
     let id = app.write(
         crate::tr!("Frage beantworten"), "POST", format!("/v1/questions/{}/answer", answer.id),
@@ -1156,24 +1161,26 @@ fn question_answer_receipt_updates_intent_status_before_the_next_snapshot() {
     answer.update_seq.0 += 1;
     app.backend.emit_for_test(crate::backend::Event::Request(id, Ok(json!(answer))));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
+    assert_eq!(status(&app), TicketState::ImplementationNeedsReply.label_de());
 
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(original.clone())));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
+    assert_eq!(status(&app), TicketState::ImplementationNeedsReply.label_de());
     answer.state = QuestionState::Answered;
     answer.update_seq.0 += 1;
     original.questions[0] = answer;
+    original.tickets[0].status = TicketState::InProgress;
     original.event_cursor += 1;
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(original.clone())));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Wird fortgesetzt"));
+    assert_eq!(status(&app), TicketState::InProgress.label_de());
 
     original.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Unknown;
+    original.tickets[0].status = TicketState::ImplementationUncertain;
     original.event_cursor += 1;
     app.backend.emit_for_test(crate::backend::Event::Snapshot(Ok(original)));
     app.receive();
-    assert_eq!(status(&app), crate::tr!("Factory prüft den OpenCode-Lauf"));
+    assert_eq!(status(&app), TicketState::ImplementationUncertain.label_de());
 }
 
 #[test]
@@ -1192,42 +1199,51 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
         assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     };
     let input = crate::tr!("Diskussion: Antwort benötigt");
-    let running = crate::tr!("In Bearbeitung");
+    let running = TicketState::DiscussionRunning.label_de();
     assert_eq!(crate::views::status_color(input), crate::views::status_color(crate::tr!("Braucht Antwort")));
     assert_eq!(visible_routing_note(&s.tickets[0]), None);
 
     let question = s.questions.pop().unwrap();
+    s.tickets[0].status = TicketState::DiscussionRunning;
     assert_status(s, running); // WaitingInput can arrive before the question.
     assert!(!command_waits_for_answer(s, &s.commands[0]));
     s.questions.push(question);
+    s.tickets[0].status = TicketState::DiscussionNeedsReply;
     assert!(inbox_question(&s.questions[0]));
     assert_status(s, input);
     s.questions[0].orchestration_note = QUESTION_AUTOMATION_PENDING.into();
+    s.tickets[0].status = TicketState::DiscussionRunning;
     assert!(!inbox_question(&s.questions[0]));
     assert_status(s, running);
     s.questions[0].orchestration_note.clear();
     s.questions[0].state = QuestionState::Rejected;
+    s.tickets[0].status = TicketState::DiscussionNeedsReply;
     assert_status(s, input);
     s.questions[0].state = QuestionState::AnswerQueued;
-    assert_status(s, crate::tr!("Antwort gespeichert – wartet auf OpenCode"));
+    assert_status(s, input);
     s.questions[0].state = QuestionState::Unknown;
+    s.tickets[0].status = TicketState::DiscussionRunning;
     assert_status(s, running); // No saved answer means there is no delivery to confirm.
     s.questions[0].answer = Some(json!({"value":"saved"}));
-    assert_status(s, crate::tr!("Zustellung ungeklärt"));
+    s.tickets[0].status = TicketState::DiscussionUncertain;
+    assert_status(s, TicketState::DiscussionUncertain.label_de());
     let mut open = s.questions[0].clone();
     open.id = QuestionId::new();
     open.state = QuestionState::Pending;
     open.answer = None;
     s.questions.push(open);
+    s.tickets[0].status = TicketState::DiscussionNeedsReply;
     assert_status(s, input);
     s.questions.pop();
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    s.tickets[0].status = TicketState::DiscussionRunning;
     assert_status(s, running);
     s.runners[0].connection = ConnectionState::Unreachable;
-    assert_status(s, crate::tr!("Runner offline"));
+    assert_status(s, running); // Connectivity cannot replace the canonical status.
     s.runners[0].connection = ConnectionState::Online;
     s.commands[0].state = CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
+    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     assert_status(s, crate::tr!("Diskussion: Entscheidung benötigt"));
     assert!(!command_waits_for_answer(s, &s.commands[0]));
     assert!(inbox_discussions(s, s.tickets[0].project_id).iter().any(|entry| entry.open));
@@ -1246,8 +1262,9 @@ fn discussion_status_shows_when_the_current_turn_needs_a_reply() {
     follow_up.state = CommandState::Pending;
     follow_up.agent_progress = None;
     s.tickets[0].execution_command = Some(follow_up.id);
+    s.tickets[0].status = TicketState::DiscussionQueued;
     s.commands.push(follow_up);
-    assert_status(s, crate::tr!("Wartet auf Start"));
+    assert_status(s, TicketState::DiscussionQueued.label_de());
     s.tickets[0].execution_command = None;
     s.tickets[0].status = TicketState::Backlog;
     assert_status(s, crate::tr!("Eingereiht"));
@@ -1355,6 +1372,7 @@ fn takeover_waits_for_the_factory_turn_and_handoff_requires_no_confirmation() {
     agent.phase = AgentPhase::Succeeded;
     agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nWorktree snapshot ready.");
     cmd.result = Some(CommandOutput::Agent { agent });
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ManualHeld;
     for _ in 0..3 { draw(&mut app, vec![]); }
     assert!(app.session_prompts.contains_key(&root));
     assert!(action().1);
@@ -1418,8 +1436,13 @@ fn factory_session_prompt_stays_visible_when_takeover_is_unavailable() {
 
 #[test]
 fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
-    for size in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)] {
+    for (size, state, language) in [egui::vec2(820.0, 560.0), egui::vec2(1360.0, 900.0)]
+        .into_iter().flat_map(|size| [TicketState::ValidationBlocked, TicketState::ValidationExhausted]
+            .into_iter().flat_map(move |state| [crate::i18n::Language::German, crate::i18n::Language::English]
+                .into_iter().map(move |language| (size, state, language))))
+    {
         let mut app = fixture();
+        crate::i18n::set_language(language);
         app.online = true;
         let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
         s.server_capabilities.extend([MANUAL_SESSION_CAPABILITY.into(), SESSION_CHAT_CAPABILITY.into()]);
@@ -1434,7 +1457,7 @@ fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
         });
         let current = current.clone();
         s.tickets[0].execution_command = Some(current.id);
-        s.tickets[0].status = TicketState::Blocked;
+        s.tickets[0].status = state;
         s.tickets[0].routing_note = "Reviewer meldet nach drei Nacharbeiten weiterhin ein konkretes Problem.".into();
         s.session_closures.push(SessionClosure {
             request_id: RequestId::new(),
@@ -1469,7 +1492,10 @@ fn review_blocked_continuation_keeps_chat_without_loading_the_root() {
         let [request] = app.settings.pending.as_slice() else { panic!("Expected one chat prompt"); };
         assert_eq!(request.path, format!("/v1/commands/{root}/manual-prompt"));
         assert_eq!(request.body["prompt"], "Weiter mit dem Interview.");
+        assert_eq!(app.snapshot.as_ref().unwrap().tickets[0].status, state,
+            "Sending chat must not invent ManualHeld before the API receipt");
     }
+    crate::i18n::set_language(crate::i18n::Language::German);
 }
 
 #[test]
@@ -1548,6 +1574,7 @@ fn sending_chat_takes_over_a_running_implementer_without_moving_the_prompt_box()
         agent.summary = format!("{PUBLICATION_PREPARED_PREFIX}\nWorktree snapshot ready.");
         turn.result = Some(CommandOutput::Agent { agent });
         s.tickets[0].execution_command = Some(turn.id);
+        s.tickets[0].status = TicketState::ManualHeld;
         s.commands.push(turn);
         draw(&mut app, vec![]);
         assert!(enabled() && handoff().1);
@@ -1567,6 +1594,7 @@ fn discussion_decision_footer_has_secondary_exits_without_replacing_send() {
         for size in [egui::vec2(820.0,560.0),egui::vec2(1360.0,900.0)] {
             for implement in [true,false] {
                 let mut app=fixture();
+                set_language(language);
                 let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
                 s.server_capabilities.extend([DISCUSSION_CAPABILITY.into(),MANUAL_SESSION_CAPABILITY.into()]);
                 s.questions.clear();
@@ -1574,11 +1602,12 @@ fn discussion_decision_footer_has_secondary_exits_without_replacing_send() {
                 let command=&mut s.commands[0];
                 command.state=CommandState::Succeeded;
                 command.agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
-                command.agent_progress.as_mut().unwrap().summary="The agreed requirements are complete.".into();
+                // A question mark in prose cannot revoke a typed decision.
+                command.agent_progress.as_mut().unwrap().summary="The agreed requirements are complete. Ready?".into();
                 command.agent_spec.as_mut().unwrap().discussion=true;
                 s.manual_sessions.push(root);
                 s.tickets[0].execution_command=Some(root);
-                s.tickets[0].status=TicketState::InProgress;
+                s.tickets[0].status=TicketState::DiscussionNeedsDecision;
                 s.tickets[0].routing_note=DISCUSSION_OPEN_NOTE.into();
                 let ticket=s.tickets[0].id;
                 app.view_intent(ticket);
@@ -1646,6 +1675,12 @@ fn discussion_footer_exits_require_a_finished_turn_without_questions_and_preserv
         s.manual_sessions.push(root);
         s.tickets[0].execution_command=Some(root);
         s.tickets[0].routing_note=DISCUSSION_OPEN_NOTE.into();
+        s.tickets[0].status = match case {
+            "draft" => TicketState::DiscussionNeedsDecision,
+            "running" => TicketState::DiscussionRunning,
+            "unknown" | "empty-summary" => TicketState::DiscussionUncertain,
+            _ => TicketState::DiscussionNeedsReply,
+        };
         let ticket=s.tickets[0].id;
         app.view_intent(ticket);
         let ctx=app.backend.context().clone();
@@ -1724,7 +1759,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         snapshot.manual_sessions.push(root);
         let ticket = &mut snapshot.tickets[0];
         ticket.execution_command = Some(root);
-        ticket.status = TicketState::InProgress;
+        ticket.status = TicketState::DiscussionRunning;
         ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
         let ticket = ticket.id;
         app.view_intent(ticket);
@@ -1752,6 +1787,7 @@ fn completed_discussion_needs_a_decision_and_keeps_explicit_menu_actions() {
         let _ = draw(&mut app, vec![]);
         assert!(!control(true).1 && !control(false).1);
         Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Succeeded;
+        Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::DiscussionNeedsDecision;
         for _ in 0..2 { let _ = draw(&mut app, vec![]); }
         let completed_turn = draw(&mut app, vec![]);
         let text = texts(&completed_turn);
@@ -1828,7 +1864,7 @@ fn discussion_options_without_a_native_form_accept_a_reply_not_implementation() 
         snapshot.manual_sessions.push(root);
         snapshot.tickets[0].execution_command = Some(root);
         snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
-        snapshot.tickets[0].status = TicketState::InProgress;
+        snapshot.tickets[0].status = TicketState::DiscussionNeedsReply;
         let ticket = snapshot.tickets[0].id;
         app.view_intent(ticket);
         app.tabs[0].archives.insert(root, vec![Arc::new(ArchivedMessage {
@@ -1878,6 +1914,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         discussion.agent_spec.as_mut().unwrap().discussion = true;
         snapshot.manual_sessions.push(discussion_root);
         snapshot.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+        snapshot.tickets[0].status = TicketState::DiscussionNeedsDecision;
         let intent_prompt = "Prompt der Umsetzung ".repeat(5).trim_end().to_owned();
         snapshot.tickets[0].prompt = Some(intent_prompt.clone());
         let stale = snapshot.clone();
@@ -1914,7 +1951,7 @@ fn discussion_implementation_automatically_opens_the_delayed_run_and_renders_its
         assert_eq!(displayed_root(&app), discussion_root, "Wait for the server to confirm");
 
         receipt.revision.0 += 1;
-        receipt.status = TicketState::Backlog;
+        receipt.status = TicketState::ImplementationQueued;
         receipt.execution_command = None;
         receipt.routing_note = IMPLEMENT_DISCUSSION.into();
         app.backend.emit_for_test(Event::Request(request, Ok(json!(receipt))));
@@ -2584,7 +2621,7 @@ fn completed_intent_reopens_from_the_composer_and_follows_the_discussion() {
         assert_eq!(request.body["prompt"], prompt);
 
         receipt.revision.0 += 1;
-        receipt.status = TicketState::Backlog;
+        receipt.status = TicketState::DiscussionQueued;
         receipt.execution_command = None;
         receipt.routing_note = DISCUSSION_OPEN_NOTE.into();
         app.backend.emit_for_test(Event::Request(request.id, Ok(json!(receipt))));
@@ -3290,6 +3327,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     use egui_phosphor::regular::{CLOCK, QUESTION, WARNING};
 
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     let ctx = app.backend.context().clone();
     let draw = |app: &mut App, events| {
         ctx.run(egui::RawInput {
@@ -3337,12 +3375,15 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     for question in &mut s.questions {
         question.state = QuestionState::Answered;
     }
+    s.tickets[0].status = TicketState::ImplementationQueued;
+    s.commands[0].state = CommandState::Pending;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 
     // A finished proposal still awaits the user's explicit decision.
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     let spec = s.commands[0].agent_spec.as_mut().unwrap();
     spec.discussion = true;
     spec.read_only = true;
@@ -3380,6 +3421,7 @@ fn overview_navigation_distinguishes_questions_from_waiting_and_blocked_intents(
     let command = &mut s.commands[0];
     command.state = CommandState::Pending;
     command.agent_progress = None;
+    s.tickets[0].status = TicketState::DiscussionQueued;
     assert_eq!(status_icons(draw(&mut app, vec![])), [(CLOCK.to_owned(), GREEN)]);
 }
 
@@ -3491,10 +3533,10 @@ fn sidebar_shows_intent_queue_and_draft_counts_and_only_working_sessions() {
     s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Blocked, ..waiting.clone() });
     s.tickets.push(Ticket { id: TicketId::new(), status: TicketState::Validating, ..waiting.clone() });
     for (draft, status, project_id) in [
-        (true, TicketState::Backlog, project),
+        (true, TicketState::Draft, project),
         (false, TicketState::Cancelled, project),
         (false, TicketState::Validating, ProjectId::new()),
-        (true, TicketState::Backlog, ProjectId::new()),
+        (true, TicketState::Draft, ProjectId::new()),
     ] {
         s.tickets.push(Ticket { id: TicketId::new(), draft, status, project_id, ..waiting.clone() });
     }
@@ -3672,7 +3714,9 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
             command.result = Some(CommandOutput::Agent { agent });
             let ticket = &mut s.tickets[0];
             ticket.execution_command = Some(root);
-            ticket.status = TicketState::Blocked;
+            ticket.status = if matches!(action, IntentAction::Validate | IntentAction::Merge) {
+                TicketState::ValidationBlocked
+            } else { TicketState::Blocked };
             let (id, revision) = (ticket.id, ticket.revision);
             ticket.key = "YOLO-103".into();
             app.view_intent(id);
@@ -3751,6 +3795,7 @@ fn session_intent_actions_confirm_in_compact_dialogs_before_sending() {
 fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
+    s.tickets[0].status=TicketState::IntegrationCheckoutBlocked;
     let project = s.projects[0].id;
     let ticket = s.tickets[0].id;
     let command = &s.commands[0];
@@ -3766,6 +3811,7 @@ fn accepted_draft_reset_moves_the_problem_to_archive_before_runner_confirmation(
     assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
     s.draft_resets.clear();
     s.tickets[0].draft = true;
+    s.tickets[0].status=TicketState::Draft;
     s.tickets[0].execution_command = None;
     assert_eq!(inbox_problems_for_tab(s, project, true).count(), 1);
 }
@@ -3847,29 +3893,32 @@ fn task_pill_reflects_orchestration_before_worker_execution() {
     snapshot.streams[0].ticket_ids.clear();
     ticket.execution_command = None;
     ticket.status = TicketState::Backlog;
-    for (note, expected) in [
-        ("Wartet auf Orchestrator", "Eingereiht"),
-        ("Wartet auf laufenden Orchestrator", "Eingereiht"),
-        ("Orchestrator wird vorbereitet", "Wird vorbereitet"),
-        ("Orchestrator entscheidet ueber die Session", "Orchestrator prüft"),
-        ("Orchestrator wartet: Im Ausführungsprofil fehlt ein Modell", "Blockiert"),
-        ("Orchestrator-Vorbereitung fehlgeschlagen; siehe Diagnose", "Wartet auf Wiederholung"),
-        ("Orchestrator wartet: Weitere Informationen nötig", "Orchestrator wartet"),
+    for (note, state) in [
+        ("Wartet auf Orchestrator", TicketState::Backlog),
+        ("Wartet auf laufenden Orchestrator", TicketState::Backlog),
+        ("Orchestrator wird vorbereitet", TicketState::DispatchPreparing),
+        ("Orchestrator entscheidet ueber die Session", TicketState::Dispatching),
+        ("Orchestrator wartet: Im Ausführungsprofil fehlt ein Modell", TicketState::DispatchBlocked),
+        ("Orchestrator-Vorbereitung fehlgeschlagen; siehe Diagnose", TicketState::DispatchRetry),
+        ("Orchestrator wartet: Weitere Informationen nötig", TicketState::DispatchWaiting),
     ] {
         ticket.routing_note = note.into();
-        assert_eq!(task_status(&snapshot, &ticket), expected, "{note}");
+        ticket.status = state;
+        assert_eq!(task_status(&snapshot, &ticket), state.label_de(), "{note}");
     }
     snapshot.projects[0].paused = true;
-    assert_eq!(task_status(&snapshot, &ticket), "Projekt pausiert");
+    assert_eq!(task_status(&snapshot, &ticket), TicketState::DispatchWaiting.label_de());
     snapshot.projects[0].paused = false;
     ticket.execution_command = Some(snapshot.commands[0].id);
     snapshot.commands[0].state = CommandState::Pending;
     snapshot.commands[0].agent_progress = None;
     snapshot.questions.clear();
-    assert_eq!(task_status(&snapshot, &ticket), "Wartet auf Start");
+    ticket.status = TicketState::ImplementationStarting;
+    assert_eq!(task_status(&snapshot, &ticket), TicketState::ImplementationStarting.label_de());
     snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
     snapshot.commands[0].state = CommandState::Succeeded;
-    assert_eq!(task_status(&snapshot, &ticket), "Wird vorbereitet");
+    ticket.status = TicketState::ImplementationPreparing;
+    assert_eq!(task_status(&snapshot, &ticket), TicketState::ImplementationPreparing.label_de());
 }
 
 #[test]
@@ -3905,22 +3954,24 @@ fn implementation_label_requires_running_evidence_and_manual_idle_is_discussion(
     s.tickets[0].routing_note.clear();
     let id=s.commands[0].id;
     s.tickets[0].execution_command=Some(id);
-    for (state,phase,expected) in [
-        (CommandState::Pending,AgentPhase::Starting,"Wartet auf Start"),
-        (CommandState::Accepted,AgentPhase::Starting,"Wird gestartet"),
-        (CommandState::Accepted,AgentPhase::Running,"Implementieren"),
-        (CommandState::Accepted,AgentPhase::WaitingInput,"Braucht Antwort"),
-        (CommandState::Accepted,AgentPhase::Finalizing,"Wird abgeschlossen"),
-        (CommandState::Succeeded,AgentPhase::Succeeded,"Wartet auf Review"),
-        (CommandState::Failed,AgentPhase::Failed,"Fehlgeschlagen"),
+    for (state,phase,status) in [
+        (CommandState::Pending,AgentPhase::Starting,TicketState::ImplementationQueued),
+        (CommandState::Accepted,AgentPhase::Starting,TicketState::ImplementationStarting),
+        (CommandState::Accepted,AgentPhase::Running,TicketState::InProgress),
+        (CommandState::Accepted,AgentPhase::WaitingInput,TicketState::ImplementationNeedsReply),
+        (CommandState::Accepted,AgentPhase::Finalizing,TicketState::InProgress),
+        (CommandState::Succeeded,AgentPhase::Succeeded,TicketState::Review),
+        (CommandState::Failed,AgentPhase::Failed,TicketState::Blocked),
     ] {
         s.commands[0].state=state;
         s.commands[0].agent_progress.as_mut().unwrap().phase=phase;
-        assert_eq!(task_display_status(&s,&s.tickets[0]),expected);
+        s.tickets[0].status = status;
+        assert_eq!(task_display_status(&s,&s.tickets[0]),status.label_de());
     }
     s.commands[0].state=CommandState::Succeeded;
     s.commands[0].agent_progress.as_mut().unwrap().phase=AgentPhase::Succeeded;
     s.manual_sessions.push(s.commands[0].session_root());
+    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     assert_eq!(task_display_status(&s,&s.tickets[0]),"Diskussion: Entscheidung benötigt");
 }
 
@@ -3934,7 +3985,8 @@ fn failed_attempt_does_not_label_the_intent_as_failed() {
     assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Blockiert"));
 
     snapshot.commands[0].agent_spec.as_mut().unwrap().role = MERGER_ROLE.into();
-    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), crate::tr!("Warten auf Merger"));
+    snapshot.tickets[0].status = TicketState::IntegrationQueued;
+    assert_eq!(task_display_status(&snapshot, &snapshot.tickets[0]), TicketState::IntegrationQueued.label_de());
 }
 
 #[test]
@@ -4210,6 +4262,7 @@ fn session_intents_sort_by_creation_not_execution_and_exclude_other_sessions() {
 #[test]
 fn session_sidebar_shows_only_intents_and_reflects_questions_on_the_current_intent() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     let project = app.settings.project.unwrap();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.tickets[0].title = "Auftrag dieser Session".into();
@@ -4282,7 +4335,7 @@ fn session_sidebar_shows_only_intents_and_reflects_questions_on_the_current_inte
         egui::Id::new(("test-session-intent-pill", id)),
     ).unwrap());
     let (badge, kind, status, color) = pill(task_id);
-    assert_eq!(status, "Braucht Antwort");
+    assert_eq!(status, TicketState::ImplementationNeedsReply.label_de());
     assert_eq!(color, crate::app::AMBER);
     assert_eq!(pill(queued_id).3, crate::app::MUTED);
     assert!(badge.left() > kind.right());
@@ -4294,13 +4347,15 @@ fn session_sidebar_shows_only_intents_and_reflects_questions_on_the_current_inte
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions[1].state = QuestionState::AnswerQueued;
     let _ = draw(&mut app, vec![]);
-    assert_eq!(pill(task_id).2, "Braucht Antwort", "An unanswered question takes priority");
+    assert_eq!(pill(task_id).2, TicketState::ImplementationNeedsReply.label_de());
     Arc::make_mut(app.snapshot.as_mut().unwrap()).questions[2].state = QuestionState::Answered;
     let _ = draw(&mut app, vec![]);
-    assert_eq!(pill(task_id).2, question_status(QuestionState::AnswerQueued));
+    assert_eq!(pill(task_id).2, TicketState::ImplementationNeedsReply.label_de(),
+        "Question delivery cannot overwrite canonical Intent status");
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions[1].state = QuestionState::Answered;
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    snapshot.tickets[0].status = TicketState::InProgress;
     let _ = draw(&mut app, vec![]);
     assert_eq!(pill(task_id).2, "Implementieren");
     assert_eq!(pill(task_id).3, crate::app::BLUE);
@@ -4495,6 +4550,7 @@ fn assert_stable_opencode_history(size: egui::Vec2, from_intent: bool) {
 #[test]
 fn global_header_uses_shared_tabs_and_close_only_removes_the_view() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     app.set_page(Page::Infrastructure);
     let project = app.settings.project.unwrap();
     let command = app.snapshot.as_ref().unwrap().commands[0].clone();
@@ -4620,7 +4676,7 @@ fn header_tab_gear_uses_pill_color_and_rotates_only_during_agent_work() {
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
-    let color = crate::views::status_color(task_display_status(snapshot, &snapshot.tickets[0]));
+    let color = crate::views::intent_pill_color(snapshot.tickets[0].status);
     let first = gear(&draw(&mut app, 0.2)).unwrap();
     let second = gear(&draw(&mut app, 0.4)).unwrap();
     assert_ne!(first.0, second.0);
@@ -5774,6 +5830,7 @@ fn task_list_shows_full_width_prompt_and_a_shared_metadata_and_actions_row() {
 
 fn check_task_list_layout(size: egui::Vec2) {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     app.online = true;
     let prompt = format!("{}\nLetzte Zeile", "Ein langer Prompt mit normalem Text. ".repeat(30));
     let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
@@ -5822,7 +5879,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     }
     let s = app.snapshot.as_ref().unwrap();
     let id = s.tickets[0].id;
-    assert!(text.iter().any(|s| s == "Braucht Antwort"));
+    assert!(text.iter().any(|s| s == TicketState::ImplementationNeedsReply.label_de()));
     let action = ctx
         .data(|d| d.get_temp::<egui::Rect>(egui::Id::new(("test-task-row-view", id))))
         .unwrap();
@@ -5860,7 +5917,7 @@ fn check_task_list_layout(size: egui::Vec2) {
     s.questions.clear();
     let ticket = &mut s.tickets[0];
     ticket.execution_command = None;
-    ticket.status = TicketState::Backlog;
+    ticket.status = TicketState::Draft;
     ticket.draft = true;
     ticket.prompt = Some("Kurzer Prompt".into());
     s.editable_tasks.clear();
@@ -5992,12 +6049,14 @@ fn every_task_bucket_opens_the_unified_intent_view() {
         let id = s.tickets[0].id;
         s.tickets[0].draft = draft;
         if draft {
+            s.tickets[0].status = TicketState::Draft;
             s.tickets[0].execution_command = None;
             s.commands.clear();
             s.streams.clear();
             s.questions.clear();
         }
         if success {
+            s.tickets[0].status = TicketState::Done;
             s.questions.clear();
             s.commands[0].state = CommandState::Succeeded;
             s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
@@ -6368,7 +6427,8 @@ fn discussion_is_selectable_and_does_not_count_as_an_implementation_attempt() {
     run.created_unix_ms = 4;
     snapshot.tickets[0].execution_command = Some(run.id);
     snapshot.commands.push(run);
-    assert!(crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]).ends_with("Versuch 2"));
+    assert_eq!(crate::overview::intent_status_label(snapshot, &snapshot.tickets[0]),
+        task_display_status(snapshot, &snapshot.tickets[0]));
     app.view_intent(intent);
     let _ = draw(&mut app, vec![]);
     let text = texts(draw(&mut app, vec![]));
@@ -6764,7 +6824,7 @@ fn intent_tab_sidebar_rows_keep_ticket_pills_status_and_full_width_selection() {
             })
             .flat_map(|text| text.galley.rows.iter().map(|row| row.text()))
             .collect();
-        for label in ["YOLO-25", "YOLO-26", "Abgeschlossen", "Eingereiht", egui_phosphor::regular::TARGET] {
+        for label in ["YOLO-25", "YOLO-26", "Abgeschlossen", "Bereit", egui_phosphor::regular::TARGET] {
             assert!(text.iter().any(|entry| entry == label), "Missing {label}: {text:?}");
         }
         assert!(text.iter().any(|entry| entry.starts_with("Ein sehr") && entry.ends_with('…')), "{text:?}");
@@ -6787,7 +6847,7 @@ fn intent_tab_sidebar_rows_keep_ticket_pills_status_and_full_width_selection() {
 
         // A question belongs to the running Intent, not the selected one.
         let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
-        snapshot.tickets[0].status = TicketState::InProgress;
+        snapshot.tickets[0].status = TicketState::ImplementationNeedsReply;
         snapshot.commands[0].state = CommandState::Accepted;
         snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::WaitingInput;
         snapshot.questions = questions;
@@ -7083,8 +7143,12 @@ fn non_cancelled_task_archive_requires_confirmed_success_and_no_unresolved_quest
     for question in &mut snapshot.questions {
         question.state = QuestionState::Answered;
     }
+    // Only the canonical server completion event archives the Intent.
+    assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Current);
+    ticket.status = TicketState::Done;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Archive);
     snapshot.commands[0].state = CommandState::Failed;
+    ticket.status = TicketState::Blocked;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Current);
     snapshot.commands[0].state = CommandState::Succeeded;
     for phase in [
@@ -7103,6 +7167,7 @@ fn non_cancelled_task_archive_requires_confirmed_success_and_no_unresolved_quest
     }
     snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Succeeded;
     ticket.draft = true;
+    ticket.status = TicketState::Draft;
     assert_eq!(task_bucket(&snapshot, &ticket), TaskBucket::Draft);
     ticket.draft = false;
     ticket.status = TicketState::Blocked;
@@ -7124,12 +7189,13 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
     draft.id = TicketId::new();
     draft.title = "Nur im Draft-Tab".into();
     draft.draft = true;
+    draft.status = TicketState::Draft;
     draft.execution_command = None;
     snapshot.tickets.push(draft);
     let mut archived = snapshot.tickets[0].clone();
     archived.id = TicketId::new();
     archived.title = "Nur im Archiv-Tab".into();
-    archived.status = TicketState::Review;
+    archived.status = TicketState::Done;
     let mut success = snapshot.commands[0].clone();
     success.id = CommandId::new();
     success.state = CommandState::Succeeded;
@@ -7239,11 +7305,13 @@ fn task_tabs_show_project_counts_active_selection_and_separate_lists() {
         .unwrap();
     snapshot.questions[0].command_id = completed;
     snapshot.questions[0].state = QuestionState::Pending;
+    snapshot.tickets.iter_mut().find(|t| t.title == "Nur im Archiv-Tab").unwrap().status =
+        TicketState::ImplementationNeedsReply;
     let _ = draw(&mut app, vec![]);
     assert_eq!(
         [tab(0).2, tab(1).2, tab(2).2],
         [3, 1, 0],
-        "A new unresolved question must move the task back to current without a write"
+        "A canonical NeedsReply server event must move the task back to current without a write"
     );
     assert!(
         app.settings.pending.is_empty(),
@@ -7375,6 +7443,7 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     let project = app.settings.project.unwrap();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.tickets[0].routing_note = DISCUSSION_OPEN_NOTE.into();
+    s.tickets[0].status = TicketState::DiscussionRunning;
     s.commands[0].agent_spec.as_mut().unwrap().discussion = true;
     let root = s.commands[0].id;
     let assert_entry = |s: &Snapshot, open, turn| {
@@ -7389,22 +7458,27 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     let questions = std::mem::take(&mut s.questions);
     assert!(inbox_discussions(s, project).is_empty());
     s.commands[0].state = CommandState::Succeeded;
+    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     assert_entry(s, true, root); // A discussion reply needs no structured question to appear.
     s.tickets[0].status = TicketState::Done;
     assert!(inbox_discussions(s, project).is_empty());
-    s.tickets[0].status = TicketState::InProgress;
+    s.tickets[0].status = TicketState::DiscussionNeedsReply;
     s.commands[0].state = CommandState::Accepted;
     s.questions = questions;
     assert_entry(s, true, root); // Multiple questions, one row.
     for q in &mut s.questions { q.state = QuestionState::AnswerQueued; }
+    s.tickets[0].status = TicketState::DiscussionRunning;
     assert_entry(s, false, root); // Delivery is not new input.
     s.questions[0].state = QuestionState::Rejected;
+    s.tickets[0].status = TicketState::DiscussionNeedsReply;
     assert_entry(s, true, root);
     s.commands[0].state = CommandState::Succeeded;
     s.questions[0].state = QuestionState::AnswerQueued;
     s.questions[1].state = QuestionState::Answered;
+    s.tickets[0].status = TicketState::DiscussionRunning;
     assert_entry(s, false, root);
     s.questions[0].state = QuestionState::Answered;
+    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     assert_entry(s, true, root);
 
     let mut followup = s.commands[0].clone();
@@ -7415,6 +7489,7 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
         root_command_id: root, previous_command_id: root,
     });
     s.tickets[0].execution_command = Some(turn);
+    s.tickets[0].status = TicketState::DiscussionRunning;
     s.commands.push(followup);
     assert_entry(s, false, turn); // Stale questions and phase hints do not reopen it.
     let mut question = s.questions[0].clone();
@@ -7422,10 +7497,11 @@ fn discussion_inbox_reopens_the_same_entry_and_opens_the_latest_turn() {
     question.command_id = turn;
     question.state = QuestionState::Pending;
     s.questions.push(question);
+    s.tickets[0].status = TicketState::DiscussionNeedsReply;
     assert_entry(s, true, turn);
     s.tickets[0].status = TicketState::Cancelled;
     assert_entry(s, false, turn);
-    s.tickets[0].status = TicketState::InProgress;
+    s.tickets[0].status = TicketState::DiscussionNeedsDecision;
     s.commands[1].state = CommandState::Succeeded;
     s.questions.clear();
     assert_entry(s, true, turn);
@@ -7924,6 +8000,7 @@ fn session_list_large_snapshot_renders_without_blocking_the_ui() {
 #[test]
 fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() {
     let mut app = fixture();
+    Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0].status = TicketState::ImplementationNeedsReply;
     app.settings.page = Page::Sessions;
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     let command = s.commands[0].clone();
@@ -7962,7 +8039,7 @@ fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() 
         assert!(text
             .iter()
             .any(|t| t == &format!("Zuletzt aktiv {}", timestamp(activity))));
-        assert!(text.iter().any(|t| t == "Braucht Antwort"));
+        assert!(text.iter().any(|t| t == TicketState::ImplementationNeedsReply.label_de()));
         for removed in [
             "Verwaltung …",
             "Rolle:",
@@ -7994,6 +8071,7 @@ fn session_rows_offer_direct_actions_at_bottom_right_without_a_technical_menu() 
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
     s.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Running;
+    s.tickets[0].status = TicketState::InProgress;
     let output = draw(&mut app, egui::vec2(1360.0, 900.0), vec![]);
     let mut text = vec![];
     for shape in &output.shapes {
@@ -8016,6 +8094,7 @@ fn opening_a_draft_blocks_the_full_window_until_the_edit_response() {
         app.online = true;
         let ticket = &mut Arc::make_mut(app.snapshot.as_mut().unwrap()).tickets[0];
         ticket.draft = true;
+        ticket.status = TicketState::Draft;
         let ticket = ticket.clone();
         let ctx = app.backend.context().clone();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
@@ -8116,6 +8195,7 @@ fn editing_waits_for_admission_and_keeps_full_payload_and_ownership_when_closed(
     s.editable_tasks.insert(id, ticket.revision);
     let mut full = ticket.clone();
     full.draft = true;
+    full.status = TicketState::Draft;
     full.revision.0 += 1;
     full.files
         .push(PromptFile::from_bytes("notizen.txt".into(), "Grüße".as_bytes()).unwrap());
@@ -8195,7 +8275,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         snapshot.questions.clear();
         let draft = &mut snapshot.tickets[0];
         draft.draft = true;
-        draft.status = TicketState::Backlog;
+        draft.status = TicketState::Draft;
         draft.execution_command = None;
         draft.prompt = Some("Einzureihender Testentwurf".into());
         let mut draft = draft.clone();
@@ -8307,6 +8387,7 @@ fn queueing_a_draft_updates_the_list_without_waiting_for_a_snapshot() {
         let mut queued = draft.clone();
         queued.prompt = Some(expected_prompt.into());
         queued.draft = false;
+        queued.status = TicketState::Backlog;
         queued.revision.0 += 1;
         app.backend.emit_for_test(Event::Request(submit, if success {
             Ok(json!(queued))
@@ -8397,7 +8478,7 @@ fn offline_runner_still_opens_the_exact_orchestrator_session() {
     ticket.execution_command = None;
     let id = ticket.id;
     snapshot.intent_routing_commands.insert(id, root);
-    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), crate::tr!("Runner offline"));
+    assert_eq!(task_display_status(snapshot, &snapshot.tickets[0]), TicketState::Backlog.label_de());
     app.view_intent(id);
     assert!(app.dialog.is_none());
     assert_eq!(app.tabs[app.active_tab - 1].root, root);
@@ -8583,7 +8664,7 @@ fn drafts_offer_editing_without_optional_editable_task_metadata() {
     snapshot.editable_tasks.clear();
     let ticket = &mut snapshot.tickets[0];
     ticket.draft = true;
-    ticket.status = TicketState::Backlog;
+    ticket.status = TicketState::Draft;
     ticket.execution_command = None;
     let id = ticket.id;
     app.task_filter = TaskBucket::Draft.index();
@@ -8805,40 +8886,6 @@ fn overview_menu_shows_activity_in_the_badge_slot_across_projects() {
     app.factory_flow.project_only = false;
     app.online = false;
     assert!(draw(&mut app).1.is_none(), "Cached work must not animate offline");
-}
-
-#[test]
-fn factory_activity_distinguishes_running_work_from_queue_health_checks_and_pauses() {
-    use crate::overview::overview_command_is_working;
-    let app = fixture();
-    let mut snapshot = (**app.snapshot.as_ref().unwrap()).clone();
-    snapshot.questions.clear();
-    snapshot.commands[0].agent_progress.as_mut().unwrap().phase = AgentPhase::Finalizing;
-    assert!(overview_command_is_working(&snapshot, &snapshot.commands[0]));
-    snapshot.commands[0].agent_progress = None;
-    snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
-    assert!(overview_command_is_working(&snapshot, &snapshot.commands[0]));
-    snapshot.commands[0].state = CommandState::Pending;
-    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
-    snapshot.commands[0].state = CommandState::Accepted;
-    snapshot.commands[0].kind = CommandKind::CheckOpenCode;
-    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
-    snapshot.commands[0].kind = CommandKind::PrepareWorkspace;
-    snapshot.runners[0].connection = ConnectionState::Unreachable;
-    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
-    snapshot.runners[0].connection = ConnectionState::Online;
-    snapshot.controls.push(StreamControl {
-        stream_id: snapshot.commands[0].stream_id,
-        request_id: RequestId::new(),
-        command_id: Some(snapshot.commands[0].id),
-        state: PauseState::Frozen,
-        action: ControlAction::Pause,
-        retry: None,
-        proof: None,
-        summary: String::new(),
-        previous_status: StreamState::Running,
-    });
-    assert!(!overview_command_is_working(&snapshot, &snapshot.commands[0]));
 }
 
 #[test]
@@ -9453,7 +9500,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
     let app = fixture();
     let mut s = (**app.snapshot.as_ref().unwrap()).clone();
     let mut ticket = s.tickets[0].clone();
-    ticket.status = TicketState::Backlog;
+    ticket.status = TicketState::WaitingRunner;
     ticket.execution_command = None;
     s.commands.clear();
     ticket.routing_note = "Wartet auf verfügbaren Runner mit den freigegebenen MCPs".into();
@@ -9462,7 +9509,7 @@ fn queued_intent_explains_an_unavailable_assigned_runner_even_with_another_onlin
         project_id: ticket.project_id, revision: Revision(1), enabled: true,
         runner_ids: vec![RunnerId::new()], max_parallel: 6,
     }];
-    assert_eq!(task_status(&s, &ticket), crate::tr!("Wartend"));
+    assert_eq!(task_status(&s, &ticket), TicketState::WaitingRunner.label_de());
     assert_eq!(crate::views::status_color(task_status(&s, &ticket)), crate::app::GREEN);
     s.tickets[0] = ticket.clone();
     assert_eq!(crate::views::project_navigation_badges(&s, ticket.project_id, Page::Tasks).0,
@@ -10182,6 +10229,7 @@ fn retried_git_intent_is_only_archived_after_confirmed_git_success() {
     let mut app = fixture();
     let s = Arc::make_mut(app.snapshot.as_mut().unwrap());
     s.questions.clear();
+    s.tickets[0].status = TicketState::Blocked;
     s.commands[0].kind = CommandKind::TargetGit;
     s.commands[0].state = CommandState::Failed;
     s.commands[0].agent_spec = None;
@@ -10194,6 +10242,7 @@ fn retried_git_intent_is_only_archived_after_confirmed_git_success() {
     s.commands[0].state = CommandState::Succeeded;
     assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Current);
     s.commands[0].result = Some(CommandOutput::TargetGit { git_succeeded: true, git_summary: "Published".into() });
+    s.tickets[0].status = TicketState::TargetMainConfirmed;
     assert_eq!(task_bucket(s, &s.tickets[0]), TaskBucket::Archive);
 }
 
@@ -10202,6 +10251,7 @@ fn failed_intent_can_be_requeued_from_its_dialog_without_duplicate_writes() {
     let mut app = fixture();
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.questions.clear();
+    snapshot.tickets[0].status = TicketState::Blocked;
     snapshot.commands[0].kind = CommandKind::TargetGit;
     snapshot.commands[0].state = CommandState::Failed;
     snapshot.commands[0].agent_spec = None;
@@ -10239,11 +10289,12 @@ fn failed_intent_can_be_requeued_from_its_dialog_without_duplicate_writes() {
 #[test]
 fn retry_failures_are_toasts_and_active_or_offline_intents_are_not_requeued() {
     let mut app = fixture();
-    let ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
+    let mut ticket = app.snapshot.as_ref().unwrap().tickets[0].clone();
     assert!(!retryable_task(app.snapshot.as_ref().unwrap(), &ticket));
     app.requeue_task(&ticket);
     assert!(app.settings.pending.is_empty());
     Arc::make_mut(app.snapshot.as_mut().unwrap()).commands[0].state = CommandState::Failed;
+    ticket.status = TicketState::Blocked;
     app.online = false;
     app.requeue_task(&ticket);
     assert!(app.settings.pending.is_empty());
@@ -10264,6 +10315,7 @@ fn fresh_retry_receipt_replaces_the_failed_preview_with_the_queue() {
     app.online = true;
     let snapshot = Arc::make_mut(app.snapshot.as_mut().unwrap());
     snapshot.commands[0].state = CommandState::Failed;
+    snapshot.tickets[0].status = TicketState::Blocked;
     let mut ticket = snapshot.tickets[0].clone();
     app.view_intent(ticket.id);
     app.requeue_task(&ticket);
@@ -11711,4 +11763,55 @@ fn task_dialog_grows_before_scrolling_and_keeps_actions_below_the_viewport() {
         );
     }
     assert!(app.settings.pending.is_empty());
+}
+#[test]
+fn automatic_progress_resolves_stale_intent_attention_without_reading_the_note() {
+    let app=fixture();
+    let mut snapshot=(*app.snapshot.unwrap()).clone();
+    let ticket=snapshot.tickets[0].id;
+    let project=snapshot.tickets[0].project_id;
+    let command=snapshot.commands[0].id;
+    snapshot.intent_problems=vec![IntentProblem {ticket_id:ticket,command_id:command,
+        reason:"Earlier target checkout blocker".into(),solution:None,mcp:None}];
+    for (state,expected) in [
+        (TicketState::TargetMainBlocked,1),
+        (TicketState::TargetMainPending,0),
+        (TicketState::IntegrationQueued,0),
+        (TicketState::SnapshotRetry,0),
+        (TicketState::InProgress,0),
+        (TicketState::Blocked,1),
+    ] {
+        snapshot.tickets[0].status=state;
+        snapshot.tickets[0].routing_note="An arbitrary explanation must not reopen an alert.".into();
+        assert_eq!(inbox_problems(&snapshot,project).count(),expected,"{state:?}");
+    }
+}
+
+#[test]
+fn inbox_renders_paged_state_blockers_without_inventing_a_command_or_event() {
+    for state in [TicketState::StateUnresolved,TicketState::DispatchBlocked,TicketState::ImplementationUncertain] {
+        let mut app=fixture();
+        app.set_page(Page::Questions);
+        let s=Arc::make_mut(app.snapshot.as_mut().unwrap());
+        s.questions.clear();
+        s.intent_problems.clear();
+        s.tickets[0].status=state;
+        s.tickets[0].execution_command=None;
+        let id=s.tickets[0].id;
+        app.desktop_inbox_order.insert(format!("unresolved/{id}"),0);
+        let ctx=app.backend.context().clone();
+        let mut text=Vec::new();
+        for _ in 0..4 {
+            let output=ctx.run(egui::RawInput {
+                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1360.0,900.0))),
+                ..Default::default()
+            },|ctx|app.draw_shell(ctx));
+            text.clear();
+            for shape in output.shapes {shape_text(&shape.shape,&mut text);}
+        }
+        let label=if crate::i18n::is_german(){state.label_de()}else{state.label_en()};
+        assert!(text.iter().any(|text|text==label),"{state:?}: {text:?}");
+        assert!(text.iter().any(|text|text==crate::tr!("Intent anzeigen")));
+        assert!(text.iter().any(|text|text.contains(if crate::i18n::is_german(){"Originalverlauf"}else{"original transcript"})));
+    }
 }

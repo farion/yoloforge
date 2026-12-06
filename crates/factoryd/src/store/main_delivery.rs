@@ -122,6 +122,12 @@ impl Store {
                     revision.checked_add(1).ok_or(StoreError::Internal)?])?;
             db.execute("INSERT INTO project_sync(project_id,head,revision,bootstrap_ms) VALUES($1,NULL,0,0)
                 ON CONFLICT(project_id) DO NOTHING",[project.to_string()])?;
+            // A receipt for an earlier destination cannot complete this target.
+            // Invalidate only the affected canonical completion states, set-wise.
+            db.execute("UPDATE tickets SET status='target_main_pending',revision=revision+1,updated_ms=$2,state_changed_ms=$2,
+                routing_note='Ziel-main geändert. Die Übernahme in die neu konfigurierte Arbeitskopie wird automatisch geprüft; bei Problemen den Ziel-Runner und seine Registrierung prüfen.'
+                WHERE project_id=$1 AND status='target_main_confirmed'",
+                params![project.to_string(),crate::unix_ms()])?;
             super::sync_targets::changed(db,project)?;
             Ok(())
         })?;
@@ -147,23 +153,10 @@ impl Store {
                 params![RequestId::new().to_string(),sequence,project,runner,revision,path,branch,required])?;
             db.execute("UPDATE project_integrations SET main_target_revision=$1 WHERE sequence=$2",
                 params![revision,sequence])?;
+            super::intent_state::integration_transition(&db,project.parse().map_err(|_|StoreError::Internal)?,sequence)?;
         }
-        // Repair the old false-success definition once, in bounded batches.
-        // Newly confirmed completions use INTEGRATION_CONFIRMED_NOTE instead.
-        let ids=db.prepare("SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
-            WHERE t.status='done' AND NOT t.draft AND t.execution_command IS NOT NULL
-            AND t.routing_note='Ergebnis im Factory-Stand bestätigt.'
-            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-            ORDER BY t.created_ms,t.id LIMIT 16")?
-            .query_map([],|r|r.get::<_,String>(0))?.collect::<pg::Result<Vec<_>>>()?
-            .into_iter().map(|id|id.parse().map_err(|_|StoreError::Internal)).collect::<Result<Vec<TicketId>>>()?;
-        for mut ticket in super::relational::tickets_for_ids(&db,&ids)? {
-            ticket.status=TicketState::InProgress;
-            ticket.routing_note="Factory-Merge gespeichert; Integration in Ziel-main wird geprüft.".into();
-            super::scheduler::save_ticket(&db,&mut ticket)?;
-            super::desktop::require_intent_attention(&db,&ticket,
-                "Der bisherige Abschluss bestätigte nur den Factory-Stand. Ziel-main festlegen und den Ziel-Runner aktualisieren oder starten; vorhandene Commits bleiben erhalten.")?;
-        }
+        // Legacy completion classification belongs exclusively to schema86.
+        // Only actual integration/target mutations may change that state now.
         db.commit()?;
         Ok(())
     }
@@ -224,6 +217,7 @@ impl Store {
             observed_ms=$5,retry_after_ms=$6,lease_until_ms=0 WHERE request_id=$7",
             params![next,input.error,input.head,input.factory_head,crate::unix_ms(),
                 crate::unix_ms().saturating_add(10_000),request.to_string()])?;
+        super::intent_state::integration_transition(&db,job.project,job.integration)?;
         if state!=next || blocker!=input.error {
             super::git_journal::milestone(&db,job.project,job.integration,
                 if success {wire::MergerIntegrationStep::TargetConfirmed} else {wire::MergerIntegrationStep::TargetBlocked},
@@ -438,14 +432,15 @@ mod database_tests {
                 VALUES($1,'intent',$2,$3,'integrated',$3)",params![project.id.to_string(),source_id.to_string(),head]).unwrap();
             super::super::tasks::set_publication_state(&db,&owner,approval_id,TicketState::Done,
                 "A successful Factory result alone must not finish this").unwrap();
-            assert_eq!(super::super::relational::load_visible_ticket(&db,ticket.id).unwrap().status,TicketState::InProgress);
+            assert_eq!(super::super::relational::load_visible_ticket(&db,ticket.id).unwrap().status,TicketState::TargetMainPending);
             assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM events
                 WHERE aggregate_id=$1 AND kind='intent.attention_required')",
                 [ticket.id.to_string()],|r|r.get::<_,bool>(0)).unwrap(),
                 "Automatic target-main delivery is progress, not an actionable problem");
-            // Reproduce the exact status written by the old faulty implementation.
+            // Schema86's one-time migration retains the old false completion
+            // under this explicit, still-open reconciliation state.
             if repair_legacy {
-                db.execute("UPDATE tickets SET status='done',routing_note='Ergebnis im Factory-Stand bestätigt.' WHERE id=$1",
+                db.execute("UPDATE tickets SET status='legacy_factory_confirmed',routing_note='Ergebnis im Factory-Stand bestätigt.' WHERE id=$1",
                     [ticket.id.to_string()]).unwrap();
             }
             assert!(!db.query_row("SELECT EXISTS(SELECT 1 FROM archived_intents WHERE id=$1)",
@@ -464,7 +459,7 @@ mod database_tests {
             let db=store.0.read().unwrap();
             super::super::relational::load_visible_ticket(&db,ticket.id).unwrap()
         };
-        assert_eq!(read().status,TicketState::InProgress);
+        assert_eq!(read().status,TicketState::TargetMainPending);
         let page=store.integrations(project.id,wire::IntegrationQuery {pending_only:true,..Default::default()}).unwrap();
         assert_eq!(page.entries.len(),1);
         assert!(!page.entries[0].target_main_confirmed());
@@ -481,7 +476,7 @@ mod database_tests {
             [ticket.id.to_string()]).unwrap();
         store.merger_tick().unwrap();
         let completed=read();
-        assert_eq!(completed.status,TicketState::Done);
+        assert_eq!(completed.status,TicketState::TargetMainConfirmed);
         assert_eq!(completed.routing_note,INTEGRATION_CONFIRMED_NOTE);
         assert!(store.integrations(project.id,wire::IntegrationQuery {pending_only:true,..Default::default()}).unwrap().entries.is_empty());
         let db=store.0.read().unwrap();

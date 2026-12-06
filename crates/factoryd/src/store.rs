@@ -22,7 +22,7 @@ pub enum StoreError {
     WorkConflict,
 }
 type Result<T> = std::result::Result<T, StoreError>;
-pub const SCHEMA_VERSION: u32 = 85;
+pub const SCHEMA_VERSION: u32 = 86;
 #[doc(hidden)]
 pub mod migration_fixture;
 pub mod migration_check;
@@ -116,6 +116,11 @@ impl Store {
             tx.execute_batch(include_str!("../postgres/001_initial.sql"))?;
         }
         let mut version: u32 = tx.query_row("SELECT version FROM factory_schema", [], |row| row.get(0))?;
+        if version<=85 {
+            // Prepare inside the same atomic upgrade before legacy relational
+            // round-trips. Historic SQL files remain independent of schema86.
+            tx.execute_batch(include_str!("../postgres/086_intent_state_time.sql"))?;
+        }
         if version == 60 {
             tx.execute_batch(include_str!("../postgres/061_read_indexes.sql"))?;
             version = 61;
@@ -261,6 +266,11 @@ impl Store {
             tx.execute_batch("UPDATE factory_schema SET version=85")?;
             version=85;
         }
+        if version == 85 {
+            intent_state::migrate(&tx).map_err(|error|anyhow::anyhow!("Canonical intent migration failed: {error:?}"))?;
+            tx.execute_batch("UPDATE factory_schema SET version=86")?;
+            version=86;
+        }
         anyhow::ensure!(version == SCHEMA_VERSION, "unsupported Factory database schema version");
         // Hard invariant: zero JSON/JSONB columns, zero IS JSON check constraints,
         // and zero legacy document columns anywhere in PostgreSQL.
@@ -382,7 +392,8 @@ impl Store {
                 return Err(StoreError::NotFound);
             }
             let now = super::unix_ms();
-            let ticket = Ticket {
+            let mut ticket = Ticket {
+                state_changed_unix_ms: now,
                 key: numbering::next_reference(tx,body.project_id)?,
                 draft: false,
                 files: vec![],
@@ -406,7 +417,7 @@ impl Store {
                 created_unix_ms: now,
                 updated_unix_ms: now,
             };
-            relational::save_ticket(tx,&ticket)?;
+            relational::save_ticket(tx,&mut ticket)?;
             event(tx, "ticket.created", ticket.id.to_string(), &ticket)?;
             Ok(ticket)
         })
@@ -525,6 +536,14 @@ impl Store {
             &body,
             |tx| {
                 let mut ticket=relational::load_visible_ticket(tx,id)?;
+                if let Some(state)=body.status {
+                    if state!=ticket.status && state!=TicketState::Cancelled {
+                        return Err(StoreError::Invalid("Intent-Zustand nur über eine fachliche Aktion ändern"));
+                    }
+                    if state==TicketState::Cancelled && !ticket.status.permits("cancel") {
+                        return Err(StoreError::WorkConflict);
+                    }
+                }
                 if ticket.revision != body.expected_revision {
                     return Err(StoreError::RevisionConflict(ticket.revision));
                 }
@@ -532,25 +551,11 @@ impl Store {
                 if cancelling {
                     tasks::require_no_publication_recovery(tx, ticket.project_id)?;
                     draft_resets::require_not_resetting(tx, id)?;
-                    if ticket.status == TicketState::Done {
+                    if ticket.status.completed() {
                         return Err(StoreError::WorkConflict);
                     }
                     ticket.draft = false;
                     ticket.routing_note = "Vom Benutzer abgebrochen".into();
-                    tasks::stop_deleted_intent(tx, &ticket)?;
-                }
-                if body.status == Some(TicketState::Done) && ticket.status == TicketState::Blocked {
-                    draft_resets::require_not_resetting(tx, id)?;
-                    tasks::require_no_publication_recovery(tx, ticket.project_id)?;
-                    if let Some(command) = ticket.execution_command {
-                        let busy: bool = tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM commands active JOIN commands old ON old.stream_id=active.stream_id
-                              WHERE old.id=$1 AND active.state IN ('pending','accepted'))",
-                            [command.to_string()], |row| row.get(0),
-                        )?;
-                        if busy { return Err(StoreError::WorkConflict); }
-                    }
-                    ticket.routing_note = "Vom Benutzer als bereits umgesetzt bestätigt".into();
                 }
                 if matches!(body.status, Some(TicketState::Validating | TicketState::ReworkQueued))
                     || (matches!(ticket.status, TicketState::Validating | TicketState::ReworkQueued)
@@ -593,10 +598,14 @@ impl Store {
                     ticket.priority,
                 )?;
                 ticket.updated_unix_ms = super::unix_ms();
-                let changed=relational::update_ticket_header(tx,&ticket,body.expected_revision)?;
+                let changed=relational::update_ticket_header(tx,&mut ticket,body.expected_revision)?;
                 if changed != 1 {
                     return Err(StoreError::Internal);
                 }
+                // Persist the terminal state before closing native questions:
+                // their synchronous observers must not revive this Intent or
+                // advance its optimistic revision during cancellation.
+                if cancelling {tasks::stop_deleted_intent(tx,&ticket)?;}
                 event(tx, "ticket.updated", id.to_string(), &ticket)?;
                 Ok(ticket)
             },
@@ -959,6 +968,7 @@ mod supervisor;
 mod supervisor_policy;
 mod tasks;
 mod intent_actions;
+mod intent_state;
 mod task_history;
 mod numbering;
 mod termination;

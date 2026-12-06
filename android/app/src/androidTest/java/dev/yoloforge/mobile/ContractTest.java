@@ -20,7 +20,7 @@ public final class ContractTest {
         long now=1_000_000;
         var snapshot=new JSONObject("""
             {"tickets":[{"id":"diagnosis","project_id":"project","status":"done",
-                          "execution_command":"source","updated_unix_ms":1000000},
+                          "execution_command":"source","state_changed_unix_ms":1000000,"updated_unix_ms":1000000},
                         {"id":"follow-up","project_id":"project","status":"in_progress","execution_command":"next"}],
              "streams":[{"id":"shared","project_id":"project","ticket_ids":["diagnosis","follow-up"]}],
              "commands":[{"id":"source","stream_id":"shared","kind":"run_agent","state":"succeeded",
@@ -44,17 +44,17 @@ public final class ContractTest {
         diagnosis.put("status","done");
         var questions=snapshot.getJSONArray("questions");
         questions.put(new JSONObject("{\"command_id\":\"source\",\"state\":\"pending\"}"));
-        assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
+        assertEquals(IntentFlow.ARCHIVE,flow.bucket(diagnosis));
         questions.remove(0);
         var result=flow.command(diagnosis).getJSONObject("result").getJSONObject("agent");
         result.put("summary","[yoloforge:publication-blocked]");
-        assertEquals(IntentFlow.CURRENT,flow.bucket(diagnosis));
-        assertEquals(IntentFlow.EXECUTION,flow.stage(diagnosis,now));
+        assertEquals(IntentFlow.ARCHIVE,flow.bucket(diagnosis));
+        assertEquals(IntentFlow.RESULT,flow.stage(diagnosis,now));
     }
 
     @Test public void completedDiscussionAwaitsHandoffRatherThanAReply()throws Exception{
         var ticket=new JSONObject("""
-            {"status":"in_progress","routing_note":"Diskussion offen","execution_command":"turn"}
+            {"status":"discussion_running","routing_note":"Diskussion offen","execution_command":"turn"}
             """);
         var snapshot=new JSONObject("""
             {"commands":[{"id":"turn","kind":"run_agent","state":"accepted",
@@ -65,54 +65,62 @@ public final class ContractTest {
         var turn=flow.command(ticket);
         var questions=snapshot.getJSONArray("questions");
         snapshot.getJSONArray("tickets").put(ticket);
-        String input="Diskussion: Antwort benötigt", running="In Bearbeitung";
+        String input=IntentState.DiscussionNeedsReply.label(true), running=IntentState.DiscussionRunning.label(true);
 
         assertEquals("",IntentFlow.visibleRoutingNote(ticket));
         assertEquals(running,flow.status(ticket)); // WaitingInput alone is not an Inbox question.
         var question=new JSONObject("{\"command_id\":\"turn\",\"state\":\"pending\"}");
         questions.put(question);
+        ticket.put("status","discussion_needs_reply");
         assertEquals(input,flow.status(ticket));
         assertEquals(IntentFlow.color("Braucht Antwort"),IntentFlow.color(input));
         question.put("orchestration_note","automation pending");
+        ticket.put("status","discussion_running");
         assertEquals(running,flow.status(ticket));
         question.remove("orchestration_note");
         question.put("state","rejected");
+        ticket.put("status","discussion_needs_reply");
         assertEquals(input,flow.status(ticket));
         assertNotNull(flow.discussionQuestionBlocker(turn));
         question.put("state","answer_queued");
-        assertEquals("Antwort gespeichert – wartet auf OpenCode",flow.status(ticket));
+        ticket.put("status","discussion_running");
+        assertEquals(running,flow.status(ticket));
         assertNotNull(flow.discussionQuestionBlocker(turn));
         question.put("state","unknown");
-        assertEquals("Zustellung ungeklärt",flow.status(ticket));
+        ticket.put("status","discussion_uncertain");
+        assertEquals(IntentState.DiscussionUncertain.label(true),flow.status(ticket));
         assertNotNull(flow.discussionQuestionBlocker(turn));
         questions.remove(1);
         turn.getJSONObject("agent_progress").put("phase","running");
+        ticket.put("status","discussion_running");
         assertEquals(running,flow.status(ticket));
         questions.put(question);
         turn.put("state","succeeded");
         turn.getJSONObject("agent_progress").put("phase","succeeded");
-        assertEquals(IntentFlow.DISCUSSION_HANDOFF,flow.status(ticket));
+        ticket.put("status","discussion_needs_decision");
+        assertEquals(IntentState.DiscussionNeedsDecision.label(true),flow.status(ticket));
         assertNull(flow.discussionQuestionBlocker(turn));
         question.put("state","pending");
         assertNotNull(flow.discussionQuestionBlocker(turn));
         questions.remove(1);
-        assertEquals(IntentFlow.DISCUSSION_HANDOFF,flow.conversationStatus(turn,null));
+        assertEquals(IntentState.DiscussionNeedsDecision.label(true),flow.conversationStatus(turn,null));
         assertEquals(0,flow.attention(ticket));
         assertEquals("Fertig",flow.conversationStatus(new JSONObject("{\"id\":\"other\",\"kind\":\"run_agent\",\"state\":\"succeeded\"}"),null));
         snapshot.put("session_closures",new org.json.JSONArray().put(new JSONObject().put("root_command_id","turn")));
-        assertEquals("Session geschlossen",flow.conversationStatus(turn,ticket));
+        assertEquals(IntentState.DiscussionNeedsDecision.label(true),flow.conversationStatus(turn,ticket));
         snapshot.remove("session_closures");
         assertEquals(IntentFlow.CURRENT,flow.bucket(ticket));
         turn.put("state","pending");
         turn.remove("agent_progress");
-        assertEquals("Wartet auf Start",flow.status(ticket));
+        ticket.put("status","discussion_queued");
+        assertEquals(IntentState.DiscussionQueued.label(true),flow.status(ticket));
         ticket.remove("execution_command");
         ticket.put("status","backlog");
         assertEquals("Eingereiht",flow.status(ticket));
     }
 
     @Test public void implementationWaitsForANewEnoughTicketAndStartedAgent()throws Exception{
-        var ticket=new JSONObject("{\"id\":\"t\",\"revision\":4,\"execution_command\":\"discussion\",\"routing_note\":\"Diskussion offen\"}");
+        var ticket=new JSONObject("{\"id\":\"t\",\"status\":\"discussion_needs_decision\",\"revision\":4,\"execution_command\":\"discussion\",\"routing_note\":\"Diskussion offen\"}");
         var snapshot=new JSONObject("""
             {"commands":[{"id":"discussion","kind":"run_agent","state":"succeeded","agent_spec":{"discussion":true}},
               {"id":"prep","kind":"prepare_workspace","state":"accepted"},
@@ -123,6 +131,7 @@ public final class ContractTest {
         assertNull(flow.implementationAfter(ticket,5));
         ticket.put("revision",5).remove("routing_note");
         assertNull(flow.implementationAfter(ticket,5));
+        ticket.put("status","implementation_queued");
         assertNull(flow.implementationAfter(ticket.put("execution_command","prep"),5));
         assertNull(flow.implementationAfter(ticket.put("execution_command","queued"),5));
         assertEquals("work",flow.implementationAfter(ticket.put("execution_command","work"),5).getString("id"));
@@ -179,7 +188,7 @@ public final class ContractTest {
     @Test public void discussionInboxEntryReopensOnTheLatestTurn()throws Exception{
         var snapshot=new JSONObject("""
             {"projects":[{"id":"p"},{"id":"other"}],
-             "tickets":[{"id":"intent","project_id":"p","status":"in_progress",
+             "tickets":[{"id":"intent","project_id":"p","status":"discussion_needs_reply",
                          "routing_note":"Diskussion offen","execution_command":"root"}],
              "streams":[{"id":"stream","project_id":"p","ticket_ids":["intent"]}],
              "commands":[{"id":"root","stream_id":"stream","kind":"run_agent","state":"accepted",
@@ -194,6 +203,7 @@ public final class ContractTest {
         var questions=snapshot.getJSONArray("questions");
         questions.getJSONObject(0).put("state","answer_queued");
         questions.getJSONObject(1).put("state","answered");
+        snapshot.getJSONArray("tickets").getJSONObject(0).put("status","discussion_running");
         assertFalse(flow.inboxDiscussions("p").get(0).open());
 
         var ticket=snapshot.getJSONArray("tickets").getJSONObject(0);
@@ -206,6 +216,7 @@ public final class ContractTest {
         flow=new IntentFlow(snapshot);
         assertFalse(flow.inboxDiscussions("p").get(0).open());
         questions.put(new JSONObject("{\"command_id\":\"next\",\"state\":\"pending\"}"));
+        ticket.put("status","discussion_needs_reply");
         entries=flow.inboxDiscussions("p");
         assertEquals(1,entries.size());
         assertTrue(entries.get(0).open());
@@ -491,7 +502,11 @@ public final class ContractTest {
                     String first=input.readLine();assertTrue(first.startsWith("POST /v1/tasks "));int length=0;String line;
                     while(!(line=input.readLine()).isEmpty())if(line.toLowerCase(Locale.ROOT).startsWith("content-length:"))length=Integer.parseInt(line.substring(15).trim());
                     char[] chars=new char[length];int offset=0;while(offset<length){int n=input.read(chars,offset,length-offset);if(n<0)throw new EOFException();offset+=n;}bodies.add(new String(chars));
-                    if(i==1){socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".getBytes(StandardCharsets.UTF_8));socket.getOutputStream().flush();}
+                    if(i==1){
+                        byte[] receipt="{\"status\":\"backlog\"}".getBytes(StandardCharsets.UTF_8);
+                        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+receipt.length+"\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                        socket.getOutputStream().write(receipt);socket.getOutputStream().flush();
+                    }
                 }
             }catch(Exception error){throw new RuntimeException(error);}});
             Api api=new Api("http://127.0.0.1:"+server.getLocalPort(),"fixture-token");
@@ -507,6 +522,27 @@ public final class ContractTest {
         new Outbox(vault).prepare(new Api("https://first.example","token"),"/v1/tasks",body);
         try{new Outbox(vault).send(new Api("https://second.example","token"));fail("Retargeted immutable request");}catch(Exception expected){}
         assertEquals("https://first.example",vault.get("pending").getString("base"));vault.put("pending",null);
+    }
+    @Test public void incompatibleActionAndEditAdmissionsKeepTheExactPendingDelivery()throws Exception{
+        Vault vault=new Vault(getInstrumentation().getTargetContext());
+        JSONObject previous=vault.get("pending");
+        try(DelayedFactory factory=new DelayedFactory()){
+            Api api=new Api(factory.endpoint(),"fixture-token");
+            for(String suffix:List.of("action","edit")){
+                vault.put("pending",null);
+                String path="/v1/tasks/intent/"+suffix;
+                JSONObject body=new JSONObject().put("request_id",UUID.randomUUID().toString())
+                    .put("expected_revision",7).put("action","requeue");
+                JSONObject unknown=new JSONObject().put("status","future_state");
+                JSONObject receipt=suffix.equals("edit")?new JSONObject().put("ticket",unknown).put("edit_token",body.getString("request_id")):unknown;
+                factory.reply("POST "+path,200,receipt.toString());
+                new Outbox(vault).prepare(api,path,body);
+                try{new Outbox(vault).send(api);fail("Unknown admission state accepted");}
+                catch(IntentFlow.IncompatibleServer expected){assertTrue(expected.getMessage().contains(IntentState.CAPABILITY));}
+                assertEquals(path,vault.get("pending").getString("path"));
+                assertEquals(body.toString(),vault.get("pending").getJSONObject("body").toString());
+            }
+        }finally{vault.put("pending",previous);}
     }
     @Test public void testReleaseReconciliationReadsTheExactRunWithoutPostingAgain()throws Exception{
         Vault vault=new Vault(getInstrumentation().getTargetContext());vault.put("pending",null);

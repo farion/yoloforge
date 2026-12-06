@@ -46,7 +46,7 @@ pub(super) fn list(db: &Connection) -> Result<Vec<CommandId>> {
         "SELECT m.root_id FROM manual_sessions m
         JOIN streams s ON s.id=m.stream_id JOIN active_projects p ON p.id=s.project_id
         JOIN tickets t ON t.id=m.ticket_id WHERE m.held=1
-        AND t.status NOT IN ('cancelled','done')
+        AND factory_intent_lifecycle(t.status) NOT IN ('cancelled','done')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
     )?;
     let rows = query.query_map([], |r| r.get::<_, String>(0))?;
@@ -94,7 +94,7 @@ fn context_for_prompt(tx: &Transaction<'_>, root: CommandId, reopen: bool) -> Re
             "SELECT t.id FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
         JOIN active_projects p ON p.id=t.project_id
          WHERE r.stream_id=$1 AND r.agent_id=$2 AND t.execution_command=$2
-         AND t.status NOT IN ('cancelled','done')
+         AND factory_intent_lifecycle(t.status) NOT IN ('cancelled','done')
         AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
              params![owner.id.to_string(), latest.id.to_string()])?
          .pop()
@@ -103,12 +103,14 @@ fn context_for_prompt(tx: &Transaction<'_>, root: CommandId, reopen: bool) -> Re
 }
 
 pub(super) fn idle(tx: &Connection, cmd: &RunnerCommand) -> Result<bool> {
+    // Even a proven unsent manual continuation waits for its empty final
+    // archive receipt. A follow-up may be accepted as deferred, never replayed
+    // into the native session before that receipt.
     Ok(
         !matches!(cmd.state, CommandState::Pending | CommandState::Accepted)
             && tx.query_row(
-                "SELECT (EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
-            AND final_scan_complete)
-            OR EXISTS(SELECT 1 FROM command_results WHERE command_id=$1 AND unsent_continuation))
+                "SELECT EXISTS(SELECT 1 FROM archive_status WHERE command_id=$1
+             AND final_scan_complete)
             AND NOT EXISTS(SELECT 1 FROM questions WHERE command_id=$1
             AND state IN ('pending','answer_queued','rejected'))",
                 [cmd.id.to_string()],
@@ -127,7 +129,7 @@ pub(super) fn advance_recovered_implementations(tx: &Transaction<'_>) -> Result<
         JOIN commands c ON c.id=t.execution_command AND c.stream_id=m.stream_id
         JOIN command_agents a ON a.command_id=c.id
         JOIN archive_status ar ON ar.command_id=c.id
-        WHERE m.held=1 AND m.review_source IS NULL AND t.status='in_progress'
+        WHERE m.held=1 AND m.review_source IS NULL AND factory_intent_lifecycle(t.status)='in_progress'
           AND NOT p.paused AND c.state IN ('succeeded','failed')
           AND a.manual_turn AND NOT a.discussion AND ar.final_scan_complete
           AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
@@ -179,10 +181,7 @@ fn recovery_ready_for_review(command: &RunnerCommand) -> bool {
 }
 
 fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, ticket: &mut Ticket) -> Result<()> {
-    if !matches!(ticket.status, TicketState::InProgress | TicketState::Validating
-        | TicketState::ReworkQueued | TicketState::Blocked)
-        || matches!(ticket.routing_note.as_str(), INTEGRATION_RETRY_NOTE | DISCUSSION_OPEN_NOTE)
-    {
+    if !ticket.status.permits("manual") {
         return Err(StoreError::WorkConflict);
     }
     let root = latest.session_root().to_string();
@@ -195,8 +194,11 @@ fn take_over(tx: &Transaction<'_>, latest: &RunnerCommand, owner: &Workstream, t
     if let Some(reviewer) = reviewer {
         super::questions::close(tx, reviewer.parse().map_err(|_| StoreError::Internal)?)?;
     }
-    ticket.status = TicketState::InProgress;
+    ticket.status = TicketState::ManualHeld;
     ticket.routing_note = HELD_NOTE.into();
+    // Admission below consults this same canonical row (including Review
+    // fences), so the explicit takeover must be visible inside this transaction.
+    super::scheduler::save_ticket(tx,ticket)?;
     event(tx, "session.manual", root, &true)
 }
 
@@ -210,7 +212,7 @@ pub(super) fn deferred_turns(tx: &Connection) -> Result<Vec<RunnerCommand>> {
         tx,
         "SELECT q.root_id FROM deferred_manual_turns q JOIN manual_sessions m ON m.root_id=q.root_id
          JOIN tickets t ON t.id=m.ticket_id JOIN active_projects p ON p.id=t.project_id
-         WHERE m.held=1 AND t.status NOT IN ('cancelled','done') ORDER BY q.rowid NULLS FIRST",
+         WHERE m.held=1 AND factory_intent_lifecycle(t.status) NOT IN ('cancelled','done') ORDER BY q.rowid NULLS FIRST",
         [],
         false,
     )
@@ -223,7 +225,9 @@ fn assign_turn(tx: &Transaction<'_>, command: &RunnerCommand, ticket: &mut Ticke
     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2",
         params![command.id.to_string(), ticket.id.to_string()])?;
     ticket.execution_command = Some(command.id);
-    ticket.status = TicketState::InProgress;
+    ticket.status = if command.agent_spec.as_ref().is_some_and(|s|s.discussion) {
+        TicketState::DiscussionPreparing
+    } else { TicketState::ManualHeld };
     super::scheduler::save_ticket(tx, ticket)?;
     event(tx, "session.manual_prompt", root.to_string(), &command.id)
 }
@@ -280,7 +284,7 @@ impl Store {
             let mut ticket=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()])?.pop().ok_or(StoreError::NotFound)?;
-            if ticket.status != TicketState::Done || ticket.draft { return Err(StoreError::WorkConflict); }
+            if !ticket.status.completed() || !ticket.status.permits("reopen") {return Err(StoreError::WorkConflict);}
             let current: Option<String> = tx.query_row("SELECT c.id FROM scheduler_runs r JOIN commands c ON c.id=r.agent_id
                 WHERE r.ticket_id=$1", [id.to_string()], |r| r.get(0)).optional()?;
             let current = current.map(|id|super::command_storage::load(tx,
@@ -293,7 +297,7 @@ impl Store {
                     tx.execute_batch("SAVEPOINT reopen_discussion")?;
                     tx.execute("UPDATE manual_sessions SET held=1 WHERE root_id=$1 AND ticket_id=$2",
                         params![root.to_string(), id.to_string()])?;
-                    ticket.status = TicketState::InProgress;
+                    ticket.status = TicketState::DiscussionNeedsDecision;
                     ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
                     super::scheduler::save_ticket(tx, &mut ticket)?;
                     match Self::prompt_manual_session_in(tx, root, &body, false) {
@@ -315,7 +319,7 @@ impl Store {
             history["followup"] = serde_json::to_value(&body)?;
             tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [id.to_string()])?;
             tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [id.to_string()])?;
-            ticket.status = TicketState::Backlog;
+            ticket.status = TicketState::DiscussionQueued;
             ticket.execution_command = None;
             ticket.requested_session = None;
             ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
@@ -332,6 +336,7 @@ impl Store {
             let mut ticket=super::relational::select_tickets(tx,"SELECT t.id FROM tickets t JOIN active_projects p ON p.id=t.project_id
                 WHERE t.id=$1 AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)",
                 [id.to_string()])?.pop().ok_or(StoreError::NotFound)?;
+            if !body.action.clone().permitted_by(ticket.status) {return Err(StoreError::WorkConflict);}
             let assignment: Option<(String, String)> = tx.query_row("SELECT c.id,r.stream_id FROM scheduler_runs r
                 JOIN commands c ON c.id=r.agent_id WHERE r.ticket_id=$1", [id.to_string()],
                 |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -341,24 +346,24 @@ impl Store {
             let mut kind = "discussion.state";
             let mut evidence = serde_json::Value::Null;
             match body.action {
-                DiscussionAction::Resume if ticket.status == TicketState::Done => {
+                DiscussionAction::Resume if ticket.status == TicketState::DiscussionClosed => {
                     if discussion && !super::sessions::closed(tx, current.session_root())? {
                         tx.execute("UPDATE manual_sessions SET held=1 WHERE root_id=$1 AND ticket_id=$2",
                             params![current.session_root().to_string(), id.to_string()])?;
-                        ticket.status = TicketState::InProgress;
+                        ticket.status = TicketState::DiscussionNeedsDecision;
                     } else {
                         kind = "discussion.restart";
                         evidence = discussion_history(tx, &stream, &current)?;
                         tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [id.to_string()])?;
                         tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [id.to_string()])?;
-                        ticket.status = TicketState::Backlog;
+                        ticket.status = TicketState::DiscussionQueued;
                         ticket.execution_command = None;
                         ticket.requested_session = None;
                     }
                     ticket.routing_note = DISCUSSION_OPEN_NOTE.into();
                 }
                 DiscussionAction::Close | DiscussionAction::Implement if discussion
-                    && ticket.routing_note == DISCUSSION_OPEN_NOTE && ticket.status == TicketState::InProgress
+                    && ticket.status == TicketState::DiscussionNeedsDecision
                     && current.state == CommandState::Succeeded && idle(tx, &current)? =>
                 {
                     if matches!(body.action, DiscussionAction::Implement) {
@@ -366,7 +371,7 @@ impl Store {
                         return Ok(ticket);
                     }
                     release_discussion(tx, &ticket, &current)?;
-                    ticket.status = TicketState::Done;
+                    ticket.status = TicketState::DiscussionClosed;
                     ticket.routing_note = DISCUSSION_CLOSED_NOTE.into();
                 }
                 _ => return Err(StoreError::WorkConflict),
@@ -384,7 +389,11 @@ impl Store {
     pub fn set_session_manual(&self, root: CommandId, body: SetSessionManual) -> Result<bool> {
         let result = self.mutate(body.request_id, &format!("session.manual/{root}"), &body, |tx| {
             let (latest, owner, mut ticket) = context(tx, root)?;
-            if ticket.routing_note == DISCUSSION_OPEN_NOTE {
+            if body.manual && !ticket.status.permits("manual")
+                || !body.manual && !ticket.status.permits("handoff") {
+                return Err(StoreError::WorkConflict);
+            }
+            if ticket.status.is_discussion() {
                 return Err(StoreError::WorkConflict);
             }
             let manual = held(tx, owner.id)?;
@@ -434,9 +443,12 @@ impl Store {
         result
     }
 
-    pub(super) fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
+    pub(super) fn prompt_manual_session_in(tx: &Transaction<'_>, root: CommandId, body: &PromptSession, _allow_handoff: bool) -> Result<(ManualPromptReceipt, Ticket)> {
         let (previous, mut owner, mut ticket) = context_for_prompt(tx, root, true)?;
-        let discussion = ticket.routing_note == DISCUSSION_OPEN_NOTE;
+        if !ticket.status.permits("prompt") && !ticket.status.permits("manual") {
+            return Err(StoreError::WorkConflict);
+        }
+        let discussion = ticket.status.is_discussion();
         let discussion_reply = discussion
             && previous.agent_spec.as_ref().is_some_and(|spec| spec.discussion)
             && (previous.state == CommandState::Succeeded
@@ -499,11 +511,6 @@ impl Store {
         }
         if discussion {
             discussion_spec(&mut command)?;
-            let spec = command.agent_spec.as_mut().ok_or(StoreError::Internal)?;
-            if allow_handoff && discussion_implementation_requested(spec) {
-                spec.user_prompt = Some(body.prompt.clone());
-                spec.prompt = format!("{}\n\n{}", embedded_prompt!("discussion/finish-for-implementation.md"), body.prompt);
-            }
         } else {
             ticket.routing_note = HELD_NOTE.into();
         }
@@ -542,64 +549,12 @@ fn queue_discussion_implementation(
     release_discussion(tx, ticket, current)?;
     tx.execute("DELETE FROM scheduler_runs WHERE ticket_id=$1", [&id])?;
     tx.execute("DELETE FROM stream_tickets WHERE ticket_id=$1", [&id])?;
-    ticket.status = TicketState::Backlog;
+    ticket.status = TicketState::ImplementationQueued;
     ticket.execution_command = None;
     ticket.requested_session = None;
     ticket.routing_note = IMPLEMENT_DISCUSSION.into();
     super::scheduler::save_ticket(tx, ticket)?;
     event(tx, "discussion.implement", id, &evidence)?;
-    Ok(())
-}
-
-fn discussion_implementation_requested(spec: &AgentSpec) -> bool {
-    // Only standalone directions from the user can authorize implementation.
-    // Do not match within questions, negations, quotes or longer discussion text.
-    if !spec.discussion || !spec.manual_turn || !spec.images.is_empty() || !spec.files.is_empty() {
-        return false;
-    }
-    requests_implementation(spec.user_prompt.as_deref().unwrap_or(&spec.prompt))
-}
-
-pub(super) fn requests_implementation(text: &str) -> bool {
-    let text = text.trim();
-    let normalized = text.trim_end_matches(['.', '!']).split_whitespace()
-        .collect::<Vec<_>>().join(" ").to_lowercase();
-    fn strip_one<'a>(text: &'a str, prefixes: &[&str]) -> &'a str {
-        prefixes.iter().find_map(|prefix| text.strip_prefix(*prefix)).unwrap_or(text)
-    }
-    let text = strip_one(&normalized, &["alles klar, ", "okay, ", "ok, ", "ja, ", "yes, "]);
-    let text = strip_one(text, &["bitte jetzt ", "jetzt bitte ", "bitte ", "jetzt ", "please ", "go ahead and "]);
-    let text = text.strip_suffix(" bitte").unwrap_or(text);
-    matches!(text,
-        "umsetzen" | "umsetzten" | "das umsetzen" | "das jetzt umsetzen" | "so umsetzen"
-        | "setz es um" | "setz es jetzt um" | "setz das um" | "setz das bitte um" | "setz das jetzt um"
-        | "setze es um" | "setze es jetzt um" | "setze das um" | "setze das bitte um" | "setze das jetzt um"
-        | "umsetzung starten" | "starte die umsetzung"
-        | "implement" | "implement now" | "implement it" | "implement this" | "implement it now"
-        | "implement this now" | "start implementation" | "start the implementation"
-    )
-}
-
-pub(super) fn complete_discussion_turn(tx: &Transaction<'_>, command: &RunnerCommand) -> Result<()> {
-    if !matches!(&command.result, Some(CommandOutput::Agent { agent }) if agent.phase != AgentPhase::Interrupted)
-        || !command.agent_spec.as_ref().is_some_and(|spec| discussion_implementation_requested(spec)
-            && spec.prompt.starts_with(embedded_prompt!("discussion/finish-for-implementation.md")))
-    {
-        return Ok(());
-    }
-    let root = command.session_root();
-    let (current, owner, mut ticket) = match context(tx, root) {
-        Ok(value) => value,
-        Err(StoreError::WorkConflict) => return Ok(()),
-        Err(err) => return Err(err),
-    };
-    if current.id == command.id && ticket.status == TicketState::InProgress
-        && ticket.routing_note == DISCUSSION_OPEN_NOTE && held(tx, owner.id)?
-    {
-        // Command results and answers are already stored. Archive uploads can
-        // finish independently on the old stream without blocking the handoff.
-        queue_discussion_implementation(tx, &mut ticket, command)?;
-    }
     Ok(())
 }
 

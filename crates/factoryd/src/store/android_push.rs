@@ -159,10 +159,11 @@ impl Store {
                 && !resets
                     .iter()
                     .any(|r| r.ticket_id == t.id && r.command_id == problem.command_id)
-                && (matches!(t.status, TicketState::Blocked | TicketState::InProgress)
+                && t.status.requires_attention()
+                && (matches!(t.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
                     && t.execution_command == Some(problem.command_id)
                     || problem.solution == Some(IntentSolution::ReassignSession)
-                        && matches!(t.status, TicketState::Backlog | TicketState::Ready)
+                        && matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
                         && t.execution_command.is_none()
                         && t.requested_session == Some(problem.command_id))
             {

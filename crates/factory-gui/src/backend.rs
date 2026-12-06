@@ -307,6 +307,7 @@ impl Backend {
             let mut project_details=std::collections::BTreeMap::<ProjectId,Project>::new();
             let mut window=crate::scroll_window::Window::default();
             let mut unsupported_scroll_reported=false;
+            let mut unsupported_state_reported=false;
             let mut search_query=String::new();
             loop {
                 if !first {
@@ -349,6 +350,15 @@ impl Backend {
                 if *scope.borrow()!=query { first=true; continue; }
                 match result {
                     Ok((view, peer)) => {
+                        if !view.snapshot.server_capabilities.iter().any(|c| c == factory_core::INTENT_STATE_CAPABILITY) {
+                            if !unsupported_state_reported {
+                                sender.send(Event::Snapshot(Err(crate::tr!("Für eindeutige Intent-Zustände ist ein Factory-Server-Update erforderlich. Aktualisiere den Server und verbinde dich erneut.").into())));
+                                unsupported_state_reported = true;
+                            }
+                            online = false;
+                            continue;
+                        }
+                        unsupported_state_reported = false;
                         if !view.snapshot.server_capabilities.iter().any(|c|c==factory_protocol::desktop_reads::SCROLL_CAPABILITY) {
                             if !unsupported_scroll_reported {
                                 sender.send(Event::Snapshot(Err(crate::tr!("Für automatische Listen ist ein Factory-Server-Update erforderlich.").into())));
@@ -1447,7 +1457,8 @@ impl SnapshotStatus {
             ClientError::Http { status, code, .. } =>
                 status.is_server_error() || status.as_u16() == 429
                     || (status.as_u16() == 404 && code.is_none()),
-            ClientError::InvalidResponse | ClientError::DesktopReadTooLarge => false,
+            ClientError::InvalidResponse | ClientError::DesktopReadTooLarge
+                | ClientError::UnsupportedIntentState => false,
         };
         // Only an already established connection gets a grace attempt.
         !std::mem::take(&mut self.can_retry) || !transient
@@ -1476,6 +1487,8 @@ async fn wait_for_snapshot(
 
 fn snapshot_error(error: &ClientError) -> String {
     match error {
+        ClientError::UnsupportedIntentState =>
+            crate::tr!("Factory und Desktop-GUI für eindeutige Intent-Zustände gemeinsam aktualisieren.").into(),
         ClientError::Http { status, .. } if status.as_u16() == 404 =>
             crate::tr!("Desktop-API antwortet mit HTTP 404 (/v1/desktop/snapshot). Bei einer zuvor funktionierenden Verbindung das Proxy-Routing und den Factory-Healthcheck prüfen. Bei einer neuen Verbindung auch die Serveradresse und Factory-Version prüfen.").into(),
         ClientError::Http { status, .. } if matches!(status.as_u16(), 401 | 403) =>

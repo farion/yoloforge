@@ -24,7 +24,7 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
          JOIN commands c ON c.id=r.agent_id
          JOIN command_results cr ON cr.command_id=c.id
          JOIN archive_status a ON a.command_id=c.id
-          WHERE t.project_id=$1 AND t.status='blocked'
+          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='blocked' AND t.status<>'state_unresolved'
             AND t.execution_command=c.id AND c.state='succeeded'
            AND a.final_scan_complete
            AND cr.publication_blocked
@@ -57,8 +57,7 @@ pub(super) fn resume_legacy_snapshots(tx: &Transaction<'_>, project: ProjectId) 
         let mut stmt = tx.prepare("SELECT t.id, v.reviewer_id FROM tickets t
             JOIN validations v ON v.ticket_id=t.id AND v.source_id=t.execution_command
             JOIN commands r ON r.id=v.reviewer_id
-            WHERE t.project_id=$1 AND t.status='blocked'
-              AND t.routing_note='Reviewer: Validierung blockiert'
+            WHERE t.project_id=$1 AND t.status='validation_blocked'
               AND v.retired=0 AND v.rework_id IS NULL AND r.state IN ('succeeded','failed')
               AND NOT EXISTS(SELECT 1 FROM events e WHERE e.aggregate_id=t.id AND e.kind='validation.uncertain'
                              AND e.command_id=v.reviewer_id)
@@ -135,9 +134,9 @@ pub(super) fn awaiting(tx: &Transaction<'_>, stream: StreamId) -> Result<bool> {
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
           WHERE r.stream_id=$1 AND t.execution_command=r.agent_id
-            AND (t.status IN ('validating','rework_queued')
-                 OR (t.status='in_progress' AND t.routing_note IN ($2,$3))))",
-        params![stream.to_string(), SNAPSHOT_RETRY_NOTE, INTEGRATION_RETRY_NOTE], |r| r.get(0),
+            AND (factory_intent_lifecycle(t.status) IN ('validating','rework_queued')
+                 OR t.status IN ('snapshot_retry','integration_retry')))",
+        params![stream.to_string()], |r| r.get(0),
     )?)
 }
 
@@ -151,7 +150,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
     }
     let ticket=super::relational::select_tickets(tx,
         "SELECT t.id FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-          WHERE r.agent_id=$1 AND t.execution_command=r.agent_id AND t.status='in_progress'",
+          WHERE r.agent_id=$1 AND t.execution_command=r.agent_id AND factory_intent_lifecycle(t.status)='in_progress'",
         [command.id.to_string()])?.pop();
     if let Some(mut ticket) = ticket {
         transition(tx, &mut ticket, TicketState::Validating, "validation.pending", None)?;
@@ -160,7 +159,7 @@ pub(super) fn completed(tx: &Transaction<'_>, command: &RunnerCommand) -> Result
 }
 
 fn transition(tx: &Transaction<'_>, ticket: &mut Ticket, state: TicketState, kind: &str, reviewer: Option<CommandId>) -> Result<()> {
-    ticket.status = state;
+    ticket.status = if state==TicketState::Blocked {TicketState::ValidationBlocked} else {state};
     ticket.routing_note = if state == TicketState::Blocked { "Reviewer: Validierung blockiert".into() } else { String::new() };
     super::scheduler::save_ticket(tx, ticket)?;
     event(tx, kind, ticket.id.to_string(), &serde_json::json!({
@@ -201,7 +200,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
          LEFT JOIN command_results cr ON cr.command_id=c.id
          WHERE t.project_id=$1 AND v.retired=0
            AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
-           AND (t.status='validating'
+           AND (factory_intent_lifecycle(t.status)='validating'
              OR (t.status='done' AND c.state='succeeded'
                AND cr.reviewer_action='approve_decision'
                AND EXISTS(SELECT 1 FROM events approval
@@ -250,7 +249,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                 params![ticket.id.to_string(), MAX_REWORKS], |r| r.get::<_, bool>(0),
             )?;
         if rework_limit_reached {
-            transition(tx, &mut ticket, TicketState::Blocked, "validation.rework_exhausted", Some(reviewer.id))?;
+            transition(tx, &mut ticket, TicketState::ValidationExhausted, "validation.rework_exhausted", Some(reviewer.id))?;
             ticket.routing_note = "Reviewer meldet nach drei Nacharbeiten weiterhin ein konkretes Problem. Prüfe den Befund im Review und wähle anschließend „Jetzt validieren“ oder gib den gespeicherten Stand ausdrücklich zur Übernahme frei.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;
@@ -271,7 +270,10 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
             Some(Decision::Approve { no_change_reason }) if !report.trim().is_empty()
                 && (!unchanged_git_tree(&report) || no_change_reason.as_deref().is_some_and(valid_followup)) => {
                 let original = super::command_storage::load(tx, source.parse().map_err(|_| StoreError::Internal)?)?;
-                if unchanged_git_tree(&report) && super::manual_sessions::review_context(tx, &original, ticket.id)?.is_some() {
+                if unchanged_git_tree(&report) {
+                    // A justified no-change result publishes no Git changes.
+                    // It is a real decision-only completion, not a forged
+                    // receipt for a changed target-main tree.
                     transition(tx, &mut ticket, TicketState::Done, "validation.approved", Some(reviewer.id))?;
                     super::delivery::clear(tx, ticket.id, "review")?;
                     super::delivery::clear(tx, ticket.id, "rework")?;
@@ -296,7 +298,7 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
                         continue;
                     }
                     tx.execute_batch("SAVEPOINT approved_publication")?;
-                    transition(tx, &mut ticket, TicketState::InProgress, "validation.approved", Some(reviewer.id))?;
+                    transition(tx, &mut ticket, TicketState::IntegrationQueued, "validation.approved", Some(reviewer.id))?;
                     let queued = Store::enqueue_with_pins(tx, owner.id, &EnqueueCommand {
                         request_id: RequestId::new(), expected_revision: owner.revision,
                          kind: CommandKind::RunAgent, prompt: Some(format!("{DIRECT_MERGE_PREFIX}{source}")),
@@ -345,10 +347,10 @@ pub(super) fn resolve(tx: &Transaction<'_>, project: ProjectId) -> Result<()> {
 pub(super) fn start(tx: &Transaction<'_>, policy: &SchedulerPolicy) -> Result<()> {
     let candidate: Option<(String, String)> = tx.query_row(
         "SELECT t.id,c.id FROM tickets t JOIN commands c ON c.id=t.execution_command
-          WHERE t.project_id=$1 AND t.status='validating'
+          WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status)='validating'
            AND NOT EXISTS(SELECT 1 FROM delivery_retries d WHERE d.ticket_id=t.id AND d.step='review' AND d.next_ms>$2)
            AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=c.id AND v.retired=0)
-          ORDER BY (t.routing_note='Validierung manuell eingereiht.') DESC NULLS LAST,
+          ORDER BY (t.status='validation_manual_queued') DESC NULLS LAST,
             t.updated_ms NULLS FIRST,t.rowid NULLS FIRST LIMIT 1",
         params![policy.project_id.to_string(), super::super::unix_ms()], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?;
@@ -474,7 +476,7 @@ fn controller(tx: &Transaction<'_>, policy: &SchedulerPolicy, source: &RunnerCom
 }
 
 pub(super) fn retry(tx: &Transaction<'_>, ticket: &mut Ticket, source: &RunnerCommand) -> Result<bool> {
-    if ticket.status != TicketState::Blocked || source.state != CommandState::Succeeded
+    if ticket.status.lifecycle() != TicketState::Blocked || source.state != CommandState::Succeeded
         || response(source).is_none() {
         return Ok(false);
     }

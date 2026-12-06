@@ -5,7 +5,7 @@ pub(super) fn recover_missing_worktree(tx: &Transaction<'_>, owner: &Workstream,
     for id in &owner.ticket_ids {
         let raw: Option<(String, String)> = tx.query_row("SELECT t.id,r.prompt FROM tickets t JOIN scheduler_runs r ON r.ticket_id=t.id
             WHERE t.id=$1 AND r.agent_id=$2 AND t.execution_command=$2
-            AND t.status='in_progress'",
+            AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')",
             params![id.to_string(), command.id.to_string()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
         let Some((raw, prompt)) = raw else { continue; };
         let mut ticket=super::relational::load_ticket(tx,raw.parse().map_err(|_|StoreError::Internal)?)?;
@@ -56,6 +56,7 @@ fn tombstone_intent(tx: &Transaction<'_>, ticket: &mut Ticket) -> Result<()> {
     super::routing::close_clarification(tx, ticket.id)?;
     super::questions::close_intent_clarifications(tx, ticket.id)?;
     let id = ticket.id.to_string();
+    ticket.draft = false;
     ticket.status = TicketState::Cancelled;
     ticket.routing_note = "Intent gelöscht".into();
     super::scheduler::save_ticket(tx, ticket)?;
@@ -76,7 +77,7 @@ pub(super) fn stop_deleted_intent(tx: &Transaction<'_>, ticket: &Ticket) -> Resu
               AND (c.id=$2 OR $2 IS NULL)
               AND NOT EXISTS(SELECT 1 FROM stream_tickets linked JOIN tickets t ON t.id=linked.ticket_id
                    WHERE linked.stream_id=c.stream_id AND t.id<>$1
-                     AND t.status NOT IN ('done','cancelled')
+                     AND factory_intent_lifecycle(t.status) NOT IN ('done','cancelled')
                      AND (t.execution_command=c.id OR t.execution_command IS NULL))",
         params![ticket.id.to_string(), ticket.execution_command.map(|id| id.to_string())],
     )?;
@@ -116,7 +117,7 @@ pub(super) fn block_unpublished_intents(
     } else {
         "Automatische Übernahme blockiert; Änderungen liegen im Arbeitsbereich."
     };
-    set_publication_state(tx, owner, command, if review_snapshot { TicketState::InProgress } else { TicketState::Blocked }, note)
+    set_publication_state(tx, owner, command, if review_snapshot { TicketState::SnapshotRetry } else { TicketState::Blocked }, note)
 }
 
 pub(super) fn set_publication_state(
@@ -126,9 +127,7 @@ pub(super) fn set_publication_state(
     let requested_done=state==TicketState::Done;
     let (mut state,mut note)=(state,note.to_owned());
     let mut needs_attention=false;
-    if requested_done && tx.query_row("SELECT repository='factory:managed' OR EXISTS(
-        SELECT 1 FROM project_sync s WHERE s.project_id=p.id AND s.head IS NOT NULL)
-        FROM projects p WHERE p.id=$1",[owner.project_id.to_string()],|r|r.get::<_,bool>(0))? {
+    if requested_done {
         let source:String=tx.query_row("SELECT COALESCE(a.merge_source,parent.merge_source,
             a.approved_publication_source,c.id) FROM commands c
             LEFT JOIN command_agents a ON a.command_id=c.id
@@ -136,27 +135,29 @@ pub(super) fn set_publication_state(
             [command.to_string()],|r|r.get(0))?;
         let integration=super::project_integrations::intent_entry(tx,source.parse().map_err(|_|StoreError::Internal)?)?;
         if integration.as_ref().is_some_and(factory_protocol::project_sync::Integration::target_main_confirmed) {
+            state=TicketState::TargetMainConfirmed;
             note=INTEGRATION_CONFIRMED_NOTE.into();
         } else {
             needs_attention=integration.as_ref().is_none_or(|row| row.blocker.is_some());
-            state=TicketState::InProgress;
+            state=if needs_attention {TicketState::TargetMainBlocked} else {TicketState::TargetMainPending};
             note=integration.and_then(|row|row.delivery_reason).unwrap_or_else(||
                 "Abschluss gesperrt: Das Ergebnis ist noch nicht über die Factory-Projektintegration im Ziel-main bestätigt. Gespeicherten Stand in Synchronisation prüfen und zur Integration einreichen.".into());
         }
     }
     for mut ticket in super::relational::related_tickets(tx,&owner.ticket_ids,
-        "t.execution_command=$1 AND t.status<>'cancelled'",params![command.to_string()])? {
+        "t.execution_command=$1 AND t.status<>'cancelled' AND NOT t.draft",params![command.to_string()])? {
         let id=ticket.id;
-        if needs_attention {
-            super::desktop::require_intent_attention(tx,&ticket,&note)?;
+        if ticket.status==state && ticket.routing_note==note {
+            if needs_attention {super::desktop::require_intent_attention(tx,&ticket,&note)?;}
+            continue;
         }
-        if ticket.status==state && ticket.routing_note==note {continue;}
         ticket.status = state;
         ticket.revision.0 += 1;
         ticket.updated_unix_ms = super::super::unix_ms();
         ticket.routing_note = note.clone();
-        super::relational::save_ticket_header(tx,&ticket)?;
+        super::relational::save_ticket_header(tx,&mut ticket)?;
         event(tx, "ticket.updated", id.to_string(), &ticket)?;
+        if needs_attention {super::desktop::require_intent_attention(tx,&ticket,&note)?;}
     }
     Ok(())
 }
@@ -176,12 +177,12 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
                  AND a.final_scan_complete)
          AND EXISTS(SELECT 1 FROM stream_tickets st JOIN tickets t ON t.id=st.ticket_id
                 WHERE st.stream_id=c.stream_id AND t.execution_command=c.id
-                  AND t.status IN ('in_progress','blocked') AND t.routing_note<>$5
+                  AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND t.status<>$5
                   AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id))
             AND NOT EXISTS(SELECT 1 FROM commands n JOIN streams w ON w.id=n.stream_id
                  WHERE n.state IN ('pending','accepted')
                    AND (n.stream_id=s.id OR ($4=0 AND w.project_id=s.project_id)))",
-         params![id.to_string(), runner.to_string(), APPROVED_PUBLICATION_ROLE, review_snapshot, MERGER_ATTEMPTS_EXHAUSTED_NOTE],
+         params![id.to_string(), runner.to_string(), APPROVED_PUBLICATION_ROLE, review_snapshot, TicketState::MergerExhausted.code()],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     ).optional()?;
     let Some((command, owner, project)) = row else { return Ok(None); };
@@ -212,7 +213,7 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
     }
     if review_snapshot && !tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM scheduler_runs r JOIN tickets t ON t.id=r.ticket_id
-         WHERE r.agent_id=$1 AND t.execution_command=$1 AND t.status IN ('blocked','in_progress')
+         WHERE r.agent_id=$1 AND t.execution_command=$1 AND factory_intent_lifecycle(t.status) IN ('blocked','in_progress')
          AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
          AND NOT EXISTS(SELECT 1 FROM validations v WHERE v.source_id=$1 AND v.retired=0))",
         [id.to_string()], |row| row.get::<_, bool>(0),
@@ -237,7 +238,7 @@ pub(super) fn recoverable_publication(tx: &Transaction<'_>, runner: RunnerId, id
 }
 pub(super) fn editable(db: &Connection, t: &Ticket) -> Result<bool> {
     if t.execution_command.is_some()
-        || !matches!(t.status, TicketState::Backlog | TicketState::Ready)
+        || !matches!(t.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
     {
         return Ok(false);
     }
@@ -296,7 +297,7 @@ impl Store {
                 "SELECT c.id FROM tickets t
                  JOIN commands c ON c.id=t.execution_command
                  WHERE c.runner_id=$1 AND c.state='succeeded'
-                   AND t.status IN ('in_progress','blocked') AND NOT t.draft
+                   AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked') AND NOT t.draft
                    AND ($2=0 OR EXISTS(SELECT 1 FROM scheduler_runs r WHERE r.ticket_id=t.id AND r.agent_id=c.id))
                  GROUP BY c.id ORDER BY MIN(c.rowid) NULLS FIRST",
             )?;
@@ -472,7 +473,7 @@ impl Store {
             agent.summary.truncate(end);
             command.agent_progress = Some(agent.clone());
             super::work::save_command(tx, &command, "succeeded")?;
-            ticket.status = TicketState::Done;
+            ticket.status = TicketState::TargetMainPending;
             ticket.routing_note = "Nachträgliche Übernahme auf dem Zielbranch bestätigt.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             let latest: bool = tx.query_row("SELECT id=$1 FROM commands WHERE stream_id=$2 ORDER BY rowid DESC NULLS LAST LIMIT 1",
@@ -493,7 +494,7 @@ impl Store {
             if ticket.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
-            if ticket.draft || !matches!(ticket.status, TicketState::InProgress | TicketState::Blocked)
+            if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
                 || ticket.execution_command != Some(body.failed_command)
             {
                 return Err(StoreError::WorkConflict);
@@ -560,7 +561,7 @@ impl Store {
             let mut ticket=super::relational::load_ticket(tx,id)?;
             if ticket.revision != body.expected_revision { return Err(StoreError::RevisionConflict(ticket.revision)); }
             let failed=super::command_storage::load(tx,body.previous_command)?;
-            if ticket.status != TicketState::Blocked || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
+            if ticket.status.lifecycle() != TicketState::Blocked || !can_skip_mcp(tx, &ticket, &failed, &body.mcp_id)? {
                 return Err(StoreError::Invalid("MCP ist erforderlich oder dieser Start kann nicht mehr geändert werden"));
             }
             let mut selected = super::mcp::task_optional(tx, id)?;
@@ -595,10 +596,11 @@ impl Store {
                 let token=body.edit_token.unwrap_or(body.request_id);
                 tx.execute("INSERT INTO task_edits(ticket_id,token,expires_ms) VALUES($1,$2,$3)",params![id.to_string(),token.to_string(),now.saturating_add(60_000)])?;
                 ticket.draft=true;
+                ticket.status=TicketState::Draft;
                 ticket.revision.0=ticket.revision.0.checked_add(1).ok_or(StoreError::Internal)?;
                 ticket.updated_unix_ms=super::super::unix_ms();
                 ticket.routing_note="In Bearbeitung als Entwurf — nicht zur Ausführung freigegeben".into();
-                super::relational::save_ticket_header(tx,&ticket)?;
+                super::relational::save_ticket_header(tx,&mut ticket)?;
                 event(tx,"task.edit_started",id.to_string(),&ticket)?;
                 token
             };
@@ -755,7 +757,7 @@ impl Store {
                 let held:Option<String>=tx.query_row("SELECT token FROM task_edits WHERE ticket_id=$1 AND expires_ms>$2",params![id.to_string(),now],|r|r.get(0)).optional()?;
                 if held.is_some() && held!=submission.edit_token.map(|id|id.to_string()) {return Err(StoreError::Invalid("Bearbeitung gehört zu einem anderen Entwurf"));}
                 t
-            }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
+            }else{if b.expected_revision!=Revision(0){return Err(StoreError::RevisionConflict(Revision(0)));}Ticket{state_changed_unix_ms:now,key:super::numbering::next_reference(tx,b.project_id)?,draft:false,files:vec![],execution_command:None,requested_session:None,session_prompt_request:None,routing_note:String::new(),intent_title:None,intent_title_requested_unix_ms:None,id:TicketId::new(),project_id:b.project_id,revision:Revision(0),title:String::new(),description:String::new(),acceptance_criteria:String::new(),priority:1,status:TicketState::Backlog,created_unix_ms:now,updated_unix_ms:now,depends_on:vec![],prompt:None,images:vec![]}};
             if t.prompt.as_deref() != Some(b.prompt.as_str()) || t.files != submission.files || t.images != b.images {
                 t.intent_title = None;
                 t.intent_title_requested_unix_ms = None;
@@ -764,6 +766,7 @@ impl Store {
                 t.intent_title_requested_unix_ms = Some(now);
             }
             t.draft = submission.draft;
+            t.status = if t.draft {TicketState::Draft} else {TicketState::Backlog};
             t.session_prompt_request = direct.then_some(b.request_id);
             t.files = submission.files.clone();
             t.title=b.prompt.lines().next().unwrap_or("").chars().take(80).collect();if t.title.trim().is_empty(){t.title=if !submission.files.is_empty() { "Dateiaufgabe" } else { "Bildaufgabe" }.into();}
@@ -810,7 +813,7 @@ impl Store {
                      return Err(StoreError::Invalid("Gewähltes Modell oder Zugang passt nicht zur ausgewählten Session; neue Session wählen"));
                  }
              }
-              super::relational::save_ticket(tx,&t)?;
+              super::relational::save_ticket(tx,&mut t)?;
               if !t.draft {
                   super::skills::pin(tx, t.id, &repo_skills)?;
                }
@@ -853,7 +856,8 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
              LEFT JOIN command_agents ca ON ca.command_id=c.id
              JOIN command_results cr ON cr.command_id=c.id
              LEFT JOIN archive_status a ON a.command_id=c.id
-              WHERE t.project_id=$1 AND t.status IN ('in_progress','blocked')
+              WHERE t.project_id=$1 AND factory_intent_lifecycle(t.status) IN ('in_progress','blocked')
+               AND t.status<>'state_unresolved'
                AND c.state='failed' AND c.kind='run_agent'
                 AND (cr.session_stopped OR (
                     cr.agent_summary_utf8=convert_to($3,'UTF8')
@@ -862,13 +866,13 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
                          JOIN archive_native n USING(sequence)
                          WHERE m.command_id=c.id ORDER BY m.sequence DESC LIMIT 1) last
                         WHERE last.error_message_utf8=convert_to($4,'UTF8'))))
-                AND t.routing_note IS DISTINCT FROM $2
+                AND t.status IS DISTINCT FROM $2
                AND (COALESCE(a.final_scan_complete,false)
                     OR (ca.continuation_root IS NOT NULL AND cr.unsent_continuation))
                AND NOT EXISTS(SELECT 1 FROM deleted_intents d WHERE d.ticket_id=t.id)
                AND NOT EXISTS(SELECT 1 FROM draft_resets d WHERE d.stream_id=c.stream_id)
               ORDER BY c.rowid NULLS FIRST,c.id LIMIT 25",
-            [project.to_string(), RECOVERY_BLOCKED_NOTE.into(), LEGACY_EXECUTION_FAILED.into(), ROLLOUT_GATEWAY_ERROR.into()])?
+            [project.to_string(), TicketState::RecoveryNeedsReply.code().into(), LEGACY_EXECUTION_FAILED.into(), ROLLOUT_GATEWAY_ERROR.into()])?
     };
     for ticket in candidates {
         let Some(previous) = ticket.execution_command else { continue; };
@@ -880,7 +884,7 @@ pub(super) fn recover_stopped(tx: &Transaction<'_>, project: ProjectId) -> Resul
             Err(StoreError::Invalid(_) | StoreError::WorkConflict | StoreError::RevisionConflict(_)) => {
                 tx.execute_batch("ROLLBACK TO resume_stopped_intent")?;
                 let mut blocked = super::relational::load_ticket(tx, ticket.id)?;
-                blocked.status = TicketState::Blocked;
+                blocked.status = TicketState::RecoveryNeedsReply;
                 super::routing::note(tx, &mut blocked, RECOVERY_BLOCKED_NOTE)?;
             }
             Err(error) => return Err(error),
@@ -956,7 +960,7 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
     tx.execute("UPDATE scheduler_runs SET agent_id=$1 WHERE ticket_id=$2 AND agent_id=$3",
         params![next.id.to_string(), ticket.id.to_string(), failed.id.to_string()])?;
     ticket.execution_command = Some(next.id);
-    ticket.status = TicketState::InProgress;
+    ticket.status = TicketState::ImplementationStarting;
     super::routing::note(tx, ticket, INTENT_CONTINUED_AFTER_FAILURE_NOTE)?;
     event(tx, "task.session_recovered", ticket.id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
@@ -966,10 +970,13 @@ pub(super) fn continue_failed_agent(tx: &Transaction<'_>, ticket: &mut Ticket, f
 fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, automatic: bool) -> Result<Ticket> {
     super::draft_resets::require_not_resetting(tx, id)?;
     let mut ticket=super::relational::load_ticket(tx,id)?;
+    if ticket.status==TicketState::StateUnresolved {
+        return Err(StoreError::Invalid("Altzustand zuerst im Originalverlauf prüfen und über die ausdrückliche Zustand-Klären-Aktion neu einreihen; nicht automatisch wiederholen."));
+    }
     if ticket.revision != body.expected_revision {
         return Err(StoreError::RevisionConflict(ticket.revision));
     }
-    if ticket.draft || !matches!(ticket.status, TicketState::InProgress | TicketState::Blocked)
+    if ticket.draft || !matches!(ticket.status.lifecycle(), TicketState::InProgress | TicketState::Blocked)
         || ticket.execution_command != Some(body.previous_command) {
         return Err(StoreError::Invalid("Intent hat keinen erneut einreihbaren fehlgeschlagenen Auftrag"));
     }
@@ -1045,7 +1052,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     }
     if automatic && continue_session {
         if is_intent_recovery(&failed) {
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::RecoveryNeedsReply;
             super::routing::note(tx, &mut ticket, RECOVERY_BLOCKED_NOTE)?;
             return Ok(ticket);
         }
@@ -1113,7 +1120,8 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
             params![next.id.to_string(),id.to_string(),failed.id.to_string()])?;
     }
     ticket.execution_command = Some(next.id);
-    ticket.status = TicketState::InProgress;
+    ticket.status = if next.kind==CommandKind::PrepareWorkspace {TicketState::ImplementationPreparing}
+        else {TicketState::ImplementationStarting};
     ticket.revision.0 += 1;
     ticket.updated_unix_ms = super::super::unix_ms();
     ticket.routing_note = if automatic {
@@ -1121,7 +1129,7 @@ fn retry_failed_inner(tx: &Transaction<'_>, id: TicketId, body: &RetryTask, auto
     } else {
         "Intent erneut eingereiht; vorhandene Ergebnisse werden vor Wiederholung geprüft"
     }.into();
-    super::relational::save_ticket_header(tx,&ticket)?;
+    super::relational::save_ticket_header(tx,&mut ticket)?;
     event(tx, if automatic { "task.session_recovered" } else { "task.retried" }, id.to_string(), &serde_json::json!({
         "ticket":ticket,"previous_command":failed.id,"command":next.id
     }))?;

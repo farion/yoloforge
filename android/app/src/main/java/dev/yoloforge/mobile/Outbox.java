@@ -66,7 +66,7 @@ final class Outbox {
                 if(!(result instanceof JSONObject edit)||!token.equals(edit.optString("edit_token")))
                     throw new IllegalStateException("Unexpected edit receipt");
                 JSONObject ticket=edit.getJSONObject("ticket");
-                if(!path.equals("/v1/tasks/"+ticket.getString("id")+"/edit")||ticket.optBoolean("draft")==body.optBoolean("keep_queued"))
+                if(!path.equals("/v1/tasks/"+ticket.getString("id")+"/edit")||(IntentFlow.state(ticket)==IntentState.Draft)==body.optBoolean("keep_queued"))
                     throw new IllegalStateException("Unexpected edit ticket");
             }
             clear(pending,false);return result instanceof JSONObject object?object:null;

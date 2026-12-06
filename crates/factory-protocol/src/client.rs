@@ -18,6 +18,7 @@ pub enum ClientError {
     Transport,
     DesktopSnapshotTimeout,
     DesktopReadTooLarge,
+    UnsupportedIntentState,
     Http {
         status: StatusCode,
         code: Option<ErrorCode>,
@@ -31,6 +32,8 @@ impl fmt::Display for ClientError {
             Self::Transport => write!(f, "Factory nicht erreichbar"),
             Self::DesktopSnapshotTimeout => write!(f, "Desktop snapshot timed out (15 s)"),
             Self::DesktopReadTooLarge => write!(f,"Scoped desktop response exceeds 200,000 bytes"),
+            Self::UnsupportedIntentState => write!(f,
+                "Factory und Client für eindeutige Intent-Zustände gemeinsam aktualisieren"),
             Self::Http {
                 status,
                 code,
@@ -311,6 +314,7 @@ impl FactoryClient {
             }
             body.extend_from_slice(&chunk);
         }
+        validate_intent_state_envelope(&body)?;
         let view=serde_json::from_slice(&body).map_err(|_|ClientError::InvalidResponse)?;
         Ok((view,peer))
     }
@@ -1924,4 +1928,37 @@ impl FactoryClient {
         if result.is_ok() { self.record_ping(started); }
         result
     }
+}
+
+/// Check compatibility before deserializing newer required row fields. An old
+/// server must produce an upgrade instruction, not a misleading JSON failure.
+pub(crate) fn validate_intent_state_envelope(body:&[u8])->Result<(),ClientError> {
+    #[derive(serde::Deserialize)]
+    struct StateHeader {
+        status:String,
+        state_changed_unix_ms:Option<u64>,
+    }
+    #[derive(serde::Deserialize)]
+    struct SnapshotHeader {
+        #[serde(default)]
+        server_capabilities:Vec<String>,
+        #[serde(default)]
+        tickets:Vec<StateHeader>,
+        #[serde(default)]
+        intent_archive_context:Vec<StateHeader>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        snapshot:SnapshotHeader,
+        #[serde(default)]
+        rows:Vec<StateHeader>,
+    }
+    let envelope:Envelope=serde_json::from_slice(body).map_err(|_|ClientError::InvalidResponse)?;
+    if !envelope.snapshot.server_capabilities.iter().any(|c|c==INTENT_STATE_CAPABILITY)
+        || envelope.rows.iter().chain(&envelope.snapshot.tickets)
+            .chain(&envelope.snapshot.intent_archive_context)
+            .any(|row|TicketState::parse(&row.status).is_none() || row.state_changed_unix_ms.is_none()) {
+        return Err(ClientError::UnsupportedIntentState);
+    }
+    Ok(())
 }

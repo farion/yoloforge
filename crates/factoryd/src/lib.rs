@@ -865,7 +865,8 @@ async fn register(
                 .iter()
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(body.opencode, OpenCodeStatus::Ready { .. });
-        let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. });
+        let ready = matches!(body.opencode, OpenCodeStatus::Ready { .. })
+            && body.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
         let local_source =
             local_project_source(&principal, runner, body.location, local, addresses.peer);
         let checkpoint = body.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
@@ -984,7 +985,8 @@ async fn heartbeat(
                 .iter()
                 .any(|c| c == mcp::LOCAL_MCP_CAPABILITY))
             && matches!(input.opencode, OpenCodeStatus::Ready { .. });
-        let ready = matches!(input.opencode, OpenCodeStatus::Ready { .. });
+        let ready = matches!(input.opencode, OpenCodeStatus::Ready { .. })
+            && input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY);
         let local_source =
             local_project_source(&principal, id, input.location, local, addresses.peer);
         let checkpoint = input.capabilities.iter().any(|c| c == AUTOMATIC_CHECKPOINT_CAPABILITY);
@@ -1065,7 +1067,17 @@ async fn scoped_question_details(State(app): State<App>, Json(body): Json<factor
 async fn scoped_tickets(State(app): State<App>, Query(q): Query<ScopedProjectFilter>) -> Response {
     db_call(RequestId::new(), move || app.store.resource_page("tickets",q.project.map(|id|id.to_string()),q.before)).await
 }
-async fn scoped_command_execution_context(State(app): State<App>, Path(id): Path<CommandId>) -> Response {
+async fn scoped_command_execution_context(State(app): State<App>, Path(id): Path<CommandId>,
+    axum::Extension(principal): axum::Extension<Principal>) -> Response {
+    if principal.role==DeviceRole::Runner {
+        let registry=app.registry.read().await;
+        let compatible=principal.runner_id.and_then(|runner|registry.entries.get(&runner))
+            .is_some_and(|entry|entry.input.capabilities.iter().any(|c|c==factory_core::INTENT_STATE_CAPABILITY));
+        if !compatible {
+            return error(StatusCode::CONFLICT,ErrorCode::WorkConflict,
+                "Runner aktualisieren: Ausführungskontext benötigt typed-intent-state-v1; kein Auftrag wurde erneut gestartet.");
+        }
+    }
     db_call(RequestId::new(), move || app.store.command_execution_context(id)).await
 }
 async fn scoped_hosting_candidates(
@@ -1201,6 +1213,7 @@ fn snapshot_value(app: &App, durable: store::DurableSnapshot, compact: bool) -> 
     snapshot.server_capabilities.push(factory_protocol::project_sync::FACTORY_MERGER_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MERGER_TIMELINE_CAPABILITY.into());
     snapshot.server_capabilities.push(factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY.into());
+    snapshot.server_capabilities.push(factory_core::INTENT_STATE_CAPABILITY.into());
     snapshot
 }
 

@@ -33,6 +33,7 @@ pub(super) fn request(tx: &Transaction<'_>, command: &RunnerCommand, external: &
     tx.execute("INSERT INTO manual_sessions(root_id,stream_id,ticket_id,held,review_source)
         VALUES($1,$2,$3,1,$4) ON CONFLICT(root_id) DO UPDATE SET held=1,review_source=excluded.review_source",
         params![root.to_string(), owner.id.to_string(), ticket.id.to_string(), command.id.to_string()])?;
+    ticket.status = TicketState::HandoffPending;
     ticket.routing_note = PENDING_NOTE.into();
     super::scheduler::save_ticket(tx, &mut ticket)?;
     event(tx, "session.handoff_requested", root.to_string(), &serde_json::json!({"source":command.id}))
@@ -46,7 +47,8 @@ pub(super) fn supersede(tx: &Transaction<'_>, root: CommandId) -> Result<()> {
             "SELECT t.id FROM manual_sessions m JOIN tickets t ON t.id=m.ticket_id WHERE m.root_id=$1",
             [root.to_string()])?.pop();
         if let Some(mut ticket) = ticket {
-            if ticket.status == TicketState::InProgress && ticket.routing_note == PENDING_NOTE {
+            if ticket.status == TicketState::HandoffPending {
+                ticket.status = TicketState::ManualHeld;
                 ticket.routing_note = "OpenCode-Session wird manuell geführt".into();
                 super::scheduler::save_ticket(tx, &mut ticket)?;
             }
@@ -79,7 +81,7 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             if agent.summary.lines().next() == Some(PUBLICATION_PREPARED_PREFIX));
         if command.state != CommandState::Succeeded || !snapshot {
             tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::HandoffBlocked;
             ticket.routing_note = if command.state == CommandState::Failed {
                 "Übergabe blockiert: Turn fehlgeschlagen. Fehler prüfen, „Jetzt implementieren“ wählen und danach erneut an Factory übergeben."
             } else {
@@ -104,7 +106,7 @@ pub(super) fn advance(tx: &Transaction<'_>) -> Result<()> {
             params![command.id.to_string(), FACTORY_HANDOFF_ACTION], |r| r.get(0)).optional()?;
         if receipt.as_deref() != Some("answered") {
             tx.execute("UPDATE manual_sessions SET review_source=NULL WHERE root_id=$1", [root.to_string()])?;
-            ticket.status = TicketState::Blocked;
+            ticket.status = TicketState::HandoffBlocked;
             ticket.routing_note = "Übergabe nicht bestätigt: Tool-Antwort wurde nicht zugestellt. Session fortsetzen und factory_handoff erneut ausführen.".into();
             super::scheduler::save_ticket(tx, &mut ticket)?;
             super::desktop::require_intent_attention(tx, &ticket, &ticket.routing_note)?;

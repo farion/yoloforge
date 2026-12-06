@@ -493,8 +493,8 @@ pub const FACTORY_EXECUTOR_ID: &str = "00000000-0000-4000-8000-000000000001";
 pub const MERGER_ATTEMPTS_EXHAUSTED_NOTE: &str =
     "Merge fehlgeschlagen: Zwei Merger-Versuche ohne bestätigte Übernahme. Der Arbeitsstand bleibt erhalten.";
 pub fn delivery_retry_pending(ticket: &Ticket) -> bool {
-    ticket.status == TicketState::InProgress
-        && matches!(ticket.routing_note.as_str(), SNAPSHOT_RETRY_NOTE | INTEGRATION_RETRY_NOTE | INTEGRATION_WAITING_NOTE)
+    matches!(ticket.status, TicketState::SnapshotRetry | TicketState::IntegrationRetry
+        | TicketState::IntegrationQueued | TicketState::TargetMainPending)
 }
 
 pub fn reviewed_merger(command: &RunnerCommand) -> bool {
@@ -1213,6 +1213,9 @@ pub struct Ticket {
     /// 0 = low, 1 = normal, 2 = high, 3 = urgent.
     pub priority: u8,
     pub status: TicketState,
+    /// Time of the canonical state transition, independent of title/notes.
+    #[serde(default)]
+    pub state_changed_unix_ms: u64,
     pub created_unix_ms: u64,
     pub updated_unix_ms: u64,
 }
@@ -1271,19 +1274,8 @@ pub enum StreamState {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TicketState {
-    Backlog,
-    Ready,
-    InProgress,
-    Blocked,
-    Review,
-    Validating,
-    ReworkQueued,
-    Done,
-    Cancelled,
-}
+mod intent_state;
+pub use intent_state::{TicketState,IntentOverviewColumn,INTENT_STATE_CAPABILITY,INTENT_COMPLETION_VISIBLE_MS};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]

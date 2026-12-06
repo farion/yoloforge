@@ -43,7 +43,7 @@ pub(super) fn resume_after_clarification(
     if e.controller != controller || e.outcome != "awaiting clarification" || e.revision != ticket.revision {
         return Err(StoreError::WorkConflict);
     }
-    ticket.status = TicketState::InProgress;
+    ticket.status = TicketState::RecoveryQueued;
     ticket.routing_note = "Recovery: Rückfrage beantwortet — erneute Diagnose ausstehend".into();
     super::scheduler::save_ticket(tx, ticket)?;
     e.revision = ticket.revision;
@@ -75,6 +75,9 @@ impl Store {
             if ticket.revision != body.expected_revision {
                 return Err(StoreError::RevisionConflict(ticket.revision));
             }
+            if ticket.status==TicketState::StateUnresolved {
+                return Err(StoreError::Invalid("Altzustand im Originalverlauf prüfen und ausdrücklich neu einreihen oder abbrechen; keine automatische Recovery."));
+            }
             if ticket.draft {
                 return Err(StoreError::WorkConflict);
             }
@@ -86,28 +89,29 @@ impl Store {
                 super::structured_storage::problem_from_event_row,
             ).optional()?.ok_or(StoreError::WorkConflict)?;
             if problem.solution == Some(IntentSolution::ReassignSession) {
-                if !matches!(ticket.status, TicketState::Backlog | TicketState::Ready)
+                if !matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
                     || ticket.execution_command.is_some() || ticket.requested_session != Some(body.previous_command) {
                     return Err(StoreError::WorkConflict);
                 }
                 ticket.requested_session = None;
                 ticket.session_prompt_request = None;
+                ticket.status = TicketState::Backlog;
                 ticket.routing_note = "Wartet auf Orchestrator".into();
                 tx.execute("DELETE FROM task_routing WHERE ticket_id=$1", [id.to_string()])?;
                 super::scheduler::save_ticket(tx, &mut ticket)?;
                 event(tx, "intent.solution_accepted", id.to_string(), &problem)?;
                 return Ok(ticket);
             }
-            if !matches!(ticket.status, TicketState::Blocked | TicketState::InProgress)
+            if !matches!(ticket.status.lifecycle(), TicketState::Blocked | TicketState::InProgress)
                 || ticket.execution_command != Some(body.previous_command) {
                 return Err(StoreError::WorkConflict);
             }
             let failed = command(tx, body.previous_command)?;
             match problem.solution {
-                Some(IntentSolution::RetryIntegration) if ticket.routing_note == INTEGRATION_CHECKOUT_BLOCKED_NOTE
+                Some(IntentSolution::RetryIntegration) if ticket.status == TicketState::IntegrationCheckoutBlocked
                     && super::merger::reviewed_source(tx, &failed)?.is_some() =>
                 {
-                    ticket.status = TicketState::InProgress;
+                    ticket.status = TicketState::IntegrationCheckoutResume;
                     ticket.routing_note = INTEGRATION_CHECKOUT_RESUME_NOTE.into();
                     super::delivery::clear(tx, ticket.id, "integration")?;
                     super::scheduler::save_ticket(tx, &mut ticket)?;
@@ -240,8 +244,8 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
     let commands=super::command_storage::for_ids(tx,&cmd_ids)?;
     for (((_,_,previous),failed),mut t) in rows.into_iter().zip(commands).zip(super::relational::tickets_for_ids(tx,&ids)?) {
         let agent = failed.kind == CommandKind::RunAgent;
-        if t.draft
-            || !(t.status == TicketState::InProgress || (agent && t.status == TicketState::Blocked))
+        if t.draft || t.status==TicketState::StateUnresolved
+            || !(t.status==TicketState::RecoveryQueued || t.status.lifecycle() == TicketState::InProgress || (agent && t.status.lifecycle() == TicketState::Blocked))
             || t.execution_command != Some(failed.id)
             || (agent && (failed.requires_target_git() || failed.agent_spec.as_ref().is_none_or(|s| s.read_only)
                 || super::question_orchestrator::requests_interview(t.prompt.as_deref().unwrap_or(&t.description))))
@@ -339,7 +343,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                     Some(Decision::Clarify { question }) if clarification.is_none()
                         && super::questions::valid_clarification(&question) =>
                     {
-                        t.status = TicketState::Blocked;
+                        t.status = TicketState::RecoveryNeedsReply;
                         t.routing_note = "Recovery wartet auf Antwort".into();
                         super::scheduler::save_ticket(tx, &mut t)?;
                         super::questions::request_clarification(tx, &t, &c, "Recovery", question.trim())?;
@@ -396,7 +400,7 @@ pub(super) fn tick(tx: &Transaction<'_>, p: &SchedulerPolicy) -> Result<()> {
                             runner = owner.runner_id, evidence = serde_json::to_string(&failed.result)?, plan = prompt));
                         repair.created_unix_ms = super::super::unix_ms();
                         repair.updated_unix_ms = repair.created_unix_ms;
-                        super::relational::save_ticket(tx,&repair)?;
+                        super::relational::save_ticket(tx,&mut repair)?;
                         // Preserve the original explicit model/skill/MCP scope.
                         if let Some(models) = super::catalog_storage::load_task_models(tx,t.id)? {
                             super::catalog_storage::save_task_models(tx,repair.id,&models)?;

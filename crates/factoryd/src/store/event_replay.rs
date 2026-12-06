@@ -947,6 +947,7 @@ fn legacy_value(identity: &str, nodes: &[super::FlatNode]) -> anyhow::Result<V> 
 /// available for an explicit adapter on the next attempt.
 pub(super) fn migrate(tx: &Transaction<'_>) -> anyhow::Result<()> {
     tx.execute_batch(include_str!("../../postgres/078_event_replay.sql"))?;
+    tx.execute_batch(include_str!("../../postgres/086_intent_state_time.sql"))?;
     let negative:Option<String>=tx.query_row("SELECT sequence::text FROM events WHERE sequence<0 ORDER BY sequence LIMIT 1",
         [],|r|r.get(0)).optional()?;
     anyhow::ensure!(negative.is_none(),

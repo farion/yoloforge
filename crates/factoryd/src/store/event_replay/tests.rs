@@ -60,6 +60,7 @@ fn every_historical_header_reference_rejects_duplicate_missing_and_changed_sourc
     let db=Connection::open_test(":memory:").unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     let mut sequence=0u64;
     let mut sources=std::collections::BTreeSet::new();
     for schema in SCHEMAS {
@@ -101,6 +102,7 @@ fn archive_file_replays_closed_blob_metadata_exactly() {
     let db=Connection::open_test(":memory:").unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     let blob=ArchiveBlob {
         sha256:"a".repeat(64),bytes:u64::MAX,uri:"file:///原始".into(),
         name:"original\0.bin".into(),mime:"application/octet-stream".into(),
@@ -161,6 +163,7 @@ fn replay_retains_original_versions_after_updates_deletion_and_reopen() {
     let mut db=Connection::open_test(&path).unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     let original=ticket();
     let q=question();
     add_event(&db,1,"ticket.created",&original).unwrap();
@@ -212,6 +215,7 @@ fn event_context_retains_nul_reason_without_a_second_payload_copy() {
     let db=Connection::open_test(":memory:").unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     let problem=json!({"ticket_id":TicketId::new(),"command_id":CommandId::new(),
         "reason":"original\0\\000原始","solution":null,"mcp":null});
     add_event(&db,1,"intent.attention_required",&problem).unwrap();
@@ -276,6 +280,7 @@ fn checkpoint_and_discussion_transport_documents_have_typed_historical_relations
     let db=Connection::open_test(":memory:").unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     let context=CheckpointContext {project_id:ProjectId::new(),stream_id:StreamId::new(),
         goal:"original\0".into(),ticket_ids:vec![TicketId::new(),TicketId::new()],branch:"main".into(),
         predecessor_checkpoint:None,profile:ExecutionProfile::default(),knowledge:"原始\0".into(),
@@ -348,6 +353,7 @@ fn failed_child_write_rolls_back_header_and_all_prior_children() {
     let db=Connection::open_test(":memory:").unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     db.execute_batch("ALTER TABLE history_question_answer_selections
         ADD CONSTRAINT reject_selected_original CHECK(record_root_value<>decode('00','hex'))").unwrap();
     assert!(add_event(&db,1,"question.created",&question()).is_err());
@@ -548,6 +554,7 @@ fn bounded_event_pages_use_fixed_batches_and_indexed_historical_references() {
     let db=Connection::open_test(":memory:").unwrap();
     base(&db);
     db.execute_batch(include_str!("../../../postgres/078_event_replay.sql")).unwrap();
+    db.execute_batch(include_str!("../../../postgres/086_intent_state_time.sql")).unwrap();
     let original=ticket();
     for sequence in 1..=1024 {add_event(&db,sequence,"ticket.updated",&original).unwrap();}
     let mut counts=Vec::new();

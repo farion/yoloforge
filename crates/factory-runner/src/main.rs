@@ -735,6 +735,7 @@ fn registration_capabilities(managed: bool) -> Vec<String> {
         LOCAL_PROJECT_CAPABILITY,
         factory_protocol::project_sync::REPAIR_CAPABILITY,
         factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY,
+        INTENT_STATE_CAPABILITY,
     ]
     .into_iter()
     .chain(managed.then_some([
@@ -757,12 +758,17 @@ fn legacy_registration_capabilities(capabilities: &mut Vec<String>) {
             && capability != factory_protocol::project_sync::REPAIR_CAPABILITY
             && capability != factory_protocol::project_sync::CHECKOUT_VERIFICATION_CAPABILITY
             && capability != factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY
+            && capability != INTENT_STATE_CAPABILITY
     });
 }
 
 fn fit_registration_to_v018(capabilities: &mut Vec<String>) -> bool {
     if capabilities.len() <= 18 {
         return false;
+    }
+    if let Some(index)=capabilities.iter().position(|capability|capability==INTENT_STATE_CAPABILITY) {
+        capabilities.remove(index);
+        if capabilities.len()<=18 {return true;}
     }
     if let Some(index)=capabilities.iter().position(|capability|
         capability==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY) {
@@ -1292,7 +1298,8 @@ async fn run(mut args: Args) -> Result<()> {
                 delay = Duration::from_secs(3);
             }
             Err(error @ ClientError::Http { .. }) | Err(error @ ClientError::InvalidResponse)
-                | Err(error @ ClientError::DesktopReadTooLarge) => {
+                | Err(error @ ClientError::DesktopReadTooLarge)
+                | Err(error @ ClientError::UnsupportedIntentState) => {
                 return Err(anyhow::Error::new(error).context(if registration.is_some() {
                     "Factory rejected the runner heartbeat"
                 } else {
@@ -1340,6 +1347,7 @@ mod startup_identity_tests {
             let mut capabilities = registration_capabilities(managed);
             assert!(capabilities.len() <= 32);
             assert!(capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
+            assert!(capabilities.iter().any(|cap|cap==INTENT_STATE_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == factory_protocol::project_sync::REPAIR_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == TARGET_GIT_CAPABILITY));
             assert!(capabilities.iter().any(|cap| cap == MERGER_CAPABILITY));
@@ -1353,6 +1361,7 @@ mod startup_identity_tests {
             assert!(!capabilities.iter().any(|cap| cap == factory_protocol::directs::CAPABILITY));
             assert!(!capabilities.iter().any(|cap| cap == AUTOMATIC_CHECKPOINT_CAPABILITY));
             assert!(!capabilities.iter().any(|cap|cap==factory_protocol::project_sync::MAIN_DELIVERY_CAPABILITY));
+            assert!(!capabilities.iter().any(|cap|cap==INTENT_STATE_CAPABILITY));
         }
     }
 

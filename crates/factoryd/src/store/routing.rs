@@ -148,7 +148,9 @@ fn project_path_access_denied(error: &str) -> bool {
 
 pub(super) fn note(tx: &Transaction<'_>, t: &mut Ticket, text: &str) -> Result<()> {
     let text = clip(text, 1024);
-    if t.routing_note == text {
+    let unchanged:bool=tx.query_row("SELECT status=$2 FROM tickets WHERE id=$1",
+        params![t.id.to_string(),t.status.code()],|r|r.get(0))?;
+    if t.routing_note == text && unchanged {
         return Ok(());
     }
     t.routing_note = text;
@@ -192,7 +194,7 @@ pub(super) fn answer_clarification(
     let Some(mut ticket) = ticket else { return Ok(false); };
     if value.state != QuestionState::Pending || ticket.draft || ticket.execution_command.is_some()
         || ticket.requested_session.is_some()
-        || !matches!(ticket.status, TicketState::Backlog | TicketState::Ready)
+        || !matches!(ticket.status.lifecycle(), TicketState::Backlog | TicketState::Ready)
     {
         return Err(StoreError::WorkConflict);
     }
@@ -330,10 +332,12 @@ pub(super) fn route(
         [t.id.to_string()], |row| row.get(0))?;
     let explicit = super::manual_sessions::pending_discussion_action(tx, t.id)?;
     if explicit.as_deref() == Some("discussion.restart") {
+        t.status=TicketState::DiscussionQueued;
         note(tx, t, DISCUSSION_OPEN_NOTE)?;
         return Ok(Route::Discussion);
     }
     if explicit.as_deref() == Some("discussion.implement") {
+        t.status=TicketState::ImplementationQueued;
         note(tx, t, IMPLEMENT_DISCUSSION)?;
         return Ok(Route::New);
     }
@@ -387,6 +391,7 @@ fn evaluate(
     if let Some(model) = pins.as_ref().and_then(|m| m.implementer.as_ref()).filter(|_| !title_only) {
         match super::models::require_available(tx, model) {
             Err(StoreError::Invalid(reason)) => {
+                if !title_only {t.status=TicketState::DispatchBlocked;}
                 note(tx, t, reason)?;
                 return Ok(Route::Pending);
             }
@@ -401,6 +406,7 @@ fn evaluate(
     if let Some(model) = orchestrator {
         match super::models::require_available(tx, model) {
             Err(StoreError::Invalid(reason)) => {
+                if !title_only {t.status=TicketState::DispatchBlocked;}
                 note(tx, t, reason)?;
                 return Ok(Route::Pending);
             }
@@ -527,10 +533,12 @@ fn evaluate(
                 return Ok(Route::New);
             }
             Some(Decision::Discussion { .. }) => {
+                t.status=TicketState::DiscussionQueued;
                 note(tx, t, DISCUSSION_OPEN_NOTE)?;
                 return Ok(Route::Discussion);
             }
             Some(Decision::New { reason }) => {
+                t.status=TicketState::Ready;
                 note(tx, t, &format!("Orchestrator: neue Session. {reason}"))?;
                 return Ok(Route::New);
             }
@@ -558,6 +566,7 @@ fn evaluate(
                 return Ok(Route::New);
             }
             Some(Decision::Defer { reason }) => {
+                t.status=TicketState::DispatchWaiting;
                 note(tx, t, &format!("Orchestrator wartet: {reason}"))?;
                 return Ok(Route::Pending);
             }
@@ -593,6 +602,7 @@ fn evaluate(
                 } else {
                     "Orchestrator: Ungültige Entscheidung; wird erneut angefragt."
                 };
+                t.status=TicketState::DispatchRetry;
                 note(tx, t, reason)?;
             }
         }
@@ -648,6 +658,7 @@ fn evaluate(
     let busy:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM commands WHERE stream_id=$1 AND state IN ('pending','accepted'))",[owner.id.to_string()],|r|r.get(0))?;
     if !title_only { super::supervisor::ensure_automatic(tx, t.project_id, owner.id)?; }
     if busy {
+        if !title_only {t.status=TicketState::Dispatching;}
         note(tx, t, "Wartet auf laufenden Orchestrator")?;
         return Ok(Route::Pending);
     }
@@ -691,15 +702,21 @@ fn evaluate(
                 true,
             )?;
         }
+        if !title_only {
+            t.status=if retry {TicketState::DispatchPreparing}
+                else if path_denied || last.as_ref().is_some_and(|(state,_,_)|state=="cancelled") {
+                    TicketState::DispatchBlocked
+                } else {TicketState::DispatchRetry};
+        }
         note(
             tx,
             t,
             if retry {
                 "Orchestrator wird vorbereitet"
             } else if path_denied {
-                "Orchestrator wartet: Runner hat keinen Zugriff auf den Projektpfad"
+                "Orchestrator blockiert: Runner hat keinen Zugriff auf den Projektpfad. Pfad und Zugriffsrechte auf dem zugeordneten Runner korrigieren; danach wird automatisch erneut geprüft."
             } else if last.is_some_and(|(state, _, _)| state == "cancelled") {
-                "Orchestrator-Vorbereitung wurde abgebrochen"
+                "Orchestrator-Vorbereitung wurde abgebrochen. Runner und Projektzuordnung prüfen und den Intent ausdrücklich erneut einreihen."
             } else {
                 "Orchestrator-Vorbereitung fehlgeschlagen; erneuter Versuch folgt automatisch"
             },
@@ -707,8 +724,9 @@ fn evaluate(
         return Ok(Route::Pending);
     }
     if orchestrator.is_none() && (project.profile.provider_id.is_empty() || project.profile.model_id.is_empty()) {
-        let reason = "Orchestrator wartet: Im Ausführungsprofil fehlt ein Modell";
-        if !title_only && t.routing_note != reason {
+        let reason = "Orchestrator benötigt ein Modell. Unter Default-Modelle das Orchestrator-Modell beziehungsweise den Zugang konfigurieren; danach wird automatisch erneut geprüft.";
+        if !title_only {
+            t.status=TicketState::DispatchBlocked;
             note(tx, t, reason)?;
             event(tx, "scheduler.blocked", t.id.to_string(),
                 &serde_json::json!({"reason": reason, "missing_model": true}))?;
@@ -768,6 +786,7 @@ fn evaluate(
     )?;
     event(tx, if title_only { "task.title_run" } else { "task.routing_run" },
         t.id.to_string(), &serde_json::json!({"command_id": c.id}))?;
+    if !title_only {t.status=TicketState::Dispatching;}
     note(tx, t, "Orchestrator entscheidet ueber die Session")?;
     Ok(Route::Pending)
 }
@@ -875,7 +894,7 @@ pub(super) fn continue_task(
             let prepare:String=tx.query_row("SELECT id FROM commands WHERE stream_id=$1 AND state='succeeded' AND kind='prepare_workspace' ORDER BY rowid DESC NULLS LAST LIMIT 1",[owner.id.to_string()],|r|r.get(0))?;
             tx.execute("INSERT INTO scheduler_runs(ticket_id,stream_id,prepare_id,prompt,agent_id) VALUES($1,$2,$3,$4,$5)",params![t.id.to_string(),owner.id.to_string(),prepare,prompt,c.id.to_string()])?;
             t.execution_command = Some(c.id);
-            t.status = TicketState::InProgress;
+            t.status = TicketState::ImplementationStarting;
             note(tx, t, "Prompt an ausgewaehlte Session uebergeben")?;
             tx.execute_batch("RELEASE routed_continue")?;
             Ok(Some(owner.runner_id))
@@ -918,13 +937,12 @@ pub(super) fn check_fixed_session(tx: &Transaction<'_>, ticket: &mut Ticket) -> 
 
 fn unusable_session(tx: &Transaction<'_>, ticket: &mut Ticket, root: CommandId) -> Result<()> {
     if ticket.requested_session == Some(root) {
+        ticket.status=TicketState::WaitingSession;
         let reason = "Die gewählte Session kann nicht mehr fortgesetzt werden. Der Orchestrator kann eine andere Session wählen.";
         note(tx, ticket, reason)?;
         super::desktop::report_intent_problem(tx, ticket, reason, Some(IntentSolution::ReassignSession))
     } else {
-        if let Some(raw) = tx.query_row("SELECT data FROM task_routing WHERE ticket_id=$1",
-            [ticket.id.to_string()], |row| row.get::<_, String>(0)).optional()? {
-            let mut evaluation: Evaluation = serde_json::from_str(&raw)?;
+        if let Some(mut evaluation) = super::workflow_storage::load_routing_evaluation(tx,ticket.id,false)? {
             evaluation.decision = Some(Decision::New { reason: "Previous session is no longer reusable".into() });
             save(tx, ticket.id, &evaluation)?;
         }

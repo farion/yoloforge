@@ -1,0 +1,71 @@
+use crate::desktop_reads::IntentRow;
+use factory_core::*;
+
+fn row(state:TicketState)->IntentRow {
+    IntentRow {id:TicketId::new(),project_id:ProjectId::new(),revision:Revision(1),
+        key:"STATE-1".into(),title:"One canonical state".into(),intent_title:None,
+        has_prompt:false,preview:String::new(),status:state,draft:state==TicketState::Draft,
+        execution_command:None,requested_session:None,routing_note:String::new(),priority:1,
+        created_unix_ms:1,updated_unix_ms:2,state_changed_unix_ms:2,attachment_count:0}
+}
+
+#[test]
+fn list_transport_does_not_infer_state_actions_or_column_from_explanation() {
+    for &state in TicketState::ALL {
+        let mut metadata=row(state);
+        for prose in ["Diskussion offen","Ergebnis im Ziel-main bestätigt.",
+            "Reviewer: Validierung blockiert","This is arbitrary explanatory text."] {
+            metadata.routing_note=prose.into();
+            let wire=serde_json::to_vec(&metadata).unwrap();
+            assert!(wire.len()<200_000);
+            let restored:IntentRow=serde_json::from_slice(&wire).unwrap();
+            assert_eq!(restored.status,state);
+            let ticket=restored.list_ticket();
+            assert_eq!(ticket.status,state);
+            assert_eq!(ticket.status.overview(),state.overview());
+            assert_eq!(ticket.status.actions(),state.actions());
+        }
+    }
+}
+
+#[test]
+fn missing_or_unknown_canonical_state_never_falls_back_to_free_text() {
+    let mut value=serde_json::to_value(row(TicketState::DiscussionNeedsDecision)).unwrap();
+    value["routing_note"]=serde_json::json!("Diskussion offen");
+    value["status"]=serde_json::json!("unsupported_state_v99");
+    assert!(serde_json::from_value::<IntentRow>(value.clone()).is_err());
+    value.as_object_mut().unwrap().remove("status");
+    assert!(serde_json::from_value::<IntentRow>(value).is_err());
+}
+
+#[test]
+fn discussion_decision_permissions_are_identical_for_all_callers() {
+    use crate::{DiscussionAction,IntentAction};
+    for &state in TicketState::ALL {
+        assert_eq!(DiscussionAction::Close.permitted_by(state),state==TicketState::DiscussionNeedsDecision);
+        assert_eq!(DiscussionAction::Implement.permitted_by(state),state==TicketState::DiscussionNeedsDecision);
+        assert_eq!(DiscussionAction::Resume.permitted_by(state),state==TicketState::DiscussionClosed);
+        assert_eq!(IntentAction::Requeue.permitted_by(state),
+            state.permits("enqueue") || state.permits("reopen") || state.permits("retry"));
+        assert_eq!(IntentAction::Implement.permitted_by(state),
+            state.permits("implement") || state.permits("retry") || state.permits("reopen"));
+        assert_eq!(IntentAction::Validate.permitted_by(state),state.permits("validate"));
+        assert_eq!(IntentAction::Merge.permitted_by(state),state.permits("approve"));
+    }
+}
+
+#[test]
+#[cfg(feature="client")]
+fn old_or_unknown_state_envelopes_get_an_explicit_upgrade_error_before_row_decode() {
+    use crate::client::{validate_intent_state_envelope,ClientError};
+    let mut envelope=serde_json::json!({"snapshot":{"server_capabilities":[]},
+        "rows":[{"status":"in_progress"}]});
+    let check=|value:&serde_json::Value|validate_intent_state_envelope(&serde_json::to_vec(value).unwrap());
+    assert!(matches!(check(&envelope),Err(ClientError::UnsupportedIntentState)));
+    envelope["snapshot"]["server_capabilities"]=serde_json::json!([INTENT_STATE_CAPABILITY]);
+    assert!(matches!(check(&envelope),Err(ClientError::UnsupportedIntentState)));
+    envelope["rows"][0]["state_changed_unix_ms"]=serde_json::json!(42);
+    assert!(check(&envelope).is_ok());
+    envelope["rows"][0]["status"]=serde_json::json!("future_state");
+    assert!(matches!(check(&envelope),Err(ClientError::UnsupportedIntentState)));
+}
