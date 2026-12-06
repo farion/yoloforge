@@ -7,6 +7,7 @@ Freitext ist kein Eingang dieses Vertrags.
 **Implementierungsstatus:** Gemeinsamer Vertrag für Factory/API, Runner,
 Desktop-GUI und Android, durch Vertrags- und Ablaufprüfungen abgesichert.
 Schema 91 trennt Factory-Integration von lokalen Kopien und Runner-Abgleichen.
+Schema 92 unterscheidet wartende, startende, laufende und wiederhergestellte Reviews.
 
 `Erledigt` zeigt bestätigte Abschlüsse für höchstens 120.000 ms ab
 `state_changed_unix_ms` (bei zukünftiger Serverzeit ab erster Beobachtung).
@@ -23,7 +24,7 @@ ist dafür keine Voraussetzung und kann diesen Abschluss nicht zurückstufen.
 `target_main_pending` gelesen. Lokale Änderungen werden ausschließlich
 nach ausdrücklichem Einreichen zur Factory übertragen.
 
-Erforderliches koordiniertes Update: Factory/API (Schema 91),
+Erforderliches koordiniertes Update: Factory/API (Schema 92),
 Desktop-GUI und Android. Alte Zustandsverträge werden ausdrücklich
 abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 
@@ -35,6 +36,11 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `blocked` | Blockiert | Blocked | Implementer |
 | `review` | Wartet auf Review | Waiting for review | Validierung |
 | `validating` | In Validierung | In validation | Validierung |
+| `validation_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung |
+| `validation_starting` | Reviewer wird gestartet | Starting Reviewer | Validierung |
+| `validation_recovering` | Reviewer wird wiederhergestellt | Recovering Reviewer | Validierung |
+| `validation_needs_reply` | Reviewer benötigt Antwort | Reviewer needs a reply | Validierung |
+| `validation_finalizing` | Review wird gespeichert | Saving review | Validierung |
 | `rework_queued` | Nacharbeit hat Vorrang | Rework takes priority | Implementer |
 | `done` | Abgeschlossen | Completed | Erledigt (2 Minuten) |
 | `cancelled` | Abgebrochen | Cancelled | Nicht im Overview |
@@ -63,7 +69,7 @@ abgewiesen; kein Freitext- oder Vollsnapshot-Fallback.
 | `handoff_pending` | Übergabe an Factory läuft | Handing over to Factory | Implementer |
 | `handoff_blocked` | Übergabe blockiert | Handoff blocked | Implementer |
 | `snapshot_retry` | Review-Snapshot wird erneut gesichert | Retrying review snapshot | Validierung |
-| `validation_manual_queued` | Validierung eingereiht | Validation queued | Validierung |
+| `validation_manual_queued` | Wartet auf Reviewer | Waiting for Reviewer | Validierung |
 | `validation_blocked` | Validierung blockiert | Validation blocked | Validierung |
 | `validation_exhausted` | Nacharbeit benötigt Entscheidung | Rework needs a decision | Validierung |
 | `integration_queued` | Reintegrieren | Reintegrating | Validierung |

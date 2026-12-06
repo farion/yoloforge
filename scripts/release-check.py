@@ -47,9 +47,12 @@ def main():
         ["cargo", "check", "--locked", "--workspace", "--all-targets"],
         ["cargo", "test", "--locked", "-p", "factory-core", "--lib", "intent_state::tests"],
         ["cargo", "test", "--locked", "-p", "factory-protocol", "--lib"],
+        ["cargo", "test", "--locked", "-p", "factory-runner", "--bin", "factory-runner", "agent::tests::"],
+        ["cargo", "test", "--locked", "-p", "factoryd", "--lib", "stateless_review_status"],
         ["cargo", "test", "--locked", "-p", "factoryd", "--lib", "store::main_delivery::tests::"],
         ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "project_sync_view::tests::"],
         ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "project_merger_view::tests::"],
+        ["cargo", "test", "--locked", "-p", "factory-gui", "--bin", "yoloforge-gui", "reviewer_queue_start_and_recovery"],
         ["cargo", "build", "--locked", "--release", "-p", "factoryd", "-p", "factory-runner", "-p", "factory-gui"],
         ["./gradlew", "--no-daemon", ":app:testDebugUnitTest", ":app:assembleDebug", ":app:lintDebug"],
     ]

@@ -191,7 +191,7 @@ fn concurrent_ticks_respect_parallelism_and_resume_without_a_legacy_start_budget
     s.scheduler_tick().unwrap();
     let review_pending = s.snapshot().unwrap();
     assert_eq!(review_pending.tickets.iter().find(|t| t.id == tickets[0].id).unwrap().status,
-        TicketState::Validating);
+        TicketState::ValidationQueued);
     assert!(review_pending.tickets.iter().find(|t| t.id == tickets[2].id).unwrap().execution_command.is_none());
     let workspace = review_pending.commands.iter().find(|c|
         c.kind == CommandKind::PrepareWorkspace && c.state == CommandState::Pending).unwrap();

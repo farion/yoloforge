@@ -216,6 +216,13 @@ async fn process_steering(
 
 const INACTIVE_RESULT_GRACE_MS: u64 = 10_000;
 
+// Only an isolated, tool-denied review is safe to repeat automatically.
+// Never apply this to workers, discussions, or continuation sessions.
+fn restartable_reviewer(spec: &AgentSpec) -> bool {
+    spec.role == "reviewer" && spec.read_only && !spec.discussion
+        && spec.continuation.is_none() && !spec.manual_turn
+}
+
 fn record_idle_observation(journal: &Journal, record: &mut Record, idle: bool) -> Result<bool> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64;
     let execution = record.agent.as_mut().context("Execution record missing")?;
@@ -653,9 +660,16 @@ async fn advance(
             record.question_snapshot = Some(Vec::new());
         }
         ensure!(
-            !execution.session_attempted,
+            !execution.session_attempted || restartable_reviewer(spec),
             "Session creation outcome unknown or session removed"
         );
+        // A successful GET returned 404 (not a failed observation). A review
+        // cannot change the checkout, so rebuild its deterministic session and
+        // admit the review again. Attempt flags remain monotonic, including
+        // during recovery; never erase a delivery boundary from the journal.
+        if execution.session_attempted {
+            ensure!(!client.active(&session_id).await?, "Reviewer session is still active");
+        }
         record.agent.as_mut().unwrap().session_attempted = true;
         tokio::task::block_in_place(|| journal.save(record))?;
         client
@@ -910,7 +924,7 @@ async fn advance(
             .await?;
         return Ok(progress(
             &command,
-            AgentPhase::Running,
+            if restartable_reviewer(spec) {AgentPhase::Starting} else {AgentPhase::Running},
             "Prompt durably admitted",
         ));
     }
@@ -919,6 +933,7 @@ async fn advance(
         .as_ref()
         .and_then(|m| m.pointer("/time/created"))
         .and_then(|v| v.as_f64());
+    let mut prompt_queued = false;
     let admitted = if let Some(message) = &message {
         ensure!(
             message["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt) && message["type"] == "user",
@@ -943,6 +958,7 @@ async fn advance(
             .iter()
             .find(|m| m["id"] == message_id);
         if let Some(pending) = pending {
+            prompt_queued = true;
             ensure!(
                 pending["payload"]["text"] == execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
                 "Inbox prompt differs"
@@ -1034,6 +1050,25 @@ async fn advance(
             AgentPhase::Running,
             "OpenCode execution active",
         ));
+    }
+    if prompt_queued {
+        record_idle_observation(journal, record, false)?;
+        return Ok(progress(&command, AgentPhase::Starting, "Prompt wartet in der OpenCode-Warteschlange"));
+    }
+    if !admitted && restartable_reviewer(spec) {
+        ensure!(session["permissions"] == serde_json::json!([{"action":"*","resource":"*","effect":"deny"}]),
+            "Reviewer recovery requires native tool-denied permissions");
+        if record_idle_observation(journal, record, true)? {
+            record_idle_observation(journal, record, false)?;
+            // Repeat only the immutable, tool-denied review with its SAME
+            // message ID. A lost reply is reconciled on the next step.
+            client.prompt_with_materialized_files(&session_id,&message_id,
+                execution.input_prompt.as_deref().unwrap_or(&spec.prompt),
+                &spec.images,&spec.files,false).await?;
+            return Ok(progress(&command, AgentPhase::Starting, "Reviewer-Prompt erneut bereitgestellt"));
+        }
+        return Ok(progress(&command, AgentPhase::Unknown,
+            "Reviewer-Prompt fehlt in der inaktiven Session; automatische Wiederherstellung"));
     }
     ensure!(
         admitted,
@@ -1443,7 +1478,7 @@ mod tests {
         } else if path == "/api/model/default" {
             json!({"location":{"directory":"/prepared"},"data":{"providerID":"openai","id":if mode==0 {"test"}else{"changed-default"}}})
         } else if path == "/api/session/active" {
-            if matches!(mode, 6 | 15) {
+            if matches!(mode, 6 | 15 | 17) {
                 json!({"data":{id.clone():{}}})
             } else {
                 json!({"data":{}})
@@ -1454,6 +1489,7 @@ mod tests {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"id":id,"title":"OpenCode: Implement archive capture","metadata":{"factory_command":fake.command.id},"location":{"directory":"/prepared"},
+                "permissions":if spec.read_only {json!([{"action":"*","resource":"*","effect":"deny"}])}else{json!(null)},
                 "model":{"providerID":spec.profile.provider_id,"id":spec.profile.model_id},"outcome":if matches!(mode,4|6|7|8) {"interrupted"} else {"succeeded"}}})
         } else if path.ends_with("/form") && mode == 9 {
             json!({"data":[{"id":"frm_waiting","sessionID":id,"fields":[{"key":"q0","type":"string","title":"Your decision"}]}]})
@@ -1464,8 +1500,10 @@ mod tests {
             return axum::http::StatusCode::NOT_FOUND.into_response();
         } else if path.ends_with("/inbox") && mode == 7 {
             json!({"data":[{"id":"msg_pending"}]})
+        } else if path.ends_with("/inbox") && mode == 16 {
+            json!({"data":[{"id":agent_message_id(fake.command.id),"payload":{"text":spec.prompt}}]})
         } else if path.ends_with(&format!("/message/{}", agent_message_id(fake.command.id))) {
-            if matches!(mode, 1 | 8) {
+            if matches!(mode, 1 | 8 | 16 | 17) {
                 return axum::http::StatusCode::NOT_FOUND.into_response();
             }
             json!({"data":{"type":"user","text":if mode==3 {"different"} else {&spec.prompt}}})
@@ -1482,17 +1520,21 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn connection_hiccup_preserves_confirmed_execution_and_never_reposts() {
-        reconcile(false).await;
+        reconcile(false, false).await;
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn restart_reconciles_uncertain_session_and_prompt_without_reposting() {
-        reconcile(false).await;
+        reconcile(false, false).await;
     }
     #[tokio::test(flavor = "multi_thread")]
     async fn missing_explicit_model_never_uses_default_even_after_restart() {
-        reconcile(true).await;
+        reconcile(true, false).await;
     }
-    async fn reconcile(automatic_model: bool) {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reviewer_recovers_missing_session_and_unadmitted_prompt_without_replaying_workers() {
+        reconcile(false, true).await;
+    }
+    async fn reconcile(automatic_model: bool, reviewer: bool) {
         let dir = tempfile::tempdir().unwrap();
         let runner = RunnerId::new();
         let stream = StreamId::new();
@@ -1541,6 +1583,11 @@ mod tests {
             created_unix_ms: 1,
         };
         let mode = Arc::new(AtomicUsize::new(0));
+        if reviewer {
+            let spec=command.agent_spec.as_mut().unwrap();
+            spec.role="reviewer".into();
+            spec.read_only=true;
+        }
         let posts = Arc::new(AtomicUsize::new(0));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
@@ -1621,6 +1668,50 @@ mod tests {
         };
         record.command.agent_progress=Some(progress(&record.command,AgentPhase::Running,"Native execution confirmed"));
         journal.save(&record).unwrap();
+        if reviewer {
+            // A failed observation is never permission to recreate a session.
+            mode.store(14,Ordering::SeqCst);
+            assert!(step(&journal,&mut record,&args,None).await.is_err());
+            assert!(record.agent.as_ref().unwrap().prompt_attempted);
+            assert_eq!(posts.load(Ordering::SeqCst),0);
+            mode.store(0,Ordering::SeqCst);
+            // Fake rejects POST. Attempt boundaries must remain immutable.
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Unknown);
+            assert!(record.agent.as_ref().unwrap().prompt_attempted);
+            assert_eq!(posts.load(Ordering::SeqCst),1);
+            assert!(journal.receive(record.command.clone()).unwrap().agent.unwrap().prompt_attempted);
+            // Existing idle session with neither message nor inbox admission.
+            record.agent.as_mut().unwrap().prompt_attempted=true;
+            record.agent.as_mut().unwrap().idle_without_result_since_ms=None;
+            mode.store(1,Ordering::SeqCst);
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Unknown);
+            assert!(record.agent.as_ref().unwrap().prompt_attempted,"Grace period avoids racing projection");
+            record.agent.as_mut().unwrap().idle_without_result_since_ms=Some(1);
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Unknown);
+            assert!(record.agent.as_ref().unwrap().prompt_attempted);
+            assert_eq!(posts.load(Ordering::SeqCst),2);
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Unknown);
+            assert_eq!(posts.load(Ordering::SeqCst),2,"Observe a lost reply before another retry");
+            record.agent.as_mut().unwrap().idle_without_result_since_ms=Some(1);
+            mode.store(16,Ordering::SeqCst);
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Starting);
+            assert_eq!(posts.load(Ordering::SeqCst),2,"A queued review must never be resubmitted");
+            mode.store(17,Ordering::SeqCst);
+            assert_eq!(step(&journal,&mut record,&args,None).await.unwrap().phase,AgentPhase::Running);
+            assert_eq!(posts.load(Ordering::SeqCst),2,"An active review must never be resubmitted");
+            let mut spec=record.command.agent_spec.clone().unwrap();
+            assert!(restartable_reviewer(&spec));
+            spec.read_only=false;
+            assert!(!restartable_reviewer(&spec));
+            spec.read_only=true;
+            spec.discussion=true;
+            assert!(!restartable_reviewer(&spec));
+            spec.discussion=false;
+            spec.continuation=Some(SessionContinuation {root_command_id:CommandId::new(),previous_command_id:CommandId::new()});
+            assert!(!restartable_reviewer(&spec));
+            server.abort();
+            return;
+        }
         let before=serde_json::to_value(&record.command.agent_progress).unwrap();
         let registration = args.opencode_registration.as_ref().unwrap();
         let credentials = std::fs::read(registration).unwrap();

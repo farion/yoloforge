@@ -5,7 +5,7 @@
 # attention_lifecycles=Blocked
 # attention_states=DispatchBlocked,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsDecision
 # tone_neutral=Draft,Done,Cancelled,DiscussionClosed,TargetMainConfirmed
-# tone_warning=DispatchWaiting,DispatchRetry,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsReply,DiscussionNeedsDecision,DiscussionUncertain,ImplementationNeedsReply,ImplementationUncertain,TargetMainPending,IntegrationCheckoutBlocked,LegacyFactoryConfirmed,RecoveryNeedsReply
+# tone_warning=DispatchWaiting,DispatchRetry,WaitingRunner,WaitingSource,WaitingSession,DiscussionNeedsReply,DiscussionNeedsDecision,DiscussionUncertain,ImplementationNeedsReply,ImplementationUncertain,TargetMainPending,IntegrationCheckoutBlocked,LegacyFactoryConfirmed,RecoveryNeedsReply,ValidationQueued,ValidationRecovering,ValidationNeedsReply,ValidationManualQueued
 # tone_error=Blocked,DispatchBlocked,HandoffBlocked,ValidationBlocked,ValidationExhausted,MergerExhausted,StateUnresolved
 # code	Rust variant	lifecycle	Overview	Deutsch	English	actions
 backlog	Backlog	Backlog	Orchestrator	Eingereiht	Queued	edit,enqueue,implement,cancel
@@ -14,6 +14,11 @@ in_progress	InProgress	InProgress	Implementer	Implementieren	Implementing	prompt
 blocked	Blocked	Blocked	Implementer	Blockiert	Blocked	prompt,manual,retry,cancel
 review	Review	Review	Validation	Wartet auf Review	Waiting for review	validate,cancel
 validating	Validating	Validating	Validation	In Validierung	In validation	validate,approve,manual,cancel
+validation_queued	ValidationQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
+validation_starting	ValidationStarting	Validating	Validation	Reviewer wird gestartet	Starting Reviewer	manual,cancel
+validation_recovering	ValidationRecovering	Validating	Validation	Reviewer wird wiederhergestellt	Recovering Reviewer	manual,cancel
+validation_needs_reply	ValidationNeedsReply	Validating	Validation	Reviewer benötigt Antwort	Reviewer needs a reply	answer,manual,cancel
+validation_finalizing	ValidationFinalizing	Validating	Validation	Review wird gespeichert	Saving review	manual,cancel
 rework_queued	ReworkQueued	ReworkQueued	Implementer	Nacharbeit hat Vorrang	Rework takes priority	manual,cancel
 done	Done	Done	Completed	Abgeschlossen	Completed	reopen
 cancelled	Cancelled	Cancelled	Hidden	Abgebrochen	Cancelled	reopen
@@ -42,7 +47,7 @@ manual_held	ManualHeld	InProgress	Implementer	Session wird manuell geführt	Sess
 handoff_pending	HandoffPending	InProgress	Implementer	Übergabe an Factory läuft	Handing over to Factory	cancel
 handoff_blocked	HandoffBlocked	Blocked	Implementer	Übergabe blockiert	Handoff blocked	prompt,manual,retry,cancel
 snapshot_retry	SnapshotRetry	InProgress	Validation	Review-Snapshot wird erneut gesichert	Retrying review snapshot	manual,cancel
-validation_manual_queued	ValidationManualQueued	Validating	Validation	Validierung eingereiht	Validation queued	manual,cancel
+validation_manual_queued	ValidationManualQueued	Validating	Validation	Wartet auf Reviewer	Waiting for Reviewer	manual,cancel
 validation_blocked	ValidationBlocked	Blocked	Validation	Validierung blockiert	Validation blocked	prompt,manual,validate,approve,cancel
 validation_exhausted	ValidationExhausted	Blocked	Validation	Nacharbeit benötigt Entscheidung	Rework needs a decision	prompt,manual,validate,approve,cancel
 integration_queued	IntegrationQueued	InProgress	Validation	Reintegrieren	Reintegrating	cancel

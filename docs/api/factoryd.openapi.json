@@ -28991,6 +28991,11 @@
           "blocked",
           "review",
           "validating",
+          "validation_queued",
+          "validation_starting",
+          "validation_recovering",
+          "validation_needs_reply",
+          "validation_finalizing",
           "rework_queued",
           "done",
           "cancelled",
@@ -29112,6 +29117,67 @@
             "actions": [
               "validate",
               "approve",
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_queued",
+            "overview": "Validation",
+            "labels": {
+              "de": "Wartet auf Reviewer",
+              "en": "Waiting for Reviewer"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_starting",
+            "overview": "Validation",
+            "labels": {
+              "de": "Reviewer wird gestartet",
+              "en": "Starting Reviewer"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_recovering",
+            "overview": "Validation",
+            "labels": {
+              "de": "Reviewer wird wiederhergestellt",
+              "en": "Recovering Reviewer"
+            },
+            "actions": [
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_needs_reply",
+            "overview": "Validation",
+            "labels": {
+              "de": "Reviewer benötigt Antwort",
+              "en": "Reviewer needs a reply"
+            },
+            "actions": [
+              "answer",
+              "manual",
+              "cancel"
+            ]
+          },
+          {
+            "code": "validation_finalizing",
+            "overview": "Validation",
+            "labels": {
+              "de": "Review wird gespeichert",
+              "en": "Saving review"
+            },
+            "actions": [
               "manual",
               "cancel"
             ]
@@ -29455,8 +29521,8 @@
             "code": "validation_manual_queued",
             "overview": "Validation",
             "labels": {
-              "de": "Validierung eingereiht",
-              "en": "Validation queued"
+              "de": "Wartet auf Reviewer",
+              "en": "Waiting for Reviewer"
             },
             "actions": [
               "manual",
